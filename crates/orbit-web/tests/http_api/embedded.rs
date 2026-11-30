@@ -1,7 +1,7 @@
 //! The embedded server retains its caller's workspace and storage identity.
 
 use orbit_core::app::task;
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task::TaskAddParams;
 use serde_json::json;
 use std::fs;
 
@@ -80,7 +80,7 @@ fn embedded_serve_preserves_workspace_after_config_changes() {
             ));
             assert_eq!(updated["id"], task.id);
             assert_eq!(
-                fixture.runtime.get_task(&task.id).unwrap().title,
+                task::get_task(&fixture.runtime, &task.id).unwrap().title,
                 "Updated through embedded server",
                 "HTTP writes must use the supplied runtime's storage partition"
             );

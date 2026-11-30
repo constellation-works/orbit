@@ -34,6 +34,7 @@ use sha2::{Digest, Sha256};
 use super::cycle::live_cycle_from_history;
 use super::due::cycle_grant;
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::app::task::pilot::auto_approval_opted_out;
 use crate::runtime::workspace::catalog::{FederatedWorkspaceTarget, WorkspaceScope};
 
@@ -250,9 +251,9 @@ pub(super) fn live_cycle_home_grant_local(
     // History reads recover interrupted task commits. Observational reads
     // fail closed when non-repairing inspection cannot verify that the home
     // partition is settled before reading the grant.
-    rt.inspect_live_execution_claims().ok()?;
+    task::inspect_live_execution_claims(rt).ok()?;
     let task_id = super::step::resident_cycle_mandate_of_run(rt, run_id).ok()?;
-    let history = rt.get_task_history(&task_id).ok()?;
+    let history = task::get_task_history(rt, &task_id).ok()?;
     let grant = live_cycle_from_history(&history)
         .ok()?
         .filter(|live| live.run_id == run_id && live.expires_at > Utc::now())
@@ -463,7 +464,7 @@ fn check_resident_cycle_grant_for(
     cross_workspace: bool,
 ) -> Result<ResidentCallAdmission, OrbitError> {
     let task_id = super::step::resident_cycle_mandate_of_run(rt, run_id)?;
-    let history = rt.get_task_history(&task_id)?;
+    let history = task::get_task_history(rt, &task_id)?;
     let grant = live_cycle_from_history(&history)?
         .filter(|live| live.run_id == run_id && live.expires_at > Utc::now())
         .and_then(|live| cycle_grant(&history, &live.cycle))
@@ -586,7 +587,7 @@ fn refuse_done_with_open_pull_request(rt: &OrbitRuntime, input: &Value) -> Resul
     let Some(id) = subject_of(input) else {
         return Ok(());
     };
-    let task = match rt.get_task(&id) {
+    let task = match task::get_task(rt, &id) {
         Ok(task) => task,
         Err(OrbitError::NotFound { .. }) => return Ok(()),
         Err(error) => return Err(error),
@@ -709,7 +710,7 @@ fn open_resident_action(
     };
     // Number under the assignment lock so concurrent calls get distinct keys.
     rt.stores().tasks().with_task_write_lock(task_id, &mut || {
-        let rows = action_rows(&rt.get_task_history(task_id)?, &grant.cycle);
+        let rows = action_rows(&task::get_task_history(rt, task_id)?, &grant.cycle);
         if tool == TaskVerb::ResumeDelivery.tool_name() && rows.iter().any(|row| row.tool == tool) {
             return Err(refused(
                 "resident_recovery_limit",

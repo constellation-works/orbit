@@ -6,7 +6,7 @@ use orbit_core::app::task;
 use orbit_core::app::task::{
     FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest, FinalRecoveryRequeueBound,
 };
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_types::task::{Task, TaskStatus};
 use serde_json::{Value, json};
@@ -186,8 +186,7 @@ fn apply(
 
 /// The one comment the applier wrote for this run's decision.
 fn decision_comment(runtime: &OrbitRuntime, task_id: &str) -> String {
-    let comments = runtime
-        .get_task_comments(task_id)
+    let comments = task::get_task_comments(runtime, task_id)
         .expect("read comments")
         .into_iter()
         .filter(|comment| comment.message.contains(&format!("run_id={RUN_ID}")))
@@ -197,7 +196,7 @@ fn decision_comment(runtime: &OrbitRuntime, task_id: &str) -> String {
 }
 
 fn status(runtime: &OrbitRuntime, task_id: &str) -> TaskStatus {
-    runtime.get_task(task_id).expect("read task").status
+    task::get_task(runtime, task_id).expect("read task").status
 }
 
 fn complete_no_diff_completes_only_on_a_commit_reachable_from_base() {
@@ -218,7 +217,7 @@ fn complete_no_diff_completes_only_on_a_commit_reachable_from_base() {
             evidence_commit: on_main.clone(),
         }
     );
-    let completed = runtime.get_task(&done.id).expect("read task");
+    let completed = task::get_task(&runtime, &done.id).expect("read task");
     assert_eq!(completed.status, TaskStatus::Done);
     assert!(
         !completed.execution_summary.trim().is_empty(),
@@ -382,7 +381,7 @@ fn requeue_returns_to_backlog_until_the_window_bound_then_escalates() {
     };
     let bound = FinalRecoveryRequeueBound::default().max_requeues;
     for attempt in 1..=bound {
-        let current = runtime.get_task(&task.id).expect("read task");
+        let current = task::get_task(&runtime, &task.id).expect("read task");
         let outcome = apply(&runtime, &run(attempt, &current), requeue.clone());
         assert_eq!(outcome, FinalRecoveryOutcome::Requeued, "requeue {attempt}");
         assert_eq!(status(&runtime, &task.id), TaskStatus::Backlog);
@@ -400,7 +399,7 @@ fn requeue_returns_to_backlog_until_the_window_bound_then_escalates() {
         .expect("restart task");
     }
 
-    let current = runtime.get_task(&task.id).expect("read task");
+    let current = task::get_task(&runtime, &task.id).expect("read task");
     let outcome = apply(&runtime, &run(bound + 1, &current), requeue);
     let FinalRecoveryOutcome::Escalated {
         reason: Some(reason),
@@ -452,7 +451,7 @@ fn a_task_changed_after_the_failure_or_already_settled_is_refused() {
         None,
     )
     .expect("archive task");
-    let archived = runtime.get_task(&settled.id).expect("read task");
+    let archived = task::get_task(&runtime, &settled.id).expect("read task");
     let outcome = apply(
         &runtime,
         &request(
@@ -526,8 +525,11 @@ fn malformed_output_escalates_and_resume_writes_nothing() {
         }
     );
     assert_eq!(
-        task::final_recovery_revision(&runtime, &runtime.get_task(&task.id).expect("read task"))
-            .expect("read revision"),
+        task::final_recovery_revision(
+            &runtime,
+            &task::get_task(&runtime, &task.id).expect("read task")
+        )
+        .expect("read revision"),
         task::final_recovery_revision(&runtime, &task).expect("read revision"),
         "resume is the engine's to apply; the applier writes nothing"
     );

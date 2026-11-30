@@ -5,6 +5,7 @@
 //! floor and the heartbeat, and a mandate without a floor gets its heartbeat.
 
 use orbit_core::app::resident;
+use orbit_core::app::task;
 
 use super::*;
 
@@ -277,7 +278,7 @@ fn heartbeat_skips_unchanged_but_runs_when_watched_state_changes() {
     let result = fx.begin_cycle(&skip, now + Duration::hours(3));
     assert_eq!(result["cycle_count"], 0, "{result}");
     assert_eq!(result["skip_reason"], "unchanged", "{result}");
-    let comments = fx.runtime.get_task_comments(&mandate).unwrap();
+    let comments = task::get_task_comments(&fx.runtime, &mandate).unwrap();
     let checkpoint = comments
         .iter()
         .filter_map(|comment| {
@@ -351,9 +352,7 @@ fn heartbeat_skips_unchanged_but_runs_when_watched_state_changes() {
         checkpoint["checkpoint"]["continuity"], "resumed",
         "{checkpoint}"
     );
-    let stored = fx
-        .runtime
-        .get_task_comments(&mandate)
+    let stored = task::get_task_comments(&fx.runtime, &mandate)
         .unwrap()
         .iter()
         .filter_map(

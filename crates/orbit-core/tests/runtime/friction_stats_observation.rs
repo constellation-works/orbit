@@ -5,7 +5,7 @@
 
 use orbit_common::fs::io::{FileLockProbe, probe_file_lock, with_exclusive_file_lock};
 use orbit_core::app::task;
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_store::maintenance::task_registry::task_workspaces_dir;
 use orbit_types::task::TaskStatus;
@@ -92,8 +92,8 @@ fn friction_stats_reads_a_decided_commit_without_waiting_for_its_bundle_writer()
         0,
         "a backlog task is not a completion: {before}"
     );
-    let settled = runtime.list_task_metadata().unwrap();
-    let observed = runtime.observe_task_metadata().unwrap();
+    let settled = task::list_task_metadata(&runtime).unwrap();
+    let observed = task::observe_task_metadata(&runtime).unwrap();
     let projection = |tasks: &[orbit_types::task::Task]| {
         tasks
             .iter()

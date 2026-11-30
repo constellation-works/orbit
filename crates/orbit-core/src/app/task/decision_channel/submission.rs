@@ -12,8 +12,9 @@ use super::model::{DecisionSubmitCaller, DecisionSubmitParams, MAX_DECISION_RAW_
 use super::registration::ChannelRegistration;
 use super::token;
 use crate::OrbitRuntime;
-use crate::application::task::SYSTEM_ACTOR_LABEL;
-use crate::application::task::{TaskRecordUpdateParams, TaskRecords};
+use crate::app::task;
+use crate::app::task::SYSTEM_ACTOR_LABEL;
+use crate::app::task::{TaskRecordUpdateParams, TaskRecords};
 
 /// Submit a human's answer through a registered channel, applying it
 /// in core as the registered human when — and only when — every
@@ -248,7 +249,7 @@ fn decision_token_consumed(
     request: &DecisionRequest,
     fingerprint: &str,
 ) -> Result<bool, OrbitError> {
-    let history = rt.get_task_history(&request.task_id)?;
+    let history = task::get_task_history(rt, &request.task_id)?;
     Ok(history.iter().any(|entry| {
         (entry.event == DECISION_TOKEN_CONSUMED_EVENT || entry.event == DECISION_ANSWERED_EVENT)
             && entry

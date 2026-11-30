@@ -2,7 +2,7 @@ use orbit_types::task::TaskHistoryEntry;
 
 use super::*;
 use crate::app::task;
-use crate::application::task::TaskNoticePort;
+use crate::app::task::TaskNoticePort;
 
 /// The inputs `reject_task_recording` writes: the operator's note and optional
 /// comment, the acting identity, whether a `blocked` task may be rejected, and
@@ -102,7 +102,7 @@ fn reject_task_in_status(
     )?;
     crate::app::port::TaskNotice(rt)
         .close_resident_status_line_for_ended_mandate(result.id.as_str());
-    rt.close_task_prs_after_transition(previous_status, &result, Some(&reason));
+    task::close_task_prs_after_transition(rt, previous_status, &result, Some(&reason));
 
     Ok(result)
 }
@@ -153,48 +153,48 @@ fn reject_task_recording(
     let comment = comment.map(|value| redact_all(&value));
     let append_comments = build_task_comments(comment, effective_label.as_str())?;
 
-    let (result, previous_status) = rt.with_task_write_locked(id, || {
-            let task = rt.get_task(id)?;
-            #[cfg(test)]
-            apply_transition_read_hook(rt, id)?;
-            if allow_blocked {
-                let recovery = run_ownership_recovery_for_identity(
-                    rt.actor().kind,
-                    canonical_agent.as_deref(),
-                    canonical_model.as_deref(),
-                    effective_label.as_str(),
-                    application_consent,
-                );
-                ensure_status_change_not_run_owned(rt, id, recovery)?;
+    let (result, previous_status) = task::with_task_write_locked(rt, id, || {
+        let task = task::get_task(rt, id)?;
+        #[cfg(test)]
+        apply_transition_read_hook(rt, id)?;
+        if allow_blocked {
+            let recovery = run_ownership_recovery_for_identity(
+                rt.actor().kind,
+                canonical_agent.as_deref(),
+                canonical_model.as_deref(),
+                effective_label.as_str(),
+                application_consent,
+            );
+            ensure_status_change_not_run_owned(rt, id, recovery)?;
+        }
+        let previous_status = task.status;
+        let status_event = match task.status {
+            TaskStatus::Proposed => "proposal_rejected",
+            TaskStatus::Review => "review_rejected",
+            TaskStatus::Backlog => "backlog_rejected",
+            TaskStatus::InProgress => "in_progress_rejected",
+            TaskStatus::Blocked if allow_blocked => "blocked_rejected",
+            other => {
+                return Err(OrbitError::InvalidInput(format!(
+                    "task '{id}' is in status '{other}'; reject requires 'proposed', 'review', 'backlog', or 'in-progress'"
+                )));
             }
-            let previous_status = task.status;
-            let status_event = match task.status {
-                TaskStatus::Proposed => "proposal_rejected",
-                TaskStatus::Review => "review_rejected",
-                TaskStatus::Backlog => "backlog_rejected",
-                TaskStatus::InProgress => "in_progress_rejected",
-                TaskStatus::Blocked if allow_blocked => "blocked_rejected",
-                other => {
-                    return Err(OrbitError::InvalidInput(format!(
-                        "task '{id}' is in status '{other}'; reject requires 'proposed', 'review', 'backlog', or 'in-progress'"
-                    )));
-                }
-            };
-            let updated = rt.stores().task_records().update(
-                id,
-                StoreTaskUpdateParams {
-                    actor: effective_label.clone(),
-                    status: Some(TaskStatus::Rejected),
-                    status_event: Some(status_event.to_string()),
-                    status_note: Some(reason.clone()),
-                    append_history: append_history.clone(),
-                    append_comments: append_comments.clone(),
-                    expected_status: Some(vec![task.status]),
-                    ..Default::default()
-                },
-            )?;
-            Ok((updated, previous_status))
-        })?;
+        };
+        let updated = rt.stores().task_records().update(
+            id,
+            StoreTaskUpdateParams {
+                actor: effective_label.clone(),
+                status: Some(TaskStatus::Rejected),
+                status_event: Some(status_event.to_string()),
+                status_note: Some(reason.clone()),
+                append_history: append_history.clone(),
+                append_comments: append_comments.clone(),
+                expected_status: Some(vec![task.status]),
+                ..Default::default()
+            },
+        )?;
+        Ok((updated, previous_status))
+    })?;
     Ok((result, previous_status, reason))
 }
 
@@ -241,7 +241,7 @@ pub fn archive_task_as_operator(
     // The preflight can go stale while a local run starts owning the
     // task. Re-read ownership under the task write lock and hold it
     // through the archive write, like `delete_task_guarded` does.
-    rt.with_task_write_locked(id, || {
+    task::with_task_write_locked(rt, id, || {
         #[cfg(test)]
         apply_transition_read_hook(rt, id)?;
         #[cfg(any(test, feature = "test-support"))]
@@ -300,14 +300,14 @@ pub(super) fn apply_transition_run_hook(rt: &OrbitRuntime, id: &str) -> Result<(
 }
 
 pub fn delete_task_guarded(rt: &OrbitRuntime, id: &str, force: bool) -> Result<(), OrbitError> {
-    let task = rt.get_task(id)?;
+    let task = task::get_task(rt, id)?;
     ensure_task_delete_allowed(&task.id, task.status, force)?;
     #[cfg(test)]
     apply_transition_read_hook(rt, id)?;
     // The preflight can go stale while a transition owns the task lock.
     // Re-read eligibility under that lock and hold it through deletion.
-    rt.with_task_write_locked(id, || {
-        let task = rt.get_task(id)?;
+    task::with_task_write_locked(rt, id, || {
+        let task = task::get_task(rt, id)?;
         ensure_task_delete_allowed(&task.id, task.status, force)?;
         delete_task(rt, id)
     })

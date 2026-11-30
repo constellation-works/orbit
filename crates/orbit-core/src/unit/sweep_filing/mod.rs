@@ -27,6 +27,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use crate::OrbitRuntime;
+use crate::app::task;
 
 pub(crate) use ci_failure::filing::file_ci_failure_tasks;
 pub(crate) use dependabot::consolidate::consolidate_code_scanning_tasks;
@@ -154,7 +155,7 @@ pub(crate) fn landed_task_commit(runtime: &OrbitRuntime, task_id: &str) -> Optio
         Ok(None) => {}
         Err(_) => return None,
     }
-    let history = runtime.get_task_history(task_id).ok()?;
+    let history = task::get_task_history(runtime, task_id).ok()?;
     owner_landing_commit(&history).filter(|commit| full_revision(commit))
 }
 

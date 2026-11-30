@@ -15,11 +15,11 @@ use super::{
 use crate::OrbitRuntime;
 use crate::app::codebase::TaskRiskinessModel;
 use crate::app::task;
+use crate::app::task::TaskUpdateParams;
 use crate::app::task::{
     DashboardPageReads, ScreenedTaskWrite, TaskUpdateIdentity, TaskWriteResponsePolicy,
     TaskWriteScreen, screened_task_write_response_json, with_task_write_provenance,
 };
-use crate::application::task::TaskUpdateParams;
 
 /// What one dashboard write produced, before its answer is rendered.
 enum Applied {
@@ -167,12 +167,13 @@ fn apply(
             )
             .map(|task| outcome(Outcome::Task(Box::new(task))))
         }
-        DashboardAction::PostDeploy { id, record, actor } => runtime
-            .record_post_deploy_as_human(&id, &record, actor.to_string())
-            .map(|task| outcome(Outcome::Task(Box::new(task)))),
-        DashboardAction::Propose(input) => runtime
-            .create_proposed_task(*input)
-            .map(|id| outcome(Outcome::Created(id))),
+        DashboardAction::PostDeploy { id, record, actor } => {
+            task::record_post_deploy_as_human(runtime, &id, &record, actor.to_string())
+                .map(|task| outcome(Outcome::Task(Box::new(task))))
+        }
+        DashboardAction::Propose(input) => {
+            task::create_proposed_task(runtime, *input).map(|id| outcome(Outcome::Created(id)))
+        }
     }
 }
 
@@ -200,12 +201,12 @@ pub(super) fn read(runtime: &OrbitRuntime, read: Read) -> Result<Outcome, OrbitE
         Read::Row { id } => {
             // Display reads answer from the settled snapshot, outside the
             // task-commit boundary, so a held task writer never stalls them.
-            let row = runtime.observe_task_row(&id)?;
+            let row = task::observe_task_row(runtime, &id)?;
             // The coordination registry's global status index, not a
             // workspace-scoped list: a dependency on another registered
             // workspace's task labels with its real status. Archived
             // dependencies that reached `done` first label as `done`.
-            let dependency_statuses = runtime.observe_dependency_status_index([&row.task]);
+            let dependency_statuses = task::observe_dependency_status_index(runtime, [&row.task]);
             Ok(Outcome::Row(Box::new(RowRead {
                 row,
                 dependency_statuses,
@@ -248,9 +249,9 @@ pub(super) fn read(runtime: &OrbitRuntime, read: Read) -> Result<Outcome, OrbitE
                 .map(Outcome::Rows)
         }
         Read::Locks => runtime.task_locks_snapshot().map(Outcome::Answer),
-        Read::CompletionByComplexity => runtime
-            .task_completion_by_complexity()
-            .map(Outcome::Completion),
+        Read::CompletionByComplexity => {
+            task::task_completion_by_complexity(runtime).map(Outcome::Completion)
+        }
     }
 }
 
@@ -263,9 +264,9 @@ fn pages(
     // Display pages answer from the settled snapshot, outside the
     // task-commit boundary (see `observe_task_rows`).
     let pages = match selection {
-        PageSelection::One(query) => vec![runtime.observe_task_rows(&query)?],
+        PageSelection::One(query) => vec![task::observe_task_rows(runtime, &query)?],
         PageSelection::Sections { query, sections } => {
-            runtime.observe_task_row_pages(&query, &sections)?
+            task::observe_task_row_pages(runtime, &query, &sections)?
         }
     };
     pages
@@ -278,7 +279,7 @@ fn pages(
                 .detail
                 .and_then(|id| page.items.iter().find(|row| row.task.id == id));
             let detail_statuses =
-                detail_row.map(|row| runtime.observe_dependency_status_index([&row.task]));
+                detail_row.map(|row| task::observe_dependency_status_index(runtime, [&row.task]));
             let projection = TaskListProjection::new(runtime)
                 .with_delivery_attention(delivery_attention)
                 .with_run_branches(run_branches)

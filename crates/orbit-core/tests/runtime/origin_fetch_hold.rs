@@ -5,7 +5,8 @@
 
 use chrono::Utc;
 use orbit_core::app::run::JobRunListParams;
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::Dispatch;
 use orbit_engine::RunLifecycle;
@@ -126,7 +127,7 @@ fn worktree_setup_origin_outage_holds_backlog_and_fails_in_progress() {
         JobRunState::Success
     );
     assert_eq!(
-        runtime.get_task(&admitted[0].0).unwrap().status,
+        task::get_task(&runtime, &admitted[0].0).unwrap().status,
         TaskStatus::InProgress
     );
 
@@ -147,7 +148,7 @@ fn worktree_setup_origin_outage_holds_backlog_and_fails_in_progress() {
         Some(ORIGIN_UNAVAILABLE_CODE)
     );
     assert_eq!(
-        runtime.get_task(&admitted[0].0).unwrap().status,
+        task::get_task(&runtime, &admitted[0].0).unwrap().status,
         TaskStatus::Blocked
     );
 
@@ -162,7 +163,7 @@ fn worktree_setup_origin_outage_holds_backlog_and_fails_in_progress() {
         Some(ORIGIN_UNAVAILABLE_CODE)
     );
     assert_eq!(
-        runtime.get_task(&auth_task).unwrap().status,
+        task::get_task(&runtime, &auth_task).unwrap().status,
         TaskStatus::Backlog
     );
 
@@ -178,7 +179,7 @@ fn worktree_setup_origin_outage_holds_backlog_and_fails_in_progress() {
         Some(ORIGIN_UNAVAILABLE_CODE)
     );
     assert_eq!(
-        runtime.get_task(&missing_task).unwrap().status,
+        task::get_task(&runtime, &missing_task).unwrap().status,
         TaskStatus::Backlog
     );
 
@@ -351,7 +352,7 @@ fn assert_origin_hold(
         run.steps[0]
     );
     assert_eq!(
-        runtime.get_task(task_id).unwrap().status,
+        task::get_task(runtime, task_id).unwrap().status,
         TaskStatus::Backlog
     );
     run

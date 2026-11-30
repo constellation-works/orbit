@@ -46,7 +46,8 @@ fn blocked_on(fx: &Fixture, title: &str, decision: Value) -> (String, String) {
         },
     );
     let observed =
-        task::final_recovery_revision(&fx.runtime, &fx.runtime.get_task(&task).unwrap()).unwrap();
+        task::final_recovery_revision(&fx.runtime, &task::get_task(&fx.runtime, &task).unwrap())
+            .unwrap();
     task::apply_final_recovery(
         &fx.runtime,
         &FinalRecoveryRequest {
@@ -62,7 +63,7 @@ fn blocked_on(fx: &Fixture, title: &str, decision: Value) -> (String, String) {
     )
     .unwrap();
     assert_eq!(
-        fx.runtime.get_task(&task).unwrap().status,
+        task::get_task(&fx.runtime, &task).unwrap().status,
         TaskStatus::Blocked
     );
     let request = task::list_decision_requests(&fx.runtime, None, Some(&task), false)
@@ -143,7 +144,7 @@ fn a_resident_answers_a_reversible_final_recovery_request_with_its_recommendatio
             );
             assert_eq!(state(&fx, id), DecisionRequestState::Open, "{why}");
             assert_eq!(
-                fx.runtime.get_task(held).unwrap().status,
+                task::get_task(&fx.runtime, held).unwrap().status,
                 TaskStatus::Blocked,
                 "{why}"
             );
@@ -177,7 +178,7 @@ fn a_resident_answers_a_reversible_final_recovery_request_with_its_recommendatio
         resolution.provenance
     );
     assert!(resolution.is_automation_answer(), "never read as a human's");
-    let after = fx.runtime.get_task(&task).unwrap();
+    let after = task::get_task(&fx.runtime, &task).unwrap();
     assert_eq!(after.status, TaskStatus::Backlog);
     assert_eq!(
         after.acceptance_criteria,
@@ -214,7 +215,7 @@ fn answering_needs_a_live_cycle_holding_answer_triage() {
     assert!(error.contains("inactive"), "{error}");
     assert_eq!(state(&fx, &request), DecisionRequestState::Open);
     assert_eq!(
-        fx.runtime.get_task(&task).unwrap().status,
+        task::get_task(&fx.runtime, &task).unwrap().status,
         TaskStatus::Blocked
     );
 }

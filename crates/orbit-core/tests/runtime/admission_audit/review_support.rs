@@ -6,7 +6,7 @@
 
 use chrono::Utc;
 use orbit_core::app::task;
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::{Dispatch, ReviewGate, RunLifecycle};
 use orbit_engine::{ReviewReleaseRequest, ReviewerInvocationRequest};
@@ -437,9 +437,7 @@ impl Gated {
 
     /// The task's comments, oldest first.
     pub(super) fn comments(&self) -> Vec<String> {
-        self.fixture
-            .runtime
-            .get_task_comments(&self.task_id)
+        task::get_task_comments(&self.fixture.runtime, &self.task_id)
             .expect("read comments")
             .into_iter()
             .map(|comment| comment.message)
@@ -498,12 +496,10 @@ impl Gated {
     }
 
     pub(super) fn certificate(&self) -> ReviewCertificate {
-        let artifact = self
-            .fixture
-            .runtime
-            .get_task_artifact(&self.task_id, REVIEW_GATE_ARTIFACT)
-            .expect("read")
-            .expect("certificate artifact");
+        let artifact =
+            task::get_task_artifact(&self.fixture.runtime, &self.task_id, REVIEW_GATE_ARTIFACT)
+                .expect("read")
+                .expect("certificate artifact");
         serde_json::from_slice(&artifact.content).expect("certificate json")
     }
 }

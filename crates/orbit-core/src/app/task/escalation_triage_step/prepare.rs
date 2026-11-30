@@ -13,15 +13,16 @@ use std::collections::BTreeSet;
 use super::candidacy::pilot_warning_candidacy_of;
 use super::{HeldPilotWarnings, PilotWarningCandidacy};
 use crate::OrbitRuntime;
+use crate::app::task;
+use crate::app::task::batch_prepare::{
+    BatchHooks, BatchSpec, HeldRuns, Qualification, held_by_run_detail, prepare_batch,
+};
 use crate::app::task::pilot::{
     SourceSnapshot, requested_base_branch, requested_workspace_root, resolve_source_snapshot,
 };
+use crate::app::task::{TaskAutomationPort, TaskDistributedPort, TaskJobPort};
+use crate::app::task::{TaskListFilter, crew_named_by};
 use crate::application::contracts::ESCALATION_TRIAGE_JOB;
-use crate::application::task::batch_prepare::{
-    BatchHooks, BatchSpec, HeldRuns, Qualification, held_by_run_detail, prepare_batch,
-};
-use crate::application::task::{TaskAutomationPort, TaskDistributedPort, TaskJobPort};
-use crate::application::task::{TaskListFilter, crew_named_by};
 
 /// Refuting a pilot finding takes the strongest reading of the source, so a
 /// triager with no purpose pool to draw from comes from this tier.
@@ -278,7 +279,7 @@ fn triager(
             eligible_pool: draw.eligible_pool,
         });
     }
-    if let Some(assignment) = runtime.draw_finding_verifier(task, TRIAGE_TIER, &avoid)? {
+    if let Some(assignment) = task::draw_finding_verifier(runtime, task, TRIAGE_TIER, &avoid)? {
         let source = format!("pool:{}", assignment.tier);
         return Ok(TriagerDraw {
             crew: assignment.crew,

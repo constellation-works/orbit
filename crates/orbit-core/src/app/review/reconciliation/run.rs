@@ -27,8 +27,8 @@ use super::observe::observe;
 use super::submit::bind_attempt_run;
 use crate::OrbitRuntime;
 use crate::app::task;
+use crate::app::task::{TaskAddParams, TaskListFilter, TaskUpdateParams};
 use crate::application::contracts::{EngineHostPort, RECONCILIATION_FOLLOW_UP_TAG_PREFIX};
-use crate::application::task::{TaskAddParams, TaskListFilter, TaskUpdateParams};
 
 /// An authenticated step of one admitted attempt.
 struct Admitted {
@@ -601,7 +601,8 @@ fn file_follow_up(
         "{RECONCILIATION_FOLLOW_UP_TAG_PREFIX}{}",
         record.reconciliation_id
     );
-    let found = runtime.task_candidates(
+    let found = task::task_candidates(
+        runtime,
         &TaskListFilter {
             tags: vec![tag.clone()],
             ..Default::default()
@@ -611,7 +612,7 @@ fn file_follow_up(
     if let Some(task) = found.items.first() {
         return Ok(task.id.clone());
     }
-    let original = runtime.get_task(&record.binding.task_id)?;
+    let original = task::get_task(runtime, &record.binding.task_id)?;
     let pull_request = &record.binding.pull_request;
     let task = task::add_task(
         runtime,

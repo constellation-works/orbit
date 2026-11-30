@@ -10,13 +10,14 @@ use orbit_types::task::{
 use orbit_types::tool::{TOOL_ACTION_SEPARATOR, tool_family_action, tool_requirement_name};
 
 use crate::OrbitRuntime;
-use crate::application::contracts::CreationCrewAssignment;
-use crate::application::task::{
+use crate::app::task;
+use crate::app::task::{
     SYSTEM_ACTOR_LABEL, TaskAddParams, TaskJobPort,
     TaskRecordUpdateParams as StoreTaskUpdateParams, TaskRecords, authored_role_value,
     build_task_comments, crew_assigned_history, effective_actor_label,
     normalize_context_files_for_write,
 };
+use crate::application::contracts::CreationCrewAssignment;
 
 const AUTO_TASK_TITLE_PREFIX: &str = "[auto-task] ";
 
@@ -93,13 +94,13 @@ pub fn validate_required_tools(
 
 /// Validate durable requirement names against the current registry, as
 /// [`validate_required_tools`] describes. Grants use the stricter
-/// [`OrbitRuntime::validate_granted_tools`] rule.
+/// [`validate_granted_tools`](crate::app::task::validate_granted_tools) rule.
 pub(crate) fn validate_task_tool_names(
     rt: &OrbitRuntime,
     field: &str,
     names: &[String],
 ) -> Result<Vec<String>, OrbitError> {
-    rt.refuse_run_bound_tool_names(field, names)?;
+    task::refuse_run_bound_tool_names(rt, field, names)?;
     let mut warnings = Vec::new();
     for name in normalize_required_tools(names.to_vec()) {
         // A family action names its family's registry entry. An operation
@@ -219,9 +220,9 @@ pub(super) fn add_task_validated(
     // Only a task Orbit mints itself (crew memory's dreaming task) may be
     // granted a run-bound tool.
     if !params.system_created {
-        rt.refuse_run_bound_tool_names(GRANTED_TOOLS_FIELD, &params.granted_tools)?;
+        task::refuse_run_bound_tool_names(rt, GRANTED_TOOLS_FIELD, &params.granted_tools)?;
     }
-    rt.validate_granted_tools(&params.granted_tools)?;
+    task::validate_granted_tools(rt, &params.granted_tools)?;
 
     // [ORB-00417] Redact secrets at the single task-creation choke point
     // (shared by the dashboard POST, CLI `task add`, and the MCP task tool)
@@ -257,7 +258,7 @@ pub(super) fn add_task_validated(
         }
     }
     validate_os_tags(&normalized_tags)?;
-    crate::application::task::refuse_filed_readiness_waiver(&normalized_tags)?;
+    crate::app::task::refuse_filed_readiness_waiver(&normalized_tags)?;
     // A label requirement no registered serving host carries is refused
     // before anything is stored, naming the labels and the known sets.
     let requires_labels =
@@ -323,7 +324,7 @@ pub(super) fn add_task_validated(
         // An explicit crew is kept, including one this host cannot run: it
         // waits for a host that can. An empty intersection with the task's
         // `os:` tags is refused here, before the task is stored.
-        rt.refuse_unsatisfiable_os_crew(&normalized_tags, crew)?;
+        task::refuse_unsatisfiable_os_crew(rt, &normalized_tags, crew)?;
     }
     let orchestrator = rt.canonical_crew(params.orchestrator.as_deref())?;
     params.orchestrator = orchestrator.as_ref().map(|crew| crew.name.clone());

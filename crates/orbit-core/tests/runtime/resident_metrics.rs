@@ -11,7 +11,7 @@ use orbit_core::app::resident::{
 };
 use orbit_core::app::task;
 use orbit_core::app::task::AgentDecisionRaise;
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::context::ActorIdentity;
 use orbit_engine::RunLifecycle;
@@ -329,8 +329,7 @@ fn closed_interactive_baseline_bounds_related_task_events_to_active_span() {
             },
         )
         .unwrap();
-    let closed_at = runtime
-        .get_task_history(&baseline_id)
+    let closed_at = task::get_task_history(&runtime, &baseline_id)
         .unwrap()
         .into_iter()
         .rev()
@@ -637,7 +636,7 @@ fn baseline_reads_references_in_another_workspace() {
     .unwrap()
     .id;
     assert!(
-        runtime.get_task(&foreign_id.to_string()).is_err(),
+        task::get_task(&runtime, &foreign_id.to_string()).is_err(),
         "the fixture task must live outside the baseline's workspace"
     );
 
@@ -827,7 +826,7 @@ fn seed_agent_decision_request(
     expires_at: DateTime<Utc>,
     question: &str,
 ) -> DecisionRequest {
-    let task = runtime.get_task(task_id).unwrap();
+    let task = task::get_task(runtime, task_id).unwrap();
     let mut request = DecisionRequest::new(
         task_id.to_string(),
         DecisionGate::AgentRequest,

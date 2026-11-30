@@ -8,7 +8,7 @@ use orbit_types::tool::{McpCapability, ToolSessionContext};
 use serde_json::Value;
 
 use crate::OrbitRuntime;
-use crate::application::task::TaskPluginApplyPort;
+use crate::app::task::TaskPluginApplyPort;
 
 /// Binds task's decision apply step to the current workspace runtime.
 pub(crate) struct TaskPort<'a>(pub(crate) &'a OrbitRuntime);

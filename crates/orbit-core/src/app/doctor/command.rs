@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::task;
 
 /// Warn when the volume holding `.orbit` has less than this many free bytes.
 pub(super) const DISK_WARN_BYTES: u64 = 1024 * 1024 * 1024; // 1 GiB
@@ -93,7 +94,7 @@ pub(crate) const WORKSPACE_PROBES: &[DoctorProbe] = &[
             );
         }
         let branch = runtime.workspace_base_branch();
-        let revision = match runtime.workspace_base_revision() {
+        let revision = match task::workspace_base_revision(runtime) {
             Ok(revision) => revision,
             Err(reason) => {
                 let details = settings

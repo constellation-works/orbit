@@ -13,6 +13,7 @@ use orbit_store::contract::JobRunQuery;
 use orbit_types::task::{Task, TaskStatus};
 
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::app::task::live_local_run_owning;
 
 /// Admit a `granted_tools` change on `task`, or refuse it because the
@@ -60,8 +61,7 @@ pub(super) fn admit_granted_tools_change(
             "local run '{run_id}' still owns it ({state})"
         )));
     }
-    if let Some(claim) = rt
-        .inspect_task_execution_claims(&task.id)?
+    if let Some(claim) = task::inspect_task_execution_claims(rt, &task.id)?
         .into_iter()
         .map(|inspection| inspection.claim)
         .find(|claim| claim.phase.protects_footprint())

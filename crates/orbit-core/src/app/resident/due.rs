@@ -164,7 +164,7 @@ pub(super) fn resident_watched_tasks(
     }
     let mut tasks = Vec::new();
     if !mandate.watch.tags.is_empty() {
-        for task in rt.list_task_metadata()? {
+        for task in task::list_task_metadata(rt)? {
             if task.tags.iter().any(|tag| mandate.watch.tags.contains(tag)) {
                 ids.remove(task.id.as_str());
                 tasks.push(task);
@@ -173,7 +173,7 @@ pub(super) fn resident_watched_tasks(
     }
     for id in ids {
         // A subject may name a run or a missing task; it simply does not count.
-        if let Ok(task) = rt.get_task(&id) {
+        if let Ok(task) = task::get_task(rt, &id) {
             tasks.push(task);
         }
     }
@@ -196,7 +196,7 @@ fn resident_wake_tasks(
     let mut explicit = Vec::new();
     let mut ids: BTreeSet<String> = mandate.watch.tasks.iter().cloned().collect();
     if !mandate.watch.tags.is_empty() {
-        for task in rt.list_task_metadata()?.iter() {
+        for task in task::list_task_metadata(rt)?.iter() {
             if task.tags.iter().any(|tag| mandate.watch.tags.contains(tag)) {
                 ids.remove(task.id.as_str());
                 explicit.push(task.clone());
@@ -205,7 +205,7 @@ fn resident_wake_tasks(
     }
     for id in ids {
         // A subject may name a run or a missing task; it simply does not count.
-        if let Ok(task) = rt.get_task(&id) {
+        if let Ok(task) = task::get_task(rt, &id) {
             explicit.push(task);
         }
     }
@@ -234,7 +234,7 @@ fn resident_wake_tasks(
         if !seen.insert(id.clone()) {
             continue;
         }
-        if let Ok(task) = rt.get_task(&id) {
+        if let Ok(task) = task::get_task(rt, &id) {
             tasks.push((task, false));
         }
     }
@@ -290,7 +290,7 @@ pub(crate) fn record_resident_wake_settled(
     task_id: &str,
     cycle: &str,
 ) -> Result<(), OrbitError> {
-    let comments = rt.get_task_comments(task_id)?;
+    let comments = task::get_task_comments(rt, task_id)?;
     let Some(checkpoint) = checkpoints(task_id, &comments)
         .into_iter()
         .rev()
@@ -308,7 +308,7 @@ pub(crate) fn record_resident_wake_settled(
         .collect();
     let mut observation = ResidentWakeObservation::default();
     for id in subjects {
-        let Ok(task) = rt.get_task(id) else {
+        let Ok(task) = task::get_task(rt, id) else {
             continue;
         };
         // A task `watch` names is part of the `watch` hash, which keeps
@@ -363,7 +363,7 @@ pub(crate) fn resident_due(
     history: &[TaskHistoryEntry],
     now: DateTime<Utc>,
 ) -> Result<ResidentDue, OrbitError> {
-    let comments = rt.get_task_comments(&task.id)?;
+    let comments = task::get_task_comments(rt, &task.id)?;
     let checkpoints = checkpoints(&task.id, &comments);
     let last = checkpoints.last();
     let cycles = started_cycles(history);

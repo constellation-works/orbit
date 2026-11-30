@@ -32,12 +32,12 @@ use crate::app::resident;
 use crate::app::resident::ResidentActionTicket;
 use crate::app::run::{TaskPilotRefusal, TaskPilotSubmitError};
 use crate::app::task;
+use crate::app::task::{ContextCreationAuthorization, TaskAddParams, TaskUpdateParams};
 use crate::app::task::{
     ScreenedTaskWrite, TaskFieldProjection, TaskUpdateAuthority, TaskUpdateIdentity,
     TaskWriteResponsePolicy, TaskWriteScreen, is_operator_rescue_close,
     screened_task_write_response_json,
 };
-use crate::application::task::{ContextCreationAuthorization, TaskAddParams, TaskUpdateParams};
 
 /// The CLI-only options `orbit task add` sends.
 const ADD_CLI_OPTIONS: &[&str] = &[
@@ -268,8 +268,8 @@ pub(super) fn update(
             .map(|value| parse_task_status("status", &value))
             .transpose()?;
         let tags = optional_csv_or_string_list_alias(input, &["tags"])?;
-        return runtime.with_task_write_locked(&id, || {
-            let current = runtime.get_task(&id)?;
+        return task::with_task_write_locked(runtime, &id, || {
+            let current = task::get_task(runtime, &id)?;
             let audit = resident::resident_task_update_audit(
                 runtime,
                 ticket,
@@ -355,7 +355,7 @@ fn update_tool_task(
             let pilot_check = crate::app::run::check_explicit_task_pilot(runtime, &id);
             let defer_to_next_pass = match &pilot_check {
                 Err(TaskPilotSubmitError::Refused(TaskPilotRefusal::PilotRunning { .. })) => {
-                    let task = runtime.get_task(&id)?;
+                    let task = task::get_task(runtime, &id)?;
                     task_pilot_meaning_changed(&task, input)?
                 }
                 _ => false,

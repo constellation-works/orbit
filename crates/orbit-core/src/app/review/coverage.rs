@@ -30,9 +30,8 @@ use orbit_types::workflow::automation::{AutomationState, Delivery, DeliveryExclu
 
 use crate::OrbitRuntime;
 use crate::app::automation::source::Source;
-use crate::application::task::light_delivery::{
-    carries, record_light_delivery, review_skip_decisions,
-};
+use crate::app::task;
+use crate::app::task::{carries, record_light_delivery, review_skip_decisions};
 
 /// Certificates considered per landing; one candidate tree rarely has more.
 const CERTIFICATES_PER_LANDING: usize = 5;
@@ -127,7 +126,7 @@ fn light_delivery_exclusion(
     let mut tasks = Vec::with_capacity(delivery.task_ids.len());
     let mut digests = Vec::with_capacity(delivery.task_ids.len());
     for task_id in &delivery.task_ids {
-        let Ok(task) = runtime.get_task(task_id) else {
+        let Ok(task) = task::get_task(runtime, task_id) else {
             return Ok(None);
         };
         if requires_security_state_review(&task.tags) {
@@ -260,7 +259,7 @@ fn task_meaning_current(
 ) -> Result<bool, AutomationError> {
     let mut digests = Vec::with_capacity(certificate.task_ids.len());
     for task_id in &certificate.task_ids {
-        let Ok(task) = runtime.get_task(task_id) else {
+        let Ok(task) = task::get_task(runtime, task_id) else {
             return Ok(false);
         };
         digests.push((task_id.clone(), task_meaning_digest(&task)?));

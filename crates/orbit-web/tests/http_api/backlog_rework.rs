@@ -230,9 +230,7 @@ fn regression_bundles_keep_multiplicity_and_donor_lock_contention() {
                 measured_history(&fixture, Duration::hours(1), false);
                 // Each observed regression required two fixes. They either
                 // edit the same surface, or can hold two slots together.
-                let fixes: Vec<_> = fixture
-                    .runtime
-                    .list_task_metadata()
+                let fixes: Vec<_> = task::list_task_metadata(&fixture.runtime)
                     .unwrap()
                     .into_iter()
                     .filter(|task| {
@@ -287,7 +285,7 @@ fn known_proposed_fix_only_suppresses_rework_in_the_approved_scenario() {
             let origin = backlog_task(&fixture, "Origin", &["file:risky.rs"], &[], &[]);
             task::add_task(
                 &fixture.runtime,
-                orbit_core::application::task::TaskAddParams {
+                orbit_core::app::task::TaskAddParams {
                     title: "Known proposed fix".into(),
                     complexity: orbit_types::task::TaskComplexity::Medium,
                     status: Some(TaskStatus::Proposed),
@@ -321,9 +319,7 @@ fn known_proposed_fix_only_suppresses_rework_in_the_approved_scenario() {
 
 /// The seeded regression fixes, in id order.
 fn fixes(fixture: &Fixture) -> Vec<Task> {
-    let mut fixes: Vec<Task> = fixture
-        .runtime
-        .list_task_metadata()
+    let mut fixes: Vec<Task> = task::list_task_metadata(&fixture.runtime)
         .unwrap()
         .into_iter()
         .filter(|task| {
@@ -429,9 +425,7 @@ fn legacy_empty_fix_footprint_recovers_from_delivery_history() {
             assert_eq!(forecast["coverage"]["regression_history_missing"], 0);
             // Recovery reads history; it never rewrites the historical task.
             assert!(
-                fixture
-                    .runtime
-                    .get_task(&fix.id)
+                task::get_task(&fixture.runtime, &fix.id)
                     .unwrap()
                     .context_files
                     .is_empty()
@@ -457,7 +451,7 @@ fn unsupported_fix_footprints_do_not_make_the_bundle_cheaper() {
             let origin = fixes[2].relations[0].target.to_string();
             task::add_task(
                 &fixture.runtime,
-                orbit_core::application::task::TaskAddParams {
+                orbit_core::app::task::TaskAddParams {
                     title: "Unmeasured fix".into(),
                     complexity: orbit_types::task::TaskComplexity::Medium,
                     status: Some(TaskStatus::Done),
@@ -517,7 +511,7 @@ fn origin_completion_gaps_stay_unsupported_and_non_simulating_links_are_excluded
             measured_history(&fixture, Duration::hours(1), false);
             let rejected = task::add_task(
                 &fixture.runtime,
-                orbit_core::application::task::TaskAddParams {
+                orbit_core::app::task::TaskAddParams {
                     title: "Never completed".into(),
                     complexity: orbit_types::task::TaskComplexity::Medium,
                     status: Some(TaskStatus::Rejected),
@@ -685,7 +679,7 @@ fn missing_regression_evidence_is_not_free_work() {
             // regression history, which is unknown rework, not zero.
             let rejected = task::add_task(
                 &fixture.runtime,
-                orbit_core::application::task::TaskAddParams {
+                orbit_core::app::task::TaskAddParams {
                     title: "Never completed".into(),
                     complexity: orbit_types::task::TaskComplexity::Medium,
                     status: Some(TaskStatus::Rejected),
@@ -821,7 +815,7 @@ fn unmeasured_fix(fixture: &Fixture, origin: &str, tags: &[&str], spawned: bool)
     }
     task::add_task(
         &fixture.runtime,
-        orbit_core::application::task::TaskAddParams {
+        orbit_core::app::task::TaskAddParams {
             title: "Unmeasured fix".into(),
             complexity: orbit_types::task::TaskComplexity::Medium,
             status: Some(TaskStatus::Done),

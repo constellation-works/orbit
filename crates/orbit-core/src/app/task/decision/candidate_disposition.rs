@@ -74,8 +74,8 @@ pub(in crate::app::task) fn open_review_finding_lines(
     rt: &OrbitRuntime,
     task: &Task,
 ) -> Result<Vec<String>, OrbitError> {
-    let history = rt.get_task_history(&task.id)?;
-    let comments = rt.get_task_comments(&task.id)?;
+    let history = task::get_task_history(rt, &task.id)?;
+    let comments = task::get_task_comments(rt, &task.id)?;
     open_review_finding_lines_with(rt, task, &history, &comments, None, false)
 }
 
@@ -138,9 +138,9 @@ fn review_report_open_lines_with(
         return Ok(Vec::new());
     }
     let artifact = if observational {
-        rt.observe_task_artifact(task_id, REVIEW_REPORT_ARTIFACT)?
+        task::observe_task_artifact(rt, task_id, REVIEW_REPORT_ARTIFACT)?
     } else {
-        rt.get_task_artifact(task_id, REVIEW_REPORT_ARTIFACT)?
+        task::get_task_artifact(rt, task_id, REVIEW_REPORT_ARTIFACT)?
     };
     let Some(artifact) = artifact else {
         return Ok(Vec::new());

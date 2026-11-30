@@ -29,7 +29,8 @@ use std::time::Duration;
 
 use super::filing::field;
 use crate::OrbitRuntime;
-use crate::application::task::TaskAddParams;
+use crate::app::task;
+use crate::app::task::TaskAddParams;
 use crate::unit::sweep_filing::{digest, display};
 
 /// Tag every bundle prerequisite carries.
@@ -239,8 +240,7 @@ pub(super) fn open_prerequisite(
     key: &str,
 ) -> Result<Option<OrbitId>, OrbitError> {
     let tag = format!("{CODEQL_PREREQUISITE_KEY_PREFIX}{key}");
-    Ok(runtime
-        .list_tasks()?
+    Ok(task::list_tasks(runtime)?
         .into_iter()
         .filter(|task| !task.status.is_terminal())
         .filter(|task| task.tags.iter().any(|candidate| candidate == &tag))

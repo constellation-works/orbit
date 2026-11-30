@@ -635,7 +635,7 @@ fn set_equivalent_legacy_pairing(home: &Path, partition: &str) {
 #[test]
 fn native_artifact_put_preserves_operator_evidence_and_requeues_once() {
     use chrono::Utc;
-    use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+    use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
     use orbit_core::test_support::fixture_engine::Dispatch;
     use orbit_core::test_support::fixture_engine::RunLifecycle;
     use orbit_types::task::ArtifactWriter;
@@ -752,16 +752,14 @@ fn native_artifact_put_preserves_operator_evidence_and_requeues_once() {
         ),
         Err(orbit_core::test_support::fixture_engine::DispatchError::ReviewEvidenceHold(_))
     ));
-    let certificate = runtime
-        .get_task_artifact(id, REVIEW_GATE_ARTIFACT)
+    let certificate = task::get_task_artifact(&runtime, id, REVIEW_GATE_ARTIFACT)
         .unwrap()
         .unwrap();
-    let held = runtime
-        .get_task_artifact(id, REVIEW_EVIDENCE_HOLD_ARTIFACT)
+    let held = task::get_task_artifact(&runtime, id, REVIEW_EVIDENCE_HOLD_ARTIFACT)
         .unwrap()
         .unwrap();
     let hold: ReviewEvidenceHold = serde_json::from_slice(&held.content).unwrap();
-    let before = runtime.get_task(id).unwrap();
+    let before = task::get_task(&runtime, id).unwrap();
     let result = scratch.join("result.json");
     let log = scratch.join("log.json");
     fs::write(
@@ -806,8 +804,7 @@ fn native_artifact_put_preserves_operator_evidence_and_requeues_once() {
                 .assert()
                 .success();
             assert_eq!(
-                runtime
-                    .get_task_artifact_manifest(id)
+                task::get_task_artifact_manifest(&runtime, id)
                     .unwrap()
                     .into_iter()
                     .find(|file| file.path == path)
@@ -817,7 +814,7 @@ fn native_artifact_put_preserves_operator_evidence_and_requeues_once() {
             );
         }
         assert_eq!(
-            runtime.get_task(id).unwrap().status,
+            task::get_task(&runtime, id).unwrap().status,
             TaskStatus::InProgress,
             "a matching agent pair must not release the hold: {name}"
         );
@@ -828,8 +825,7 @@ fn native_artifact_put_preserves_operator_evidence_and_requeues_once() {
         .assert()
         .success();
     assert_eq!(
-        runtime
-            .get_task_artifact_manifest(id)
+        task::get_task_artifact_manifest(&runtime, id)
             .unwrap()
             .into_iter()
             .find(|file| file.path == "evidence/native.json")
@@ -838,9 +834,9 @@ fn native_artifact_put_preserves_operator_evidence_and_requeues_once() {
         None
     );
     let refused_before = (
-        runtime.get_task(id).unwrap(),
-        runtime.get_task_artifact_manifest(id).unwrap(),
-        runtime.get_task_history(id).unwrap(),
+        task::get_task(&runtime, id).unwrap(),
+        task::get_task_artifact_manifest(&runtime, id).unwrap(),
+        task::get_task_history(&runtime, id).unwrap(),
     );
     let foreign = fixture.home.join("foreign.json");
     fs::write(&foreign, b"foreign bytes").unwrap();
@@ -884,9 +880,9 @@ fn native_artifact_put_preserves_operator_evidence_and_requeues_once() {
         .failure();
     assert_eq!(
         (
-            runtime.get_task(id).unwrap(),
-            runtime.get_task_artifact_manifest(id).unwrap(),
-            runtime.get_task_history(id).unwrap()
+            task::get_task(&runtime, id).unwrap(),
+            task::get_task_artifact_manifest(&runtime, id).unwrap(),
+            task::get_task_history(&runtime, id).unwrap()
         ),
         refused_before,
         "foreign sources, symlinks, roots/workspaces and protected receipts must not mutate the held task"
@@ -900,7 +896,7 @@ fn native_artifact_put_preserves_operator_evidence_and_requeues_once() {
             .env("ORBIT_ACTOR", "human:operator")
             .assert()
             .success();
-        let manifest = runtime.get_task_artifact_manifest(id).unwrap();
+        let manifest = task::get_task_artifact_manifest(&runtime, id).unwrap();
         let stored = manifest.iter().find(|file| file.path == path).unwrap();
         assert_eq!(
             stored.writer,
@@ -908,8 +904,7 @@ fn native_artifact_put_preserves_operator_evidence_and_requeues_once() {
             "native operator authority must survive artifact put"
         );
         assert_eq!(
-            runtime
-                .get_task_artifact(id, path)
+            task::get_task_artifact(&runtime, id, path)
                 .unwrap()
                 .unwrap()
                 .content,
@@ -917,18 +912,21 @@ fn native_artifact_put_preserves_operator_evidence_and_requeues_once() {
         );
         if path == "evidence/native.json" {
             assert_eq!(
-                runtime.get_task(id).unwrap().status,
+                task::get_task(&runtime, id).unwrap().status,
                 TaskStatus::InProgress,
                 "one trusted member cannot release the hold"
             );
         }
     }
-    assert_eq!(runtime.get_task(id).unwrap().status, TaskStatus::Backlog);
+    assert_eq!(
+        task::get_task(&runtime, id).unwrap().status,
+        TaskStatus::Backlog
+    );
     put(&log, "evidence/native.log.json")
         .env("ORBIT_OPERATOR", "1")
         .assert()
         .success();
-    let history = runtime.get_task_history(id).unwrap();
+    let history = task::get_task_history(&runtime, id).unwrap();
     let received: Vec<_> = history
         .iter()
         .filter(|entry| entry.event == "review_evidence_received")
@@ -945,7 +943,7 @@ fn native_artifact_put_preserves_operator_evidence_and_requeues_once() {
             .unwrap()
             .contains("queued for fresh review")
     );
-    let after = runtime.get_task(id).unwrap();
+    let after = task::get_task(&runtime, id).unwrap();
     assert_eq!(after.id, before.id);
     assert_eq!(after.job_run_id, before.job_run_id);
     assert_eq!(
@@ -953,8 +951,7 @@ fn native_artifact_put_preserves_operator_evidence_and_requeues_once() {
         hold.candidate.commit
     );
     assert_eq!(
-        runtime
-            .get_task_artifact(id, REVIEW_GATE_ARTIFACT)
+        task::get_task_artifact(&runtime, id, REVIEW_GATE_ARTIFACT)
             .unwrap()
             .unwrap()
             .content,
@@ -962,8 +959,7 @@ fn native_artifact_put_preserves_operator_evidence_and_requeues_once() {
         "receipt must preserve the original incomplete certificate"
     );
     assert_eq!(
-        runtime
-            .get_task_artifact(id, REVIEW_EVIDENCE_HOLD_ARTIFACT)
+        task::get_task_artifact(&runtime, id, REVIEW_EVIDENCE_HOLD_ARTIFACT)
             .unwrap()
             .unwrap()
             .content,
@@ -971,8 +967,7 @@ fn native_artifact_put_preserves_operator_evidence_and_requeues_once() {
         "receipt must preserve the held candidate, attempt and lineage"
     );
     assert_eq!(
-        runtime
-            .get_task_artifact(id, "evidence/native.log.json")
+        task::get_task_artifact(&runtime, id, "evidence/native.log.json")
             .unwrap()
             .unwrap()
             .content,

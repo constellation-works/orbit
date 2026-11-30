@@ -23,7 +23,7 @@ use super::{ResidentMandateState, resident_mandate_ended};
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::task_status_transition_required_field;
-use crate::application::task::{DisabledCycleRoutine, ResidentMandateAttachment, TaskUpdateParams};
+use crate::app::task::{DisabledCycleRoutine, ResidentMandateAttachment, TaskUpdateParams};
 
 /// The outcome a checkpoint names to hand the mandate to its human.
 const RESIDENT_HANDOFF_OUTCOME: &str = "handoff";
@@ -54,11 +54,11 @@ pub(super) fn finish_resident_mandate_attachment(
 /// the next cycle retries, so a refusal is only logged.
 pub(super) fn activate_resident_assignment(rt: &OrbitRuntime, task_id: &str) -> Option<Task> {
     let activate = || -> Result<Option<Task>, OrbitError> {
-        let task = rt.get_task(task_id)?;
+        let task = task::get_task(rt, task_id)?;
         if !matches!(task.status, TaskStatus::Proposed | TaskStatus::Backlog) {
             return Ok(None);
         }
-        let history = rt.get_task_history(task_id)?;
+        let history = task::get_task_history(rt, task_id)?;
         let view = super::read::resident_view(rt, task.clone(), &history)?;
         if view.state().0 != ResidentMandateState::Active {
             return Ok(None);
@@ -94,7 +94,7 @@ pub(super) fn move_resident_assignment_to_review(
     task_id: &str,
     summary: Option<String>,
 ) -> Result<String, OrbitError> {
-    let task = rt.get_task(task_id)?;
+    let task = task::get_task(rt, task_id)?;
     if task.status == TaskStatus::Review || resident_mandate_ended(task.status) {
         return Ok("already".into());
     }
@@ -130,12 +130,12 @@ pub(super) fn settle_resident_handoff(
     rt: &OrbitRuntime,
     task_id: &str,
 ) -> Result<Option<String>, OrbitError> {
-    let comments = rt.get_task_comments(task_id)?;
-    let history = rt.get_task_history(task_id)?;
+    let comments = task::get_task_comments(rt, task_id)?;
+    let history = task::get_task_history(rt, task_id)?;
     let Some(checkpoint) = unsettled_resident_handoff(task_id, &comments, &history) else {
         return Ok(None);
     };
-    let task = rt.get_task(task_id)?;
+    let task = task::get_task(rt, task_id)?;
     let summary = task.execution_summary.trim().is_empty().then(|| {
         format!(
             "Resident handed off in cycle {}.\n\n{}",

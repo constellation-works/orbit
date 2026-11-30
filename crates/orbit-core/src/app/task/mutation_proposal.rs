@@ -27,8 +27,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::OrbitRuntime;
 use crate::app::task;
+use crate::app::task::TaskUpdateParams;
 use crate::application::contracts::ToolInvocationPort;
-use crate::application::task::TaskUpdateParams;
 use crate::runtime::tool_exec::CapabilityEnforcement;
 
 /// Contract label folded into every proposal idempotency key.
@@ -154,7 +154,7 @@ fn stored_mutation_proposals(
     rt: &OrbitRuntime,
     task_id: &str,
 ) -> Result<Vec<StoredProposal>, OrbitError> {
-    let manifest = rt.get_task_artifact_manifest(task_id)?;
+    let manifest = task::get_task_artifact_manifest(rt, task_id)?;
     let system_receipts = manifest
         .iter()
         .filter(|file| {
@@ -167,7 +167,7 @@ fn stored_mutation_proposals(
         .iter()
         .filter(|file| is_mutation_proposal_artifact(&file.path))
     {
-        let Some(artifact) = rt.get_task_artifact(task_id, &file.path)? else {
+        let Some(artifact) = task::get_task_artifact(rt, task_id, &file.path)? else {
             continue;
         };
         let proposal: MutationProposal =
@@ -179,7 +179,7 @@ fn stored_mutation_proposals(
             })?;
         let receipt_path = mutation_receipt_artifact_path(&proposal.idempotency_key);
         let receipt = if system_receipts.contains(&receipt_path) {
-            rt.get_task_artifact(task_id, &receipt_path)?
+            task::get_task_artifact(rt, task_id, &receipt_path)?
                 .map(|receipt| serde_json::from_slice::<MutationReceipt>(&receipt.content))
                 .transpose()
                 .map_err(|error| {
@@ -236,7 +236,7 @@ pub(crate) fn apply_reviewed_mutation_proposals(
 ) -> Result<Vec<MutationReceipt>, OrbitError> {
     let mut receipts = Vec::new();
     for task_id in task_ids {
-        let task = rt.get_task(task_id)?;
+        let task = task::get_task(rt, task_id)?;
         let mut failures = Vec::new();
         let mut attempted_keys = BTreeSet::new();
         for stored in stored_mutation_proposals(rt, task_id)? {

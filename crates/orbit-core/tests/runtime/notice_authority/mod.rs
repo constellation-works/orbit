@@ -8,7 +8,7 @@ mod posting;
 
 use orbit_core::adapter::command::ToolEntryPoint;
 use orbit_core::app::task;
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::Dispatch;
 use orbit_engine::Recovery;

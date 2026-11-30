@@ -15,6 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use crate::OrbitRuntime;
+use crate::app::task;
 
 /// Each task a live execution claim holds, with that claim.
 #[derive(Debug, Default)]
@@ -38,8 +39,7 @@ impl ClaimHolders {
     /// Read protecting claims without treating an unavailable ledger as empty.
     pub(crate) fn read_for_admission(runtime: &OrbitRuntime) -> Result<Self, OrbitError> {
         Ok(Self {
-            by_task: runtime
-                .inspect_live_execution_claims()?
+            by_task: task::inspect_live_execution_claims(runtime)?
                 .into_iter()
                 .map(|inspection| (inspection.claim.task_id.clone(), inspection.claim))
                 .collect(),

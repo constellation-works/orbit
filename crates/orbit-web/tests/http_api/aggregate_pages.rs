@@ -1,6 +1,6 @@
 use chrono::Utc;
 use orbit_core::app::task;
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::context::ActorIdentity;
 use orbit_types::task::TaskStatus;
@@ -439,7 +439,7 @@ fn fleet_drains_rows_match_workspace_readiness_across_workspaces() {
                 task::update_task_as_human(
                     &bravo,
                     &blocker.id,
-                    orbit_core::application::task::TaskUpdateParams {
+                    orbit_core::app::task::TaskUpdateParams {
                         status: Some(status),
                         execution_summary: Some("Fixture work finished".into()),
                         ..Default::default()
@@ -885,7 +885,7 @@ fn aggregate_task_page_opens_only_the_returned_bundles() {
             let bravo = OrbitRuntime::from_roots(&global_root, &bravo_repo.join(".orbit"))
                 .expect("bravo runtime");
             let off_page = [&alpha, &bravo].map(|runtime| {
-                let tasks = runtime.list_tasks().expect("list tasks");
+                let tasks = task::list_tasks(runtime).expect("list tasks");
                 let seeded = tasks.iter().find(|task| task.description == "seed");
                 seeded.expect("seeded task").id.clone()
             });

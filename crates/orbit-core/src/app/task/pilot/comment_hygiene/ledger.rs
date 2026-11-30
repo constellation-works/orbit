@@ -7,7 +7,8 @@ use orbit_types::task::{TaskStatus, TaskType};
 use serde_json::{Value, json};
 
 use crate::OrbitRuntime;
-use crate::application::task::TaskListFilter;
+use crate::app::task;
+use crate::app::task::TaskListFilter;
 
 use super::{COMMENT_HYGIENE_ESCALATION_TAG, COMMENT_HYGIENE_TAG, HoldReason, is_iso_date};
 
@@ -109,7 +110,7 @@ pub(super) fn load_carried_ledger(
         tags: vec![COMMENT_HYGIENE_TAG.to_string()],
         ..Default::default()
     };
-    let candidates = match runtime.task_candidates(&filter, usize::MAX) {
+    let candidates = match task::task_candidates(runtime, &filter, usize::MAX) {
         Ok(candidates) => candidates,
         Err(error) => {
             hold_reasons.push(HoldReason {
@@ -170,7 +171,7 @@ pub(super) fn load_carried_ledger(
     for (index, pred) in predecessors.iter().take(window).enumerate() {
         resolution.completed_tasks_scanned += 1;
         let recency_rank = window.saturating_sub(index);
-        let manifest = match runtime.get_task_artifact_manifest(&pred.id) {
+        let manifest = match task::get_task_artifact_manifest(runtime, &pred.id) {
             Ok(manifest) => manifest,
             Err(error) => {
                 hold_reasons.push(HoldReason {
@@ -193,7 +194,7 @@ pub(super) fn load_carried_ledger(
                 .push(pred.id.clone());
             continue;
         }
-        let artifact = match runtime.get_task_artifact(&pred.id, LEDGER_ARTIFACT_PATH) {
+        let artifact = match task::get_task_artifact(runtime, &pred.id, LEDGER_ARTIFACT_PATH) {
             Ok(Some(artifact)) => artifact,
             Ok(None) => {
                 hold_reasons.push(HoldReason {
@@ -483,7 +484,7 @@ pub(super) fn load_open_task_footprints(
         ]),
         ..Default::default()
     };
-    let candidates = match runtime.task_candidates(&filter, usize::MAX) {
+    let candidates = match task::task_candidates(runtime, &filter, usize::MAX) {
         Ok(candidates) => candidates,
         Err(error) => {
             hold_reasons.push(HoldReason {

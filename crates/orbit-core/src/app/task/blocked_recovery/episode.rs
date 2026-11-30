@@ -11,7 +11,7 @@ use orbit_types::workflow::RecoveryFault;
 
 use super::backstop::note_field;
 use super::{ATTRIBUTION_SLACK_MS, MAX_EPISODE_AGE_HOURS};
-use crate::application::task::SYSTEM_ACTOR_LABEL;
+use crate::app::task::SYSTEM_ACTOR_LABEL;
 
 /// What put a task into its current block, for the blocks the backstop owns.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -21,7 +21,8 @@ use super::candidate::refresh_candidate;
 use super::land::open_delivery_pull_request;
 use super::land::{OpenDelivery, TASK_LANDING_REFUSED, ensure_delivery_target_branch};
 use crate::OrbitRuntime;
-use crate::application::task::TaskWorkspaceAutoPort;
+use crate::app::task;
+use crate::app::task::TaskWorkspaceAutoPort;
 use crate::runtime::audit::system::{
     AuditRunAttribution, SystemAuditEvent, record_system_audit_event,
 };
@@ -166,7 +167,7 @@ pub fn refresh_task_pull_request(
     actor: Option<&str>,
 ) -> Result<TaskPullRequestRefresh, OrbitError> {
     rt.ensure_coordination_task_write_permitted()?;
-    let task = rt.get_task(id)?;
+    let task = task::get_task(rt, id)?;
     if !matches!(task.status, TaskStatus::Review | TaskStatus::Blocked) {
         return Err(refresh_refused(
             id,
@@ -298,7 +299,7 @@ pub(crate) fn refresh_run_delivery_pull_request(
     let Some(primary) = request.task_ids.iter().min() else {
         return refused("the request names no task".to_string());
     };
-    let task = rt.get_task(primary)?;
+    let task = task::get_task(rt, primary)?;
     if task.status.is_terminal() {
         return refused(format!("task '{primary}' is '{}'", task.status));
     }
@@ -439,7 +440,7 @@ fn pipeline_refresh_has_delivery_evidence(
     pr_number: &str,
     detail: &Value,
 ) -> Result<bool, OrbitError> {
-    let history = rt.get_task_history(task_id)?;
+    let history = task::get_task_history(rt, task_id)?;
     let reservations = pr_base_update_reservations(&history).map_err(OrbitError::Execution)?;
     let landed = reservations.iter().any(|row| {
         row.pr_number == pr_number

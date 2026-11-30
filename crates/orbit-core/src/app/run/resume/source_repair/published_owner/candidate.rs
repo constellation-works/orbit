@@ -60,9 +60,9 @@ pub(crate) fn read_owner_publication_binding_with(
     let binding: SourceRepairBinding =
         serde_json::from_value(raw.clone()).map_err(|e| refuse(e.to_string()))?;
     let task = if observational {
-        rt.observe_task(&binding.task_id)?
+        task::observe_task(rt, &binding.task_id)?
     } else {
-        rt.get_task(&binding.task_id)?
+        task::get_task(rt, &binding.task_id)?
     };
     owner_source_identity_with(rt, &run, &task, observational)?;
     let job = source_repair_definition(rt, &run)?;
@@ -96,7 +96,7 @@ pub(crate) fn read_owner_publication_binding_with(
                 let entries = match history {
                     Some(history) => history,
                     None => {
-                        loaded_entries = rt.get_task_history(&task.id)?;
+                        loaded_entries = task::get_task_history(rt, &task.id)?;
                         &loaded_entries
                     }
                 };
@@ -142,7 +142,7 @@ fn resolve_owner_published_candidate(
     task_id: &str,
     source_id: Option<&str>,
 ) -> Result<Option<SourceRepairBinding>, OrbitError> {
-    let task = rt.get_task(task_id)?;
+    let task = task::get_task(rt, task_id)?;
     if !rt.task_run_is_local(&task) {
         return Ok(None);
     }
@@ -158,7 +158,7 @@ fn resolve_owner_published_candidate(
     }) {
         return Ok(None);
     }
-    let entries = rt.get_task_history(task_id)?;
+    let entries = task::get_task_history(rt, task_id)?;
     let records = entries
         .iter()
         .filter(|e| e.event == PRESERVED)
@@ -464,13 +464,13 @@ fn unpublished_fresh_attempt(
     }
     // Work the attempt left uncommitted is a resume candidate the next
     // run's new worktree would not carry; unreadable changes are unproven.
-    match rt.retained_candidate(task, Some(&member.run_id), Some(member)) {
-        crate::application::task::RetainedCandidate::Present {
+    match task::retained_candidate(rt, task, Some(&member.run_id), Some(member)) {
+        crate::app::task::RetainedCandidate::Present {
             changed_paths: Ok(paths),
             ..
         } if paths.is_empty() => {}
-        crate::application::task::RetainedCandidate::Absent { .. } => {}
-        crate::application::task::RetainedCandidate::Present { .. } => return Ok(None),
+        crate::app::task::RetainedCandidate::Absent { .. } => {}
+        crate::app::task::RetainedCandidate::Present { .. } => return Ok(None),
     }
     let definition = source_repair_definition(rt, member)?;
     let checkpoint = |id, action| {

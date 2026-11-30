@@ -7,8 +7,8 @@ use std::path::PathBuf;
 
 use super::EPISODE_KEY_FIELD;
 use super::episode::{BlockEpisode, EpisodeDisposition};
+use crate::app::task::RetainedCandidate;
 use crate::app::task::final_recovery::FinalRecoveryTaskRevision;
-use crate::application::task::RetainedCandidate;
 
 /// The run input the backstop dispatches with; also how a recovery run finds
 /// its episode again.

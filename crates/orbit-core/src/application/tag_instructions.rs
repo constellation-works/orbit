@@ -19,6 +19,7 @@ use orbit_types::workflow::{
 use serde_json::Value;
 
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::runtime::assets::DEFAULT_TAG_INSTRUCTIONS;
 use crate::runtime::run_input::singular_task_id_from_input;
 
@@ -26,7 +27,7 @@ use crate::runtime::run_input::singular_task_id_from_input;
 // `task::base_revision` so task code no longer routes through this module.
 // Retire it by re-pointing the remaining importers (experiment overlays)
 // at the new home in a follow-up.
-pub(crate) use crate::application::task::base_revision::{commit_at, read_blob_at};
+pub(crate) use crate::app::task::{commit_at, read_blob_at};
 
 /// Most instruction text one claim receipt captures. An entry past it is
 /// captured as a refusal, so the leaf refuses a task it applies to rather
@@ -174,14 +175,13 @@ impl OrbitRuntime {
         let Some(task_id) = singular_task_id_from_input(input) else {
             return Ok(Vec::new());
         };
-        let tags = self
-            .get_task(task_id)
+        let tags = task::get_task(self, task_id)
             .map_err(TagInstructionFailure::Store)?
             .tags;
         let selected = match self.claimed_tag_instructions() {
             Some(captured) => captured.select(&tags, role),
             None => {
-                let mut revision = LazyRevision::new(|| self.run_base_revision(run_id));
+                let mut revision = LazyRevision::new(|| task::run_base_revision(self, run_id));
                 select_tag_instructions(&tags, role, |tag| {
                     self.resolve_tag_instruction(tag, role, &mut revision)
                 })

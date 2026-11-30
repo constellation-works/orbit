@@ -10,7 +10,7 @@ use orbit_core::app::experiment::{
     self, ExperimentActor, ExperimentChange, ExperimentDefinitionInput, ExperimentReadout,
 };
 use orbit_core::app::task;
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_store::contract::{
     ExperimentAssignment, ExperimentEventRow, ExperimentWrite, ExperimentWriteOutcome,
@@ -348,7 +348,7 @@ fn readout_leaves_interactive_assignments_out_of_the_treated_population() {
     ) {
         return;
     }
-    use orbit_core::application::task::TaskUpdateParams;
+    use orbit_core::app::task::TaskUpdateParams;
     let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
     let global = root.path().join("home/.orbit");
     let workspace = root.path().join("repo/.orbit");
@@ -1795,7 +1795,7 @@ fn readout_warns_when_primary_is_unmeasured_on_every_settled_task() {
 
     // A task with a review gate settlement is measured (zero repairs for an
     // `accept`), and one measured primary outcome silences the warning.
-    use orbit_core::application::task::TaskUpdateParams;
+    use orbit_core::app::task::TaskUpdateParams;
     let settled = enroll_arm_task(&runtime, &experiment.id, "control", TaskComplexity::Low);
     task::force_update_task_with_identity(
         &runtime,

@@ -42,10 +42,11 @@ use std::collections::BTreeSet;
 use super::ledger::PARTIAL_NOTE;
 use super::ledger::provider_limit_observations;
 use crate::OrbitRuntime;
+use crate::app::task;
+use crate::app::task::{CrewPools, TaskExperimentPort, TaskJobPort};
 use crate::application::contracts::{
     CrewCandidate, PROVIDER_LIMIT_REASSIGNMENT_PREFIX, auto_task_minted,
 };
-use crate::application::task::{CrewPools, TaskExperimentPort, TaskJobPort};
 use crate::runtime::run::task_coupling::provider_hold::{base_backoff, same_provider};
 use crate::runtime::run_input::non_empty;
 
@@ -265,7 +266,7 @@ pub(crate) fn provider_limit_reassignment_overridden(
     rt: &OrbitRuntime,
     task: &Task,
 ) -> Result<bool, OrbitError> {
-    let comments = rt.get_task_comments(&task.id)?;
+    let comments = task::get_task_comments(rt, &task.id)?;
     let Some(last_warning) = comments
         .iter()
         .filter(|comment| {
@@ -278,7 +279,7 @@ pub(crate) fn provider_limit_reassignment_overridden(
     else {
         return Ok(false);
     };
-    let history = rt.get_task_history(&task.id)?;
+    let history = task::get_task_history(rt, &task.id)?;
     Ok(history
         .iter()
         .any(|entry| entry.event == "crew_assigned" && entry.at > last_warning))
@@ -312,7 +313,7 @@ pub(crate) fn provider_limit_deferral(
     if gate.is_empty() {
         return Ok(None);
     }
-    let (candidates, source, hold, _) = rt.held_crew_candidates(task, pools)?;
+    let (candidates, source, hold, _) = task::held_crew_candidates(rt, task, pools)?;
     Ok(
         match provider_limited_candidates(
             rt,
@@ -340,7 +341,7 @@ pub(super) fn first_local_limit_reset(
     if provider_limit_deferral(rt, task, pools, gate)?.is_none() {
         return Ok(None);
     }
-    let (candidates, source, hold, _) = rt.held_crew_candidates(task, pools)?;
+    let (candidates, source, hold, _) = task::held_crew_candidates(rt, task, pools)?;
     let mut resets = gate
         .limits
         .iter()
@@ -496,7 +497,7 @@ pub(in crate::app::task) fn provider_limited_candidates(
 
 /// The crews `task` is drawn from, honouring a standing provider hold and
 /// this host's provider limits when they leave any crew. When they leave
-/// none, [`OrbitRuntime::provider_backoff_deferral`] or
+/// none, [`provider_backoff_deferral`](crate::app::task::provider_backoff_deferral) or
 /// [`provider_limit_deferral`] reports why, and the draw stays as
 /// it was, so an operator's explicit ship still runs.
 pub(crate) fn admissible_crew_candidates(
@@ -525,9 +526,9 @@ fn admissible_crew_candidates_for(
     claimed_leaf: bool,
 ) -> Result<(Vec<CrewCandidate>, String, Option<RedrawReason>), OrbitError> {
     let (candidates, source, hold, hold_reason) = if claimed_leaf {
-        rt.held_claimed_leaf_crew_candidates(task, pools)?
+        task::held_claimed_leaf_crew_candidates(rt, task, pools)?
     } else {
-        rt.held_crew_candidates(task, pools)?
+        task::held_crew_candidates(rt, task, pools)?
     };
     let gate = provider_limit_gate(rt, Utc::now());
     Ok(

@@ -109,12 +109,14 @@ exit 0
         "an owner question blocks rather than awaiting evidence: {refused}"
     );
     let hold: ReviewEvidenceHold = serde_json::from_slice(
-        &fixture
-            .runtime
-            .get_task_artifact(&fixture.task_id, REVIEW_EVIDENCE_HOLD_ARTIFACT)
-            .unwrap()
-            .expect("the Linux host requirement is recorded")
-            .content,
+        &task::get_task_artifact(
+            &fixture.runtime,
+            &fixture.task_id,
+            REVIEW_EVIDENCE_HOLD_ARTIFACT,
+        )
+        .unwrap()
+        .expect("the Linux host requirement is recorded")
+        .content,
     )
     .unwrap();
     assert_eq!(hold.requirements.len(), 1, "{:?}", hold.requirements);
@@ -137,16 +139,16 @@ exit 0
         certificate.escalation
     );
     assert!(
-        fixture
-            .runtime
-            .get_task_history(&fixture.task_id)
+        task::get_task_history(&fixture.runtime, &fixture.task_id)
             .unwrap()
             .iter()
             .all(|entry| entry.event != "review_awaiting_evidence"),
         "the question does not become an evidence hold"
     );
     assert_eq!(
-        fixture.runtime.get_task(&fixture.task_id).unwrap().status,
+        task::get_task(&fixture.runtime, &fixture.task_id)
+            .unwrap()
+            .status,
         TaskStatus::InProgress
     );
     std::fs::write(fixture.repo.join("candidate.txt"), "later\n").unwrap();
@@ -164,16 +166,16 @@ exit 0
         )
         .unwrap();
     assert_eq!(
-        fixture.runtime.get_task(&fixture.task_id).unwrap().status,
+        task::get_task(&fixture.runtime, &fixture.task_id)
+            .unwrap()
+            .status,
         TaskStatus::Blocked
     );
     (fixture, hold, bin)
 }
 
 fn raise_requeue(fixture: &Fixture) -> DecisionRequest {
-    let blocked_at = fixture
-        .runtime
-        .get_task_history(&fixture.task_id)
+    let blocked_at = task::get_task_history(&fixture.runtime, &fixture.task_id)
         .unwrap()
         .iter()
         .rfind(|entry| entry.to_status == Some(TaskStatus::Blocked))
@@ -222,7 +224,9 @@ fn answer_requeue(fixture: &Fixture, request: &DecisionRequest) {
 }
 
 fn status(fixture: &Fixture) -> TaskStatus {
-    fixture.runtime.get_task(&fixture.task_id).unwrap().status
+    task::get_task(&fixture.runtime, &fixture.task_id)
+        .unwrap()
+        .status
 }
 
 /// Settlement records the Linux host requirement and blocks. While the

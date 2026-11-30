@@ -14,8 +14,8 @@ use tempfile::TempDir;
 use super::super::persist::lock_hook::{self, Point};
 use crate::OrbitRuntime;
 use crate::app::task;
+use crate::app::task::{TaskAddParams, TaskUpdateParams};
 use crate::application::contracts::EngineHostPort;
-use crate::application::task::{TaskAddParams, TaskUpdateParams};
 use crate::application::test_support::runtime_with_workspace_config;
 
 pub(super) struct Workspace {
@@ -259,7 +259,11 @@ fn overlapping_pilot_graphs_lock_in_order_and_refuse_the_closing_edge() {
         2,
         "the second application rediscovers the graph the first one grew"
     );
-    let dependencies = |id: &String| workspace.runtime.get_task(id).expect("task").dependencies();
+    let dependencies = |id: &String| {
+        task::get_task(&workspace.runtime, id)
+            .expect("task")
+            .dependencies()
+    };
     assert_eq!(dependencies(&a), std::slice::from_ref(&b));
     assert_eq!(dependencies(&b), std::slice::from_ref(&c));
     assert!(dependencies(&c).is_empty());
@@ -334,7 +338,7 @@ fn seeded_scope_is_retained_when_pilot_widens_selectors() {
         .expect("apply pilot widening");
     assert_eq!(output["status"], "succeeded", "{output}");
     assert_eq!(output["applied_count"], 1, "{output}");
-    let updated = workspace.runtime.get_task(&task.id).expect("task");
+    let updated = task::get_task(&workspace.runtime, &task.id).expect("task");
     let mut selectors = updated.context_files.clone();
     selectors.sort();
     assert_eq!(
@@ -454,26 +458,24 @@ fn a_finding_changed_after_the_pilot_write_is_not_rejected() {
         let applied = apply_finding_invalid(&workspace.runtime, &prepared);
         lock_hook::set(None);
         let rejection = &applied["tasks"][0]["finding_rejection"];
-        let current = workspace.runtime.get_task(&task.id).expect("task");
-        let verdict = workspace
-            .runtime
-            .finding_verification(&task.id)
-            .expect("read verdict");
+        let current = task::get_task(&workspace.runtime, &task.id).expect("task");
+        let verdict =
+            task::finding_verification(&workspace.runtime, &task.id).expect("read verdict");
         match change {
             Change::Untouched => {
                 assert_eq!(rejection["recorded"], true, "{applied}");
                 assert_eq!(current.status, TaskStatus::Rejected);
                 assert!(verdict.is_some());
                 // Replaying the same application records nothing twice.
-                let history = workspace.runtime.get_task_history(&task.id).unwrap();
+                let history = task::get_task_history(&workspace.runtime, &task.id).unwrap();
                 let replay = apply_finding_invalid(&workspace.runtime, &prepared);
                 assert_eq!(
-                    workspace.runtime.get_task_history(&task.id).unwrap(),
+                    task::get_task_history(&workspace.runtime, &task.id).unwrap(),
                     history,
                     "{replay}"
                 );
                 assert_eq!(
-                    workspace.runtime.get_task(&task.id).unwrap().status,
+                    task::get_task(&workspace.runtime, &task.id).unwrap().status,
                     TaskStatus::Rejected
                 );
             }

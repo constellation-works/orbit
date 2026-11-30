@@ -5,15 +5,16 @@ use orbit_types::task::{ArtifactPresentation, Task, TaskArtifact, artifact_prese
 use serde_json::{Map, Value};
 
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::app::task::task_fields_response_json_projected_hydrated;
+use crate::app::task::{TaskLintReport, TaskRow, task_record_json, task_show_json};
 use crate::app::task::{task_fields_response_json_projected, task_reference_status_index};
-use crate::application::task::{TaskLintReport, TaskRow, task_record_json, task_show_json};
 
 pub(crate) use crate::app::tool_fields::serialize_error;
 
 pub(crate) fn serialize_task(runtime: &OrbitRuntime, task: &Task) -> Result<Value, OrbitError> {
     let status_by_id = task_reference_status_index(runtime, task)?;
-    let row = runtime.task_row_with_sidecars(task.clone())?;
+    let row = task::task_row_with_sidecars(runtime, task.clone())?;
     task_record_json(runtime, &row, &status_by_id).map(Value::Object)
 }
 

@@ -9,7 +9,7 @@ use orbit_common::test_fixtures::TEST_CODEX_MODEL;
 use orbit_core::adapter::command::{PluginAddOptions, PluginEnableOptions};
 use orbit_core::app::plugin;
 use orbit_core::app::task;
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_types::plugin::{MAX_PAGE_FILES, MAX_PAGE_NAME_BYTES};
 use orbit_types::task::TaskArtifact;
 use orbit_types::task::TaskStatus;
@@ -346,8 +346,8 @@ fn proposed_creation_forward_preserves_frozen_owner_target_and_receipt() {
                     .status()
                     .is_success()
             );
-            assert!(local.runtime.list_tasks().unwrap().is_empty());
-            assert_eq!(owner.runtime.list_tasks().unwrap().len(), 1);
+            assert!(task::list_tasks(&local.runtime).unwrap().is_empty());
+            assert_eq!(task::list_tasks(&owner.runtime).unwrap().len(), 1);
         },
     );
 }

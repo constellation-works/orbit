@@ -34,7 +34,7 @@ use super::{
 use crate::OrbitRuntime;
 use crate::app::run::PublishedResume;
 use crate::app::task;
-use crate::application::task::{AdmissionProviderPass, standing_baseline_hold_from_history};
+use crate::app::task::{AdmissionProviderPass, standing_baseline_hold_from_history};
 use crate::runtime::engine::crew::CrewAllowlist;
 use crate::runtime::stored::locks::{
     active_task_lock_holders, lock_holder_index, task_lock_overlaps,
@@ -172,16 +172,19 @@ pub(super) fn backlog_snapshot_in_mode(
             ..
         } if runtime.stored().task().reads_visible() => {
             let mut status_by_id = shared.clone();
-            runtime.satisfy_completed_archived_dependencies(&mut status_by_id, backlog_tasks);
+            task::satisfy_completed_archived_dependencies(
+                runtime,
+                &mut status_by_id,
+                backlog_tasks,
+            );
             status_by_id
         }
-        BacklogReadMode::Observation { .. } => runtime
-            .observe_dependency_status_index(backlog_tasks)
-            .map_err(|error| {
+        BacklogReadMode::Observation { .. } => {
+            task::observe_dependency_status_index(runtime, backlog_tasks).map_err(|error| {
                 PassError::store(action, "load global task status projection", error)
-            })?,
-        BacklogReadMode::Admission { .. } => runtime
-            .dependency_status_index(backlog_tasks)
+            })?
+        }
+        BacklogReadMode::Admission { .. } => task::dependency_status_index(runtime, backlog_tasks)
             .map_err(|error| {
                 PassError::store(action, "load global task status projection", error)
             })?,
@@ -394,7 +397,7 @@ pub(super) fn backlog_snapshot_in_mode(
             .get(&task.id)
             .and_then(Option::as_ref)
             .map(|row| Ok(standing_baseline_hold_from_history(task, &row.history)))
-            .unwrap_or_else(|| runtime.standing_baseline_hold(task))
+            .unwrap_or_else(|| task::standing_baseline_hold(runtime, task))
         {
             Ok(None) => true,
             Ok(Some(why)) => {
@@ -417,7 +420,7 @@ pub(super) fn backlog_snapshot_in_mode(
     // could run as waits out the backoff; one that leaves another crew is
     // admitted and drawn onto it. An unreadable hold is not one.
     backlog.retain(
-        |task| match runtime.provider_backoff_deferral(task, pools) {
+        |task| match task::provider_backoff_deferral(runtime, task, pools) {
             Ok(None) => true,
             Ok(Some(why)) => {
                 excluded.push(BacklogTaskExclusion {

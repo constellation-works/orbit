@@ -6,7 +6,7 @@ use chrono::{Duration, Utc};
 use orbit_core::adapter::command::ToolEntryPoint;
 use orbit_core::app::resident;
 use orbit_core::app::task;
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_types::task::{TaskArtifact, TaskEnvelopeV2, TaskStatus};
 use orbit_types::tool::{McpCapability, ToolSessionContext};
@@ -357,7 +357,7 @@ fn digest_omits_an_ended_mandate_and_its_vetoes_but_keeps_handed_off_and_active_
     )
     .unwrap();
     assert_eq!(
-        runtime.get_task(&stopped).unwrap().status,
+        task::get_task(&runtime, &stopped).unwrap().status,
         TaskStatus::Review
     );
     assert_eq!(

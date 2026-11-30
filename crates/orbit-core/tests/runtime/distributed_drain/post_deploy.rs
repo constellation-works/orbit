@@ -117,9 +117,7 @@ fn authorize_landing(pair: &Pair, delivered: &TaskHandoff) -> (String, ClaimInvo
             },
         ),
     ] {
-        owner
-            .mutate_execution_claim(Some(&context), id, &mutation)
-            .unwrap();
+        task::mutate_execution_claim(owner, Some(&context), id, &mutation).unwrap();
     }
     (handoff_id, context)
 }
@@ -251,7 +249,7 @@ fn a_repair_omitting_criteria_preserves_the_prior_operator_obligation() {
             task::update_task_as_human(
                 owner,
                 &first.task_id,
-                orbit_core::application::task::TaskUpdateParams {
+                orbit_core::app::task::TaskUpdateParams {
                     status: Some(orbit_types::task::TaskStatus::Backlog),
                     ..Default::default()
                 },
@@ -337,7 +335,7 @@ fn record_measurement(pair: &Pair, task: &str, outcome: &str) {
     task::update_task_as_human(
         &pair.wire.owner,
         task,
-        orbit_core::application::task::TaskUpdateParams {
+        orbit_core::app::task::TaskUpdateParams {
             comment: Some(format!(
                 "post-deploy: {outcome} 1\nMeasured on the deployed owner host."
             )),

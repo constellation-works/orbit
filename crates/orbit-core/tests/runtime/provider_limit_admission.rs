@@ -9,7 +9,7 @@
 use chrono::{DateTime, Duration, SubsecRound, Utc};
 use orbit_core::app::run::ShipMode;
 use orbit_core::app::task;
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::WorkspaceRuntimeBinding;
 use orbit_types::task::{TaskComplexity, TaskStatus};
@@ -755,7 +755,7 @@ fn an_auto_task_explicit_crew_is_reassigned_when_its_provider_is_limited() {
     assert_eq!(admitted["crew"], "sol", "{admitted}");
 
     let runtime = fx.runtime();
-    let stored = runtime.get_task(&task).unwrap();
+    let stored = task::get_task(&runtime, &task).unwrap();
     assert_eq!(stored.crew.as_deref(), Some("sol"), "{stored:?}");
     assert_eq!(
         stored
@@ -766,8 +766,7 @@ fn an_auto_task_explicit_crew_is_reassigned_when_its_provider_is_limited() {
         Some("pool:hard"),
         "{stored:?}"
     );
-    let warnings = runtime
-        .get_task_comments(&task)
+    let warnings = task::get_task_comments(&runtime, &task)
         .unwrap()
         .into_iter()
         .filter(|comment| comment.message.starts_with("Provider-limit reassignment:"))
@@ -782,8 +781,7 @@ fn an_auto_task_explicit_crew_is_reassigned_when_its_provider_is_limited() {
     let admitted = fx.replay_admission(json!({ "task_ids": [task] }));
     assert_eq!(admitted["crew"], "sol", "{admitted}");
     assert_eq!(
-        runtime
-            .get_task_comments(&task)
+        task::get_task_comments(&runtime, &task)
             .unwrap()
             .iter()
             .filter(|comment| comment.message.starts_with("Provider-limit reassignment:"))
@@ -806,7 +804,7 @@ fn an_auto_task_explicit_crew_is_reassigned_when_its_provider_is_limited() {
     let admitted = fx.replay_admission(json!({ "task_ids": [task] }));
     assert_eq!(admitted["crew"], "opus", "{admitted}");
     assert_eq!(
-        runtime.get_task(&task).unwrap().crew.as_deref(),
+        task::get_task(&runtime, &task).unwrap().crew.as_deref(),
         Some("opus")
     );
     let entry = fx.readiness(&task);
@@ -817,11 +815,10 @@ fn an_auto_task_explicit_crew_is_reassigned_when_its_provider_is_limited() {
     let plain = fx.filed_task(Some("opus"), &[], "file:auto-plain.txt");
     let admitted = fx.replay_admission(json!({ "task_ids": [plain.id] }));
     assert_eq!(admitted["crew"], "opus", "{admitted}");
-    let stored = runtime.get_task(&plain.id).unwrap();
+    let stored = task::get_task(&runtime, &plain.id).unwrap();
     assert_eq!(stored.crew.as_deref(), Some("opus"), "{stored:?}");
     assert!(
-        runtime
-            .get_task_comments(&plain.id)
+        task::get_task_comments(&runtime, &plain.id)
             .unwrap()
             .iter()
             .all(|comment| !comment.message.starts_with("Provider-limit reassignment:")),
@@ -847,7 +844,7 @@ fn an_auto_task_explicit_crew_is_reassigned_when_its_provider_is_limited() {
     )
     .unwrap();
     let admitted = fx.replay_admission(json!({ "task_ids": [running.id] }));
-    let stored = runtime.get_task(&running.id).unwrap();
+    let stored = task::get_task(&runtime, &running.id).unwrap();
     assert_eq!(
         stored.crew.as_deref(),
         admitted["crew"].as_str(),
@@ -863,8 +860,7 @@ fn an_auto_task_explicit_crew_is_reassigned_when_its_provider_is_limited() {
         "{stored:?}"
     );
     assert!(
-        runtime
-            .get_task_comments(&running.id)
+        task::get_task_comments(&runtime, &running.id)
             .unwrap()
             .iter()
             .all(|comment| !comment.message.starts_with("Provider-limit reassignment:")),
@@ -886,12 +882,11 @@ fn an_auto_task_explicit_crew_is_reassigned_when_its_provider_is_limited() {
     assert_eq!(admitted["crew"], "opus", "{admitted}");
     let runtime = fx.runtime();
     assert_eq!(
-        runtime.get_task(&gated.id).unwrap().crew.as_deref(),
+        task::get_task(&runtime, &gated.id).unwrap().crew.as_deref(),
         Some("opus")
     );
     assert!(
-        runtime
-            .get_task_comments(&gated.id)
+        task::get_task_comments(&runtime, &gated.id)
             .unwrap()
             .iter()
             .all(|comment| !comment.message.starts_with("Provider-limit reassignment:"))
@@ -912,12 +907,14 @@ fn an_auto_task_explicit_crew_is_reassigned_when_its_provider_is_limited() {
     assert_eq!(admitted["crew"], "opus", "{admitted}");
     let runtime = fx.runtime();
     assert_eq!(
-        runtime.get_task(&ungated.id).unwrap().crew.as_deref(),
+        task::get_task(&runtime, &ungated.id)
+            .unwrap()
+            .crew
+            .as_deref(),
         Some("opus")
     );
     assert!(
-        runtime
-            .get_task_comments(&ungated.id)
+        task::get_task_comments(&runtime, &ungated.id)
             .unwrap()
             .iter()
             .all(|comment| !comment.message.starts_with("Provider-limit reassignment:"))
@@ -1069,7 +1066,7 @@ fn allowlist_redraws_a_purpose_assignment() {
         admitted["crew_selection"]["eligible_pool"],
         json!([{"name":"luna","weight":1}, {"name":"sol","weight":3}])
     );
-    let updated = fx.runtime().get_task(&task.id).unwrap();
+    let updated = task::get_task(&fx.runtime(), &task.id).unwrap();
     assert_eq!(updated.crew.as_deref(), admitted["crew"].as_str());
     assert_eq!(
         updated

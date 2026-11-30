@@ -542,7 +542,7 @@ pub(super) fn pending_audit(mut audit: Value, pending: &[Value]) -> Value {
 
 pub(super) fn filing_audit(
     mut audit: Value,
-    filed: &[crate::application::task::CiSweepFilingEvidence],
+    filed: &[crate::app::task::CiSweepFilingEvidence],
     skipped_existing: &[Value],
 ) -> Value {
     let created_task_ids = filed.iter().map(|entry| &entry.task_id).collect::<Vec<_>>();

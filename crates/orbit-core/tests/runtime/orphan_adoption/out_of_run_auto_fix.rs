@@ -173,7 +173,7 @@ fn one_tasks_repair_starts_without_a_drain_and_refusals_are_typed() {
         "a dashboard repair never gains merge authority the leaf lacked"
     );
     assert_eq!(input["out_of_run_auto_fix"]["drain_run_id"], Value::Null);
-    let history = fx.runtime.get_task_history(&leaf.task).unwrap();
+    let history = task::get_task_history(&fx.runtime, &leaf.task).unwrap();
     let recorded: Vec<Value> = history
         .iter()
         .filter(|entry| entry.event == "pr_auto_fix_out_of_run")
@@ -365,7 +365,7 @@ fn a_conflicting_pull_request_its_delivery_blocked_is_handed_back_for_an_auto_fi
         TaskStatus::Review,
         "the task returns to delivery"
     );
-    let history = fx.runtime.get_task_history(&leaf.task).unwrap();
+    let history = task::get_task_history(&fx.runtime, &leaf.task).unwrap();
     assert!(
         history
             .iter()
@@ -1221,8 +1221,7 @@ fn an_unrepaired_check_repair_hold_is_judged_on_its_newest_publication() {
         leaf
     };
     let admissions = |task: &str| {
-        fx.runtime
-            .get_task_history(task)
+        task::get_task_history(&fx.runtime, task)
             .unwrap()
             .iter()
             .filter(|entry| entry.event == PR_AUTO_FIX_ADMITTED_EVENT)
@@ -1591,7 +1590,7 @@ fn idle_pass_reads_only_stopped_leaf_tasks_and_sees_new_candidates() {
     fx.finish(&malformed.run_id, JobRunState::Failed);
     let drain = fx.drain();
     // Warm the normal freshness proofs, outside the observed candidate query.
-    fx.runtime.list_task_metadata().unwrap();
+    task::list_task_metadata(&fx.runtime).unwrap();
     for _ in 0..2 {
         let selections = Arc::new(AtomicUsize::new(0));
         let subscriber =

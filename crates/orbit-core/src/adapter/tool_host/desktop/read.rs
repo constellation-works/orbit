@@ -19,6 +19,7 @@ use crate::app::run::{
     project_job_run, run_display_steps, run_execution_progress_to_json,
 };
 use crate::app::run::{RunListFilter, RunListProfile};
+use crate::app::task;
 use crate::runtime::audit::run_logs::{
     BOUNDED_EXCERPT_MAX_BYTES, RunCliInvocationProfile, bounded_redacted_text,
 };
@@ -93,7 +94,7 @@ fn tasks(runtime: &OrbitRuntime, input: &Value, limit: usize) -> Result<Value, O
     let mut total = None;
     loop {
         let count = remaining.saturating_add(limit - items.len()).min(200);
-        let page = runtime.task_candidates(&filter, count)?;
+        let page = task::task_candidates(runtime, &filter, count)?;
         total.get_or_insert(page.total_without_cursor);
         if page.items.is_empty() {
             break;

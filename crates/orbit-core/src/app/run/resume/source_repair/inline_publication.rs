@@ -5,6 +5,7 @@ use orbit_types::workflow::{SourceRepairRetainedPatch, SourceRepairSuccessor};
 
 use super::observation::authenticated_checkpoint;
 use super::*;
+use crate::app::task;
 
 const LINEAGE_WINDOW: usize = 64;
 
@@ -68,9 +69,9 @@ pub(super) fn observe_inline_repair_lineage(
     // a later retry. They must not be dropped when adopting the PR head:
     // the operator either adopts them explicitly or reconciles them.
     let clean = adopt_retained
-        || match rt.retained_candidate(task, Some(&source.run_id), Some(source)) {
-            crate::application::task::RetainedCandidate::Absent { .. } => true,
-            crate::application::task::RetainedCandidate::Present {
+        || match task::retained_candidate(rt, task, Some(&source.run_id), Some(source)) {
+            crate::app::task::RetainedCandidate::Absent { .. } => true,
+            crate::app::task::RetainedCandidate::Present {
                 changed_paths: Ok(paths),
                 ..
             } => paths.is_empty(),
@@ -157,7 +158,7 @@ pub(super) fn observe_inline_repair_lineage(
                 "definition":source_repair_definition(rt, parent)?}));
         ancestor = parent;
     }
-    if rt.get_task_history(&task.id)?.iter().any(|entry| {
+    if task::get_task_history(rt, &task.id)?.iter().any(|entry| {
         entry.event == orbit_types::task::CANDIDATE_DISCARDED_EVENT && entry.at >= source.created_at
     }) {
         return Err(refuse("an operator discarded this publication's candidate"));
@@ -240,8 +241,7 @@ fn observe_inline_completion_retry(
         .position(|step| step.id == failed)
         .ok_or_else(|| refuse("completion retry failed step absent"))?
         as u32;
-    let history = rt
-        .get_task_history(&task.id)?
+    let history = task::get_task_history(rt, &task.id)?
         .into_iter()
         .filter(|entry| entry.at >= retry.created_at && Some(entry.at) <= retry.finished_at)
         .collect::<Vec<_>>();
@@ -419,7 +419,7 @@ fn authenticate_inline_retry_budget(
             "completion retry repair grant contradicts its publication",
         ));
     }
-    let history = rt.get_task_history(&task.id)?;
+    let history = task::get_task_history(rt, &task.id)?;
     let mut grants = Vec::new();
     for entry in history
         .iter()
@@ -512,8 +512,7 @@ pub(super) fn observe_retained_patch(
             "retained edits can be adopted only from a failed kept inline publication with settled final recovery",
         ));
     }
-    let patch = rt
-        .retained_patch(source)
+    let patch = task::retained_patch(rt, source)
         .map_err(|error| refuse(format!("retained edits unreadable: {error}")))?
         .ok_or_else(|| refuse("the retained checkout has no uncommitted edits to adopt"))?;
     if patch.head != binding.candidate_head() {

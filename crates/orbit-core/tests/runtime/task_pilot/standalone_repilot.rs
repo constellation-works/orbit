@@ -1,7 +1,7 @@
 //! Failed standalone repilots hold unchanged requirements after the run ends.
 
 use orbit_core::app::task;
-use orbit_core::application::task::TaskUpdateParams;
+use orbit_core::app::task::TaskUpdateParams;
 use orbit_types::task::{TaskDecision, TaskHistoryEntry};
 
 use super::admission::append_history;
@@ -73,7 +73,7 @@ fn standalone_task_dependent_failures_hold_proposed_and_backlog_repilots() {
                 json!([]),
                 "an unchanged {status:?} task must stay held after standalone failure"
             );
-            let history = workspace.runtime.get_task_history(&task.id).unwrap();
+            let history = task::get_task_history(&workspace.runtime, &task.id).unwrap();
             let holds = history
                 .iter()
                 .filter(|entry| entry.event == "task_pilot_unresolved")
@@ -191,9 +191,7 @@ fn standalone_partition_failure_holds_only_task_dependent_repilots() {
             "{code}"
         );
         assert_eq!(
-            workspace
-                .runtime
-                .get_task_history(&task.id)
+            task::get_task_history(&workspace.runtime, &task.id)
                 .unwrap()
                 .iter()
                 .any(|entry| entry.event == "task_pilot_unresolved"),
@@ -234,7 +232,7 @@ fn a_legacy_note_only_hold_still_dedupes_the_replay_of_its_run() {
     let failed = workspace.action("apply_task_pilot_results", input);
     assert_eq!(failed["status"], "failed", "{failed}");
     finish_failed_run(&workspace, &run_id);
-    let history = workspace.runtime.get_task_history(&task.id).unwrap();
+    let history = task::get_task_history(&workspace.runtime, &task.id).unwrap();
     let holds = history
         .iter()
         .filter(|entry| entry.event == "task_pilot_unresolved")

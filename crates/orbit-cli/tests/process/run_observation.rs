@@ -582,8 +582,8 @@ fn task_params(
     title: String,
     description: String,
     status: orbit_types::task::TaskStatus,
-) -> orbit_core::application::task::TaskAddParams {
-    orbit_core::application::task::TaskAddParams {
+) -> orbit_core::app::task::TaskAddParams {
+    orbit_core::app::task::TaskAddParams {
         title,
         description,
         task_type: Some(orbit_types::task::TaskType::Feature),
@@ -1220,7 +1220,7 @@ fn cancel_task_leaf_requeues_by_default_and_block_is_explicit() {
             .task_cancellation_policy
             .expect("durable cancellation policy");
         assert_eq!(policy.block, block);
-        let history = runtime.get_task_history(&task_id).expect("task history");
+        let history = task::get_task_history(&runtime, &task_id).expect("task history");
         let entry = history.last().expect("cancellation status event");
         assert_eq!(
             entry.from_status,
@@ -2457,7 +2457,7 @@ fn warnings_hold_findings_reach_run_show_and_readiness() {
         (Some("succeeded"), Some("warnings"))
     );
     assert_eq!(
-        runtime.get_task(&task.id).unwrap().status,
+        task::get_task(&runtime, &task.id).unwrap().status,
         TaskStatus::Proposed
     );
     let selected = run_det(

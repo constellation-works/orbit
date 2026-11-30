@@ -18,7 +18,7 @@ use crate::app::agent::record::{
     restart_cause, run_spans, spec_blocker_kind, spec_documents,
 };
 use crate::app::agent::role::pilot_warnings::settle;
-use crate::application::task::{is_review_finding, latest_verification};
+use crate::app::task::{is_review_finding, latest_verification};
 
 /// The facts of one task. `classify` gives the cause a block or run exit
 /// records.

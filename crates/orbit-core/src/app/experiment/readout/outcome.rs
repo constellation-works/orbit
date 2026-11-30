@@ -23,6 +23,7 @@ pub(super) use super::model::{
 use crate::OrbitRuntime;
 use crate::app::agent::{self as agents, ExecutionMode, task_execution_modes};
 use crate::app::codebase;
+use crate::app::task;
 
 /// How long after landing a `regression_from` filing counts as an escape.
 pub(super) const REGRESSION_WINDOW_DAYS: i64 = 14;
@@ -211,7 +212,7 @@ pub(super) fn experiment_outcomes(
         .map(|row| (row.task_id.clone(), row.assigned_at))
         .collect();
     let explorer = explorer_observations(rt, &ids, &assigned_at, since)?;
-    let all_tasks = rt.list_task_metadata()?;
+    let all_tasks = task::list_task_metadata(rt)?;
     let tasks: BTreeMap<&str, &Task> = all_tasks
         .iter()
         .filter(|task| ids.contains(task.id.as_str()))
@@ -232,7 +233,7 @@ pub(super) fn experiment_outcomes(
     let mut landed_at = BTreeMap::new();
     let mut histories = BTreeMap::new();
     for id in &ids {
-        let history = rt.get_task_history(id)?;
+        let history = task::get_task_history(rt, id)?;
         if let Some(at) = landing(&history) {
             landed_at.insert(id.clone(), at);
         }
@@ -290,7 +291,7 @@ pub(super) fn experiment_outcomes(
             (true, None) => Outcome::Unmeasured,
         };
         let history = histories.get(id).map(Vec::as_slice).unwrap_or_default();
-        let comments = rt.get_task_comments(id)?;
+        let comments = task::get_task_comments(rt, id)?;
         let verdicts = agents::review_gate_verdicts(history, &comments);
         let first_judged = verdicts
             .iter()

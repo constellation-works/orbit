@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use super::*;
 use crate::app::run::ReviewAdmissionHook;
+use crate::app::task;
 use crate::application::contracts::EngineHostPort;
 use crate::runtime::recovery_authority::RecoveryAuthority;
 
@@ -63,7 +64,7 @@ pub(crate) fn published_completion_policy(
     }
     let tasks = task_ids
         .iter()
-        .map(|id| rt.get_task(id))
+        .map(|id| task::get_task(rt, id))
         .collect::<Result<Vec<_>, _>>()?;
     let meanings = tasks
         .iter()
@@ -150,7 +151,7 @@ fn classify_completion(
     let stopped_quota = matches!(admission, CompletionAdmission::QuotaHold(_));
     let source = crate::app::run::get_job_run_backend(rt, run_id)?
         .ok_or_else(|| refuse("completion run missing"))?;
-    let task = rt.get_task(task_id)?;
+    let task = task::get_task(rt, task_id)?;
     owner_source_identity(rt, &source, &task)?;
     // Authenticate is an in-worker merge continuation: only this process,
     // on a live run with no retry parent, may take it. Observation may
@@ -189,8 +190,9 @@ fn classify_completion(
             .ok_or_else(|| refuse("completion state missing"))?;
         &loaded
     };
-    if orbit_types::workflow::pr_completion_has_mutation_provenance(&rt.get_task_history(task_id)?)
-    {
+    if orbit_types::workflow::pr_completion_has_mutation_provenance(&task::get_task_history(
+        rt, task_id,
+    )?) {
         return Err(refuse(
             "PR completion repair or mutation provenance requires governed candidate recovery",
         ));
@@ -362,7 +364,7 @@ fn classify_completion(
     let references: Vec<orbit_types::workflow::handoff::HandoffArtifactRef> =
         serde_json::from_value(validation["validation"].clone())
             .map_err(|e| refuse(e.to_string()))?;
-    let manifest = rt.get_task_artifact_manifest(task_id)?;
+    let manifest = task::get_task_artifact_manifest(rt, task_id)?;
     if references.len() != commands.len() {
         return Err(refuse("native validation receipts incomplete"));
     }
@@ -376,8 +378,7 @@ fn classify_completion(
         {
             return Err(refuse("native validation receipt lacks host provenance"));
         }
-        let artifact = rt
-            .get_task_artifact(task_id, &reference.path)?
+        let artifact = task::get_task_artifact(rt, task_id, &reference.path)?
             .ok_or_else(|| refuse("native validation log missing"))?;
         let log: Value =
             serde_json::from_slice(&artifact.content).map_err(|e| refuse(e.to_string()))?;
@@ -448,8 +449,7 @@ fn classify_completion(
                 "completion review disposition is not an unchanged approval",
             ));
         }
-        let artifact = rt
-            .get_task_artifact(task_id, REVIEW_GATE_ARTIFACT)?
+        let artifact = task::get_task_artifact(rt, task_id, REVIEW_GATE_ARTIFACT)?
             .ok_or_else(|| refuse("review certificate missing"))?;
         let cert: ReviewCertificate =
             serde_json::from_slice(&artifact.content).map_err(|e| refuse(e.to_string()))?;

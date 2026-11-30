@@ -7,7 +7,8 @@ use serde_json::json;
 
 use super::{MergedPullRequest, RevokedHandoff};
 use crate::OrbitRuntime;
-use crate::application::task::TaskDistributedPort;
+use crate::app::task;
+use crate::app::task::TaskDistributedPort;
 
 pub(super) fn external_handoff_settlement_context(
     rt: &OrbitRuntime,
@@ -34,7 +35,7 @@ pub(super) fn external_handoff_settlement_context(
     .map_err(|error| OrbitError::Execution(format!(
             "external merge does not verify the accepted handoff: {error}; reconcile_review is required for a merged head with other changes"
         )))?;
-    let (_, accepted) = rt.landing_claim(&handoff.handoff_id)?;
+    let (_, accepted) = task::landing_claim(rt, &handoff.handoff_id)?;
     if accepted.handoff.candidate != *candidate {
         return Err(OrbitError::Execution(
             "accepted handoff changed during external merge settlement".into(),
@@ -48,6 +49,6 @@ pub(super) fn external_handoff_settlement_context(
             .external_merge_completion_authority(),
         review: None,
         known_red: Vec::new(),
-        light_delivery: rt.owner_light_delivery(&accepted.handoff.task_id, candidate)?,
+        light_delivery: task::owner_light_delivery(rt, &accepted.handoff.task_id, candidate)?,
     }))
 }

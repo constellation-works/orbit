@@ -262,7 +262,7 @@ fn a_blocked_task_settles_from_its_merged_delivery_pr_while_another_task_claims_
         (TaskStatus::Blocked, &MERGE_COMMIT.to_string()),
         "blocked settlement identity"
     );
-    let task = fx.runtime.get_task(&merged).unwrap();
+    let task = task::get_task(&fx.runtime, &merged).unwrap();
     assert_eq!(task.status, TaskStatus::Done, "merged task done");
     assert!(
         task.execution_summary.contains("#4937") && task.execution_summary.contains(MERGE_COMMIT),
@@ -355,14 +355,13 @@ fn a_recovered_claim_with_an_unrecorded_rescued_pr_can_settle() {
         known_red: vec![],
         light_delivery: vec![],
     };
-    let refusal = fx
-        .runtime
-        .mutate_execution_claim(
-            Some(&worker.with_handoff_observation(observation)),
-            "refused-handoff",
-            &ClaimMutation::AcceptHandoff(handoff),
-        )
-        .expect_err("the owner's newly required validation was not in the follower handoff");
+    let refusal = task::mutate_execution_claim(
+        &fx.runtime,
+        Some(&worker.with_handoff_observation(observation)),
+        "refused-handoff",
+        &ClaimMutation::AcceptHandoff(handoff),
+    )
+    .expect_err("the owner's newly required validation was not in the follower handoff");
     assert!(refusal.to_string().contains("validation"), "{refusal}");
     orbit_core::app::review::recover_claim_as_operator(
         &fx.runtime,
@@ -376,7 +375,10 @@ fn a_recovered_claim_with_an_unrecorded_rescued_pr_can_settle() {
     .unwrap();
     fx.merge(4940, &task, BOT, LANDING);
     assert!(
-        fx.runtime.get_task(&task).unwrap().external_refs.is_empty(),
+        task::get_task(&fx.runtime, &task)
+            .unwrap()
+            .external_refs
+            .is_empty(),
         "recovered: no task PR ref"
     );
     assert!(
@@ -502,7 +504,7 @@ fn a_revoked_handoff_and_its_claim_settle_from_its_candidate_pr_merged_outside_o
             ),
             "revoked settlement"
         );
-        let settled = fx.runtime.get_task(task).unwrap();
+        let settled = task::get_task(&fx.runtime, task).unwrap();
         assert_eq!(settled.status, TaskStatus::Done, "revoked task done");
         assert!(
             settled
@@ -520,7 +522,7 @@ fn a_revoked_handoff_and_its_claim_settle_from_its_candidate_pr_merged_outside_o
         fx.note_has(task, &["#4930", MERGE_COMMIT, LANDING], "revoked note");
 
         // The claim settled in the same write and protects nothing.
-        let claims = fx.runtime.inspect_execution_claims().unwrap();
+        let claims = task::inspect_execution_claims(&fx.runtime).unwrap();
         for state in claims.iter().filter(|state| state.claim.task_id == task) {
             assert!(!state.claim.phase.is_unsettled(), "{state:?}");
             assert!(!state.claim.phase.protects_footprint(), "{state:?}");
@@ -680,7 +682,8 @@ fn the_owner_store_settles_a_revoked_handoff_and_its_task_in_one_write_or_neithe
             handoff.claim_id.clone(),
             "operator".into(),
         );
-        fx.runtime.mutate_execution_claim(
+        task::mutate_execution_claim(
+            &fx.runtime,
             Some(&operator),
             mutation_id,
             &ClaimMutation::SettleExternalMerge {
@@ -1009,8 +1012,7 @@ fn stopped_handoff_settles_a_deleted_branch_after_two_operator_updates() {
                 "stopped request completed"
             );
             assert!(
-                fx.runtime
-                    .get_task_history(&handoff.task)
+                task::get_task_history(&fx.runtime, &handoff.task)
                     .unwrap()
                     .iter()
                     .any(|r| r.event == EXTERNAL_MERGE_SETTLED_EVENT

@@ -1,4 +1,5 @@
 //! Config drift cannot turn a read-only forge outage into an operator repair.
+use orbit_core::app::task;
 use orbit_engine::ReviewGate;
 
 use super::*;
@@ -91,7 +92,7 @@ pub(crate) fn equivalent_policy_drift_retries_observation() {
         let (outcome, _) = run_tail(&f);
         assert!(outcome.as_ref().is_ok_and(|o| o.success), "{outcome:?}");
         assert_eq!(
-            f.runtime.get_task(&f.task).unwrap().status,
+            task::get_task(&f.runtime, &f.task).unwrap().status,
             TaskStatus::Done
         );
         let after = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
@@ -154,7 +155,7 @@ pub(crate) fn relevant_policy_drift_preserves_publication() {
         assert!(!outcome.as_ref().is_ok_and(|o| o.success), "{outcome:?}");
         assert_eq!(started, ["complete_pr"]);
         assert_eq!(
-            f.runtime.get_task(&f.task).unwrap().status,
+            task::get_task(&f.runtime, &f.task).unwrap().status,
             TaskStatus::Backlog
         );
         let after = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
@@ -164,8 +165,7 @@ pub(crate) fn relevant_policy_drift_preserves_publication() {
             Some(orbit_types::workflow::FinalRecoveryDecision::Requeue { reason })
             if reason.contains("policy-changed") && reason.contains(match change { "budget" => "review budget", "baseline" => "baseline commands", _ => "timing" })));
         assert!(
-            f.runtime
-                .get_task_history(&f.task)
+            task::get_task_history(&f.runtime, &f.task)
                 .unwrap()
                 .iter()
                 .any(|e| e.event == "published_owner_requeued"),

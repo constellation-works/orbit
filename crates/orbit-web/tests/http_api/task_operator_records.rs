@@ -1,5 +1,5 @@
 use orbit_core::app::task;
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::test_support::fixture_engine::HostEnvironment;
 use orbit_types::task::TaskStatus;
 use orbit_types::workflow::OwedCriterion;
@@ -156,7 +156,9 @@ fn operator_record_routes_gate_refusals_and_success() {
             assert_hold(&held, true);
             assert_hold(&plain, false);
             // Empty evidence refused, nothing written.
-            let held_history = fixture.runtime.get_task_history(&held).unwrap().len();
+            let held_history = task::get_task_history(&fixture.runtime, &held)
+                .unwrap()
+                .len();
             error_code(
                 operator.send(
                     "POST",
@@ -167,23 +169,31 @@ fn operator_record_routes_gate_refusals_and_success() {
                 "pilot_admission_evidence_required",
             );
             assert_eq!(
-                fixture.runtime.get_task_history(&held).unwrap().len(),
+                task::get_task_history(&fixture.runtime, &held)
+                    .unwrap()
+                    .len(),
                 held_history
             );
-            let owed_history = fixture.runtime.get_task_history(&owed).unwrap().len();
+            let owed_history = task::get_task_history(&fixture.runtime, &owed)
+                .unwrap()
+                .len();
             error_code(
                 operator.send("POST", &deploy(&owed), json!({"criterion":2})),
                 400,
                 "post_deploy_evidence_required",
             );
             assert_eq!(
-                fixture.runtime.get_task_history(&owed).unwrap().len(),
+                task::get_task_history(&fixture.runtime, &owed)
+                    .unwrap()
+                    .len(),
                 owed_history,
                 "the empty-evidence post-deploy refusal wrote no history"
             );
 
             // No matching hold / criterion that does not exist: 409, no write.
-            let plain_history = fixture.runtime.get_task_history(&plain).unwrap().len();
+            let plain_history = task::get_task_history(&fixture.runtime, &plain)
+                .unwrap()
+                .len();
             error_code(
                 operator.send(
                     "POST",
@@ -214,11 +224,15 @@ fn operator_record_routes_gate_refusals_and_success() {
                 "post_deploy_criterion_not_owed",
             );
             assert_eq!(
-                fixture.runtime.get_task_history(&owed).unwrap().len(),
+                task::get_task_history(&fixture.runtime, &owed)
+                    .unwrap()
+                    .len(),
                 owed_history
             );
             assert_eq!(
-                fixture.runtime.get_task_history(&plain).unwrap().len(),
+                task::get_task_history(&fixture.runtime, &plain)
+                    .unwrap()
+                    .len(),
                 plain_history
             );
 
@@ -229,14 +243,14 @@ fn operator_record_routes_gate_refusals_and_success() {
                 json!({"verdict":"clear","evidence":"Operator ran the live evaluation."}),
             );
             assert_eq!(resp.status().as_u16(), 200, "{}", resp.text().unwrap());
-            let history = fixture.runtime.get_task_history(&held).unwrap();
+            let history = task::get_task_history(&fixture.runtime, &held).unwrap();
             assert!(
                 history
                     .iter()
                     .any(|e| e.event == "operator_validation_resolved" && e.by == "dashboard"),
                 "history should show operator_validation_resolved by dashboard: {history:?}"
             );
-            let comments = fixture.runtime.get_task_comments(&held).unwrap();
+            let comments = task::get_task_comments(&fixture.runtime, &held).unwrap();
             assert!(
                 comments.iter().any(|c| c.message
                     == "task-pilot-admission: clear\nOperator ran the live evaluation."),
@@ -252,7 +266,7 @@ fn operator_record_routes_gate_refusals_and_success() {
                 json!({"verdict":"approve-anyway","evidence":"Operator accepts the risk."}),
             );
             assert_eq!(resp.status().as_u16(), 200, "{}", resp.text().unwrap());
-            let history = fixture.runtime.get_task_history(&held2).unwrap();
+            let history = task::get_task_history(&fixture.runtime, &held2).unwrap();
             assert!(
                 history
                     .iter()
@@ -265,7 +279,7 @@ fn operator_record_routes_gate_refusals_and_success() {
             // This fixture tests the record, not a native host's capability.
             for verdict in ["clear", "approve-anyway"] {
                 let native = plain_task(&fixture, "Native validation held");
-                let task = fixture.runtime.get_task(&native).unwrap();
+                let task = task::get_task(&fixture.runtime, &native).unwrap();
                 let criteria = orbit_common::security::release::sha256_hex(
                     json!(task.acceptance_criteria).to_string().as_bytes(),
                 );
@@ -293,7 +307,7 @@ fn operator_record_routes_gate_refusals_and_success() {
                     response.text().unwrap()
                 );
                 assert_hold(&native, false);
-                let history = fixture.runtime.get_task_history(&native).unwrap();
+                let history = task::get_task_history(&fixture.runtime, &native).unwrap();
                 assert!(history.iter().any(|entry| {
                     entry.event == "native_os_requirement_resolved" && entry.by == "dashboard"
                 }));
@@ -306,7 +320,7 @@ fn operator_record_routes_gate_refusals_and_success() {
                 json!({"criterion":2,"evidence":"Measured p95 121 ms over 20 samples."}),
             );
             assert_eq!(resp.status().as_u16(), 200, "{}", resp.text().unwrap());
-            let history = fixture.runtime.get_task_history(&owed).unwrap();
+            let history = task::get_task_history(&fixture.runtime, &owed).unwrap();
             assert!(
                 history
                     .iter()

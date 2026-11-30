@@ -681,7 +681,7 @@ fn a_re_crewed_task_keys_each_late_attempt_to_its_reported_crew() {
     task::update_task_as_human(
         &pair.wire.owner,
         &task,
-        orbit_core::application::task::TaskUpdateParams {
+        orbit_core::app::task::TaskUpdateParams {
             crew: Some(Some("opus".into())),
             ..Default::default()
         },
@@ -773,7 +773,7 @@ fn a_crewless_late_report_is_not_keyed_to_a_history_crew_of_another_model() {
     task::update_task_as_human(
         &pair.wire.owner,
         &re_crewed,
-        orbit_core::application::task::TaskUpdateParams {
+        orbit_core::app::task::TaskUpdateParams {
             crew: Some(Some("opus".into())),
             ..Default::default()
         },

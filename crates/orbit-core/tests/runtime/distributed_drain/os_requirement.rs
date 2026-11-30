@@ -114,7 +114,7 @@ fn a_foreign_os_blocker_requeues_the_task_limited_to_that_os() {
         "the owner keeps the candidate: {claim}"
     );
 
-    let history = pair.wire.owner.get_task_history(&task).unwrap();
+    let history = task::get_task_history(&pair.wire.owner, &task).unwrap();
     let entry = history
         .iter()
         .rev()
@@ -209,7 +209,7 @@ fn an_incompatible_assigned_crew_holds_the_candidate() {
     let claim = pair.owner_claim_for_leaf(&leaf);
     assert_eq!(claim["claim"]["phase"], "failed", "{claim}");
     assert_eq!(claim["preserved_candidate"]["candidate"]["head_sha"], HEAD);
-    let history = pair.wire.owner.get_task_history(&task).unwrap();
+    let history = task::get_task_history(&pair.wire.owner, &task).unwrap();
     assert!(
         history.iter().any(|entry| entry
             .note
@@ -227,7 +227,7 @@ fn conflicting_os_tags_hold_and_suppress_the_host() {
     task::update_task_as_human(
         &pair.wire.owner,
         &task_id,
-        orbit_core::application::task::TaskUpdateParams {
+        orbit_core::app::task::TaskUpdateParams {
             tags: Some(vec![tag.clone()]),
             ..Default::default()
         },

@@ -240,7 +240,7 @@ fn experiment_cumulative_series_is_ratio_of_sums_for_per_line_primary() {
             use orbit_core::app::experiment::{
                 ExperimentActor, ExperimentChange, ExperimentDefinitionInput,
             };
-            use orbit_core::application::task::TaskAddParams;
+            use orbit_core::app::task::TaskAddParams;
             use orbit_core::test_support::fixture_store::contract::{
                 DiffClassCounts, ExperimentAssignment, LandedDiffSource, LandedDiffStats,
                 ReviewableLines,

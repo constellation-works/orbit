@@ -10,7 +10,8 @@ use super::admission::{
 };
 use super::task::{Settled, refused};
 use super::{Applied, ApplyContext, invalid_finding};
-use crate::application::task::{CiSweepAdmission, CiSweepAdmissionRequest, TaskSweepFilingPort};
+use crate::app::task;
+use crate::app::task::{CiSweepAdmission, CiSweepAdmissionRequest, TaskSweepFilingPort};
 use orbit_types::task::{Task, TaskStatus};
 use serde_json::Value;
 
@@ -33,7 +34,7 @@ fn admit(
     let is_done = |id: &str| {
         graph.is_done(id)
             || matches!(
-                context.runtime.get_dependency_task(id),
+                task::get_dependency_task(context.runtime, id),
                 Ok(Some(target)) if target.status == TaskStatus::Done
             )
     };

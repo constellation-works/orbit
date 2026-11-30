@@ -4,6 +4,7 @@
 use chrono::{Duration, Utc};
 use orbit_core::app::run::JobRunListParams;
 use orbit_core::app::run::ReliabilityWindow;
+use orbit_core::app::task;
 use orbit_engine::RunLifecycle;
 use orbit_engine::TaskAutomationUpdate;
 use orbit_types::task::TaskStatus;
@@ -461,7 +462,7 @@ fn completion_outcome(
         );
     }
     assert_eq!(
-        fx.runtime.get_task(&task).unwrap().status,
+        task::get_task(&fx.runtime, &task).unwrap().status,
         task_status,
         "{case}: refusal preserves the task state"
     );
@@ -574,7 +575,10 @@ fn completion_outcome(
         executed.unwrap();
         let after = orbit_core::app::run::show_job_run(&fx.runtime, &resumed.run_id).unwrap();
         assert_eq!(after.state, JobRunState::Success, "{:?}", after.steps);
-        assert_eq!(fx.runtime.get_task(&task).unwrap().status, TaskStatus::Done);
+        assert_eq!(
+            task::get_task(&fx.runtime, &task).unwrap().status,
+            TaskStatus::Done
+        );
         let calls = std::fs::read_to_string(&calls).unwrap();
         assert!(
             calls

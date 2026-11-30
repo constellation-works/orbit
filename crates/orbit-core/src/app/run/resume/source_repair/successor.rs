@@ -5,7 +5,7 @@ use orbit_types::workflow::SourceRepairSuccessor;
 use super::*;
 use crate::app::task;
 use crate::app::task::FinalRecoveryOutcome;
-use crate::application::task::RetainedCandidate;
+use crate::app::task::RetainedCandidate;
 
 /// The newest runs carrying the task read to find every binding between the
 /// source and the current one. A source older than this window is refused.
@@ -294,7 +294,7 @@ pub(super) fn observe_successor_member(
     }
     // Work a failed run left uncommitted is a resume candidate.
     if failed {
-        match rt.retained_candidate(task, Some(id), Some(successor)) {
+        match task::retained_candidate(rt, task, Some(id), Some(successor)) {
             RetainedCandidate::Present {
                 changed_paths: Ok(paths),
                 ..
@@ -320,7 +320,7 @@ pub(super) fn source_successor_unchanged(
     };
     let source = crate::app::run::get_job_run_backend(rt, &binding.source_run_id)?
         .ok_or_else(|| refuse("source disappeared"))?;
-    let mut task = rt.get_task(&binding.task_id)?;
+    let mut task = task::get_task(rt, &binding.task_id)?;
     task.job_run_id = Some(expected.run_id.clone());
     let state = crate::app::run::read_run_state(rt, &source.run_id)?
         .ok_or_else(|| refuse("source checkpoints disappeared"))?;

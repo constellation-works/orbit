@@ -5,7 +5,7 @@
 
 use chrono::{Duration, Utc};
 use orbit_core::app::task;
-use orbit_core::application::task::TaskUpdateParams;
+use orbit_core::app::task::TaskUpdateParams;
 use orbit_engine::Dispatch;
 use orbit_engine::SteeringGateReading;
 use orbit_engine::SteeringRoundAdmission;
@@ -217,7 +217,7 @@ fn enabling_an_in_flight_run_without_a_watermark_delivers_only_post_dispatch_com
                 panic!("{pipeline}: enabling must not snapshot away unseen steering");
             };
             assert_eq!(pending.len(), 1);
-            let comments = fx.runtime.get_task_comments(&fx.task).unwrap();
+            let comments = task::get_task_comments(&fx.runtime, &fx.task).unwrap();
             assert_eq!(comments[pending[0].position as usize].message, CORRECTION);
             // A malformed edit keeps the successfully enabled policy, rather
             // than falling back to the runtime's original disabled snapshot.
@@ -320,8 +320,9 @@ fn disabling_mid_flight_leaves_watermarks_and_rounds_inert_at_prompt_and_commit(
         let job = pipeline_head(pipeline);
         let resume = before_commit(&fx, &run, &job, &base);
         let state = serde_json::to_value(fx.state(&run)).unwrap();
-        let history = serde_json::to_value(fx.runtime.get_task_history(&fx.task).unwrap()).unwrap();
-        let task = serde_json::to_value(fx.runtime.get_task(&fx.task).unwrap()).unwrap();
+        let history =
+            serde_json::to_value(task::get_task_history(&fx.runtime, &fx.task).unwrap()).unwrap();
+        let task = serde_json::to_value(task::get_task(&fx.runtime, &fx.task).unwrap()).unwrap();
         std::fs::write(fx.workspace.join("config.toml"), "").unwrap();
         assert!(fx.prompt(&run, "validate_repair").get("steering").is_none());
         assert_eq!(
@@ -350,11 +351,11 @@ fn disabling_mid_flight_leaves_watermarks_and_rounds_inert_at_prompt_and_commit(
         std::fs::write(fx.workspace.join("config.toml"), "").unwrap();
         assert_eq!(serde_json::to_value(fx.state(&run)).unwrap(), state);
         assert_eq!(
-            serde_json::to_value(fx.runtime.get_task_history(&fx.task).unwrap()).unwrap(),
+            serde_json::to_value(task::get_task_history(&fx.runtime, &fx.task).unwrap()).unwrap(),
             history
         );
         assert_eq!(
-            serde_json::to_value(fx.runtime.get_task(&fx.task).unwrap()).unwrap(),
+            serde_json::to_value(task::get_task(&fx.runtime, &fx.task).unwrap()).unwrap(),
             task
         );
         let mut host = Pipeline::new(&fx, &run);
@@ -371,7 +372,7 @@ fn disabling_mid_flight_leaves_watermarks_and_rounds_inert_at_prompt_and_commit(
         assert_eq!(rounds(&fx, &run), 1);
         assert_eq!(fx.deliveries().len(), 1);
         assert_eq!(
-            fx.runtime.get_task(&fx.task).unwrap().status,
+            task::get_task(&fx.runtime, &fx.task).unwrap().status,
             TaskStatus::InProgress
         );
     }

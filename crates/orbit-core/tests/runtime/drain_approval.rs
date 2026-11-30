@@ -20,7 +20,7 @@ use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_core::app::task;
 use orbit_core::app::task::TaskWriteScreen;
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::JobRuns;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::Dispatch;
@@ -206,7 +206,7 @@ impl Workspace {
         self.run_state(drain).pull_drain.drain_approvals.unwrap()
     }
     fn history(&self, task: &Task) -> Vec<orbit_types::task::TaskHistoryEntry> {
-        self.runtime.get_task_history(&task.id).unwrap()
+        task::get_task_history(&self.runtime, &task.id).unwrap()
     }
     fn approval_entry(&self, task: &Task) -> orbit_types::task::TaskHistoryEntry {
         self.history(task)
@@ -215,8 +215,7 @@ impl Workspace {
             .expect("approve transition")
     }
     fn last_comment(&self, task: &Task) -> orbit_types::task::TaskComment {
-        self.runtime
-            .get_task_comments(&task.id)
+        task::get_task_comments(&self.runtime, &task.id)
             .unwrap()
             .pop()
             .unwrap()
@@ -543,7 +542,7 @@ impl Workspace {
             .unwrap();
     }
     fn status(&self, task: &Task) -> TaskStatus {
-        self.runtime.get_task(&task.id).unwrap().status
+        task::get_task(&self.runtime, &task.id).unwrap().status
     }
     fn action(&self, action: &str, input: Value) -> Result<Value, String> {
         let mut input = input;

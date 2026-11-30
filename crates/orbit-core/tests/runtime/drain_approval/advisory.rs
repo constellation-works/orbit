@@ -226,7 +226,9 @@ fn both_promotion_authorities_keep_real_warning_holds() {
                     .unwrap();
                 assert_eq!(shown["pilot_warnings"], json!([]), "{shown}");
                 assert_eq!(
-                    workspace.runtime.get_task(&task.id).unwrap().dependencies(),
+                    task::get_task(&workspace.runtime, &task.id)
+                        .unwrap()
+                        .dependencies(),
                     [dependency.id]
                 );
             }
@@ -309,9 +311,7 @@ fn malformed_advisories_are_rejected_without_approval() {
             );
             assert_eq!(workspace.status(&task), TaskStatus::Proposed);
             assert!(
-                workspace
-                    .runtime
-                    .get_task_comments(&task.id)
+                task::get_task_comments(&workspace.runtime, &task.id)
                     .unwrap()
                     .is_empty()
             );
@@ -443,7 +443,9 @@ fn dependency_warnings_agree_across_promotion_projection_and_triage() {
                 );
                 // Warnings never invent an edge for an unfinished named task.
                 assert_eq!(
-                    workspace.runtime.get_task(&task.id).unwrap().dependencies(),
+                    task::get_task(&workspace.runtime, &task.id)
+                        .unwrap()
+                        .dependencies(),
                     [dependency.id.as_str()]
                 );
                 if !sweep {
@@ -488,7 +490,7 @@ fn foreign_prerequisite_warning_hold_releases_after_completion() {
     let foreign = workspace.foreign_task("foreign prerequisite", TaskStatus::Review);
     let other_foreign =
         workspace.foreign_task("still unfinished foreign prerequisite", TaskStatus::Backlog);
-    assert!(workspace.runtime.get_task(&foreign.id).is_err());
+    assert!(task::get_task(&workspace.runtime, &foreign.id).is_err());
     let task = workspace.task(
         "foreign dependent",
         &[],
@@ -509,9 +511,7 @@ fn foreign_prerequisite_warning_hold_releases_after_completion() {
     );
     // No stored dependency edges: the prerequisites exist only in pilot prose.
     assert!(
-        workspace
-            .runtime
-            .get_task(&task.id)
+        task::get_task(&workspace.runtime, &task.id)
             .unwrap()
             .dependencies()
             .is_empty()
@@ -580,14 +580,12 @@ fn foreign_prerequisite_warning_hold_releases_after_completion() {
     // only that task's hold; missing and unfinished targets still hold.
     workspace.complete_foreign_task(&foreign);
     assert_eq!(
-        workspace
-            .runtime
-            .get_dependency_task(&foreign.id)
+        task::get_dependency_task(&workspace.runtime, &foreign.id)
             .unwrap()
             .map(|done| done.status),
         Some(TaskStatus::Done)
     );
-    let row = workspace.runtime.get_task_row(&task.id).unwrap();
+    let row = task::get_task_row(&workspace.runtime, &task.id).unwrap();
     assert!(
         orbit_core::app::run::escalation_triage_eligibility_json(&workspace.runtime, &row)
             .unwrap()
@@ -606,7 +604,7 @@ fn foreign_prerequisite_warning_hold_releases_after_completion() {
         "{submitted:?}"
     );
     for held_task in [&missing, &still_held] {
-        let row = workspace.runtime.get_task_row(&held_task.id).unwrap();
+        let row = task::get_task_row(&workspace.runtime, &held_task.id).unwrap();
         let eligibility =
             orbit_core::app::run::escalation_triage_eligibility_json(&workspace.runtime, &row)
                 .unwrap()
@@ -724,7 +722,7 @@ fn explicit_start_prerequisites_hold_until_repilot_clears_them() {
     workspace.runtime.run_tool("orbit.task.update", json!({
         "id": task.id, "description": "The operator lifted the start requirements.", "model": "codex"
     })).unwrap();
-    let current = workspace.runtime.get_task(&task.id).unwrap();
+    let current = task::get_task(&workspace.runtime, &task.id).unwrap();
     let drain = workspace.drain();
     let pilot = workspace.pilot_child(&drain, &json!([task.id]));
     let mut assessed = assessment(&current);

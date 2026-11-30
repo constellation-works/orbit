@@ -98,13 +98,12 @@ impl MemberHost for Host<'_> {
         let indexed: &std::collections::BTreeMap<String, TaskStatus> = match self.inspection_cache {
             Some(cache) if self.dry_run => {
                 cached_index = cache.status_index(&workspace_key, || {
-                    self.runtime
-                        .task_status_index_for(&std::collections::BTreeSet::new())
+                    task::task_status_index_for(self.runtime, &std::collections::BTreeSet::new())
                 })?;
                 &cached_index
             }
             _ => {
-                direct_index = self.runtime.task_status_index_for(keys)?;
+                direct_index = task::task_status_index_for(self.runtime, keys)?;
                 &direct_index
             }
         };
@@ -243,9 +242,9 @@ impl Host<'_> {
         match self.inspection_cache {
             Some(cache) if self.dry_run => {
                 let workspace_key = self.runtime.shared_root().display().to_string();
-                cache.task(&workspace_key, id, || self.runtime.get_task(id))
+                cache.task(&workspace_key, id, || task::get_task(self.runtime, id))
             }
-            _ => self.runtime.get_task(id),
+            _ => task::get_task(self.runtime, id),
         }
     }
 
@@ -384,7 +383,7 @@ impl Host<'_> {
                 failed.insert(member.key.clone(), "malformed_member".into());
                 continue;
             };
-            let task = match self.runtime.get_task(task_id) {
+            let task = match task::get_task(self.runtime, task_id) {
                 Ok(task) => task,
                 Err(OrbitError::NotFound {
                     kind: NotFoundKind::Task,
@@ -395,7 +394,7 @@ impl Host<'_> {
                 }
                 Err(error) => return Err(error.into()),
             };
-            let history = self.runtime.get_task_history(task_id)?;
+            let history = task::get_task_history(self.runtime, task_id)?;
             if let Some(at) = self.escalation_triaged_at(&history, &member.fingerprint) {
                 applied.push(MemberEvidence {
                     action_id: action_id.into(),
@@ -477,7 +476,7 @@ impl Host<'_> {
                 failed.insert(member.key.clone(), "malformed_member".into());
                 continue;
             };
-            match self.runtime.get_task(task_id) {
+            match task::get_task(self.runtime, task_id) {
                 Ok(_) => {}
                 Err(OrbitError::NotFound {
                     kind: NotFoundKind::Task,
@@ -566,7 +565,7 @@ pub(super) fn incident_crew(
 ) -> Result<Option<Option<String>>, AutomationError> {
     let mut agreed: Option<Option<String>> = None;
     for id in task_ids {
-        let task = runtime.get_task(id)?;
+        let task = task::get_task(runtime, id)?;
         let crew = bundle_crew(task.crew.as_deref());
         match &agreed {
             None => agreed = Some(crew),

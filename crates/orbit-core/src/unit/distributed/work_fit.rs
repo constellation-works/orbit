@@ -42,6 +42,7 @@ use orbit_types::task::{
 use orbit_types::workflow::{AUTO_TASK_TAG_PREFIX, PullAdmissionFit, PullUnfitWork};
 
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::runtime::host_resource::forecast::{
     AdmissionReservationRequest, ForecastDecision, ForecastGap, ForecastPoints, HostLoadForecast,
     pending_pull_reservation_id,
@@ -309,7 +310,7 @@ fn pulled_claim_reservation(
     let Some(task) = receipt.task.as_ref().filter(|_| receipt.claim.is_some()) else {
         return Ok(None);
     };
-    let local = rt.get_task(&task.id).ok();
+    let local = task::get_task(rt, &task.id).ok();
     let tags = local
         .as_ref()
         .map_or(&[][..], |local| local.tags.as_slice());

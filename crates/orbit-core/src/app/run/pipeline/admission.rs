@@ -3,6 +3,7 @@ use crate::app::gc;
 use crate::app::run::catalog::check_auto_task_job;
 use crate::app::run::run_definition_snapshot_path;
 use crate::app::run::{JobAutoConcurrencyPort, JobAutoTaskPort, ReviewAdmissionHook, delivery};
+use crate::app::task;
 use crate::unit::crew_pool;
 
 /// Durable insertion outcome before worker setup, which runs outside task locks.
@@ -559,11 +560,11 @@ fn freeze_auto_task_submission(
 /// longer admits it. A task that does not resolve is left to the
 /// submission's own checks to report.
 fn refuse_step_bound_start(rt: &OrbitRuntime, task_id: &str) -> Result<(), OrbitError> {
-    let Ok(task) = rt.get_task(task_id) else {
+    let Ok(task) = task::get_task(rt, task_id) else {
         return Ok(());
     };
     match crate::app::port::JobAutoTask(rt)
-        .step_bound_start_hold(&task, &|| rt.get_task_history(task_id))
+        .step_bound_start_hold(&task, &|| task::get_task_history(rt, task_id))
     {
         Some(hold) => Err(OrbitError::InvalidInput(format!(
             "{task_id} is held: {hold}; nothing was submitted"

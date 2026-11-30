@@ -1,6 +1,6 @@
 use chrono::Utc;
 use orbit_core::app::task;
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::test_support::fixture_engine::RunLifecycle;
 use orbit_core::test_support::fixture_engine::TaskAutomationUpdate;
 use orbit_types::task::TaskStatus;
@@ -158,9 +158,9 @@ fn discard_candidate_from_open_states_and_refuse_live_run() {
                     "{}",
                     response.text().unwrap()
                 );
-                let task = fixture.runtime.get_task(id).unwrap();
+                let task = task::get_task(&fixture.runtime, id).unwrap();
                 assert_eq!(task.status, TaskStatus::Backlog);
-                let history = fixture.runtime.get_task_history(id).unwrap();
+                let history = task::get_task_history(&fixture.runtime, id).unwrap();
                 assert!(
                     history
                         .iter()
@@ -170,9 +170,7 @@ fn discard_candidate_from_open_states_and_refuse_live_run() {
                     && e.event == "operator_requeued"
                     && e.note.as_deref().unwrap_or_default().contains("start over")));
                 assert!(
-                    fixture
-                        .runtime
-                        .get_task_comments(id)
+                    task::get_task_comments(&fixture.runtime, id)
                         .unwrap()
                         .iter()
                         .any(|c| c.by == "dashboard" && c.message.contains("start over"))
@@ -186,7 +184,7 @@ fn discard_candidate_from_open_states_and_refuse_live_run() {
                     .state,
                 JobRunState::Held
             );
-            let parent_history = fixture.runtime.get_task_history(&parent_running).unwrap();
+            let parent_history = task::get_task_history(&fixture.runtime, &parent_running).unwrap();
             error_code(
                 operator.send(
                     "POST",
@@ -197,19 +195,19 @@ fn discard_candidate_from_open_states_and_refuse_live_run() {
                 "requeue_refused",
             );
             assert_eq!(
-                fixture.runtime.get_task(&parent_running).unwrap().status,
+                task::get_task(&fixture.runtime, &parent_running)
+                    .unwrap()
+                    .status,
                 TaskStatus::InProgress
             );
             assert_eq!(
-                fixture
-                    .runtime
-                    .get_task_history(&parent_running)
+                task::get_task_history(&fixture.runtime, &parent_running)
                     .unwrap()
                     .len(),
                 parent_history.len()
             );
-            let before = fixture.runtime.get_task(&running).unwrap();
-            let history = fixture.runtime.get_task_history(&running).unwrap();
+            let before = task::get_task(&fixture.runtime, &running).unwrap();
+            let history = task::get_task_history(&fixture.runtime, &running).unwrap();
             error_code(
                 operator.send(
                     "POST",
@@ -219,10 +217,12 @@ fn discard_candidate_from_open_states_and_refuse_live_run() {
                 409,
                 "requeue_refused",
             );
-            let after = fixture.runtime.get_task(&running).unwrap();
+            let after = task::get_task(&fixture.runtime, &running).unwrap();
             assert_eq!(after.status, before.status);
             assert_eq!(
-                fixture.runtime.get_task_history(&running).unwrap().len(),
+                task::get_task_history(&fixture.runtime, &running)
+                    .unwrap()
+                    .len(),
                 history.len()
             );
             assert_eq!(
@@ -310,10 +310,10 @@ esac
             assert_eq!(body["discard_closure"], "settled");
             assert_eq!(std::fs::read_to_string(closed).unwrap().trim(), "17");
             assert_eq!(
-                fixture.runtime.get_task(&id).unwrap().status,
+                task::get_task(&fixture.runtime, &id).unwrap().status,
                 TaskStatus::Backlog
             );
-            let history = fixture.runtime.get_task_history(&id).unwrap();
+            let history = task::get_task_history(&fixture.runtime, &id).unwrap();
             assert!(
                 history
                     .iter()

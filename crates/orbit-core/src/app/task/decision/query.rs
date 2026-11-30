@@ -6,6 +6,7 @@ use orbit_types::task::{
 };
 
 use crate::OrbitRuntime;
+use crate::app::task;
 
 /// Where a decision read takes artifact manifests from: the manifest it has
 /// already loaded, if any, and whether it observes those artifacts.
@@ -23,12 +24,12 @@ pub fn get_task_decision_requests(
 ) -> Result<Vec<DecisionRequest>, OrbitError> {
     // Owner-routed reads retain their authority and transport contract.
     if rt.stored().task().held_by_owner() {
-        let task = rt.get_task(id)?;
-        let history = rt.get_task_history(id)?;
-        let comments = rt.get_task_comments(id)?;
+        let task = task::get_task(rt, id)?;
+        let history = task::get_task_history(rt, id)?;
+        let comments = task::get_task_comments(rt, id)?;
         return task_decision_requests_in(rt, &task, &history, &comments, chrono::Utc::now());
     }
-    let stamps = rt.task_bundle_stamps(&[id.to_string()]);
+    let stamps = task::task_bundle_stamps(rt, &[id.to_string()]);
     let (requests, observed_at) = get_task_decision_requests_for_scan(rt, id)?;
     if !requests.is_empty() || stamps.contains_key(id) {
         super::listing::record_decision_snapshots(
@@ -65,7 +66,7 @@ pub(crate) fn get_task_decision_requests_for_scan(
     // Bypass the listed-row cache: decision scans reuse cross-process
     // proofs and assert exact bundle reads, while readiness shares the
     // in-process cache across requests.
-    rt.in_task_read_section(|| {
+    task::in_task_read_section(rt, || {
         let row = rt
             .stores()
             .tasks()

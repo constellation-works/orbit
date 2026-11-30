@@ -98,7 +98,7 @@ fn local_done_task(pair: &Pair) -> String {
     let local = pair.follower.clone().with_coordination_write_owner(None);
     let id = task::add_task(
         &local,
-        orbit_core::application::task::TaskAddParams {
+        orbit_core::app::task::TaskAddParams {
             title: "Historical local work".into(),
             description: "Completed before this checkout became a replica.".into(),
             acceptance_criteria: vec!["Work complete.".into()],
@@ -111,7 +111,7 @@ fn local_done_task(pair: &Pair) -> String {
     task::force_update_task_with_identity(
         &local,
         &id,
-        orbit_core::application::task::TaskUpdateParams {
+        orbit_core::app::task::TaskUpdateParams {
             status: Some(orbit_types::task::TaskStatus::Done),
             ..Default::default()
         },
@@ -349,7 +349,7 @@ fn delivery_retains_a_shared_worktree_until_every_mapped_run_is_terminal() {
                 task::force_update_task_with_identity(
                     &runtime,
                     &other_task,
-                    orbit_core::application::task::TaskUpdateParams {
+                    orbit_core::app::task::TaskUpdateParams {
                         status: Some(orbit_types::task::TaskStatus::Backlog),
                         ..Default::default()
                     },
@@ -376,7 +376,7 @@ fn delivery_retains_a_shared_worktree_until_every_mapped_run_is_terminal() {
                 task::force_update_task_with_identity(
                     &runtime,
                     &other_task,
-                    orbit_core::application::task::TaskUpdateParams {
+                    orbit_core::app::task::TaskUpdateParams {
                         status: Some(orbit_types::task::TaskStatus::Done),
                         ..Default::default()
                     },
@@ -875,7 +875,7 @@ fn park(pair: &Pair, task: &str) {
     task::update_task_as_human(
         &pair.wire.owner,
         task,
-        orbit_core::application::task::TaskUpdateParams {
+        orbit_core::app::task::TaskUpdateParams {
             status: Some(orbit_types::task::TaskStatus::Someday),
             ..Default::default()
         },

@@ -7,6 +7,7 @@
 //! cleared environment, so `HOME` is the only channel); the child also gets
 //! `ORBIT_FAKE_GH_STATE` pointing there for its own use.
 
+use orbit_core::app::task;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::Dispatch;
 use orbit_engine::RunLifecycle;
@@ -438,8 +439,7 @@ fn unbindable_log() -> String {
 }
 
 pub(crate) fn open_sweep_tasks(runtime: &OrbitRuntime) -> Vec<orbit_types::task::Task> {
-    runtime
-        .list_tasks()
+    task::list_tasks(runtime)
         .unwrap()
         .into_iter()
         .filter(|task| task.tags.iter().any(|tag| tag == "ci-failure-sweep"))

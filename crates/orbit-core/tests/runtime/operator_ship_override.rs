@@ -11,7 +11,7 @@ use orbit_common::OrbitError;
 use orbit_core::app::run::JobRunListParams;
 use orbit_core::app::run::{CompletionPolicy, ShipMode};
 use orbit_core::app::task;
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::Dispatch;
 use orbit_engine::HostEnvironment;
@@ -125,8 +125,7 @@ fn ship_tool(runtime: &OrbitRuntime, task: &str) -> Result<Value, OrbitError> {
 }
 
 fn overrides(runtime: &OrbitRuntime, task: &str) -> Vec<String> {
-    runtime
-        .get_task_history(task)
+    task::get_task_history(runtime, task)
         .unwrap()
         .into_iter()
         .filter(|entry| entry.event == "readiness_overridden")
@@ -267,7 +266,7 @@ fn an_operator_ship_overrides_a_context_lock_conflict() {
     task::update_task_as_human(
         &runtime,
         &shipped.id,
-        orbit_core::application::task::TaskUpdateParams {
+        orbit_core::app::task::TaskUpdateParams {
             status: Some(TaskStatus::InProgress),
             ..Default::default()
         },

@@ -8,6 +8,7 @@
 //! with `rebased_landing`.
 
 use orbit_automation::review::{combined_task_meaning_digest, task_meaning_digest};
+use orbit_core::app::task;
 use orbit_store::contract::{
     AdmissionIdentity, AdmissionLookup, AdmissionOrdering, AdmissionRequest,
     AdmissionReviewContract, AdmissionRunContext, AdmissionShipContract, ClaimEvidence,
@@ -246,21 +247,21 @@ impl ReviewedHandoff {
             machine_id: FOLLOWER.into(),
             run_id: "leaf".into(),
         };
-        owner
-            .mutate_execution_claim(
-                Some(&ClaimInvocation::trusted_worker(
-                    task_id.clone(),
-                    claim.claim_id.clone(),
-                    FOLLOWER.into(),
-                    None,
-                )),
-                "bind",
-                &ClaimMutation::Bind {
-                    run: run.clone(),
-                    ship,
-                },
-            )
-            .expect("bind");
+        task::mutate_execution_claim(
+            &owner,
+            Some(&ClaimInvocation::trusted_worker(
+                task_id.clone(),
+                claim.claim_id.clone(),
+                FOLLOWER.into(),
+                None,
+            )),
+            "bind",
+            &ClaimMutation::Bind {
+                run: run.clone(),
+                ship,
+            },
+        )
+        .expect("bind");
         let worker = ClaimInvocation::trusted_worker(
             task_id.clone(),
             claim.claim_id.clone(),
@@ -269,7 +270,7 @@ impl ReviewedHandoff {
         );
 
         // The leaf's gate issued this certificate and sent it as claim evidence.
-        let task = owner.get_task(&task_id).unwrap();
+        let task = task::get_task(&owner, &task_id).unwrap();
         let mut certificate = ReviewCertificate {
             schema_version: REVIEW_CONTRACT_VERSION,
             attempt_id: "follower-attempt".into(),
@@ -346,21 +347,21 @@ impl ReviewedHandoff {
             path: REVIEW_GATE_ARTIFACT.into(),
             sha256: lower_hex(Sha256::digest(&content)),
         };
-        owner
-            .mutate_execution_claim(
-                Some(&worker),
-                "review-certificate",
-                &ClaimMutation::Evidence(ClaimEvidence {
-                    artifacts: vec![TaskArtifact {
-                        path: reference.path.clone(),
-                        content,
-                        media_type: "application/json".into(),
-                        created_by: None,
-                    }],
-                    ..ClaimEvidence::default()
-                }),
-            )
-            .expect("certificate evidence");
+        task::mutate_execution_claim(
+            &owner,
+            Some(&worker),
+            "review-certificate",
+            &ClaimMutation::Evidence(ClaimEvidence {
+                artifacts: vec![TaskArtifact {
+                    path: reference.path.clone(),
+                    content,
+                    media_type: "application/json".into(),
+                    created_by: None,
+                }],
+                ..ClaimEvidence::default()
+            }),
+        )
+        .expect("certificate evidence");
 
         let evidence = Box::new(HandoffReviewEvidence {
             attempt_id: certificate.attempt_id.clone(),
@@ -438,21 +439,21 @@ impl ReviewedHandoff {
                     path: format!("validation/native-gate-{index}.json"),
                     sha256: lower_hex(Sha256::digest(&content)),
                 };
-                owner
-                    .mutate_execution_claim(
-                        Some(&worker),
-                        &format!("native-gate-{index}"),
-                        &ClaimMutation::Evidence(ClaimEvidence {
-                            artifacts: vec![TaskArtifact {
-                                path: reference.path.clone(),
-                                content,
-                                media_type: "application/json".into(),
-                                created_by: None,
-                            }],
-                            ..Default::default()
-                        }),
-                    )
-                    .unwrap();
+                task::mutate_execution_claim(
+                    &owner,
+                    Some(&worker),
+                    &format!("native-gate-{index}"),
+                    &ClaimMutation::Evidence(ClaimEvidence {
+                        artifacts: vec![TaskArtifact {
+                            path: reference.path.clone(),
+                            content,
+                            media_type: "application/json".into(),
+                            created_by: None,
+                        }],
+                        ..Default::default()
+                    }),
+                )
+                .unwrap();
                 handoff.validation.push(reference);
             }
             git(&repo, &["checkout", "-q", "main"]);
@@ -481,7 +482,7 @@ impl ReviewedHandoff {
         )
         .expect("reviewed handoff accepted");
         assert_eq!(
-            owner.get_task(&task_id).unwrap().status.to_string(),
+            task::get_task(&owner, &task_id).unwrap().status.to_string(),
             "review"
         );
 

@@ -4,7 +4,7 @@
 //! with the same failures, on another task or a later base, links to it.
 
 use orbit_core::app::task;
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::BaselineHoldStatus;
 use orbit_engine::RunLifecycle;
@@ -30,9 +30,8 @@ const REPAIR_REF_SYSTEM: &str = "baseline-red";
 /// A check that passes on any tree.
 const PASSING: &str = "#!/bin/sh\nexit 0\n";
 
-fn tick(runtime: &OrbitRuntime) -> orbit_core::application::task::BaselineHoldRefresh {
-    runtime
-        .run_baseline_hold_tick(Instant::now() + Duration::from_secs(60))
+fn tick(runtime: &OrbitRuntime) -> orbit_core::app::task::BaselineHoldRefresh {
+    task::run_baseline_hold_tick(runtime, Instant::now() + Duration::from_secs(60))
         .expect("the tick runs")
 }
 
@@ -72,7 +71,7 @@ fn held_task_with(
     )
     .unwrap();
     assert_eq!(
-        fixture.runtime.get_task(&task.id).unwrap().status,
+        task::get_task(&fixture.runtime, &task.id).unwrap().status,
         TaskStatus::Backlog,
         "the task is held"
     );
@@ -81,10 +80,16 @@ fn held_task_with(
 
 /// Every repair task the tick filed, oldest first.
 fn repairs(fixture: &Fixture) -> Vec<Task> {
-    let mut repairs = fixture
-        .runtime
-        .list_tasks_filtered(None, None, None, None, None, Some(REPAIR_REF_SYSTEM))
-        .unwrap();
+    let mut repairs = task::list_tasks_filtered(
+        &fixture.runtime,
+        None,
+        None,
+        None,
+        None,
+        None,
+        Some(REPAIR_REF_SYSTEM),
+    )
+    .unwrap();
     repairs.sort_by_key(|task| task.created_at);
     repairs
 }
@@ -100,7 +105,7 @@ fn related(repair: &Task) -> Vec<String> {
 
 /// The reason of the latest verdict recorded on `task_id`'s hold.
 fn latest_verdict(fixture: &Fixture, task_id: &str) -> String {
-    let history = fixture.runtime.get_task_history(task_id).unwrap();
+    let history = task::get_task_history(&fixture.runtime, task_id).unwrap();
     let entry = history
         .iter()
         .rev()
@@ -188,7 +193,7 @@ fn the_first_hold_files_one_repair_task_and_later_holds_link_to_it_across_tasks_
     let filed = repairs(&fixture);
     assert_eq!(filed.len(), 1, "{filed:?}");
     assert_eq!(related(&filed[0]), vec![first.clone(), second.clone()]);
-    let comments = fixture.runtime.get_task_comments(&filed[0].id).unwrap();
+    let comments = task::get_task_comments(&fixture.runtime, &filed[0].id).unwrap();
     assert!(
         comments
             .iter()
@@ -207,7 +212,7 @@ fn the_first_hold_files_one_repair_task_and_later_holds_link_to_it_across_tasks_
     // The base moves and stays red the same way: a task held on the new tip
     // links to the same repair task, which still names the first red base.
     let moved = move_base_still_red(&fixture);
-    fixture.runtime.refresh_baseline_holds(None).unwrap();
+    task::refresh_baseline_holds(&fixture.runtime, None).unwrap();
     assert!(
         latest_verdict(&fixture, &first).contains(&format!(
             "moved to {moved}, where required validation `{CHECK}` still fails; failing: \
@@ -436,7 +441,7 @@ fn complete_failure_sets_key_repairs_before_display_truncation() {
     assert_eq!(refresh.repairs_linked, vec![second.clone()], "{refresh:?}");
 
     let moved = move_base_still_red(&fixture);
-    fixture.runtime.refresh_baseline_holds(None).unwrap();
+    task::refresh_baseline_holds(&fixture.runtime, None).unwrap();
     let third = held_task(
         &fixture,
         "Same complete set on a new base",
@@ -574,9 +579,7 @@ fn holds_and_verdicts_written_as_notes_alone_still_hold_and_lift() {
     let typed_note = typed_update.status_note.clone();
     let typed = held_task_with(&fixture, "Typed hold", typed_update);
     let hold_entry = |task_id: &str| {
-        fixture
-            .runtime
-            .get_task_history(task_id)
+        task::get_task_history(&fixture.runtime, task_id)
             .unwrap()
             .into_iter()
             .rev()
@@ -625,7 +628,7 @@ fn holds_and_verdicts_written_as_notes_alone_still_hold_and_lift() {
     )
     .unwrap();
 
-    let refresh = fixture.runtime.refresh_baseline_holds(None).unwrap();
+    let refresh = task::refresh_baseline_holds(&fixture.runtime, None).unwrap();
     for task_id in [&typed, &note_held] {
         assert!(
             refresh.held.contains(task_id),
@@ -636,9 +639,7 @@ fn holds_and_verdicts_written_as_notes_alone_still_hold_and_lift() {
         !refresh.held.contains(&note_lifted) && !refresh.lifted.contains(&note_lifted),
         "a note-only lifting verdict is read: {refresh:?}"
     );
-    let verdict = fixture
-        .runtime
-        .get_task_history(&note_held)
+    let verdict = task::get_task_history(&fixture.runtime, &note_held)
         .unwrap()
         .into_iter()
         .rev()

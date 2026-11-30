@@ -3,6 +3,7 @@
 
 use chrono::{Duration, Utc};
 use orbit_automation::review::{combined_task_meaning_digest, task_meaning_digest};
+use orbit_core::app::task;
 use orbit_engine::DispatchError;
 use orbit_engine::RunLifecycle;
 use orbit_store::contract::{ReviewInvocationRecord, ReviewReserveRequest};
@@ -72,7 +73,7 @@ fn a_run_that_dies_mid_review_releases_its_attempt_when_it_terminates() {
     let runtime = &gated.fixture.runtime;
     let started = Utc::now() - Duration::hours(4);
     gated.start(&gated.run_id, started);
-    let task = runtime.get_task(&gated.task_id).expect("task");
+    let task = task::get_task(runtime, &gated.task_id).expect("task");
     let combined = combined_task_meaning_digest(&[(
         task.id.to_string(),
         task_meaning_digest(&task).expect("digest"),

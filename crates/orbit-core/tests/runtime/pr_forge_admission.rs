@@ -7,7 +7,7 @@ use orbit_common::OrbitError;
 use orbit_core::app::run::JobRunListParams;
 use orbit_core::app::run::{CompletionPolicy, ShipMode};
 use orbit_core::app::task;
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::WorkspaceRuntimeBinding;
 use orbit_engine::Dispatch;
@@ -288,7 +288,7 @@ fn multi_task_pr_is_refused_before_gate_reservation() {
     );
     assert_eq!(duplicate["job_name"], "task_pr_pipeline");
     for id in tasks {
-        let task = runtime.get_task(&id).unwrap();
+        let task = task::get_task(runtime, &id).unwrap();
         assert_eq!(task.status, TaskStatus::Backlog);
         assert!(task.job_run_id.is_none());
     }
@@ -344,7 +344,7 @@ fn bundled_pr_submission_refuses_before_any_delivery_effect() {
     let ids = [seed(runtime, "first", &[]), seed(runtime, "second", &[])];
     let before_tasks: Vec<_> = ids
         .iter()
-        .map(|id| serde_json::to_value(runtime.get_task(id).unwrap()).unwrap())
+        .map(|id| serde_json::to_value(task::get_task(runtime, id).unwrap()).unwrap())
         .collect();
     let before_git = git(&fixture.repo, &["show-ref"]);
     let before_index = git(&fixture.repo, &["status", "--porcelain=v1"]);
@@ -596,7 +596,7 @@ fn bundled_pr_submission_refuses_before_any_delivery_effect() {
     );
     for (id, before) in ids.iter().zip(before_tasks) {
         assert_eq!(
-            serde_json::to_value(runtime.get_task(id).unwrap()).unwrap(),
+            serde_json::to_value(task::get_task(runtime, id).unwrap()).unwrap(),
             before
         );
     }
@@ -623,7 +623,7 @@ fn bundled_pr_submission_refuses_before_any_delivery_effect() {
         "{ship_error}"
     );
     for id in &ids {
-        let task = runtime.get_task(id).unwrap();
+        let task = task::get_task(runtime, id).unwrap();
         assert_eq!(task.status, TaskStatus::Backlog);
         assert!(task.job_run_id.is_none());
     }

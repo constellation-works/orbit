@@ -17,7 +17,7 @@ use std::collections::HashSet;
 
 use crate::OrbitRuntime;
 use crate::app::task;
-use crate::application::task::{TaskJobPort, TaskUpdateParams};
+use crate::app::task::{TaskJobPort, TaskUpdateParams};
 use crate::runtime::context::ActorKind;
 use crate::runtime::run_input::recorded_task_ids;
 
@@ -118,7 +118,7 @@ pub(crate) fn run_ownership_recovery_for_identity(
     let operator_authority = canonical_agent.is_none()
         && canonical_model.is_none()
         && actor_kind == ActorKind::Human
-        && !crate::application::task::is_automation_actor(effective_label)
+        && !crate::app::task::is_automation_actor(effective_label)
         && !application_consent;
     run_ownership_recovery_for_caller(
         actor_kind,
@@ -372,7 +372,7 @@ pub(crate) fn ensure_post_deploy_criteria_met(
     runtime: &OrbitRuntime,
     task: &Task,
 ) -> Result<(), OrbitError> {
-    let owed = runtime.outstanding_owed_criteria(&task.id, None)?;
+    let owed = task::outstanding_owed_criteria(runtime, &task.id, None)?;
     if owed.is_empty() {
         return Ok(());
     }

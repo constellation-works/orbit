@@ -3,7 +3,7 @@
 use orbit_common::OrbitError;
 use orbit_core::app::task;
 use orbit_core::app::task::TaskStartRequest;
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_types::task::{TaskArtifact, TaskComplexity, TaskStatus};
 use orbit_types::workflow::REVIEW_REPORT_HISTORY_ARTIFACT;
@@ -25,9 +25,9 @@ fn activity_updates_refuse_replica_writes_and_preserve_owner_updates() {
         },
     )
     .unwrap();
-    let before = owner.get_task(&task.id).unwrap();
-    let history = owner.get_task_history(&task.id).unwrap();
-    let comments = owner.get_task_comments(&task.id).unwrap();
+    let before = task::get_task(&owner, &task.id).unwrap();
+    let history = task::get_task_history(&owner, &task.id).unwrap();
+    let comments = task::get_task_comments(&owner, &task.id).unwrap();
     let replica = owner
         .clone()
         .with_coordination_write_owner(Some("owner-machine".into()));
@@ -68,9 +68,15 @@ fn activity_updates_refuse_replica_writes_and_preserve_owner_updates() {
         assert_eq!(error.to_string(), ordinary_refusal.to_string());
     }
     let persisted = OrbitRuntime::from_roots(&global, &workspace).unwrap();
-    assert_eq!(persisted.get_task(&task.id).unwrap(), before);
-    assert_eq!(persisted.get_task_history(&task.id).unwrap(), history);
-    assert_eq!(persisted.get_task_comments(&task.id).unwrap(), comments);
+    assert_eq!(task::get_task(&persisted, &task.id).unwrap(), before);
+    assert_eq!(
+        task::get_task_history(&persisted, &task.id).unwrap(),
+        history
+    );
+    assert_eq!(
+        task::get_task_comments(&persisted, &task.id).unwrap(),
+        comments
+    );
 
     orbit_engine::RunLifecycle::update_task_from_activity(
         &orbit_core::test_support::EngineHost::new(&owner),
@@ -79,16 +85,15 @@ fn activity_updates_refuse_replica_writes_and_preserve_owner_updates() {
     )
     .expect("the owner host can apply the same activity update");
     let persisted = OrbitRuntime::from_roots(&global, &workspace).unwrap();
-    let updated = persisted.get_task(&task.id).unwrap();
+    let updated = task::get_task(&persisted, &task.id).unwrap();
     assert_eq!(updated.status, TaskStatus::Review);
     assert_eq!(updated.execution_summary, "Activity summary");
     assert_eq!(
-        persisted.get_task_comments(&task.id).unwrap().len(),
+        task::get_task_comments(&persisted, &task.id).unwrap().len(),
         comments.len() + 1
     );
     assert!(
-        persisted
-            .get_task_history(&task.id)
+        task::get_task_history(&persisted, &task.id)
             .unwrap()
             .iter()
             .any(|event| event.to_status == Some(TaskStatus::Review)
@@ -152,17 +157,17 @@ fn guarded_start_and_activity_notes_redact_before_persistence() {
     )
     .unwrap();
     let persisted = OrbitRuntime::from_roots(&global, &workspace).unwrap();
-    let updated = persisted.get_task(&task.id).unwrap();
+    let updated = task::get_task(&persisted, &task.id).unwrap();
     assert_eq!(updated.status, TaskStatus::Review);
     assert_eq!(updated.title, safe);
     assert_eq!(updated.description, safe);
     assert_eq!(updated.plan, safe);
     assert_eq!(updated.execution_summary, safe);
     assert_eq!(updated.acceptance_criteria, [safe]);
-    let comments = persisted.get_task_comments(&task.id).unwrap();
+    let comments = task::get_task_comments(&persisted, &task.id).unwrap();
     assert_eq!(comments.len(), 2);
     assert!(comments.iter().all(|comment| comment.message == safe));
-    let history = persisted.get_task_history(&task.id).unwrap();
+    let history = task::get_task_history(&persisted, &task.id).unwrap();
     for target in [TaskStatus::Backlog, TaskStatus::Review] {
         assert!(history.iter().any(|event| event.to_status == Some(target)
             && event.note.as_deref() == Some(safe)), "transition note must be scrubbed");
@@ -189,9 +194,9 @@ fn rejected_artifacts_leave_status_document_and_history_unchanged() {
         },
     )
     .unwrap();
-    let before = runtime.get_task(&task.id).unwrap();
-    let history = runtime.get_task_history(&task.id).unwrap();
-    let comments = runtime.get_task_comments(&task.id).unwrap();
+    let before = task::get_task(&runtime, &task.id).unwrap();
+    let history = task::get_task_history(&runtime, &task.id).unwrap();
+    let comments = task::get_task_comments(&runtime, &task.id).unwrap();
     let payload = TaskUpdateParams {
         status: Some(TaskStatus::Done),
         description: Some("Replacement document".into()),
@@ -228,20 +233,23 @@ fn rejected_artifacts_leave_status_document_and_history_unchanged() {
         // Reopen the public runtime to check durable state, including metadata,
         // status, document fields, events, comments and the artifact manifest.
         let persisted = OrbitRuntime::from_roots(&global, &workspace).unwrap();
-        assert_eq!(persisted.get_task(&task.id).unwrap(), before, "{path}");
         assert_eq!(
-            persisted.get_task_history(&task.id).unwrap(),
+            task::get_task(&persisted, &task.id).unwrap(),
+            before,
+            "{path}"
+        );
+        assert_eq!(
+            task::get_task_history(&persisted, &task.id).unwrap(),
             history,
             "{path}"
         );
         assert_eq!(
-            persisted.get_task_comments(&task.id).unwrap(),
+            task::get_task_comments(&persisted, &task.id).unwrap(),
             comments,
             "{path}"
         );
         assert!(
-            persisted
-                .get_task_artifact_manifest(&task.id)
+            task::get_task_artifact_manifest(&persisted, &task.id)
                 .unwrap()
                 .is_empty(),
             "{path}"
@@ -258,18 +266,17 @@ fn rejected_artifacts_leave_status_document_and_history_unchanged() {
     task::update_task_with_identity(&runtime, &task.id, accepted, None, Some("codex".into()))
         .expect("valid artifacts permit the combined update");
     let persisted = OrbitRuntime::from_roots(&global, &workspace).unwrap();
-    let updated = persisted.get_task(&task.id).unwrap();
+    let updated = task::get_task(&persisted, &task.id).unwrap();
     assert_eq!(updated.status, TaskStatus::Done);
     assert_eq!(updated.description, "Replacement document");
     assert_eq!(updated.execution_summary, "Completed the fixture.");
-    assert!(persisted.get_task_history(&task.id).unwrap().len() > history.len());
+    assert!(task::get_task_history(&persisted, &task.id).unwrap().len() > history.len());
     assert_eq!(
-        persisted.get_task_comments(&task.id).unwrap().len(),
+        task::get_task_comments(&persisted, &task.id).unwrap().len(),
         comments.len() + 1
     );
     assert_eq!(
-        persisted
-            .get_task_artifact(&task.id, "notes/valid.txt")
+        task::get_task_artifact(&persisted, &task.id, "notes/valid.txt")
             .unwrap()
             .unwrap()
             .content,
@@ -308,7 +315,7 @@ fn automation_persists_returned_summary_crew_and_run_history_without_status_chan
     )
     .unwrap();
     let persisted = OrbitRuntime::from_roots(&global, &workspace).unwrap();
-    let updated = persisted.get_task(&task.id).unwrap();
+    let updated = task::get_task(&persisted, &task.id).unwrap();
     assert_eq!(updated.status, TaskStatus::Backlog);
     assert_eq!(
         updated.execution_summary,
@@ -316,8 +323,7 @@ fn automation_persists_returned_summary_crew_and_run_history_without_status_chan
     );
     assert_eq!(updated.implemented_by.as_deref(), Some("fixture-crew"));
     assert!(
-        persisted
-            .get_task_history(&task.id)
+        task::get_task_history(&persisted, &task.id)
             .unwrap()
             .iter()
             .any(|event| event.event == "execution_summary_persisted"
@@ -343,9 +349,9 @@ fn pr_status_updates_share_admission_and_trim_before_storage() {
         },
     )
     .unwrap();
-    let before = runtime.get_task(&task.id).unwrap();
-    let history = runtime.get_task_history(&task.id).unwrap();
-    let comments = runtime.get_task_comments(&task.id).unwrap();
+    let before = task::get_task(&runtime, &task.id).unwrap();
+    let history = task::get_task_history(&runtime, &task.id).unwrap();
+    let comments = task::get_task_comments(&runtime, &task.id).unwrap();
     let error = runtime
         .execute_tool_command(
             "orbit.task.update",
@@ -362,9 +368,12 @@ fn pr_status_updates_share_admission_and_trim_before_storage() {
         error.to_string().contains("unknown PR status 'aproved'"),
         "{error}"
     );
-    assert_eq!(runtime.get_task(&task.id).unwrap(), before);
-    assert_eq!(runtime.get_task_history(&task.id).unwrap(), history);
-    assert_eq!(runtime.get_task_comments(&task.id).unwrap(), comments);
+    assert_eq!(task::get_task(&runtime, &task.id).unwrap(), before);
+    assert_eq!(task::get_task_history(&runtime, &task.id).unwrap(), history);
+    assert_eq!(
+        task::get_task_comments(&runtime, &task.id).unwrap(),
+        comments
+    );
 
     for (value, normalized) in [
         ("approve", "APPROVED"),
@@ -409,7 +418,7 @@ fn pr_status_updates_share_admission_and_trim_before_storage() {
             .unwrap();
         let expected = (!value.trim().is_empty()).then(|| value.trim().to_string());
         assert_eq!(
-            runtime.get_task(&task.id).unwrap().pr_status,
+            task::get_task(&runtime, &task.id).unwrap().pr_status,
             expected,
             "MCP {value:?}"
         );
@@ -439,7 +448,7 @@ fn pr_status_updates_share_admission_and_trim_before_storage() {
         )
         .unwrap();
         assert_eq!(
-            runtime.get_task(&task.id).unwrap().pr_status,
+            task::get_task(&runtime, &task.id).unwrap().pr_status,
             expected,
             "runtime {value:?}"
         );
@@ -465,7 +474,7 @@ fn pr_status_updates_share_admission_and_trim_before_storage() {
         None,
     )
     .unwrap();
-    assert_eq!(runtime.get_task(&task.id).unwrap().pr_status, None);
+    assert_eq!(task::get_task(&runtime, &task.id).unwrap().pr_status, None);
 }
 
 fn muse_identity_is_accepted_and_mismatches_refused() {
@@ -499,7 +508,7 @@ fn muse_identity_is_accepted_and_mismatches_refused() {
         runtime
             .execute_tool_command("orbit.task.update", input, None, None)
             .unwrap_or_else(|error| panic!("muse identity must be accepted: {error}"));
-        let comments = runtime.get_task_comments(&task.id).unwrap();
+        let comments = task::get_task_comments(&runtime, &task.id).unwrap();
         let comment = comments
             .iter()
             .find(|comment| comment.message == message)
@@ -533,15 +542,14 @@ fn muse_identity_is_accepted_and_mismatches_refused() {
     )
     .expect("matching muse agent/model pair must be accepted");
     assert!(
-        runtime
-            .get_task_comments(&task.id)
+        task::get_task_comments(&runtime, &task.id)
             .unwrap()
             .iter()
             .any(|comment| comment.message == "matching pair"
                 && orbit_types::identity::agent_from_model(&comment.by) == Some("muse"))
     );
 
-    let before = runtime.get_task_comments(&task.id).unwrap();
+    let before = task::get_task_comments(&runtime, &task.id).unwrap();
     let mismatch = task::update_task_with_identity(
         &runtime,
         &task.id,
@@ -571,7 +579,7 @@ fn muse_identity_is_accepted_and_mismatches_refused() {
             .contains("not a canonical agent family (codex, claude, gemini, grok, muse)"),
         "{unknown}"
     );
-    assert_eq!(runtime.get_task_comments(&task.id).unwrap(), before);
+    assert_eq!(task::get_task_comments(&runtime, &task.id).unwrap(), before);
 }
 
 fn tag_changes_record_previous_and_new_tags_in_history() {
@@ -616,7 +624,7 @@ fn tag_changes_record_previous_and_new_tags_in_history() {
     )
     .unwrap();
     let persisted = OrbitRuntime::from_roots(&global, &workspace).unwrap();
-    let history = persisted.get_task_history(&task.id).unwrap();
+    let history = task::get_task_history(&persisted, &task.id).unwrap();
     let changes: Vec<TagsChanged> = history
         .iter()
         .filter(|entry| entry.event == TAGS_CHANGED_EVENT)
@@ -634,7 +642,7 @@ fn tag_changes_record_previous_and_new_tags_in_history() {
         }],
         "one retag records exactly one previous/new pair"
     );
-    let current = persisted.get_task(&task.id).unwrap().tags;
+    let current = task::get_task(&persisted, &task.id).unwrap().tags;
     let filed_at = history.first().unwrap().at;
     assert_eq!(
         tags_at(&history, &current, filed_at),
@@ -724,9 +732,9 @@ fn claim_refused_start_leaves_document_status_history_and_artifacts_unchanged() 
         },
     )
     .unwrap();
-    let before = runtime.get_task(&target.id).unwrap();
-    let history = runtime.get_task_history(&target.id).unwrap();
-    let comments = runtime.get_task_comments(&target.id).unwrap();
+    let before = task::get_task(&runtime, &target.id).unwrap();
+    let history = task::get_task_history(&runtime, &target.id).unwrap();
+    let comments = task::get_task_comments(&runtime, &target.id).unwrap();
 
     // The reported path: `orbit.task.update` into in-progress (the screened
     // start) carrying title and plan edits.
@@ -782,16 +790,21 @@ fn claim_refused_start_leaves_document_status_history_and_artifacts_unchanged() 
     );
 
     let persisted = OrbitRuntime::from_roots(&global, &workspace).unwrap();
-    assert_eq!(persisted.get_task(&target.id).unwrap(), before);
+    assert_eq!(task::get_task(&persisted, &target.id).unwrap(), before);
     assert_eq!(
-        persisted.get_task(&target.id).unwrap().status,
+        task::get_task(&persisted, &target.id).unwrap().status,
         TaskStatus::Backlog
     );
-    assert_eq!(persisted.get_task_history(&target.id).unwrap(), history);
-    assert_eq!(persisted.get_task_comments(&target.id).unwrap(), comments);
+    assert_eq!(
+        task::get_task_history(&persisted, &target.id).unwrap(),
+        history
+    );
+    assert_eq!(
+        task::get_task_comments(&persisted, &target.id).unwrap(),
+        comments
+    );
     assert!(
-        persisted
-            .get_task_artifact_manifest(&target.id)
+        task::get_task_artifact_manifest(&persisted, &target.id)
             .unwrap()
             .is_empty(),
         "a refused start must not persist companion artifacts"
@@ -822,7 +835,7 @@ fn claim_refused_start_leaves_document_status_history_and_artifacts_unchanged() 
         )
         .expect("a combined start without a claim overlap must succeed");
     let persisted = OrbitRuntime::from_roots(&global, &workspace).unwrap();
-    let started = persisted.get_task(&free.id).unwrap();
+    let started = task::get_task(&persisted, &free.id).unwrap();
     assert_eq!(started.status, TaskStatus::InProgress);
     assert_eq!(started.title, "Free started");
     assert_eq!(started.plan, "Free started plan.");
@@ -857,14 +870,17 @@ fn delete_outside_proposed_or_rejected_carries_the_force_overridable_code() {
     );
     assert_eq!(refusal.task_status.as_deref(), Some("backlog"));
     assert_eq!(
-        runtime.get_task(&task.id).unwrap().status,
+        task::get_task(&runtime, &task.id).unwrap().status,
         TaskStatus::Backlog,
         "a refused delete writes nothing"
     );
 
     task::delete_task_guarded(&runtime, &task.id, true).expect("force deletes");
     assert!(
-        matches!(runtime.get_task(&task.id), Err(OrbitError::NotFound { .. })),
+        matches!(
+            task::get_task(&runtime, &task.id),
+            Err(OrbitError::NotFound { .. })
+        ),
         "the forced delete removed the task"
     );
 }
@@ -945,7 +961,7 @@ fn show_and_title_update_bound_bundle_reads() {
         "a field-only update reads at most two bundles, read {update_reads}"
     );
     assert_eq!(
-        runtime.get_task(&task.id).unwrap().title,
+        task::get_task(&runtime, &task.id).unwrap().title,
         "Renamed once",
         "the bounded update still persists the title"
     );
@@ -977,8 +993,7 @@ fn tool_status_notes_use_shared_validation() {
         )
         .unwrap();
     assert!(
-        runtime
-            .get_task_history(&task.id)
+        task::get_task_history(&runtime, &task.id)
             .unwrap()
             .iter()
             .any(|event| event.note.as_deref() == Some("GITHUB_TOKEN=[REDACTED_SECRET]"))
@@ -1204,11 +1219,11 @@ fn run_owned_status_refusal_adapts_recovery_by_caller_class() {
 
     // 3. Refused status changes leave both tasks and the owning run unchanged.
     assert_eq!(
-        runtime.get_task(&proposed.id).unwrap().status,
+        task::get_task(&runtime, &proposed.id).unwrap().status,
         TaskStatus::Proposed
     );
     assert_eq!(
-        runtime.get_task(&backlog.id).unwrap().status,
+        task::get_task(&runtime, &backlog.id).unwrap().status,
         TaskStatus::Backlog
     );
     assert_eq!(

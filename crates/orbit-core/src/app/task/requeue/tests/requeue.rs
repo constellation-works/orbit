@@ -9,12 +9,12 @@ use orbit_types::task::{TaskDecision, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::{CANDIDATE_HELD_EVENT, HeldCandidate, JobRunState};
 
 use crate::app::task;
+use crate::app::task::TaskAddParams;
+use crate::app::task::TaskRecordUpdateParams;
+use crate::app::task::TaskRecords;
 use crate::app::task::requeue::operator::requeue_blocked_task;
+use crate::app::task::tests::task::{enter_isolated_child, test_runtime};
 use crate::application::contracts::EngineHostPort;
-use crate::application::task::TaskAddParams;
-use crate::application::task::TaskRecordUpdateParams;
-use crate::application::task::TaskRecords;
-use crate::application::task::tests::task::{enter_isolated_child, test_runtime};
 
 #[test]
 fn requeue_reports_the_candidate_its_stopped_run_held() {
@@ -69,7 +69,9 @@ fn requeue_reports_the_candidate_its_stopped_run_held() {
         failed_step_id: "validate".into(),
         durable_ref: Some(format!("refs/orbit/candidates/{}/{}", task.id, run.run_id)),
         carry_failure: None,
-        task_spec_digest: runtime.get_task(&task.id).expect("task").spec_digest(),
+        task_spec_digest: task::get_task(&runtime, &task.id)
+            .expect("task")
+            .spec_digest(),
     };
     runtime
         .stores()
@@ -111,7 +113,7 @@ fn requeue_reports_the_candidate_its_stopped_run_held() {
         "{requeued:#}"
     );
     assert_eq!(
-        runtime.get_task(&task.id).expect("task").status,
+        task::get_task(&runtime, &task.id).expect("task").status,
         TaskStatus::Backlog
     );
 }

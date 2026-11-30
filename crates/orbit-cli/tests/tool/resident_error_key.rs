@@ -1,7 +1,7 @@
 use chrono::Utc;
 use orbit_core::app::resident;
 use orbit_core::app::task;
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_types::task::TaskArtifact;
 use orbit_types::workflow::{RESIDENT_ACTION_EVENT, ResidentActionRow};
@@ -95,8 +95,7 @@ fn failed_resident_comment_cli_returns_the_recorded_action_key() {
             .contains("missing field `mandate`"),
         "{error}"
     );
-    let rows: Vec<ResidentActionRow> = runtime
-        .get_task_history(&mandate)
+    let rows: Vec<ResidentActionRow> = task::get_task_history(&runtime, &mandate)
         .unwrap()
         .iter()
         .filter(|entry| entry.event == RESIDENT_ACTION_EVENT)
@@ -127,8 +126,7 @@ fn failed_resident_comment_cli_returns_the_recorded_action_key() {
     .unwrap();
     assert!(denied.get("action_key").is_none(), "{denied}");
     assert_eq!(
-        runtime
-            .get_task_history(&mandate)
+        task::get_task_history(&runtime, &mandate)
             .unwrap()
             .iter()
             .filter(|entry| entry.event == RESIDENT_ACTION_EVENT)

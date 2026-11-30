@@ -331,7 +331,7 @@ fn an_uncarried_candidate_is_fresh_elsewhere_with_a_typed_reason() {
         claim_candidate(&second, &next).is_none(),
         "another host cannot fetch the candidate, so it implements fresh"
     );
-    let history = pair.wire.owner.get_task_history(&task).unwrap();
+    let history = task::get_task_history(&pair.wire.owner, &task).unwrap();
     let fresh = history
         .iter()
         .rev()
@@ -360,7 +360,7 @@ fn returned_to_backlog(pair: &Pair, task: &str) {
     task::update_task_as_human(
         &pair.wire.owner,
         task,
-        orbit_core::application::task::TaskUpdateParams {
+        orbit_core::app::task::TaskUpdateParams {
             status: Some(TaskStatus::Backlog),
             ..Default::default()
         },
@@ -408,7 +408,7 @@ fn owner_run_named(pair: &Pair, run_id: &str, task: &str) {
             "task_id": task,
             "branch": "orbit/unrelated",
             "head_sha": UNRELATED,
-            "task_spec_digest": owner.get_task(task).unwrap().spec_digest(),
+            "task_spec_digest": task::get_task(owner, task).unwrap().spec_digest(),
         }),
     );
     orbit_core::app::run::write_run_state(owner, run_id, &state).unwrap();
@@ -536,9 +536,7 @@ fn a_candidateless_local_attempt_reports_distinct_requeue_routes() {
 
 /// The note of the owner's latest `candidate_resume` event for `task`.
 fn resume_note(pair: &Pair, task: &str) -> String {
-    pair.wire
-        .owner
-        .get_task_history(task)
+    task::get_task_history(&pair.wire.owner, task)
         .unwrap()
         .iter()
         .rev()
@@ -722,7 +720,7 @@ fn owner_run_held_on_red_base(pair: &Pair, task: &str, base: &str) -> (String, S
     assert_eq!(handoff["decision"], "held_baseline_red", "{handoff}");
     assert_eq!(handoff["head_sha"], head.as_str(), "{handoff}");
     assert_eq!(pair.owner_status(task), "backlog", "the task is held");
-    let history = owner.get_task_history(task).unwrap();
+    let history = task::get_task_history(owner, task).unwrap();
     let entry = history
         .iter()
         .rev()
@@ -738,7 +736,7 @@ fn owner_run_held_on_red_base(pair: &Pair, task: &str, base: &str) -> (String, S
         Some(held.text()),
         "the note is unchanged beside the decision"
     );
-    let comments = owner.get_task_comments(task).unwrap();
+    let comments = task::get_task_comments(owner, task).unwrap();
     let comment = comments
         .iter()
         .find(|comment| {
@@ -763,7 +761,7 @@ fn hold_superseded(pair: &Pair, task: &str) {
         task::update_task_as_human(
             &pair.wire.owner,
             task,
-            orbit_core::application::task::TaskUpdateParams {
+            orbit_core::app::task::TaskUpdateParams {
                 status: Some(status),
                 ..Default::default()
             },
@@ -884,7 +882,7 @@ fn a_red_base_hold_whose_push_is_refused_stays_host_local() {
         claim_candidate(&second, &next).is_none(),
         "another host cannot fetch the held candidate, so it implements fresh"
     );
-    let history = pair.wire.owner.get_task_history(&task).unwrap();
+    let history = task::get_task_history(&pair.wire.owner, &task).unwrap();
     let fresh = history
         .iter()
         .rev()
@@ -955,10 +953,7 @@ fn a_requeued_claim_continues_its_published_branch_and_pull_request() {
     );
     // [ORB-16770] The owner's task records the kept candidate, and the
     // owner's requeue reports that its next run continues it.
-    let recorded = pair
-        .wire
-        .owner
-        .get_task_history(&task)
+    let recorded = task::get_task_history(&pair.wire.owner, &task)
         .unwrap()
         .into_iter()
         .find(|entry| entry.event == orbit_types::task::CLAIM_CANDIDATE_KEPT_EVENT)

@@ -17,7 +17,7 @@ mod sweep_rate_limit;
 use chrono::Duration;
 use orbit_common::security::release::sha256_hex;
 use orbit_core::app::task;
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::bootstrap::task_migration::seed_task_id_start;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::Dispatch;
@@ -135,7 +135,7 @@ fn filed_key(out: &Value, idx: usize) -> &str {
     out["filed"][idx]["failure_key"].as_str().unwrap()
 }
 fn get_task(rt: &OrbitRuntime, id: &str) -> Task {
-    rt.get_task(id).unwrap()
+    task::get_task(rt, id).unwrap()
 }
 fn task_desc(rt: &OrbitRuntime, id: &str) -> String {
     get_task(rt, id).description
@@ -144,10 +144,10 @@ fn task_status(rt: &OrbitRuntime, id: &str) -> TaskStatus {
     get_task(rt, id).status
 }
 fn comments(rt: &OrbitRuntime, id: &str) -> Vec<TaskComment> {
-    rt.get_task_comments(id).unwrap()
+    task::get_task_comments(rt, id).unwrap()
 }
 fn artifacts(rt: &OrbitRuntime, id: &str) -> Vec<TaskArtifact> {
-    rt.get_task_artifacts(id).unwrap()
+    task::get_task_artifacts(rt, id).unwrap()
 }
 fn arts_len(rt: &OrbitRuntime, id: &str) -> usize {
     artifacts(rt, id).len()
@@ -156,7 +156,7 @@ fn cmts_len(rt: &OrbitRuntime, id: &str) -> usize {
     comments(rt, id).len()
 }
 fn history(rt: &OrbitRuntime, id: &str) -> Vec<TaskHistoryEntry> {
-    rt.get_task_history(id).unwrap()
+    task::get_task_history(rt, id).unwrap()
 }
 fn art_json(a: &TaskArtifact) -> Value {
     serde_json::from_slice(&a.content).unwrap()
@@ -306,8 +306,7 @@ fn release_claim(rt: &OrbitRuntime, owner: &str, cid: &str, mach: &str, key: &st
         summary: Some(sum.into()),
         ..Default::default()
     };
-    rt.mutate_execution_claim(Some(&inv), key, &ClaimMutation::Release(ev))
-        .unwrap();
+    task::mutate_execution_claim(rt, Some(&inv), key, &ClaimMutation::Release(ev)).unwrap();
 }
 fn release(rt: &OrbitRuntime, claim: &ExecutionClaim, key: &str) {
     release_claim(
@@ -476,7 +475,9 @@ fn assert_retained_branch_failure(
         .as_str()
         .unwrap()
         .to_string();
-    let receipt = rt.get_task_artifact(owner_id, &path).unwrap().unwrap();
+    let receipt = task::get_task_artifact(rt, owner_id, &path)
+        .unwrap()
+        .unwrap();
     assert_eq!(art_json(&receipt)["failure"], *pr);
     path
 }
@@ -583,8 +584,7 @@ fn ci_snapshot_wide_retryable_errors_defer_without_filing() {
     assert_empty(&out, "filed", "snapshot_wide");
     assert_eq!(out["audit"]["retryable_errors"], 1, "{out}");
     assert_str(&out["retryable_errors"][0], "operation", "list_runs");
-    let no_sweep = rt
-        .list_tasks()
+    let no_sweep = task::list_tasks(&rt)
         .unwrap()
         .iter()
         .all(|t| !t.tags.iter().any(|g| g == "ci-failure-sweep"));
@@ -623,7 +623,7 @@ fn ci_array_retryable_error_rows_defer_both_snapshot_shapes() {
         assert_empty(&out, "filed", key);
         assert_eq!(out["retryable_errors"][0]["run_id"], json!(null), "{out}");
         assert_eq!(out["retryable_errors"][0]["job_id"], json!(null), "{out}");
-        assert!(rt.list_tasks().unwrap().is_empty(), "{out}");
+        assert!(task::list_tasks(&rt).unwrap().is_empty(), "{out}");
     }
 }
 
@@ -807,7 +807,7 @@ fn ci_dependency_only_aggregate_folds_into_failed_sibling() {
             operations.contains(&"dependency_log_pending".to_string()),
             "{payload}"
         );
-        assert!(rt.list_tasks().unwrap().is_empty(), "{payload}");
+        assert!(task::list_tasks(&rt).unwrap().is_empty(), "{payload}");
     }
     for (old, new, same) in [
         ("\"job_id\":911", "\"job_id\":999", false),
@@ -991,7 +991,10 @@ fn ci_open_compiler_owner_survives_checkout_and_coordinate_changes() {
         file(&rt, vec![leg_run]);
         assert_eq!(comments(&rt, owner), cmts_leg);
         assert_eq!(artifacts(&rt, owner), arts);
-        assert_eq!(rt.list_tasks().unwrap().len(), 1 + usize::from(legacy));
+        assert_eq!(
+            task::list_tasks(&rt).unwrap().len(),
+            1 + usize::from(legacy)
+        );
     }
     let (_root, rt, c) = operator_fixture("");
     let snap = file(
@@ -1028,7 +1031,7 @@ fn ci_compiler_observation_receipt_without_comment_is_appended_once() {
     patch_task(&rt, &owner, |p| {
         p.upsert_artifacts = vec![TaskArtifact::from_text(&p3, &c3)]
     });
-    assert!(rt.get_task_artifact(&owner, &p3).unwrap().is_some());
+    assert!(task::get_task_artifact(&rt, &owner, &p3).unwrap().is_some());
     let cmts1 = comments(&rt, &owner);
     assert!(!cmts1.iter().any(|x| x.message.contains("run `12`")));
     assert_filed(&file(&rt, vec![run3.clone()]), 0, "recovered");
@@ -1083,7 +1086,7 @@ fn ci_operator_cover_on_a_compiler_owner_holds_at_a_later_checkout() {
     let (_root, rt, c, first, owner) = fixture_owner(&log1);
     let cover = add_titled(&rt, "Hand fix");
     archive_owner(&rt, &owner, TaskStatus::Archived, Some(&cover.id));
-    let tasks_before = rt.list_tasks().unwrap().len();
+    let tasks_before = task::list_tasks(&rt).unwrap().len();
     for (idx, checkout) in [(1, &c[1]), (2, &c[2])] {
         let held = file_one(&rt, &later, idx, checkout);
         assert_filed(&held, 0, "compiler_cover");
@@ -1094,7 +1097,7 @@ fn ci_operator_cover_on_a_compiler_owner_holds_at_a_later_checkout() {
             "exact key"
         );
     }
-    assert_eq!(rt.list_tasks().unwrap().len(), tasks_before);
+    assert_eq!(task::list_tasks(&rt).unwrap().len(), tasks_before);
     assert_filed(&file_one(&rt, &other, 3, &c[2]), 1, "unrelated_diag");
 }
 
@@ -1738,7 +1741,7 @@ fn ci_failure_claimed_branch_defers_attribution_until_the_claim_settles() {
     assert_def(&file(&rt, vec![pr.clone(), push.clone()]), 0, 1);
     release(&rt, &claim, "release-orb-x");
     assert_eq!(task_status(&rt, &owner.id), TaskStatus::Backlog);
-    let claims = rt.inspect_execution_claims().unwrap();
+    let claims = task::inspect_execution_claims(&rt).unwrap();
     let settled = claims
         .into_iter()
         .find(|i| i.claim.claim_id == claim.claim_id)
@@ -1823,7 +1826,7 @@ fn ci_failure_branch_receipt_retains_after_settlement_precedes_insertion() {
         let (_root, rt) = bare_runtime();
         let owner = add_planned(&rt, "Branch owner settled before receipt insertion");
         let claim = protecting_branch_claim(&rt, &owner.id);
-        let snap = rt.resolve_execution_claims().unwrap();
+        let snap = task::resolve_execution_claims(&rt).unwrap();
         let obs_claim = snap.iter().find(|i| i.claim.task_id == owner.id).unwrap();
         assert!(obs_claim.claim.phase.protects_footprint());
         let pr = pr_for(&owner.id, "error: receipt arrived after settlement", 0, '3');
@@ -1834,7 +1837,11 @@ fn ci_failure_branch_receipt_retains_after_settlement_precedes_insertion() {
             "ci-branch-observations/{}.json",
             sha256_hex(content.as_bytes())
         );
-        assert!(rt.get_task_artifact(&owner.id, &path).unwrap().is_none());
+        assert!(
+            task::get_task_artifact(&rt, &owner.id, &path)
+                .unwrap()
+                .is_none()
+        );
         let crun = Some(obs_claim.claim.run_context.run_id.clone());
         let obs = DeferredBranchObservation {
             schema_version: 1,

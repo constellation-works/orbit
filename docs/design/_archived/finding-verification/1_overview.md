@@ -75,7 +75,7 @@ first is far cheaper, and it gives the operator the evidence either way.
 
 | Concern | File | Task |
 |---------|------|------|
-| Verdict schema, record, gate predicate, crew draw | [finding_verification.rs](../../../../crates/orbit-core/src/application/task/finding_verification.rs) | [ORB-15662] |
+| Verdict schema, record, gate predicate, crew draw | [finding_verification.rs](../../../../crates/orbit-core/src/app/task/finding_verification.rs) | [ORB-15662] |
 | Prepare and apply actions | `application/task/finding_verification_steps/` | [ORB-15662] |
 | Job | `finding_verification_pipeline.yaml` | [ORB-15662] |
 | Verifier activity | `verify_finding.yaml` | [ORB-15662] |

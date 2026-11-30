@@ -99,9 +99,7 @@ fn replay_does_not_certify_operator_edits_as_pilot_output() {
         );
         assert_eq!(workspace.status(&task), TaskStatus::Proposed);
         assert!(
-            workspace
-                .runtime
-                .get_task_history(&task.id)
+            task::get_task_history(&workspace.runtime, &task.id)
                 .unwrap()
                 .iter()
                 .all(|entry| entry.event != "proposal_approved")
@@ -184,7 +182,7 @@ fn pilot_routing_and_crew_redraw_are_approved_once_and_preserve_host_holds() {
         let decision = &applied["drain_approval"][0];
         assert_eq!(decision["decision"], "promote", "{applied}");
         assert_eq!(decision["approved"], true, "{applied}");
-        let routed = workspace.runtime.get_task(&task.id).unwrap();
+        let routed = task::get_task(&workspace.runtime, &task.id).unwrap();
         assert_eq!(routed.status, TaskStatus::Backlog);
         assert_eq!(routed.tags, ["os:macos"]);
         assert_eq!(
@@ -204,7 +202,7 @@ fn pilot_routing_and_crew_redraw_are_approved_once_and_preserve_host_holds() {
             replay["drain_approval"][0]["classification"], "not_proposed",
             "{replay}"
         );
-        let history = workspace.runtime.get_task_history(&task.id).unwrap();
+        let history = task::get_task_history(&workspace.runtime, &task.id).unwrap();
         assert_eq!(
             history
                 .iter()
@@ -262,11 +260,9 @@ fn a_cross_workspace_dependency_applies_and_approves() {
     let workspace = Workspace::new();
     let foreign = workspace.foreign_task("foreign prerequisite", TaskStatus::Done);
     // The foreign task is registered, not local to this workspace.
-    assert!(workspace.runtime.get_task(&foreign.id).is_err());
+    assert!(task::get_task(&workspace.runtime, &foreign.id).is_err());
     assert_eq!(
-        workspace
-            .runtime
-            .get_dependency_task(&foreign.id)
+        task::get_dependency_task(&workspace.runtime, &foreign.id)
             .unwrap()
             .map(|task| task.status),
         Some(TaskStatus::Done)

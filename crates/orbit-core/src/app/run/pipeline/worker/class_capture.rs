@@ -18,6 +18,7 @@ use orbit_types::workflow::{JobRun, JobRunState};
 use serde_json::Value;
 
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::runtime::host_resource::delivery::{
     ATTRIBUTED_CHILD_JOBS, RESOURCE_CLASS_KEY, SUBMITTED_DELIVERY_JOBS, resource_class_in,
 };
@@ -65,7 +66,7 @@ pub(crate) fn install_resource_class_admission(
         .then(|| resource_class_in(input, &task_id))
         .flatten();
     let class = inherited.or(carried).or_else(|| {
-        rt.get_task(&task_id)
+        task::get_task(rt, &task_id)
             .ok()
             .map(|task| capture(&task, None, Utc::now()))
     });
@@ -122,7 +123,7 @@ pub(crate) fn delivery_resource_class(
                 .and_then(|admission| admission.receipt)
                 .and_then(|receipt| receipt.task)
                 .and_then(|task| task.complexity);
-            match rt.get_task(task_id) {
+            match task::get_task(rt, task_id) {
                 Ok(task) => capture(&task, claimed_complexity, run.created_at),
                 // A claimed task lives in the owner's store; this
                 // replica may not hold it yet.

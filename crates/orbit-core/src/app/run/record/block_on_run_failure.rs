@@ -78,6 +78,7 @@ use orbit_types::workflow::{
 use std::collections::BTreeMap;
 
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::application::contracts::EngineHostPort;
 use crate::runtime::run::task_coupling::provider_hold::{
     held_by_run, provider_failure_hold_update,
@@ -217,8 +218,7 @@ fn block_tasks_for_terminal_run(
     } else {
         None
     };
-    let mut tasks: BTreeMap<_, _> = rt
-        .list_run_tasks(run_id)?
+    let mut tasks: BTreeMap<_, _> = task::list_run_tasks(rt, run_id)?
         .into_iter()
         .map(|task| (task.id.clone(), task))
         .collect();
@@ -228,7 +228,7 @@ fn block_tasks_for_terminal_run(
         // Enumerate blockable statuses, then require this run's exact
         // durable coupling under the lock; lineage alone is not ownership.
         for status in [TaskStatus::InProgress, TaskStatus::Backlog] {
-            for task in rt.list_tasks_filtered(Some(status), None, None, None, None, None)? {
+            for task in task::list_tasks_filtered(rt, Some(status), None, None, None, None, None)? {
                 tasks.entry(task.id.clone()).or_insert(task);
             }
         }
@@ -238,7 +238,7 @@ fn block_tasks_for_terminal_run(
         // write. Re-read the binding too: another run may have admitted
         // this task since list_run_tasks took its snapshot.
         let result = rt.stores().tasks().with_task_write_lock(&task.id, &mut || {
-            let current = rt.get_task(&task.id)?;
+            let current = task::get_task(rt, &task.id)?;
             if !task_is_blockable_on_run_failure(current.status) {
                 return Ok(());
             }
@@ -250,7 +250,7 @@ fn block_tasks_for_terminal_run(
             }) {
                 return Ok(());
             }
-            let history = rt.get_task_history(&task.id)?;
+            let history = task::get_task_history(rt, &task.id)?;
             let coupled_run = current
                 .job_run_id
                 .as_deref()

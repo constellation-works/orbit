@@ -3,7 +3,7 @@
 
 use orbit_core::app::notice::{NoticeCaller, NoticePostRequest, post_notice};
 use orbit_core::app::task;
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::context::ActorIdentity;
 use orbit_core::test_support::fixture_engine::RunLifecycle;
@@ -50,7 +50,7 @@ fn decision_cli_warns_and_completes_when_a_task_artifact_is_missing() {
         task::update_task_with_identity(
             &runtime,
             &task.id,
-            orbit_core::application::task::TaskUpdateParams {
+            orbit_core::app::task::TaskUpdateParams {
                 upsert_artifacts: vec![orbit_types::task::TaskArtifact::from_text(
                     "checks/owner-gates-after.log",
                     "passed",
@@ -61,8 +61,7 @@ fn decision_cli_warns_and_completes_when_a_task_artifact_is_missing() {
             Some("codex".into()),
         )
         .unwrap();
-        let file = runtime
-            .get_task_artifact_manifest(&task.id)
+        let file = task::get_task_artifact_manifest(&runtime, &task.id)
             .unwrap()
             .remove(0);
         let bundle = fixture
@@ -261,7 +260,7 @@ fn decision_cli_lists_shows_and_answers_a_raised_request() {
             },
         )
         .unwrap();
-        let history = runtime.get_task_history(&task.id).unwrap();
+        let history = task::get_task_history(&runtime, &task.id).unwrap();
         let blocked_at = history
             .iter()
             .rfind(|entry| entry.to_status == Some(TaskStatus::Blocked))
@@ -315,7 +314,7 @@ fn decision_cli_lists_shows_and_answers_a_raised_request() {
         // target and replacement, which an answer applies.
         task::force_update_task_with_identity(&runtime,
                 &task.id,
-                orbit_core::application::task::TaskUpdateParams {
+                orbit_core::app::task::TaskUpdateParams {
                     comment: Some(
                         "blocked_task_triage disposition=decision outcome=proposed\n\nOption 1: Drop criterion 2\nConsequences: the old API stays retired\nApplies to: acceptance_criteria\nReplacement text:\n- Recovered.\n\nRecommended: option 1 (Drop criterion 2)"
                             .to_string(),
@@ -567,7 +566,7 @@ fn decision_channel_cli_registers_submits_and_revokes() {
             },
         )
         .unwrap();
-        let history = runtime.get_task_history(&task.id).unwrap();
+        let history = task::get_task_history(&runtime, &task.id).unwrap();
         let blocked_at = history
             .iter()
             .rfind(|entry| entry.to_status == Some(TaskStatus::Blocked))
@@ -612,7 +611,7 @@ fn decision_channel_cli_registers_submits_and_revokes() {
         // target and replacement, which an answer applies.
         task::force_update_task_with_identity(&runtime,
                 &task.id,
-                orbit_core::application::task::TaskUpdateParams {
+                orbit_core::app::task::TaskUpdateParams {
                     comment: Some(
                         "blocked_task_triage disposition=decision outcome=proposed\n\nOption 1: Drop criterion 2\nConsequences: the old API stays retired\nApplies to: acceptance_criteria\nReplacement text:\n- Recovered.\n\nRecommended: option 1 (Drop criterion 2)"
                             .to_string(),
@@ -647,7 +646,7 @@ fn decision_channel_cli_registers_submits_and_revokes() {
             },
         )
         .unwrap();
-        let fresh_history = runtime.get_task_history(&fresh_task.id).unwrap();
+        let fresh_history = task::get_task_history(&runtime, &fresh_task.id).unwrap();
         let fresh_blocked_at = fresh_history
             .iter()
             .rfind(|entry| entry.to_status == Some(TaskStatus::Blocked))

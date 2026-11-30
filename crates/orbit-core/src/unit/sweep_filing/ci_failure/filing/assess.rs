@@ -13,6 +13,7 @@ use super::super::landed_repair::LandedRepairs;
 use super::super::operator_cover::{OperatorAssessment, OperatorCovers};
 use super::super::repair_assessment;
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::unit::sweep_filing::bounded_error;
 use crate::unit::sweep_filing::duplicate_tasks::{
     DuplicateMatchKind, DuplicateTaskLookup, DuplicateTaskMatch, SnapshotDuplicateLookup,
@@ -145,7 +146,7 @@ where
             duplicate_match
                 .as_ref()
                 .map(|matched| {
-                    runtime.get_task(&matched.task_id).map_err(|error| {
+                    task::get_task(runtime, &matched.task_id).map_err(|error| {
                         retryable_pipeline_error(
                             "pilot_candidate_lookup",
                             audit,

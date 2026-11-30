@@ -33,6 +33,7 @@ mod worker_routing;
 mod permalink_url;
 
 use orbit_common::test_env;
+use orbit_core::app::task;
 use orbit_types::workflow::ResidentRight;
 use rusqlite::Connection;
 use serde_json::{Value, json};
@@ -1250,7 +1251,10 @@ fn agent_task_deletion_is_denied_through_every_dispatch_path() {
             matches!(result, Err(orbit_common::OrbitError::CapabilityDenied(_))),
             "agent deletion must be capability-denied through {path}: {result:?}"
         );
-        assert!(runtime.get_task(task_id).is_ok(), "{path} deleted the task");
+        assert!(
+            task::get_task(&runtime, task_id).is_ok(),
+            "{path} deleted the task"
+        );
     }
     for entry in [ToolEntryPoint::Cli, ToolEntryPoint::Mcp] {
         for transport in [McpTransport::Local, McpTransport::SshMcp] {
@@ -1269,7 +1273,10 @@ fn agent_task_deletion_is_denied_through_every_dispatch_path() {
             );
             let path = format!("{entry:?}/{transport:?}");
             assert!(result.is_err(), "agent deletion reached {path}: {result:?}");
-            assert!(runtime.get_task(task_id).is_ok(), "{path} deleted the task");
+            assert!(
+                task::get_task(&runtime, task_id).is_ok(),
+                "{path} deleted the task"
+            );
         }
     }
     // Positive control: the same handler really deletes when an operator authorizes it.
@@ -1280,7 +1287,7 @@ fn agent_task_deletion_is_denied_through_every_dispatch_path() {
             .run_tool("orbit.task.delete", input)
             .expect("operator reaches task deletion");
         assert!(
-            runtime.get_task(task_id).is_err(),
+            task::get_task(&runtime, task_id).is_err(),
             "operator deletion must persist"
         );
     }

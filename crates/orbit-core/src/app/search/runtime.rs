@@ -22,7 +22,7 @@ pub fn search_reindex(rt: &OrbitRuntime) -> Result<orbit_search::SearchIndexStat
     let tasks = rt.stores().tasks().list_tasks()?;
     let mut records = Vec::with_capacity(tasks.len());
     for task in tasks {
-        let sidecars = match rt.get_listed_task_row(&task.id) {
+        let sidecars = match task::get_listed_task_row(rt, &task.id) {
             Ok(Some(row)) => Some(orbit_search::TaskSidecarSearchText {
                 comments: row
                     .comments

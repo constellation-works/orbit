@@ -23,7 +23,7 @@ use crate::app::task::transition::{
     ensure_status_change_not_run_owned, is_application_consent_actor,
     run_ownership_recovery_for_caller,
 };
-use crate::application::task::{
+use crate::app::task::{
     SYSTEM_ACTOR_LABEL, TaskAttributionInput, TaskAutomationPort, TaskEvolutionPort, TaskJobPort,
     TaskRecordUpdateParams, TaskRecords, TaskResidentPort, TaskReviewPort, TaskRow,
     TaskUpdateParams, assemble_task_attribution, build_task_comments,
@@ -74,9 +74,11 @@ pub(super) fn update_task_applied(
         && context.model.is_none()
         && params.is_comment_only();
     let locked = if operator_comment {
-        rt.with_task_comment_write_locked(id, || update_task_locked(rt, id, params, context))?
+        task::with_task_comment_write_locked(rt, id, || {
+            update_task_locked(rt, id, params, context)
+        })?
     } else {
-        rt.with_task_write_locked(id, || update_task_locked(rt, id, params, context))?
+        task::with_task_write_locked(rt, id, || update_task_locked(rt, id, params, context))?
     };
     let LockedTaskUpdate {
         task: updated,
@@ -87,11 +89,12 @@ pub(super) fn update_task_applied(
 
     // Cascading friction/task resolution touches *other* records, so it
     // stays outside this task's lock.
-    rt.record_resolves_side_effects(previous_status, &updated);
+    task::record_resolves_side_effects(rt, previous_status, &updated);
     // So does the forge round trip that closes the task's PRs.
-    rt.close_task_prs_after_transition(previous_status, &updated, status_note.as_deref());
+    task::close_task_prs_after_transition(rt, previous_status, &updated, status_note.as_deref());
     if attributed_requeue {
-        rt.close_task_prs_after_requeue(
+        task::close_task_prs_after_requeue(
+            rt,
             previous_status,
             &updated,
             status_note.as_deref(),
@@ -135,7 +138,7 @@ pub(super) fn update_task_locked(
         }
         None => rt.try_canonical_agent_model_identity(agent.as_deref(), model.as_deref())?,
     };
-    let task = rt.get_task(id)?;
+    let task = task::get_task(rt, id)?;
     crate::app::port::TaskResident(rt).admit_locked_resident_comment(
         &task,
         params.comment.as_deref(),
@@ -175,7 +178,7 @@ pub(super) fn update_task_locked(
     let classification_label = if let Some(label) = actor_override.as_deref() {
         normalize_attribution_label(label, None)
     } else if canonical_agent.is_none() && canonical_model.is_none() {
-        crate::application::task::effective_actor_label(&rt.actor().label, None, None)?
+        crate::app::task::effective_actor_label(&rt.actor().label, None, None)?
     } else {
         String::new()
     };
@@ -405,7 +408,7 @@ pub(super) fn update_task_locked(
     let operator_write = operator_decision_authority
         && canonical_agent.is_none()
         && canonical_model.is_none()
-        && !crate::application::task::is_automation_actor(&effective_label);
+        && !crate::app::task::is_automation_actor(&effective_label);
     // [ORB-14530] Review evidence counts only from a trusted writer class,
     // so it is stamped from the entry point, never from a label. A process
     // that declares an agent envelope or a managed run is never an operator.
@@ -465,7 +468,7 @@ pub(super) fn update_task_locked(
     }
     // Field validation admitted only an operator's waiver [ORB-25084].
     if let Some(waiver) =
-        crate::application::task::readiness_waiver_history(&task, &params, &effective_label, || {
+        crate::app::task::readiness_waiver_history(&task, &params, &effective_label, || {
             crate::app::port::TaskAutomation(rt).task_pilot_state()
         })
     {
@@ -508,7 +511,7 @@ pub(super) fn update_task_locked(
     }
     if operator_write
         && let Some(result) =
-            rt.post_deploy_resolution(&task, params.comment.as_deref(), &effective_label)?
+            task::post_deploy_resolution(rt, &task, params.comment.as_deref(), &effective_label)?
     {
         append_history.push(result);
     }
@@ -668,7 +671,7 @@ pub(super) fn update_task_locked(
         // Evidence resume can change the task after the write. The
         // in-memory row would hide that, so the response reads again.
         crate::app::port::TaskReview(rt).resume_review_evidence(id)?;
-        updated = rt.get_task(id)?;
+        updated = task::get_task(rt, id)?;
         row = None;
     }
     Ok(LockedTaskUpdate {
@@ -710,7 +713,7 @@ fn live_source_repair_owned_by(
     if admission["binding"]["task_id"].as_str() != Some(task.id.as_str()) {
         return Ok(false);
     }
-    Ok(rt.get_task_history(&task.id)?.iter().any(|entry| {
+    Ok(task::get_task_history(rt, &task.id)?.iter().any(|entry| {
         entry.event == SOURCE_REPAIR_LINKED
             && entry.by == SYSTEM_ACTOR_LABEL
             && entry

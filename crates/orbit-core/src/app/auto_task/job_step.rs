@@ -548,7 +548,7 @@ pub(super) fn bound_task(
     task_id: &str,
     now: DateTime<Utc>,
 ) -> Result<(Option<AutoTaskReceipt>, Option<String>), OrbitError> {
-    let task = match runtime.get_task(task_id) {
+    let task = match task::get_task(runtime, task_id) {
         Ok(task) => task,
         Err(OrbitError::NotFound { .. }) => {
             return Ok((
@@ -572,8 +572,7 @@ pub(super) fn bound_task(
     ) {
         return Ok((None, Some(status)));
     }
-    let settled_at = runtime
-        .get_task_history(task_id)?
+    let settled_at = task::get_task_history(runtime, task_id)?
         .iter()
         .rev()
         .find(|entry| entry.to_status == Some(task.status))
@@ -598,11 +597,11 @@ fn minted_for(
     reserved_at: DateTime<Utc>,
 ) -> Result<Option<Task>, OrbitError> {
     let since = reserved_at - Duration::seconds(RECEIPT_LOOKBACK_SECONDS);
-    for task in runtime.list_tasks_by_tags(&[auto_task_tag(&record.auto_task)])? {
+    for task in task::list_tasks_by_tags(runtime, &[auto_task_tag(&record.auto_task)])? {
         if task.created_at < since {
             continue;
         }
-        if creation_receipt(&runtime.get_task_history(&task.id)?)
+        if creation_receipt(&task::get_task_history(runtime, &task.id)?)
             .is_some_and(|invocation| invocation.action_key == record.action_key)
         {
             return Ok(Some(task));
@@ -621,7 +620,7 @@ fn open_instance_mismatch(
     record: &AutoTaskStepRecord,
     step: &StepContext,
 ) -> Result<Option<String>, OrbitError> {
-    let history = runtime.get_task_history(task_id)?;
+    let history = task::get_task_history(runtime, task_id)?;
     Ok(match creation_receipt(&history) {
         Some(invocation) if invocation.input_digest == record.input_digest => None,
         Some(_) => Some("minted for different definition inputs".into()),

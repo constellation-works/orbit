@@ -14,7 +14,8 @@ use super::candidate::settlement_authors;
 use super::persistence::write_external_merge_settlement_as;
 use super::{ExternalMergeSettlement, SETTLEABLE_STATUSES, names_delivery, refused};
 use crate::OrbitRuntime;
-use crate::application::task::TaskWorkspaceAutoPort;
+use crate::app::task;
+use crate::app::task::TaskWorkspaceAutoPort;
 use crate::runtime::task_pr_forge::MergedPullRequest;
 
 pub(super) struct RecoveredMerge {
@@ -59,14 +60,14 @@ pub fn settle_recovered_claim_merge(
             "a recovered claim, pull request number and full published head commit are required",
         ));
     }
-    let task = rt.get_task(id)?;
+    let task = task::get_task(rt, id)?;
     if !SETTLEABLE_STATUSES.contains(&task.status) {
         return Err(refused(
             id,
             "only a blocked, in-progress or review task settles",
         ));
     }
-    if let Some(live) = rt.live_task_delivery(&task) {
+    if let Some(live) = task::live_task_delivery(rt, &task) {
         return Err(refused(id, &live));
     }
     let landing = rt
@@ -129,8 +130,7 @@ pub(super) fn check_recovered_merge(
             "the recovered claim has an unresolved merge intent",
         ));
     }
-    let latest_claim = rt
-        .get_task_history(id)?
+    let latest_claim = task::get_task_history(rt, id)?
         .into_iter()
         .rev()
         .find(|entry| entry.event == "pulled_by")

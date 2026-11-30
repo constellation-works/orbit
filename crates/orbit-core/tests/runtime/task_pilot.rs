@@ -54,7 +54,7 @@ use orbit_core::app::automation::{
     consumer_key, evaluate_routine, pin_attempt_source, release_unreferenced_attempt_pins,
 };
 use orbit_core::app::task;
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::JobRuns;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::Dispatch;
@@ -79,7 +79,9 @@ pub(super) fn pilot_audit(
     let body: Value = serde_json::from_str(receipt.body).expect("pilot comment JSON");
     match body["assessment_artifact"].as_str() {
         Some(path) => {
-            let artifact = runtime.get_task_artifact(task_id, path).unwrap().unwrap();
+            let artifact = task::get_task_artifact(runtime, task_id, path)
+                .unwrap()
+                .unwrap();
             assert_eq!(
                 body["assessment_sha256"],
                 orbit_common::security::release::sha256_hex(&artifact.content)
@@ -525,7 +527,7 @@ fn all_held_pilot_run_succeeds_and_retains_every_holder_skip() {
         json!(expected)
     );
     for task in tasks {
-        assert_eq!(workspace.runtime.get_task(&task.id).unwrap(), task);
+        assert_eq!(task::get_task(&workspace.runtime, &task.id).unwrap(), task);
     }
 }
 
@@ -567,15 +569,17 @@ fn mixed_pilot_selection_applies_free_tasks_and_skips_held_tasks() {
     assert_eq!(applied["applied_count"], 1);
     assert_eq!(applied["unresolved_count"], 0);
     assert_eq!(applied["discovery"]["excluded"], skips);
-    assert_eq!(workspace.runtime.get_task(&held.id).unwrap(), held);
+    assert_eq!(task::get_task(&workspace.runtime, &held.id).unwrap(), held);
     assert_eq!(
-        workspace.runtime.get_task(&free.id).unwrap().context_files,
+        task::get_task(&workspace.runtime, &free.id)
+            .unwrap()
+            .context_files,
         ["file:README.md"]
     );
 }
 
 fn mixed_in_progress_and_proposed_explicit_selection_assesses_proposed_and_records_skip() {
-    use orbit_core::application::task::TaskUpdateParams;
+    use orbit_core::app::task::TaskUpdateParams;
 
     let workspace = Workspace::new();
     let in_progress = workspace.task("already in progress");
@@ -641,13 +645,11 @@ fn mixed_in_progress_and_proposed_explicit_selection_assesses_proposed_and_recor
     assert_eq!(applied["unresolved_count"], 0, "{applied}");
     assert_eq!(applied["discovery"]["excluded"], skips, "{applied}");
     assert_eq!(
-        workspace.runtime.get_task(&in_progress.id).unwrap(),
+        task::get_task(&workspace.runtime, &in_progress.id).unwrap(),
         in_progress
     );
     assert_eq!(
-        workspace
-            .runtime
-            .get_task(&proposed.id)
+        task::get_task(&workspace.runtime, &proposed.id)
             .unwrap()
             .context_files,
         ["file:README.md"]
@@ -655,7 +657,7 @@ fn mixed_in_progress_and_proposed_explicit_selection_assesses_proposed_and_recor
 }
 
 fn all_in_progress_explicit_selection_succeeds_without_assessment() {
-    use orbit_core::application::task::TaskUpdateParams;
+    use orbit_core::app::task::TaskUpdateParams;
 
     let workspace = Workspace::new();
     let active = workspace.task("active task");
@@ -710,7 +712,10 @@ fn all_in_progress_explicit_selection_succeeds_without_assessment() {
     assert_eq!(run.pipeline["apply"]["applied_count"], 0);
     assert_eq!(run.pipeline["apply"]["superseded_count"], 1);
     assert_eq!(run.pipeline["apply"]["discovery"]["excluded"], expected);
-    assert_eq!(workspace.runtime.get_task(&active.id).unwrap(), active);
+    assert_eq!(
+        task::get_task(&workspace.runtime, &active.id).unwrap(),
+        active
+    );
 }
 
 fn runtime_at(global: &Path, orbit_dir: &Path) -> OrbitRuntime {

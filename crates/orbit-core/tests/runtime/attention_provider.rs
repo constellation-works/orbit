@@ -222,7 +222,7 @@ fn ci_red_pending_commit_skips_repair_lookup_and_preserves_journal() {
     fixture.set_runs(json!([fixture.run(42, "failure", &now, &fixture.head)]));
     let task = task::add_task(
         &fixture.runtime,
-        orbit_core::application::task::TaskAddParams {
+        orbit_core::app::task::TaskAddParams {
             title: "Repair CI".into(),
             description: "Repair.".into(),
             acceptance_criteria: vec!["CI green.".into()],
@@ -268,8 +268,8 @@ fn ci_red_pending_commit_skips_repair_lookup_and_preserves_journal() {
         journal_state(&fixture.runtime, "attention-ci-pending-1").as_deref(),
         Some("prepared")
     );
-    let before = fixture.runtime.observe_task_metadata().unwrap();
-    assert!(fixture.runtime.inspect_execution_claims().is_err());
+    let before = task::observe_task_metadata(&fixture.runtime).unwrap();
+    assert!(task::inspect_execution_claims(&fixture.runtime).is_err());
 
     // Fresh and cached provider reads alike: the CI evidence is reported,
     // the repair-task association degrades explicitly, and neither the
@@ -303,9 +303,12 @@ fn ci_red_pending_commit_skips_repair_lookup_and_preserves_journal() {
             Some("prepared"),
             "{attempt}: attention must not abort or replay the pending commit"
         );
-        assert_eq!(fixture.runtime.observe_task_metadata().unwrap(), before);
+        assert_eq!(
+            task::observe_task_metadata(&fixture.runtime).unwrap(),
+            before
+        );
         assert!(
-            fixture.runtime.inspect_execution_claims().is_err(),
+            task::inspect_execution_claims(&fixture.runtime).is_err(),
             "{attempt}: attention left the pending commit for an ordinary read"
         );
         if attempt == "cached" {
@@ -319,7 +322,7 @@ fn ci_red_pending_commit_skips_repair_lookup_and_preserves_journal() {
 
     // Ordinary operational history reads retain recovery semantics, and
     // once settled the repair-task link works again.
-    fixture.runtime.get_task_history(&task.id).unwrap();
+    task::get_task_history(&fixture.runtime, &task.id).unwrap();
     assert_eq!(
         journal_state(&fixture.runtime, "attention-ci-pending-1").as_deref(),
         Some("aborted"),
@@ -492,7 +495,7 @@ fn ci_red_folds_into_existing_repair_task() {
     fixture.set_runs(json!([fixture.run(42, "failure", &now, &fixture.head)]));
     let task = task::add_task(
         &fixture.runtime,
-        orbit_core::application::task::TaskAddParams {
+        orbit_core::app::task::TaskAddParams {
             title: "Repair CI".into(),
             description: "Repair.".into(),
             acceptance_criteria: vec!["CI green.".into()],

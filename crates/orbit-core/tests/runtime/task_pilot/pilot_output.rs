@@ -5,7 +5,7 @@
 //! Fixtures drive the real prepare and apply actions in isolated children.
 
 use orbit_core::app::task;
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task::TaskAddParams;
 use orbit_engine::Dispatch;
 use orbit_tools::ToolContext;
 use orbit_types::task::{Task, TaskStatus};
@@ -89,7 +89,9 @@ fn host_index_applies_to_a_missing_or_wrong_partition_index() {
             "{decision}"
         );
         assert_eq!(
-            workspace.runtime.get_task(&task.id).unwrap().context_files,
+            task::get_task(&workspace.runtime, &task.id)
+                .unwrap()
+                .context_files,
             ["file:README.md"]
         );
     }
@@ -257,7 +259,7 @@ fn a_ui_finding_adds_the_ui_tag_and_never_removes_one() {
         let applied = workspace.apply_results(&prepared, json!([pilot]));
         assert_eq!(applied["applied_count"], 1, "{label}: {applied}");
         assert_eq!(
-            workspace.runtime.get_task(&task.id).unwrap().tags,
+            task::get_task(&workspace.runtime, &task.id).unwrap().tags,
             expected,
             "{label}"
         );
@@ -271,9 +273,7 @@ fn a_ui_finding_adds_the_ui_tag_and_never_removes_one() {
     let refused = workspace.apply_results(&prepared, json!([pilot]));
     assert_eq!(refused["repair_count"], 1, "{refused}");
     assert!(
-        workspace
-            .runtime
-            .get_task(&task.id)
+        task::get_task(&workspace.runtime, &task.id)
             .unwrap()
             .tags
             .is_empty()
@@ -315,7 +315,9 @@ fn a_run_prepared_before_the_proof_existed_applies_its_result_without_one() {
     assert_eq!(applied["status"], "succeeded", "{applied}");
     assert_eq!(applied["applied_count"], 1, "{applied}");
     assert_eq!(
-        workspace.runtime.get_task(&task.id).unwrap().context_files,
+        task::get_task(&workspace.runtime, &task.id)
+            .unwrap()
+            .context_files,
         ["file:README.md"]
     );
 }

@@ -12,11 +12,11 @@ use super::artifacts::validate_pr_status;
 use super::entry::{TaskFieldWriter, ValidatedTaskFieldEdits};
 use crate::OrbitRuntime;
 use crate::app::task;
-use crate::application::contracts::CreationCrewAssignment;
-use crate::application::task::{
+use crate::app::task::{
     TaskJobPort, TaskResidentPort, TaskUpdateParams, canonicalize_context_files_for_read,
     context_workspace_root, normalize_context_files_for_write,
 };
+use crate::application::contracts::CreationCrewAssignment;
 
 /// Re-check, under the task lock, the creation intent an operator
 /// surface's screening derived before the write: every newly authorized
@@ -27,7 +27,7 @@ use crate::application::task::{
 pub(super) fn ensure_context_creation_current(
     rt: &OrbitRuntime,
     task: &Task,
-    creation: &crate::application::task::ContextCreationAuthorization,
+    creation: &crate::app::task::ContextCreationAuthorization,
     context_files: &[String],
 ) -> Result<(), OrbitError> {
     if let Some(outside) = creation
@@ -40,7 +40,7 @@ pub(super) fn ensure_context_creation_current(
         )));
     }
     if let Some(relied_on) = &creation.relied_on
-        && rt.context_creation_state(task)?.identity().as_ref() != Some(relied_on)
+        && task::context_creation_state(rt, task)?.identity().as_ref() != Some(relied_on)
     {
         return Err(OrbitError::InvalidInput(format!(
             "task '{}' context creation authorization changed during this write; \
@@ -184,7 +184,7 @@ pub(crate) fn validate_and_normalize_task_field_edits(
         crate::app::task::pilot::refuse_unauthorized_pilot_skip(rt, task, &tags, writer)?;
         // [ORB-25084] The readiness waiver lifts admission gates: an
         // operator act. Removing it stays open to every writer.
-        crate::application::task::refuse_unauthorized_readiness_waiver(task, &tags, writer)?;
+        crate::app::task::refuse_unauthorized_readiness_waiver(task, &tags, writer)?;
         params.tags = Some(tags);
     }
     // [granted-tools §1] An unchanged grant is no change, so it needs no
@@ -193,9 +193,9 @@ pub(crate) fn validate_and_normalize_task_field_edits(
     let mut granted_tools_change = None;
     if let Some(granted) = params.granted_tools.take() {
         let granted = normalize_required_tools(granted);
-        rt.validate_granted_tools(&granted)?;
+        task::validate_granted_tools(rt, &granted)?;
         if granted != task.granted_tools {
-            rt.refuse_run_bound_tool_names(GRANTED_TOOLS_FIELD, &granted)?;
+            task::refuse_run_bound_tool_names(rt, GRANTED_TOOLS_FIELD, &granted)?;
             let state = super::grant_window::admit_granted_tools_change(rt, task, params.status)?;
             granted_tools_change = Some((task.granted_tools.clone(), state));
             params.granted_tools = Some(granted);
@@ -312,7 +312,7 @@ pub(crate) fn validate_and_normalize_task_field_edits(
         if let Some(crew) = crew.as_deref()
             && !rt.is_human_crew(Some(crew))
         {
-            rt.refuse_unsatisfiable_os_crew(tags, crew)?;
+            task::refuse_unsatisfiable_os_crew(rt, tags, crew)?;
         }
     }
     if params.status == Some(TaskStatus::Done) && task.status != TaskStatus::Done {

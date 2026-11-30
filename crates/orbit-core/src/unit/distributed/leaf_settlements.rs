@@ -19,6 +19,7 @@ use orbit_types::workflow::{
 use serde::Serialize;
 
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::runtime::upgrade_handover::UPGRADE_QUIESCE_ERROR_CODE;
 
 /// Events a failure or release settlement leaves as the claim's last event
@@ -430,9 +431,9 @@ pub(crate) fn settled_leaves(
     reconcile: bool,
 ) -> Result<Vec<LeafSettlement>, OrbitError> {
     let claims = if reconcile {
-        rt.resolve_execution_claims()?
+        task::resolve_execution_claims(rt)?
     } else {
-        rt.inspect_execution_claims()?
+        task::inspect_execution_claims(rt)?
     };
     Ok(claims.into_iter().filter_map(LeafSettlement::of).collect())
 }
@@ -445,7 +446,7 @@ pub(crate) fn settled_leaves(
 pub(crate) fn scorecard_claims(
     rt: &OrbitRuntime,
 ) -> Result<(Vec<LeafSettlement>, Vec<LateClaimAttribution>), OrbitError> {
-    let claims = rt.inspect_execution_claims()?;
+    let claims = task::inspect_execution_claims(rt)?;
     let late = claims
         .iter()
         .filter(|claim| {

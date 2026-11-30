@@ -18,8 +18,9 @@ use super::model::{BacklogDelivery, SETTLEABLE_STATUSES};
 use super::persistence::OwnerPublicationRevision;
 use super::persistence::owner_publication_revision;
 use crate::OrbitRuntime;
-use crate::application::task::unsettled_claim_reason;
-use crate::application::task::{TaskJobPort, TaskReviewPort};
+use crate::app::task;
+use crate::app::task::unsettled_claim_reason;
+use crate::app::task::{TaskJobPort, TaskReviewPort};
 use crate::runtime::task_pr_forge::{ForgePullRequest, MergedPullRequest};
 
 /// A task that may settle, with the PRs that may have delivered it.
@@ -169,7 +170,7 @@ pub(super) fn refresh_candidate(
             task.status
         ));
     }
-    if let Some(live) = rt.live_task_run(&task) {
+    if let Some(live) = task::live_task_run(rt, &task) {
         return Err(format!("{live}; that run owns the delivery pull request"));
     }
     if carried.contains(&task.id) {
@@ -185,7 +186,9 @@ pub(super) fn refresh_candidate(
         Some(handoff) => BTreeMap::from([(handoff.pull_request, handoff.landing_branch.clone())]),
         None => {
             let mut prs = released_claim_pull_requests_with_claims(rt, &task.id, claims);
-            prs.extend(rt.accepted_handoff_pull_requests_with_claims(&task.id, claims));
+            prs.extend(task::accepted_handoff_pull_requests_with_claims(
+                rt, &task.id, claims,
+            ));
             prs
         }
     };
@@ -209,7 +212,7 @@ fn refresh_handoff_with_claims(
     task: &Task,
     claims: Option<&[ClaimInspection]>,
 ) -> Result<Option<RevokedHandoff>, String> {
-    let Some(claim) = OrbitRuntime::unsettled_task_claim_with_claims(task, claims)? else {
+    let Some(claim) = task::unsettled_task_claim_with_claims(task, claims)? else {
         return Ok(None);
     };
     let unsettled = unsettled_claim_reason(&claim);
@@ -299,7 +302,7 @@ pub(super) fn settlement_candidate_with_claims(
     } else {
         None
     };
-    if let Some(live) = rt.live_task_run(&task) {
+    if let Some(live) = task::live_task_run(rt, &task) {
         return Err(format!("{live}; that run lands or fails the task itself"));
     }
     if carried.contains(&task.id) {
@@ -310,7 +313,7 @@ pub(super) fn settlement_candidate_with_claims(
     }
     let claims = settlement_claims(rt, claims_cache);
     if matches!(backlog_delivery, Some(BacklogDelivery::OwnerPublication(_)))
-        && let Some(claim) = OrbitRuntime::unsettled_task_claim_with_claims(&task, claims)?
+        && let Some(claim) = task::unsettled_task_claim_with_claims(&task, claims)?
     {
         return Err(unsettled_claim_reason(&claim));
     }
@@ -322,7 +325,9 @@ pub(super) fn settlement_candidate_with_claims(
         Some(revoked) => BTreeMap::from([(revoked.pull_request, revoked.landing_branch.clone())]),
         None => {
             let mut prs = released_claim_pull_requests_with_claims(rt, &task.id, claims);
-            prs.extend(rt.accepted_handoff_pull_requests_with_claims(&task.id, claims));
+            prs.extend(task::accepted_handoff_pull_requests_with_claims(
+                rt, &task.id, claims,
+            ));
             prs
         }
     };
@@ -345,11 +350,11 @@ fn revoked_handoff_with_claims(
     task: &Task,
     claims: Option<&[ClaimInspection]>,
 ) -> Result<Option<RevokedHandoff>, String> {
-    let Some(claim) = OrbitRuntime::unsettled_task_claim_with_claims(task, claims)? else {
+    let Some(claim) = task::unsettled_task_claim_with_claims(task, claims)? else {
         return Ok(None);
     };
     let unsettled = unsettled_claim_reason(&claim);
-    let phase = crate::application::task::execution_claim_phase_label(claim.claim.phase);
+    let phase = crate::app::task::execution_claim_phase_label(claim.claim.phase);
     if claim.claim.phase != ExecutionClaimPhase::HandedOff {
         return Err(format!(
             "{unsettled}; that run lands or fails the task itself; if the attempt is over, \
@@ -505,16 +510,15 @@ fn released_claim_pull_requests_with_claims(
 /// recorded claim and accepted handoff pull requests then prove
 /// themselves Orbit's.
 pub(super) fn settlement_authors(rt: &OrbitRuntime, repo_root: &std::path::Path) -> Vec<String> {
-    rt.delivery_authors(rt.task_pr_forge(), repo_root)
-        .unwrap_or_else(|error| {
-            tracing::warn!(
-                target: "orbit.core.external_merge",
-                error = %error,
-                "could not read the delivery identity; only recorded claim and \
-                 accepted handoff pull requests can settle a task"
-            );
-            Vec::new()
-        })
+    task::delivery_authors(rt, rt.task_pr_forge(), repo_root).unwrap_or_else(|error| {
+        tracing::warn!(
+            target: "orbit.core.external_merge",
+            error = %error,
+            "could not read the delivery identity; only recorded claim and \
+             accepted handoff pull requests can settle a task"
+        );
+        Vec::new()
+    })
 }
 
 /// Every PR Orbit recorded for `task`, whether or not it may settle: those
@@ -531,10 +535,7 @@ pub(super) fn recorded_pull_requests(rt: &OrbitRuntime, task: &Task) -> BTreeSet
         .filter(|reference| reference.system == GITHUB_PR_EXTERNAL_REF_SYSTEM)
         .filter_map(|reference| reference.id.parse::<u64>().ok())
         .chain(released_claim_pull_requests_with_claims(rt, &task.id, claims).into_keys())
-        .chain(
-            rt.accepted_handoff_pull_requests_with_claims(&task.id, claims)
-                .into_keys(),
-        )
+        .chain(task::accepted_handoff_pull_requests_with_claims(rt, &task.id, claims).into_keys())
         .collect()
 }
 
@@ -584,7 +585,7 @@ pub(super) fn delivery_merge(
         candidate.backlog_delivery,
         Some(BacklogDelivery::OwnerPublication(_))
     ) {
-        let task = rt.get_task(&task.id)?;
+        let task = task::get_task(rt, &task.id)?;
         let Some(owner_revision) = owner_publication_revision(rt, &task)? else {
             return Ok(None);
         };
@@ -758,7 +759,7 @@ pub(super) fn stopped_publication_mismatch(
 /// Why a delivered task that still owes criteria after deploy stays in
 /// review, or `None` when it owes none. An unreadable history holds it.
 pub(super) fn owed_settlement_hold(rt: &OrbitRuntime, task_id: &str) -> Option<String> {
-    rt.get_task(task_id)
+    task::get_task(rt, task_id)
         .and_then(|task| crate::app::task::ensure_post_deploy_criteria_met(rt, &task))
         .err()
         .map(|error| error.to_string())

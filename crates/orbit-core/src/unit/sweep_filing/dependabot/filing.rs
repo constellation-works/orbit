@@ -22,8 +22,8 @@ use super::duplicates::{
 };
 use crate::OrbitRuntime;
 use crate::app::task;
+use crate::app::task::{SourceGit, TaskAddParams, TaskAutomationPort};
 use crate::application::contracts::DEPENDABOT_TAG;
-use crate::application::task::{SourceGit, TaskAddParams, TaskAutomationPort};
 use crate::unit::sweep_filing::duplicate_tasks::{
     DuplicateMatchKind, DuplicateTaskLookup, DuplicateTaskMatch, SnapshotDuplicateLookup,
     find_covering_task,
@@ -72,7 +72,7 @@ struct RuntimeRepairEnv<'a> {
 
 impl CompletedRepairEnv for RuntimeRepairEnv<'_> {
     fn get_task_history(&self, task_id: &str) -> Result<Vec<TaskHistoryEntry>, OrbitError> {
-        self.runtime.get_task_history(task_id)
+        task::get_task_history(self.runtime, task_id)
     }
 
     fn find_task_delivery(

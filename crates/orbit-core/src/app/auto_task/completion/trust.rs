@@ -18,6 +18,7 @@ use super::super::step_observation::{StepContext, step_input_digest};
 use super::binding;
 use crate::OrbitRuntime;
 use crate::app::automation::source::Source;
+use crate::app::task;
 use crate::runtime::run_input::carried_task_ids;
 
 /// What the owner's records say this completion is.
@@ -57,8 +58,7 @@ pub(super) fn trusted_identity(
         .frozen_targets
         .get(&checked.auto_task)
         .ok_or_else(|| format!("auto-task `{}` was not frozen", checked.auto_task))?;
-    let history = runtime
-        .get_task_history(&task.id)
+    let history = task::get_task_history(runtime, &task.id)
         .map_err(|error| format!("task {} history is unreadable: {error}", task.id))?;
     // The creation receipt, not the agent-writable tag, ties the task to this
     // definition and source. Only the minting step owns that reservation key;
@@ -166,8 +166,7 @@ pub(super) fn admitted_evidence(
     let task_id = &trusted.binding.task_id;
     let unavailable =
         |why: String| format!("`{}` evidence is unavailable: {why}", contract.contract);
-    let manifest = runtime
-        .get_task_artifact_manifest(task_id)
+    let manifest = task::get_task_artifact_manifest(runtime, task_id)
         .map_err(|error| unavailable(format!("the artifacts are unreadable: {error}")))?;
     let on_time = |path: &str| -> Result<&ArtifactManifestFileV2, String> {
         let file = manifest
@@ -183,8 +182,7 @@ pub(super) fn admitted_evidence(
     };
     let manifest_file = on_time(&contract.evidence_artifact)?;
     let read = |path: &str| {
-        runtime
-            .get_task_artifact(task_id, path)
+        task::get_task_artifact(runtime, task_id, path)
             .map_err(|error| unavailable(format!("artifact `{path}` is unreadable: {error}")))?
             .ok_or_else(|| unavailable(format!("artifact `{path}` is missing")))
     };
@@ -279,8 +277,7 @@ pub(super) fn trusted_task_facts(
     candidate: &AutoTaskEvidenceCandidate,
     task: &Task,
 ) -> Result<Value, String> {
-    let all = runtime
-        .list_tasks()
+    let all = task::list_tasks(runtime)
         .map_err(|error| format!("the task board is unreadable: {error}"))?;
     let spawned: Vec<Value> = all
         .iter()
@@ -337,8 +334,7 @@ pub(super) fn trusted_release_survey(
     let survey = source
         .release_survey(pinned)
         .map_err(|error| format!("the pinned release survey is unavailable: {error}"))?;
-    let tasks = runtime
-        .list_tasks()
+    let tasks = task::list_tasks(runtime)
         .map_err(|error| format!("the task board is unreadable: {error}"))?;
     let breaking = survey.commits.iter().any(|commit| {
         surveyed_task_ids(&commit.subject).iter().any(|id| {

@@ -4,6 +4,7 @@
 //! candidate adoption, each settled by final recovery, before an operator
 //! inspects explicit source repair. Every such binding is set aside only
 //! while it provably produced no source; any other newer run still refuses.
+use orbit_core::app::task;
 use orbit_engine::RunLifecycle;
 use orbit_types::workflow::JobRun;
 
@@ -146,7 +147,10 @@ pub(super) fn failed_pre_adoption_chain_rebinds_the_original_publication() {
     let (mut first, _) = failed_pre_adoption(&f, true);
     let (second, _) = failed_pre_adoption(&f, true);
     assert_eq!(
-        f.runtime.get_task(&f.task).unwrap().job_run_id.as_deref(),
+        task::get_task(&f.runtime, &f.task)
+            .unwrap()
+            .job_run_id
+            .as_deref(),
         Some(second.run_id.as_str())
     );
 
@@ -430,8 +434,7 @@ pub(super) fn failed_successor_chain_keeps_every_neighboring_refusal() {
         "{refused}"
     );
     assert!(
-        !f.runtime
-            .get_task_history(&f.task)
+        !task::get_task_history(&f.runtime, &f.task)
             .unwrap()
             .iter()
             .any(|entry| entry.event == "source_repair_reserved"),

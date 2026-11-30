@@ -14,6 +14,7 @@ use orbit_types::workflow::{CiFailureClass, CiFailureLedgerEntry, ci_failure_led
 use serde_json::{Value, json};
 
 use crate::OrbitRuntime;
+use crate::app::task;
 
 const DEFAULT_WINDOW: &str = "30d";
 
@@ -103,11 +104,10 @@ pub(super) fn ci_failure_records(
 ) -> Result<Value, OrbitError> {
     let tasks = match &query.task {
         Some(task) => {
-            rt.get_task(task)?;
+            task::get_task(rt, task)?;
             vec![task.clone()]
         }
-        None => rt
-            .list_task_metadata()?
+        None => task::list_task_metadata(rt)?
             .into_iter()
             // A recorded failure updates its task, so a task untouched
             // since the window opened holds none in it.
@@ -118,7 +118,7 @@ pub(super) fn ci_failure_records(
     let mut unreadable = Vec::new();
     let mut entries = Vec::new();
     for task in tasks {
-        match rt.get_task_history(&task) {
+        match task::get_task_history(rt, &task) {
             Ok(history) => entries.extend(
                 ci_failure_ledger(&history)
                     .into_iter()

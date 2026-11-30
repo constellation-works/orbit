@@ -5,7 +5,7 @@ use orbit_types::identity::lower_hex;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
-use crate::application::task::corpus_path;
+use crate::app::task::corpus_path;
 
 pub use super::rendering::set_rule_auto_in_markdown;
 

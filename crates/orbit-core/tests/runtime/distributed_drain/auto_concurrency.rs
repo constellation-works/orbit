@@ -320,7 +320,7 @@ fn tag_owner_task(pair: &Pair, task: &str, tags: &[&str]) {
     task::update_task_as_human(
         &pair.wire.owner,
         task,
-        orbit_core::application::task::TaskUpdateParams {
+        orbit_core::app::task::TaskUpdateParams {
             tags: Some(tags.iter().map(|tag| (*tag).to_string()).collect()),
             ..Default::default()
         },

@@ -148,9 +148,10 @@ pub(super) fn admit(
         }
     };
 
-    let previous_report = runtime
-        .get_task_artifact(&context.task_ids[0], REVIEW_REPORT_ARTIFACT)?
-        .and_then(|artifact| orbit_types::workflow::ReviewReport::parse(&artifact.content).ok());
+    let previous_report =
+        task::get_task_artifact(runtime, &context.task_ids[0], REVIEW_REPORT_ARTIFACT)?.and_then(
+            |artifact| orbit_types::workflow::ReviewReport::parse(&artifact.content).ok(),
+        );
     let mut satisfied_external_evidence = carried_external_evidence(
         runtime,
         &context.task_ids[0],

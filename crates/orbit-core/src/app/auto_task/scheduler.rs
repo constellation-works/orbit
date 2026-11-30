@@ -17,7 +17,7 @@ use crate::OrbitRuntime;
 use crate::app::automation::SourceCache;
 use crate::app::plugin::InactivePlugin;
 use crate::app::task;
-use crate::application::task::{TaskAddParams, TaskListFilter};
+use crate::app::task::{TaskAddParams, TaskListFilter};
 
 pub use orbit_automation::auto_tasks::scheduler::{
     AutoTaskFireReport, AutoTaskSchedulerOutcome, SchedulerOptions,
@@ -253,7 +253,8 @@ pub(crate) fn open_auto_task_instances(
     // closed mints, which accumulate with every batch, cost no read. A worker
     // reads through its owner, and an index that cannot serve lists instead.
     if !runtime.stored().task().held_by_owner()
-        && let Some(open) = runtime.task_candidate_keys(
+        && let Some(open) = task::task_candidate_keys(
+            runtime,
             &TaskListFilter {
                 tags: vec![tag.clone()],
                 statuses: Some(
@@ -269,7 +270,7 @@ pub(crate) fn open_auto_task_instances(
     {
         return Ok(open.items.into_iter().map(|key| key.id).collect());
     }
-    let tasks = runtime.list_tasks_by_tags(&[tag])?;
+    let tasks = task::list_tasks_by_tags(runtime, &[tag])?;
     Ok(open_auto_task_instances_from_tasks(&tasks)
         .map(|task| task.id.clone())
         .collect())

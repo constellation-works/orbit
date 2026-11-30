@@ -3,7 +3,7 @@
 //! missing path is still an error [ORB-14903].
 
 use orbit_core::app::task;
-use orbit_core::application::task::{TaskAddParams, TaskLintFinding, TaskLintSeverity};
+use orbit_core::app::task::{TaskAddParams, TaskLintFinding, TaskLintSeverity};
 use orbit_core::runtime::OrbitRuntime;
 
 /// Token classes a description names legitimately but that never sit in the
@@ -25,7 +25,7 @@ fn lint_description(runtime: &OrbitRuntime, description: &str) -> Vec<TaskLintFi
         },
     )
     .unwrap();
-    runtime.lint_task(&task.id).unwrap().findings
+    task::lint_task(runtime, &task.id).unwrap().findings
 }
 
 fn path_findings(findings: &[TaskLintFinding]) -> Vec<&TaskLintFinding> {
@@ -156,7 +156,9 @@ fn lint_reads_only_repository_paths_as_path_mentions() {
         },
     )
     .unwrap();
-    let declared_findings = runtime.lint_task(&declared_task.id).unwrap().findings;
+    let declared_findings = task::lint_task(&runtime, &declared_task.id)
+        .unwrap()
+        .findings;
     assert!(
         path_findings(&declared_findings).is_empty(),
         "declared context file must cover the absolute mention: {declared_findings:?}"
@@ -181,7 +183,7 @@ fn lint_reads_only_repository_paths_as_path_mentions() {
         },
     )
     .unwrap();
-    let suffix_findings = runtime.lint_task(&suffix_task.id).unwrap().findings;
+    let suffix_findings = task::lint_task(&runtime, &suffix_task.id).unwrap().findings;
     assert!(
         suffix_findings.iter().any(|finding| {
             finding.check == "context_completeness"
@@ -208,7 +210,7 @@ fn lint_reads_only_repository_paths_as_path_mentions() {
         },
     )
     .unwrap();
-    let docs_findings = runtime.lint_task(&docs_task.id).unwrap().findings;
+    let docs_findings = task::lint_task(&runtime, &docs_task.id).unwrap().findings;
     assert!(
         docs_findings.iter().any(|finding| {
             finding.check == "context_completeness"

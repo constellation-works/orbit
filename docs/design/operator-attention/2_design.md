@@ -70,7 +70,7 @@ scope ─▶ select kinds ─▶ read sources ─▶ derive items ─▶ fold �
   status, tags, crew and orchestrator for filtering, and only tasks in a status a kind can
   occupy (`proposed`, `blocked`, `review`, and `backlog`/`proposed` for holds) are hydrated for
   comments or history. The existing `--pilot-warnings` residual in
-  `application/task/listing.rs` already does the per-proposed-task comment read; the adapter
+  `app/task/row.rs` already does the per-proposed-task comment read; the adapter
   reuses it rather than adding a second scan.
 
 Failures are per source: an adapter that errors or times out contributes a `degraded` entry

@@ -1,7 +1,7 @@
 use axum::http::{HeaderValue, StatusCode, header};
 use orbit_common::test_fixtures::TEST_CODEX_MODEL;
 use orbit_core::app::task;
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::test_support::fixture_store;
 use orbit_types::task::TaskStatus;
@@ -531,7 +531,7 @@ fn update_task_refuses_to_fabricate_or_reopen_a_completion() {
 
 /// Selectors the task's latest creation grant names, `None` when it has none.
 fn creation_grant(runtime: &OrbitRuntime, task_id: &str) -> Option<Value> {
-    let history = runtime.get_task_history(task_id).expect("task history");
+    let history = task::get_task_history(runtime, task_id).expect("task history");
     let grant = history
         .iter()
         .rev()
@@ -811,7 +811,7 @@ fn pilot_warnings_are_observational_in_task_displays() {
                     .unwrap()
             };
             assert_eq!(state(), "prepared");
-            runtime.get_task(&leaf.id).unwrap();
+            task::get_task(runtime, &leaf.id).unwrap();
             assert_eq!(state(), "aborted");
         },
     );
@@ -943,7 +943,7 @@ fn backlog_open_decisions_are_observational_in_task_detail() {
                     .unwrap()
             };
             assert_eq!(state(), "prepared");
-            runtime.get_task(&backlog.id).unwrap();
+            task::get_task(runtime, &backlog.id).unwrap();
             assert_eq!(state(), "aborted");
         },
     );
@@ -1034,8 +1034,7 @@ fn blocked_open_decisions_are_observational_in_task_detail() {
                     },
                 )
                 .unwrap();
-            let blocked_at = runtime
-                .get_task_history(&blocked.id)
+            let blocked_at = task::get_task_history(runtime, &blocked.id)
                 .unwrap()
                 .into_iter()
                 .rfind(|entry| entry.to_status == Some(TaskStatus::Blocked))
@@ -1061,7 +1060,7 @@ fn blocked_open_decisions_are_observational_in_task_detail() {
                     },
                 )
                 .unwrap();
-            let blocked = runtime.get_task(&blocked.id).unwrap();
+            let blocked = task::get_task(runtime, &blocked.id).unwrap();
 
             let machine_id = fixture.machine_id();
             let claim = fixture_store::contract::ExecutionClaim {
@@ -1232,7 +1231,7 @@ fn blocked_open_decisions_are_observational_in_task_detail() {
                     .unwrap()
             };
             assert_eq!(state(), "prepared");
-            runtime.get_task(&blocked.id).unwrap();
+            task::get_task(runtime, &blocked.id).unwrap();
             assert_eq!(state(), "aborted");
         },
     );
@@ -1570,9 +1569,8 @@ fn delivery_attention_flags_failed_review_and_omits_healthy() {
             );
             // The retained ledger is unchanged: admission and push remain,
             // with their original attempt and budget.
-            let history = runtime
-                .get_task_history(&recovered.id)
-                .expect("recovered history");
+            let history =
+                task::get_task_history(&runtime, &recovered.id).expect("recovered history");
             let admitted: Vec<_> = history
                 .iter()
                 .filter(|entry| entry.event == "pr_auto_fix_admitted")

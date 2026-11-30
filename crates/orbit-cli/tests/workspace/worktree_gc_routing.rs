@@ -467,7 +467,7 @@ pub(super) fn seed_archived_run(orbit_dir: &Path, home: &Path, label: &str) -> (
     // public registered-runtime composition so machine identity, task prefix
     // and workspace binding stay identical to the CLI path. In particular,
     // a bare Core runtime would leave a fresh allocator at its default prefix.
-    use orbit_core::application::task::TaskAddParams;
+    use orbit_core::app::task::TaskAddParams;
     use orbit_core::runtime::OrbitRuntimeRoots;
     use orbit_core::test_support::fixture_engine::RunLifecycle;
     use orbit_types::workflow::JobRunState;

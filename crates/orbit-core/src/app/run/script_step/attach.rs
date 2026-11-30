@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 
 use super::output::{read_verified_script_output, verify_script_output_set};
 use crate::OrbitRuntime;
-use crate::application::task::TaskUpdateParams;
+use crate::app::task::TaskUpdateParams;
 
 const ACTION: &str = "attach_script_files";
 

@@ -66,7 +66,7 @@ fn an_idle_pull_drain_records_what_its_owner_kept_off_this_host() {
     task::update_task_as_human(
         owner,
         &footprint,
-        orbit_core::application::task::TaskUpdateParams {
+        orbit_core::app::task::TaskUpdateParams {
             context_files: Some(vec!["file:src/f5.rs".into()]),
             ..Default::default()
         },

@@ -26,6 +26,10 @@ use super::{
     MAX_EPISODE_AGE_HOURS, RUN_SCAN_LIMIT, TRIGGER_CONSUMER, TRIGGER_NAME, recovery_checkout_path,
 };
 use crate::OrbitRuntime;
+use crate::app::task;
+use crate::app::task::RetainedCandidate;
+use crate::app::task::SYSTEM_ACTOR_LABEL;
+use crate::app::task::TaskJobPort;
 use crate::app::task::final_recovery::{
     FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest, FinalRecoveryRequeueBound,
 };
@@ -33,9 +37,6 @@ use crate::app::task::final_recovery::{
     apply_final_recovery, final_recovery_revision, final_recovery_revision_after,
 };
 use crate::application::contracts::RetryKey;
-use crate::application::task::RetainedCandidate;
-use crate::application::task::SYSTEM_ACTOR_LABEL;
-use crate::application::task::TaskJobPort;
 
 /// Why the backstop does not run on this runtime, if it does not.
 pub fn blocked_task_recovery_disabled_reason(rt: &OrbitRuntime) -> Option<String> {
@@ -60,13 +61,15 @@ pub fn blocked_recovery_view(
     now: DateTime<Utc>,
 ) -> Result<Vec<BlockedRecoveryView>, OrbitError> {
     let mut views = Vec::new();
-    for task in rt.list_tasks_filtered(Some(TaskStatus::Blocked), None, None, None, None, None)? {
-        let history = rt.get_task_history(&task.id)?;
+    for task in
+        task::list_tasks_filtered(rt, Some(TaskStatus::Blocked), None, None, None, None, None)?
+    {
+        let history = task::get_task_history(rt, &task.id)?;
         let Some(episode) = BlockEpisode::current(&task, &history) else {
             continue;
         };
-        let comments = rt.get_task_comments(&task.id)?;
-        let artifacts = rt.get_task_artifact_manifest(&task.id)?;
+        let comments = task::get_task_comments(rt, &task.id)?;
+        let artifacts = task::get_task_artifact_manifest(rt, &task.id)?;
         let disposition = episode_disposition(
             &episode,
             task.updated_at,
@@ -170,7 +173,7 @@ pub(crate) fn run_blocked_task_recovery_tick_with(
         {
             continue;
         }
-        let task = rt.get_task(&view.episode.task_id)?;
+        let task = task::get_task(rt, &view.episode.task_id)?;
         let input = BlockedRecoveryInput {
             task_id: task.id.clone(),
             episode_key: key,
@@ -199,7 +202,7 @@ pub(crate) fn blocked_recovery_still_current(
     rt: &OrbitRuntime,
     input: &BlockedRecoveryInput,
 ) -> Result<Result<BlockEpisode, String>, OrbitError> {
-    let task = rt.get_task(&input.task_id)?;
+    let task = task::get_task(rt, &input.task_id)?;
     if final_recovery_revision_after(rt, &input.observed, &task)?.changed_since(&input.observed) {
         return Ok(Err(format!(
             "task changed after the recovery was dispatched (was {} at {}, now {} at {})",
@@ -209,7 +212,7 @@ pub(crate) fn blocked_recovery_still_current(
             task.updated_at.to_rfc3339()
         )));
     }
-    let history = rt.get_task_history(&task.id)?;
+    let history = task::get_task_history(rt, &task.id)?;
     match BlockEpisode::current(&task, &history) {
         Some(episode) if episode.key() == input.episode_key => Ok(Ok(episode)),
         _ => Ok(Err(
@@ -230,7 +233,7 @@ pub(crate) fn prepare_blocked_task_recovery(
         Ok(episode) => episode,
         Err(reason) => return Ok(BlockedRecoveryPreparation::Skip { reason }),
     };
-    let task = rt.get_task(&input.task_id)?;
+    let task = task::get_task(rt, &input.task_id)?;
     let failed_run = match &episode.failed_run_id {
         Some(run_id) if rt.task_run_is_local(&task) => {
             crate::app::port::TaskJob(rt).stored_job_run(run_id)?
@@ -266,8 +269,12 @@ pub(crate) fn prepare_blocked_task_recovery(
         ),
         _ => diagnostic,
     };
-    let retained_candidate =
-        rt.retained_candidate(&task, episode.failed_run_id.as_deref(), failed_run.as_ref());
+    let retained_candidate = task::retained_candidate(
+        rt,
+        &task,
+        episode.failed_run_id.as_deref(),
+        failed_run.as_ref(),
+    );
     let (base_ref, base_sha) = recovery_base(rt)?;
     let checkout = create_recovery_checkout(rt, recovery_run_id, &base_sha)?;
     Ok(BlockedRecoveryPreparation::Ready(Box::new(
@@ -291,7 +298,7 @@ pub(crate) fn prepare_blocked_task_recovery(
 
 /// The retained candidate of `input`'s failed run, read now.
 fn episode_candidate(rt: &OrbitRuntime, input: &BlockedRecoveryInput) -> RetainedCandidate {
-    let task = match rt.get_task(&input.task_id) {
+    let task = match task::get_task(rt, &input.task_id) {
         Ok(task) => task,
         Err(error) => {
             return RetainedCandidate::Absent {
@@ -305,7 +312,12 @@ fn episode_candidate(rt: &OrbitRuntime, input: &BlockedRecoveryInput) -> Retaine
             .unwrap_or_default(),
         _ => None,
     };
-    rt.retained_candidate(&task, input.failed_run_id.as_deref(), failed_run.as_ref())
+    task::retained_candidate(
+        rt,
+        &task,
+        input.failed_run_id.as_deref(),
+        failed_run.as_ref(),
+    )
 }
 
 /// The workspace base the agent inspects and a `complete_no_diff` commit
@@ -457,7 +469,7 @@ fn backstop_unpreservable_publisher(
     input: &BlockedRecoveryInput,
     recovery_run_id: &str,
 ) -> Result<Option<(String, String)>, OrbitError> {
-    let task = rt.get_task(&input.task_id)?;
+    let task = task::get_task(rt, &input.task_id)?;
     let publisher = input
         .failed_run_id
         .clone()
@@ -621,8 +633,11 @@ fn settle_undecided_recovery_run(
             return Ok(false);
         }
     };
-    if FinalRecoveryRecord::newest_since(&rt.get_task_history(&input.task_id)?, episode.blocked_at)
-        .is_some()
+    if FinalRecoveryRecord::newest_since(
+        &task::get_task_history(rt, &input.task_id)?,
+        episode.blocked_at,
+    )
+    .is_some()
     {
         return Ok(false);
     }

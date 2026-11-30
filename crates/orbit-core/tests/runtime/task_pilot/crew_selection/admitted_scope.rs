@@ -77,10 +77,10 @@ fn admitted_scope_and_complexity_edits_preserve_execution_identity() {
 
     // Pilot's shared rerating port must respect the same backlog reservation.
     assess(&workspace, &updated, TaskComplexity::Low);
-    let reserved = workspace.runtime.get_task(&task.id).unwrap();
+    let reserved = task::get_task(&workspace.runtime, &task.id).unwrap();
     assess(&workspace, &reserved, TaskComplexity::Hard);
     assert_eq!(
-        workspace.runtime.get_task(&task.id).unwrap().crew,
+        task::get_task(&workspace.runtime, &task.id).unwrap().crew,
         task.crew
     );
     assert_eq!(redraws(&workspace, &task), 0);
@@ -229,9 +229,7 @@ fn admitted_type_edits_keep_crew_until_fresh_admission_and_explicit_correction()
         }
         assert_eq!(redraws(&workspace, &task), redraws_before);
         assert_eq!(
-            workspace
-                .runtime
-                .list_tasks()
+            task::list_tasks(&workspace.runtime)
                 .unwrap()
                 .into_iter()
                 .find(|row| row.id == task.id)
@@ -280,9 +278,7 @@ fn admitted_type_edits_keep_crew_until_fresh_admission_and_explicit_correction()
                 .unwrap();
         assert_eq!(fresh_input["crew_selection"]["crew"], "low_lane");
         assert_eq!(
-            workspace
-                .runtime
-                .get_task(&task.id)
+            task::get_task(&workspace.runtime, &task.id)
                 .unwrap()
                 .crew
                 .as_deref(),
@@ -313,9 +309,7 @@ fn admitted_type_edits_keep_crew_until_fresh_admission_and_explicit_correction()
             historical
         );
         assert!(
-            workspace
-                .runtime
-                .get_task_history(&task.id)
+            task::get_task_history(&workspace.runtime, &task.id)
                 .unwrap()
                 .iter()
                 .any(|entry| entry.event == "crew_assigned" && entry.by.starts_with("human:"))

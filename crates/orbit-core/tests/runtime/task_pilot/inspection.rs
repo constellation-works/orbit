@@ -5,6 +5,7 @@ use orbit_core::app::routine::{DiscoveredWorkspaces, RoutineWorkspaceProvider};
 use orbit_core::app::routine::{
     RoutineMachineIdentity, SweepOptions, routine_statuses_with_providers,
 };
+use orbit_core::app::task;
 use orbit_types::workspace::{Workspace as WorkspaceRecord, WorkspaceStatus};
 use std::time::Instant;
 
@@ -357,7 +358,7 @@ fn routine_status_does_not_wait_behind_a_queued_task_commit_writer() {
         let id = task.id.clone();
         std::thread::spawn(move || {
             about_to_read.send(()).unwrap();
-            runtime.get_task(&id).map(|task| task.id)
+            task::get_task(&runtime, &id).map(|task| task.id)
         })
     };
     reader_started.recv().unwrap();

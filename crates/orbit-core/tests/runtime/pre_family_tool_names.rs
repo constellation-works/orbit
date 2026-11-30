@@ -4,8 +4,8 @@
 
 use orbit_core::app::auto_task::AutoTaskBody;
 use orbit_core::app::task;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::app::workspace::reconcile_workspace_managed_artifacts;
-use orbit_core::application::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::Recovery;
 use orbit_types::plugin::InstalledPlugin;
@@ -156,8 +156,7 @@ fn add_task(runtime: &OrbitRuntime, title: &str) -> String {
 }
 
 fn history_events(runtime: &OrbitRuntime, id: &str) -> Vec<(String, String)> {
-    runtime
-        .get_task_history(id)
+    task::get_task_history(runtime, id)
         .unwrap()
         .into_iter()
         .map(|entry| (entry.event, entry.note.unwrap_or_default()))
@@ -306,7 +305,7 @@ fn upgrade_from_a_pre_family_store_rewrites_every_stored_tool_name() {
         vec!["orbit.task.artifact:put", "orbit.task.show"]
     );
 
-    let migrated = runtime.get_task(&task).unwrap();
+    let migrated = task::get_task(&runtime, &task).unwrap();
     assert_eq!(
         migrated.required_tools,
         vec!["orbit.task.artifact:put", "orbit.task.show"]
@@ -393,7 +392,7 @@ fn admission_and_mint_rewrite_pre_family_names_they_meet() {
         .unwrap();
     assert_eq!(admitted.requested_tools, vec!["orbit.task.artifact:put"]);
     assert_eq!(
-        runtime.get_task(&task).unwrap().required_tools,
+        task::get_task(&runtime, &task).unwrap().required_tools,
         vec!["orbit.task.artifact:put"]
     );
     assert!(

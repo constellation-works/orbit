@@ -12,7 +12,8 @@
 use chrono::Utc;
 use orbit_core::app::plugin::{PluginAddOptions, install_plugin};
 use orbit_core::app::run::ShipMode;
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::WorkspaceRuntimeBinding;
 use orbit_engine::Dispatch;
@@ -969,7 +970,7 @@ fn pr_mode_plugin_delivery_binds_worktree_and_completes_pr_ci_route_without_agen
         "{gh_calls}"
     );
 
-    let task = fixture.runtime.get_task(&task_id).unwrap();
+    let task = task::get_task(&fixture.runtime, &task_id).unwrap();
     assert_eq!(task.status, TaskStatus::Done);
     assert_eq!(task.github_pr_number(), Some("42"));
     assert!(

@@ -6,7 +6,7 @@ use orbit_core::app::experiment::{
     self, ExperimentActor, ExperimentChange, ExperimentDefinitionInput,
 };
 use orbit_core::app::task;
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_store::contract::{
     DiffClassCounts, ExperimentAssignment, LandedDiffSource, LandedDiffStats, ReviewableLines,
@@ -111,8 +111,7 @@ fn enroll(runtime: &OrbitRuntime, experiment_id: &str, arm_name: &str, done: boo
 }
 
 fn done_at(runtime: &OrbitRuntime, task_id: &str) -> DateTime<Utc> {
-    runtime
-        .get_task_history(task_id)
+    task::get_task_history(runtime, task_id)
         .unwrap()
         .iter()
         .rev()

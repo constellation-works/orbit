@@ -5,6 +5,7 @@ use super::definition::{ExperimentOverlay, overlay_digest};
 use super::overlay::instruction_role;
 use crate::OrbitRuntime;
 use crate::app::crew_memory::memory_key;
+use crate::app::task;
 use crate::unit::crew_pool;
 use orbit_common::OrbitError;
 use orbit_types::task::{CrewSource, Task};
@@ -49,10 +50,10 @@ fn capture_experiment_assignments(
     task_id: &str,
     rows: Vec<orbit_store::contract::ExperimentAssignment>,
 ) -> Result<CapturedExperiments, OrbitError> {
-    let task = rt.get_task(task_id)?;
+    let task = task::get_task(rt, task_id)?;
     let explicit = crew_pool::task_crew_source(rt, &task)? == Some(CrewSource::Explicit);
     let explicit_at = if explicit {
-        rt.get_task_history(task_id)?
+        task::get_task_history(rt, task_id)?
             .into_iter()
             .filter(|entry| entry.event == "crew_assigned")
             .map(|entry| entry.at)
@@ -135,7 +136,7 @@ pub(crate) fn install_experiment_capture(
                 OrbitError::PolicyDenied("claimed leaf experiment capture is missing".into())
             })?
     } else {
-        capture_task_experiments(rt, &rt.get_task(&task_id)?)?
+        capture_task_experiments(rt, &task::get_task(rt, &task_id)?)?
     };
     // An explicit run crew supersedes a crew-bearing treatment as a
     // whole: never deliver only part of an arm and count it as treated.

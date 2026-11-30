@@ -71,7 +71,7 @@ fn an_agent_session_cannot_delete_a_task_through_any_tool_path() {
     }
 
     // The refusal is real, not cosmetic: the task is still there.
-    assert!(runtime.get_task(&task_id).is_ok());
+    assert!(task::get_task(&runtime, &task_id).is_ok());
 }
 
 #[test]
@@ -85,7 +85,7 @@ fn grant_changes_and_denied_calls_share_the_authorization_audit_predicate() {
     let (_root, runtime, _repo) = crate::admission_audit::tool_support::test_runtime();
     let task = task::add_task(
         &runtime,
-        orbit_core::application::task::TaskAddParams {
+        orbit_core::app::task::TaskAddParams {
             title: "Audit grant".into(),
             ..Default::default()
         },
@@ -130,7 +130,7 @@ fn grant_changes_and_denied_calls_share_the_authorization_audit_predicate() {
     let denials = orbit_core::app::audit::audit_denials_by_operation(&runtime, None).unwrap();
     assert_eq!(denials, vec![("orbit.auto_task.update".to_string(), 1)]);
     assert_eq!(
-        runtime.get_task(&task.id).unwrap().granted_tools,
+        task::get_task(&runtime, &task.id).unwrap().granted_tools,
         ["orbit.auto_task:update"]
     );
 }

@@ -1,5 +1,6 @@
 //! Lost-reply reconciliation through the public operator request.
 use chrono::Utc;
+use orbit_core::app::task;
 use orbit_engine::RunLifecycle;
 use orbit_types::workflow::JobRunState;
 use serde_json::json;
@@ -43,7 +44,7 @@ pub(super) fn lost_spawn_reply_reconciles_the_reserved_run_after_older_retries()
         error.to_string().contains("spawn pipeline worker"),
         "{error}"
     );
-    let history = f.runtime.get_task_history(&f.task).unwrap();
+    let history = task::get_task_history(&f.runtime, &f.task).unwrap();
     assert_eq!(
         history
             .iter()

@@ -8,7 +8,7 @@ use orbit_core::app::auto_task::cursor_state_path;
 use orbit_core::app::routine::pause_routine;
 use orbit_core::app::task;
 use orbit_core::app::task::{FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest};
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::test_support::V2AuditEventInsertParams;
 use orbit_core::test_support::fixture_engine::RunLifecycle;
 use orbit_core::test_support::fixture_engine::TaskAutomationUpdate;
@@ -1246,7 +1246,12 @@ projections_test!(
         );
         assert_contains(&refused_delete, "error", "hm_fixture_remote");
         check_eq!(fs::read(&definition_path).unwrap() => definition_before; "replica mutations wrote definition");
-        check!(fixture.runtime.list_tasks_by_tags(&["auto-task:qa-sweep".into()]).unwrap().is_empty(); "replica mint created a task");
+        check!(
+            task::list_tasks_by_tags(&fixture.runtime, &["auto-task:qa-sweep".into()])
+                .unwrap()
+                .is_empty();
+            "replica mint created a task"
+        );
     }
 );
 
@@ -1503,7 +1508,7 @@ fn block_with_final_recovery(
     orbit_core::test_support::EngineHost::new(runtime)
         .apply_task_automation_update(id, update)
         .unwrap();
-    let task = runtime.get_task(id).unwrap();
+    let task = task::get_task(runtime, id).unwrap();
     let observed = task::final_recovery_revision(runtime, &task).unwrap();
     let request = FinalRecoveryRequest {
         task_id: id.to_string(),

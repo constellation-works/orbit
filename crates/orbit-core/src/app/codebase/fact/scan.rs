@@ -15,6 +15,7 @@ use super::block_cause::failed_claim_settlements;
 use super::lock_denial::{lock_denial, requester_identities};
 use super::types::{Anchor, Block};
 use crate::OrbitRuntime;
+use crate::app::task;
 
 #[derive(Debug, Clone)]
 pub(in crate::app::codebase) struct TaskFacts {
@@ -150,7 +151,7 @@ pub(in crate::app::codebase) fn scan(
     // scan's reads or something older, as stamps taken here would.
     let (tasks, stamps) = match listed {
         Some((tasks, stamps)) => (tasks, Some(stamps)),
-        None => (runtime.list_task_metadata()?, None),
+        None => (task::list_task_metadata(runtime)?, None),
     };
     let pending_links = pending_links(&tasks);
 
@@ -348,7 +349,7 @@ pub(in crate::app::codebase) fn scan_regressions(
     since: DateTime<Utc>,
 ) -> Result<CodebaseFacts, OrbitError> {
     let computed_at = Utc::now();
-    let tasks = runtime.list_task_metadata()?;
+    let tasks = task::list_task_metadata(runtime)?;
     let pending_links = pending_links(&tasks);
     let mut facts: Vec<TaskFacts> = Vec::with_capacity(tasks.len());
     for task in &tasks {
@@ -360,7 +361,7 @@ pub(in crate::app::codebase) fn scan_regressions(
             // A failed history read cannot certify a time-window count, so the
             // unreadable task is excluded from the window rather than given
             // its update time or an empty history.
-            match runtime.get_task_history(&task.id) {
+            match task::get_task_history(runtime, &task.id) {
                 Ok(history) => Some(entered(&history, TaskStatus::Done).unwrap_or(task.updated_at)),
                 Err(error) => {
                     tracing::warn!(task_id = %task.id, %error, "riskiness: task history unreadable; excluding task from window");

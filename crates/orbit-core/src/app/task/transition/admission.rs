@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::task;
 
 /// Lifecycle half of workflow admission: is this task's *status* one a
 /// workflow may start from?
@@ -44,7 +45,7 @@ pub(crate) fn ensure_task_can_enter_workflow_honouring_schedule(
     workflow: &str,
     honour_schedule: bool,
 ) -> Result<Task, OrbitError> {
-    let task = rt.get_task(id)?;
+    let task = task::get_task(rt, id)?;
     if matches!(task.status, TaskStatus::Backlog | TaskStatus::InProgress) {
         match crate::app::task::pilot::pilot_admission_hold(rt, id)? {
             Some(crate::app::task::pilot::PilotAdmissionHold::StaleAssessment(detail)) => {
@@ -80,7 +81,7 @@ pub(crate) fn ensure_task_can_enter_workflow_honouring_schedule(
     // its time, unless an operator's explicit-ship override names
     // that time. This one check covers explicit ship, the gate's dispatch
     // re-check and worktree admission.
-    if honour_schedule && let Some(hold) = rt.schedule_hold(&task)? {
+    if honour_schedule && let Some(hold) = task::schedule_hold(rt, &task)? {
         return Err(hold.refusal(id));
     }
     if workflow_admissible_statuses().contains(&task.status) {
@@ -122,7 +123,7 @@ pub(crate) fn admit_task_for_workflow_as_system(
     } else {
         workflow
     };
-    rt.with_task_write_locked(id, || admit_task_for_workflow_locked(rt, id, workflow))
+    task::with_task_write_locked(rt, id, || admit_task_for_workflow_locked(rt, id, workflow))
 }
 
 /// Admit under the per-task write lock: start a `backlog` task, or

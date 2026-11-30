@@ -5,7 +5,7 @@
 
 use chrono::Utc;
 use orbit_core::app::task;
-use orbit_core::application::task::TaskUpdateParams;
+use orbit_core::app::task::TaskUpdateParams;
 use orbit_engine::RunLifecycle;
 use orbit_engine::{FinalRecoveryAdmission, FinalRecoveryApplied, TaskAutomationUpdate};
 use orbit_types::task::{ContextWideningStep, TaskComment};
@@ -32,11 +32,13 @@ fn admitted(fixture: &Fixture) -> (String, String) {
 type Change<'a> = dyn Fn(&str) + 'a;
 
 fn updated_at(fixture: &Fixture, task: &str) -> chrono::DateTime<Utc> {
-    fixture.runtime.get_task(task).unwrap().updated_at
+    task::get_task(&fixture.runtime, task).unwrap().updated_at
 }
 
 fn context_files(fixture: &Fixture, task: &str) -> Vec<String> {
-    fixture.runtime.get_task(task).unwrap().context_files
+    task::get_task(&fixture.runtime, task)
+        .unwrap()
+        .context_files
 }
 
 /// Widen `task` over `path` as a recovery agent's repair in `run` does.

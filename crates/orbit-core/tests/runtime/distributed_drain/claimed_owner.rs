@@ -9,6 +9,7 @@
 //! Its artifact writes never reach the reserved review namespace, which only
 //! its gate's host-owned channel writes.
 
+use orbit_core::app::task;
 use orbit_engine::RunLifecycle;
 
 use super::claimed_review::{ReviewedLeaf, revision};
@@ -138,18 +139,16 @@ fn a_claimed_worker_files_follow_up_work_only_from_its_active_claim() {
     assert_eq!(friction["during_task"], leaf.task, "{friction}");
 
     let (_, worker) = leaf.claim();
-    leaf.pair
-        .wire
-        .owner
-        .mutate_execution_claim(
-            Some(&worker),
-            "release",
-            &ClaimMutation::Release(ClaimEvidence {
-                summary: Some("The executor gave the claim back.".into()),
-                ..ClaimEvidence::default()
-            }),
-        )
-        .expect("the executor releases its claim");
+    task::mutate_execution_claim(
+        &leaf.pair.wire.owner,
+        Some(&worker),
+        "release",
+        &ClaimMutation::Release(ClaimEvidence {
+            summary: Some("The executor gave the claim back.".into()),
+            ..ClaimEvidence::default()
+        }),
+    )
+    .expect("the executor releases its claim");
     let stale = add(spawned).unwrap_err();
     assert!(stale.contains("stale_claim"), "{stale}");
 }
@@ -203,16 +202,16 @@ fn a_claimed_workers_model_free_friction_uses_claim_attribution() {
     assert_eq!(friction_count(), before + 2);
 
     let (_, worker) = leaf.claim();
-    owner
-        .mutate_execution_claim(
-            Some(&worker),
-            "model-free-friction-release",
-            &ClaimMutation::Release(ClaimEvidence {
-                summary: Some("The executor gave the claim back.".into()),
-                ..ClaimEvidence::default()
-            }),
-        )
-        .expect("the executor releases its claim");
+    task::mutate_execution_claim(
+        owner,
+        Some(&worker),
+        "model-free-friction-release",
+        &ClaimMutation::Release(ClaimEvidence {
+            summary: Some("The executor gave the claim back.".into()),
+            ..ClaimEvidence::default()
+        }),
+    )
+    .expect("the executor releases its claim");
     let stale = leaf
         .bound
         .run_tool(
@@ -502,8 +501,7 @@ fn agent_input_cannot_select_host_updates_or_escape_the_worker_allowlist() {
         .unwrap();
     assert_eq!(updated["execution_summary"], "host-owned summary");
     assert!(
-        owner
-            .get_task_history(&leaf.task)
+        task::get_task_history(owner, &leaf.task)
             .unwrap()
             .iter()
             .any(|entry| entry.note.as_deref() == Some("host-owned note"))
@@ -617,9 +615,9 @@ fn a_claimed_worker_cannot_plant_review_records_that_its_gate_still_writes() {
             owner
                 .run_tool("orbit.task.show", json!({"id": task}))
                 .unwrap(),
-            owner.get_task_artifact_manifest(&task).unwrap(),
-            owner.get_task_comments(&task).unwrap(),
-            owner.get_task_history(&task).unwrap(),
+            task::get_task_artifact_manifest(&owner, &task).unwrap(),
+            task::get_task_comments(&owner, &task).unwrap(),
+            task::get_task_history(&owner, &task).unwrap(),
         )
     };
 
@@ -638,7 +636,7 @@ fn a_claimed_worker_cannot_plant_review_records_that_its_gate_still_writes() {
         )
         .unwrap();
     owner_put("evidence/owner-worker.json", &forged).unwrap();
-    let manifest = owner.get_task_artifact_manifest(&task).unwrap();
+    let manifest = task::get_task_artifact_manifest(&owner, &task).unwrap();
     for path in ["evidence/worker.json", "evidence/owner-worker.json"] {
         assert_eq!(
             manifest
@@ -775,8 +773,7 @@ fn claim_evidence_is_searchable_without_reindex() {
         },
         ..Default::default()
     });
-    owner
-        .mutate_execution_claim(Some(&worker), "search-evidence-update", &update)
+    task::mutate_execution_claim(&owner, Some(&worker), "search-evidence-update", &update)
         .expect("the bound worker's update commits");
     assert!(
         search("quasarclaimcomment"),
@@ -789,12 +786,10 @@ fn claim_evidence_is_searchable_without_reindex() {
 
     // Replay: the receipt returns the original result, commits nothing,
     // and the evidence stays singly recorded and searchable.
-    owner
-        .mutate_execution_claim(Some(&worker), "search-evidence-update", &update)
+    task::mutate_execution_claim(&owner, Some(&worker), "search-evidence-update", &update)
         .expect("the same mutation replays its receipt");
     assert_eq!(
-        owner
-            .get_task_comments(&task)
+        task::get_task_comments(&owner, &task)
             .unwrap()
             .iter()
             .filter(|comment| comment.message.contains("quasarclaimcomment"))
@@ -804,17 +799,17 @@ fn claim_evidence_is_searchable_without_reindex() {
     );
     assert!(search("quasarclaimcomment"));
 
-    owner
-        .mutate_execution_claim(
-            Some(&worker),
-            "search-evidence-release",
-            &ClaimMutation::Release(ClaimEvidence {
-                summary: Some("The leaf gave the claim back.".into()),
-                comment: Some("Settlement quasarsettlementcomment recorded.".into()),
-                ..Default::default()
-            }),
-        )
-        .expect("the bound worker releases its claim");
+    task::mutate_execution_claim(
+        &owner,
+        Some(&worker),
+        "search-evidence-release",
+        &ClaimMutation::Release(ClaimEvidence {
+            summary: Some("The leaf gave the claim back.".into()),
+            comment: Some("Settlement quasarsettlementcomment recorded.".into()),
+            ..Default::default()
+        }),
+    )
+    .expect("the bound worker releases its claim");
     assert!(
         search("quasarsettlementcomment"),
         "the settlement comment is searchable without a reindex"

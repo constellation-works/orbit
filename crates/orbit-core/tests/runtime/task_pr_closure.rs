@@ -303,7 +303,7 @@ fn landing_through_a_pr_closes_the_tasks_other_orbit_prs_naming_the_landing() {
         .expect("complete the task");
 
     assert_eq!(
-        fx.runtime.get_task(&task_id).unwrap().status,
+        task::get_task(&fx.runtime, &task_id).unwrap().status,
         TaskStatus::Done
     );
     assert_eq!(
@@ -424,7 +424,7 @@ fn archiving_a_done_task_keeps_the_pr_its_approval_left_open() {
     task::archive_task_as_operator(&fx.runtime, &task_id, false).expect("archive the task");
 
     assert_eq!(
-        fx.runtime.get_task(&task_id).unwrap().status,
+        task::get_task(&fx.runtime, &task_id).unwrap().status,
         TaskStatus::Archived
     );
     assert_eq!(
@@ -464,7 +464,7 @@ fn a_new_run_leaves_blocked_prs_open() {
     task::start_task(&fx.runtime, &task_id, None, None).expect("start a new run");
 
     assert_eq!(
-        fx.runtime.get_task(&task_id).unwrap().status,
+        task::get_task(&fx.runtime, &task_id).unwrap().status,
         TaskStatus::InProgress
     );
     assert!(fx.forge.closed_numbers().is_empty());
@@ -494,7 +494,7 @@ fn forge_errors_are_warnings_and_never_fail_the_transition() {
     task::archive_task_as_operator(&fx.runtime, &listed, false)
         .expect("a failed PR lookup does not fail the archive");
     assert_eq!(
-        fx.runtime.get_task(&listed).unwrap().status,
+        task::get_task(&fx.runtime, &listed).unwrap().status,
         TaskStatus::Archived
     );
 
@@ -503,7 +503,7 @@ fn forge_errors_are_warnings_and_never_fail_the_transition() {
     task::reject_task(&fx.runtime, &closing, "no longer needed".to_string(), None)
         .expect("a failed close does not fail the rejection");
     assert_eq!(
-        fx.runtime.get_task(&closing).unwrap().status,
+        task::get_task(&fx.runtime, &closing).unwrap().status,
         TaskStatus::Rejected
     );
     assert_eq!(
@@ -653,7 +653,7 @@ fn leaving_blocked_keeps_the_failure_handoff_pr_until_its_candidate_is_discarded
     task::update_task_with_identity(
         &fx.runtime,
         &task_id,
-        orbit_core::application::task::TaskUpdateParams {
+        orbit_core::app::task::TaskUpdateParams {
             status: Some(TaskStatus::Backlog),
             discard_candidate: true,
             ..Default::default()
@@ -693,7 +693,7 @@ fn automation_requeues_close_nothing() {
         .expect("requeue the task");
 
     assert_eq!(
-        fx.runtime.get_task(&task_id).unwrap().status,
+        task::get_task(&fx.runtime, &task_id).unwrap().status,
         TaskStatus::Backlog
     );
     assert!(fx.forge.closed_numbers().is_empty());
@@ -780,12 +780,12 @@ fn a_requeue_while_the_tasks_run_is_live_closes_nothing() {
             .with_actor(orbit_core::runtime::context::ActorIdentity::human(
                 "human:operator",
             ));
-    let before = fx.runtime.get_task(&task_id).unwrap();
-    let history = fx.runtime.get_task_history(&task_id).unwrap();
+    let before = task::get_task(&fx.runtime, &task_id).unwrap();
+    let history = task::get_task_history(&fx.runtime, &task_id).unwrap();
     task::force_update_task_with_identity(
         &operator,
         &task_id,
-        orbit_core::application::task::TaskUpdateParams {
+        orbit_core::app::task::TaskUpdateParams {
             status: Some(TaskStatus::Backlog),
             ..Default::default()
         },
@@ -793,12 +793,15 @@ fn a_requeue_while_the_tasks_run_is_live_closes_nothing() {
         None,
     )
     .expect_err("force cannot bypass publication authentication");
-    assert_eq!(fx.runtime.get_task(&task_id).unwrap(), before);
-    assert_eq!(fx.runtime.get_task_history(&task_id).unwrap(), history);
+    assert_eq!(task::get_task(&fx.runtime, &task_id).unwrap(), before);
+    assert_eq!(
+        task::get_task_history(&fx.runtime, &task_id).unwrap(),
+        history
+    );
     task::force_update_task_with_identity(
         &operator,
         &task_id,
-        orbit_core::application::task::TaskUpdateParams {
+        orbit_core::app::task::TaskUpdateParams {
             status: Some(TaskStatus::Backlog),
             discard_candidate: true,
             ..Default::default()
@@ -875,7 +878,10 @@ fn a_requeue_while_a_resumed_retry_is_live_closes_nothing() {
         Some(source.run_id.as_str())
     );
     assert_eq!(
-        fx.runtime.get_task(&task_id).unwrap().job_run_id.as_deref(),
+        task::get_task(&fx.runtime, &task_id)
+            .unwrap()
+            .job_run_id
+            .as_deref(),
         Some(source.run_id.as_str()),
         "resume leaves the task bound to the terminal source"
     );
@@ -888,12 +894,12 @@ fn a_requeue_while_a_resumed_retry_is_live_closes_nothing() {
             .with_actor(orbit_core::runtime::context::ActorIdentity::human(
                 "human:operator",
             ));
-    let before = fx.runtime.get_task(&task_id).unwrap();
-    let history = fx.runtime.get_task_history(&task_id).unwrap();
+    let before = task::get_task(&fx.runtime, &task_id).unwrap();
+    let history = task::get_task_history(&fx.runtime, &task_id).unwrap();
     task::force_update_task_with_identity(
         &operator,
         &task_id,
-        orbit_core::application::task::TaskUpdateParams {
+        orbit_core::app::task::TaskUpdateParams {
             status: Some(TaskStatus::Backlog),
             ..Default::default()
         },
@@ -901,12 +907,15 @@ fn a_requeue_while_a_resumed_retry_is_live_closes_nothing() {
         None,
     )
     .expect_err("force cannot bypass publication authentication");
-    assert_eq!(fx.runtime.get_task(&task_id).unwrap(), before);
-    assert_eq!(fx.runtime.get_task_history(&task_id).unwrap(), history);
+    assert_eq!(task::get_task(&fx.runtime, &task_id).unwrap(), before);
+    assert_eq!(
+        task::get_task_history(&fx.runtime, &task_id).unwrap(),
+        history
+    );
     task::force_update_task_with_identity(
         &operator,
         &task_id,
-        orbit_core::application::task::TaskUpdateParams {
+        orbit_core::app::task::TaskUpdateParams {
             status: Some(TaskStatus::Backlog),
             discard_candidate: true,
             ..Default::default()
@@ -917,7 +926,7 @@ fn a_requeue_while_a_resumed_retry_is_live_closes_nothing() {
     .expect("force requeue under the live run");
 
     assert_eq!(
-        fx.runtime.get_task(&task_id).unwrap().status,
+        task::get_task(&fx.runtime, &task_id).unwrap().status,
         TaskStatus::Backlog
     );
     assert!(
@@ -949,7 +958,7 @@ fn leaving_a_terminal_status_or_unshelving_closes_nothing() {
     task::force_update_task_with_identity(
         &fx.runtime,
         &task_id,
-        orbit_core::application::task::TaskUpdateParams {
+        orbit_core::app::task::TaskUpdateParams {
             status: Some(TaskStatus::Backlog),
             ..Default::default()
         },
@@ -1069,7 +1078,7 @@ fn landing_does_not_close_a_sibling_delivery_named_in_an_external_ref() {
     assert_eq!(fx.forge.closed_numbers(), vec![11]);
     assert_eq!(fx.forge.still_open(), vec![12]);
     assert_eq!(
-        fx.runtime.get_task(&owner).unwrap().status,
+        task::get_task(&fx.runtime, &owner).unwrap().status,
         TaskStatus::Backlog
     );
 }

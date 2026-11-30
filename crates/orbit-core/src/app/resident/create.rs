@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 
 use crate::OrbitRuntime;
 use crate::app::task;
-use crate::application::task::{TaskAddParams, TaskRecordUpdateParams, TaskRecords};
+use crate::app::task::{TaskAddParams, TaskRecordUpdateParams, TaskRecords};
 
 /// One mandate to set up.
 #[derive(Debug, Clone)]

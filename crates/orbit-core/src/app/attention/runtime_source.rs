@@ -5,6 +5,7 @@ use super::source::{
     AttentionCandidates, AttentionSourceContext, SharedOpenTasks, attention_reason, attention_task,
     workspace_degraded,
 };
+use crate::app::task;
 use crate::{
     OrbitRuntime,
     app::run::{self, RunOwnerLiveness},
@@ -643,7 +644,7 @@ pub(super) fn read_runtime_attention(
             BTreeMap::new()
         };
         let claims = if owner {
-            runtime.inspect_execution_claims()?
+            task::inspect_execution_claims(runtime)?
         } else {
             Vec::new()
         };
@@ -749,7 +750,7 @@ pub(super) fn read_runtime_attention(
             .filter(|id| !sources.tasks.contains_key(id))
             .collect::<BTreeSet<_>>();
         if !missing.is_empty()
-            && let Ok(index) = runtime.task_status_index_for(&missing)
+            && let Ok(index) = task::task_status_index_for(runtime, &missing)
         {
             sources.terminal_tasks = index
                 .into_iter()

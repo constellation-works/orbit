@@ -6,7 +6,7 @@ use orbit_core::app::agent::{
     AgentQuery, AgentRole, agent_by_type_scorecard, agent_detail, agent_scorecard,
 };
 use orbit_core::app::task;
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task::TaskAddParams;
 use orbit_types::task::TaskStatus;
 use orbit_types::task::{DefectSeverity, RegressionEscape, RegressionNature, TaskComplexity};
 use serde_json::{Value, json};

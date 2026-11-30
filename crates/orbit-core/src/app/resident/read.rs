@@ -68,7 +68,7 @@ pub(crate) fn resident_stall_of(
     if view.state().0 != ResidentMandateState::Active {
         return Ok(None);
     }
-    let comments = rt.get_task_comments(&view.task.id)?;
+    let comments = task::get_task_comments(rt, &view.task.id)?;
     Ok(resident_stall_in(
         rt,
         view,
@@ -182,7 +182,7 @@ fn resident_status_line_json(rt: &OrbitRuntime, task_id: &str) -> Value {
 /// authority record with its grant history, open grant requests, live
 /// cycle, latest parsed checkpoint and the mandate's state.
 pub fn show_resident_mandate(rt: &OrbitRuntime, task_id: &str) -> Result<Value, OrbitError> {
-    let row = rt.get_task_row(task_id.trim())?;
+    let row = task::get_task_row(rt, task_id.trim())?;
     let now = chrono::Utc::now();
     let (view, _requests) = resident_view_in(rt, row.task, &row.history, &row.comments, now)?;
     let cycle_routine_disabled = resident_cycle_routine_disabled(rt);
@@ -243,7 +243,7 @@ pub fn list_resident_mandate_cards(
         BTreeMap::new();
     for task in tasks {
         let task_id = task.id.clone();
-        let row = match rt.get_task_row(&task_id) {
+        let row = match task::get_task_row(rt, &task_id) {
             Ok(row) => row,
             Err(error) => {
                 tracing::warn!(%error, %task_id, "resident card skipped an unreadable mandate");
@@ -382,7 +382,7 @@ fn card_cycle_authority(rt: &OrbitRuntime, task_id: &str, shown: &Value) -> Valu
     if card_cycle_target(shown).is_none() {
         return Value::Null;
     }
-    match rt.get_task_history(task_id) {
+    match task::get_task_history(rt, task_id) {
         Ok(history) => cycle_authority_json_for(shown, &history),
         Err(error) => {
             tracing::warn!(%error, %task_id, "resident card could not read cycle authority");
@@ -396,7 +396,7 @@ fn card_cycle_authority(rt: &OrbitRuntime, task_id: &str, shown: &Value) -> Valu
 /// most of a resident list read (ORB-26324), and only the mandates are
 /// needed. Callers still keep only the exact tag.
 fn list_resident_task_metadata(rt: &OrbitRuntime) -> Result<Vec<Task>, OrbitError> {
-    rt.list_task_metadata_with_any_tag(&BTreeSet::from([RESIDENT_TAG.to_string()]))
+    task::list_task_metadata_with_any_tag(rt, &BTreeSet::from([RESIDENT_TAG.to_string()]))
 }
 
 /// `orbit.resident.list`: every task tagged `resident` with a valid
@@ -412,7 +412,7 @@ pub fn list_resident_mandates(rt: &OrbitRuntime, include_ended: bool) -> Result<
             continue;
         }
         let now = chrono::Utc::now();
-        let row = rt.get_task_row(&task.id)?;
+        let row = task::get_task_row(rt, &task.id)?;
         let (view, _requests) = resident_view_in(rt, row.task, &row.history, &row.comments, now)?;
         if view.mandate.is_err() {
             continue;

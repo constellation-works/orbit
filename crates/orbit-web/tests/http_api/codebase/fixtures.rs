@@ -3,7 +3,7 @@
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_core::app::task;
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::test_support::fixture_engine::Dispatch;
 use orbit_core::test_support::fixture_store::AuditEventInsertParams;
 use orbit_types::task::TaskStatus;
@@ -795,7 +795,8 @@ pub(in super::super) fn pilot_receipt_with(
     // Exercise both persisted generations. Proposed cases replay synthetic
     // future histories: keep them inline so an attachment's current-time task
     // update cannot interfere with that timeline. Graded tasks use artifacts.
-    if run_id.is_some() && fixture.runtime.get_task(task_id).unwrap().status != TaskStatus::Proposed
+    if run_id.is_some()
+        && task::get_task(&fixture.runtime, task_id).unwrap().status != TaskStatus::Proposed
     {
         let path = format!("fixture-pilot/assessment-{operation_id}.json");
         let content = serde_json::to_vec(&body).unwrap();
@@ -803,7 +804,7 @@ pub(in super::super) fn pilot_receipt_with(
         task::update_task_as_human(
             &fixture.runtime,
             task_id,
-            orbit_core::application::task::TaskUpdateParams {
+            orbit_core::app::task::TaskUpdateParams {
                 upsert_artifacts: vec![orbit_types::task::TaskArtifact {
                     path: path.clone(),
                     media_type: "application/json".into(),

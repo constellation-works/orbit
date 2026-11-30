@@ -75,7 +75,7 @@ pub(super) fn read_provider_limit_waits(
             }
         }
         if dependencies.is_none() {
-            match runtime.observe_dependency_status_index(tasks) {
+            match task::observe_dependency_status_index(runtime, tasks) {
                 Ok(index) => dependencies = Some(DependencyReadiness::new(index)),
                 Err(error) => {
                     degrade(error.to_string());
@@ -89,7 +89,7 @@ pub(super) fn read_provider_limit_waits(
         {
             continue;
         }
-        let row = match runtime.observe_listed_task_row(&metadata.id) {
+        let row = match task::observe_listed_task_row(runtime, &metadata.id) {
             Ok(Some(row)) => row,
             Ok(None) => {
                 degrade(format!("{}: current task row unavailable", metadata.id));

@@ -1,7 +1,7 @@
 //! Prerequisite prose becomes durable dependencies at the real pilot boundary.
 
 use orbit_core::app::task;
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_types::task::{Task, TaskComplexity, TaskStatus};
 use serde_json::{Value, json};
 
@@ -84,19 +84,23 @@ fn named_unfinished_blockers_survive_approval_and_repilot_until_done() {
         let first = workspace.action("apply_task_pilot_results", first_input.clone());
         assert_eq!(first["status"], "succeeded", "{first}");
         assert_eq!(
-            workspace.runtime.get_task(&task.id).unwrap().dependencies(),
+            task::get_task(&workspace.runtime, &task.id)
+                .unwrap()
+                .dependencies(),
             [existing.id.clone(), blocker.id.clone()]
         );
-        let history = workspace.runtime.get_task_history(&task.id).unwrap();
+        let history = task::get_task_history(&workspace.runtime, &task.id).unwrap();
         let replay = workspace.action("apply_task_pilot_results", first_input);
         assert_eq!(replay["status"], "succeeded", "{replay}");
         assert_eq!(
-            workspace.runtime.get_task_history(&task.id).unwrap(),
+            task::get_task_history(&workspace.runtime, &task.id).unwrap(),
             history
         );
         apply(&workspace, &task, &warnings);
         assert_eq!(
-            workspace.runtime.get_task(&task.id).unwrap().dependencies(),
+            task::get_task(&workspace.runtime, &task.id)
+                .unwrap()
+                .dependencies(),
             [existing.id, blocker.id.clone()]
         );
         task::approve_task(&workspace.runtime, &task.id, None, None).unwrap();
@@ -141,7 +145,7 @@ fn terminal_missing_foreign_and_free_text_blockers_remain_warnings() {
     ] {
         let task = workspace.task("Warning-only prerequisite");
         apply(&workspace, &task, std::slice::from_ref(&warning));
-        let current = workspace.runtime.get_task(&task.id).unwrap();
+        let current = task::get_task(&workspace.runtime, &task.id).unwrap();
         assert!(current.dependencies().is_empty(), "{current:?}");
         assert_eq!(current.status, TaskStatus::Proposed);
         assert_eq!(
@@ -212,7 +216,7 @@ fn self_blockers_are_dropped_with_a_warning_and_other_metadata_applies() {
             note.contains("warning") && note.contains(&task.id),
             "{note}"
         );
-        let current = workspace.runtime.get_task(&task.id).unwrap();
+        let current = task::get_task(&workspace.runtime, &task.id).unwrap();
         let mut dependencies = vec![existing.id.clone()];
         if case >= 2 {
             dependencies.push(blocker.id.clone());
@@ -220,7 +224,7 @@ fn self_blockers_are_dropped_with_a_warning_and_other_metadata_applies() {
         assert_eq!(current.dependencies(), dependencies, "{current:?}");
         assert_eq!(current.context_files, ["file:README.md"]);
         assert_eq!(current.complexity, Some(TaskComplexity::Low));
-        let history = workspace.runtime.get_task_history(&task.id).unwrap();
+        let history = task::get_task_history(&workspace.runtime, &task.id).unwrap();
         assert!(
             history.iter().any(|event| {
                 event.event == "task_pilot_applied"
@@ -241,7 +245,7 @@ fn self_blockers_are_dropped_with_a_warning_and_other_metadata_applies() {
         assert_eq!(replay["tasks"][0]["outcome"], "already_applied");
         assert_eq!(replay["tasks"][0]["pilot_normalizations"][0], *warning);
         assert_eq!(
-            workspace.runtime.get_task_history(&task.id).unwrap(),
+            task::get_task_history(&workspace.runtime, &task.id).unwrap(),
             history
         );
     }
@@ -257,7 +261,7 @@ fn self_blockers_are_dropped_with_a_warning_and_other_metadata_applies() {
     let applied = workspace.action("apply_task_pilot_results", candidate);
     assert_eq!(applied["status"], "succeeded", "{applied}");
     assert!(applied["tasks"][0].get("pilot_normalizations").is_none());
-    let history = workspace.runtime.get_task_history(&task.id).unwrap();
+    let history = task::get_task_history(&workspace.runtime, &task.id).unwrap();
     assert!(
         history.iter().all(|event| {
             event
@@ -288,14 +292,17 @@ fn a_pilot_dependency_cycle_refuses_the_entire_assessment() {
         vec![format!("Wait for {} and {}", task.id, blocker.id)],
     ] {
         let candidate = input(&workspace, &task, &warnings);
-        let before = workspace.runtime.get_task(&task.id).unwrap();
-        let comments = workspace.runtime.get_task_comments(&task.id).unwrap();
+        let before = task::get_task(&workspace.runtime, &task.id).unwrap();
+        let comments = task::get_task_comments(&workspace.runtime, &task.id).unwrap();
         let result = workspace.action("apply_task_pilot_results", candidate);
         assert_eq!(result["status"], "failed", "{result}");
         assert_eq!(result["applied_count"], 0, "{result}");
-        assert_eq!(workspace.runtime.get_task(&task.id).unwrap(), before);
         assert_eq!(
-            workspace.runtime.get_task_comments(&task.id).unwrap(),
+            task::get_task(&workspace.runtime, &task.id).unwrap(),
+            before
+        );
+        assert_eq!(
+            task::get_task_comments(&workspace.runtime, &task.id).unwrap(),
             comments
         );
     }
@@ -320,7 +327,9 @@ fn non_orb_prefixed_blockers_become_dependencies_in_a_non_orb_workspace() {
     let warnings = vec![format!("Wait for `{}` to land.", blocker.id)];
     apply(&workspace, &task, &warnings);
     assert_eq!(
-        workspace.runtime.get_task(&task.id).unwrap().dependencies(),
+        task::get_task(&workspace.runtime, &task.id)
+            .unwrap()
+            .dependencies(),
         std::slice::from_ref(&blocker.id),
         "a named non-ORB blocker must become a dependency"
     );
@@ -337,9 +346,7 @@ fn non_orb_prefixed_blockers_become_dependencies_in_a_non_orb_workspace() {
     let free = workspace.task("Warning-only non-ORB prose");
     apply(&workspace, &free, &["Await DANI-abc".to_string()]);
     assert!(
-        workspace
-            .runtime
-            .get_task(&free.id)
+        task::get_task(&workspace.runtime, &free.id)
             .unwrap()
             .dependencies()
             .is_empty()

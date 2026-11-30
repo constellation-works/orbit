@@ -1,5 +1,6 @@
 //! Canonical evidence locators cannot alias protected review artifacts.
 
+use orbit_core::app::task;
 use orbit_types::task::TaskStatus;
 use orbit_types::workflow::{
     REVIEW_EVIDENCE_HOLD_ARTIFACT, REVIEW_GATE_ARTIFACT, REVIEW_MANIFEST_ARTIFACT,
@@ -75,11 +76,13 @@ fn reserved_aliases_and_duplicate_canonical_requirements_cannot_create_a_hold() 
         fixture.put_report(&report(&fixture, &paths));
         assert!(fixture.settle().is_err(), "refuse {paths:?}");
         assert!(
-            fixture
-                .runtime
-                .get_task_artifact(&fixture.task_id, REVIEW_EVIDENCE_HOLD_ARTIFACT)
-                .unwrap()
-                .is_none(),
+            task::get_task_artifact(
+                &fixture.runtime,
+                &fixture.task_id,
+                REVIEW_EVIDENCE_HOLD_ARTIFACT
+            )
+            .unwrap()
+            .is_none(),
             "ORB-14472: reserved aliases and duplicate canonical locators must not create a hold: {paths:?}",
         );
     }
@@ -97,12 +100,14 @@ fn valid_requirement_and_log_aliases_use_canonical_store_keys() {
     fixture.put_report(&report(&fixture, &[" evidence//./check.json/ "]));
     assert!(fixture.settle().is_err());
     let hold: ReviewEvidenceHold = serde_json::from_slice(
-        &fixture
-            .runtime
-            .get_task_artifact(&fixture.task_id, REVIEW_EVIDENCE_HOLD_ARTIFACT)
-            .unwrap()
-            .unwrap()
-            .content,
+        &task::get_task_artifact(
+            &fixture.runtime,
+            &fixture.task_id,
+            REVIEW_EVIDENCE_HOLD_ARTIFACT,
+        )
+        .unwrap()
+        .unwrap()
+        .content,
     )
     .unwrap();
     assert_eq!(hold.requirements[0].artifact, "evidence/check.json");
@@ -118,7 +123,9 @@ fn valid_requirement_and_log_aliases_use_canonical_store_keys() {
     );
     attach_as_operator(&fixture, "evidence/check.json", &evidence);
     assert_eq!(
-        fixture.runtime.get_task(&fixture.task_id).unwrap().status,
+        task::get_task(&fixture.runtime, &fixture.task_id)
+            .unwrap()
+            .status,
         TaskStatus::Backlog
     );
 }
@@ -138,12 +145,14 @@ fn distinct_requirements_keep_independent_evidence() {
     ));
     assert!(fixture.settle().is_err());
     let hold: ReviewEvidenceHold = serde_json::from_slice(
-        &fixture
-            .runtime
-            .get_task_artifact(&fixture.task_id, REVIEW_EVIDENCE_HOLD_ARTIFACT)
-            .unwrap()
-            .unwrap()
-            .content,
+        &task::get_task_artifact(
+            &fixture.runtime,
+            &fixture.task_id,
+            REVIEW_EVIDENCE_HOLD_ARTIFACT,
+        )
+        .unwrap()
+        .unwrap()
+        .content,
     )
     .unwrap();
     for (index, name) in ["first", "second"].into_iter().enumerate() {
@@ -165,21 +174,27 @@ fn distinct_requirements_keep_independent_evidence() {
         );
         if index == 0 {
             assert_eq!(
-                fixture.runtime.get_task(&fixture.task_id).unwrap().status,
+                task::get_task(&fixture.runtime, &fixture.task_id)
+                    .unwrap()
+                    .status,
                 TaskStatus::InProgress
             );
         }
     }
     assert_eq!(
-        fixture.runtime.get_task(&fixture.task_id).unwrap().status,
+        task::get_task(&fixture.runtime, &fixture.task_id)
+            .unwrap()
+            .status,
         TaskStatus::Backlog
     );
     for (index, name) in ["first", "second"].into_iter().enumerate() {
-        let log = fixture
-            .runtime
-            .get_task_artifact(&fixture.task_id, &format!("evidence/{name}.log.json"))
-            .unwrap()
-            .unwrap();
+        let log = task::get_task_artifact(
+            &fixture.runtime,
+            &fixture.task_id,
+            &format!("evidence/{name}.log.json"),
+        )
+        .unwrap()
+        .unwrap();
         let log: Value = serde_json::from_slice(&log.content).unwrap();
         assert_eq!(log["command"], format!("external check {index}"));
     }

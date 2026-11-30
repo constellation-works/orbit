@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::OrbitRuntime;
-use crate::application::task::{TaskAutomationPort, legacy_decisions};
+use crate::app::task::{TaskAutomationPort, legacy_decision};
 
 use super::super::apply::admission::PreparedTaskSnapshot;
 
@@ -54,7 +54,7 @@ pub(in super::super) fn no_target_pilot_assessment(
         }
     }
     let (status, fingerprint) =
-        legacy_decisions::no_target_pilot_assessment_marker(applied.note.as_deref()?)?;
+        legacy_decision::no_target_pilot_assessment_marker(applied.note.as_deref()?)?;
     Some(NoTargetPilotAssessment {
         status,
         fingerprint: fingerprint.to_string(),

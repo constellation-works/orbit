@@ -64,6 +64,7 @@ use std::collections::BTreeSet;
 
 use crate::OrbitRuntime;
 use crate::app::run::{RunOwnerLiveness, run_owner_liveness};
+use crate::app::task;
 use crate::runtime::run_input::carried_task_ids;
 
 /// Audit tool name of every adoption decision about an interrupted leaf.
@@ -490,7 +491,7 @@ fn claimed_execution_in_pass(
         return Ok(true);
     }
     let bound = reads.claim_bound_runs.get_or_insert_with(|| {
-        rt.resolve_execution_claims()
+        task::resolve_execution_claims(rt)
             .map(|claims| {
                 claims
                     .into_iter()
@@ -551,7 +552,7 @@ fn submit_adoption(
 /// on for good; any other unreadable task defers the run.
 fn tasks_wait_on_run(rt: &OrbitRuntime, task_ids: &BTreeSet<String>) -> Result<(), Skip> {
     for task_id in task_ids {
-        let task = match rt.get_task(task_id) {
+        let task = match task::get_task(rt, task_id) {
             Ok(task) => task,
             Err(OrbitError::NotFound { .. }) => {
                 return Err(Skip::decided(

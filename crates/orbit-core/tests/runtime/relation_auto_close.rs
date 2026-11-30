@@ -240,7 +240,7 @@ fn approving_proposed_task_does_not_resolve_friction_scenario() {
     assert_eq!(stored.record.resolved_at, None);
     assert_eq!(stored.record.resolved_by_task, None);
 
-    let task = runtime.get_task(&task_id).expect("get task");
+    let task = task::get_task(&runtime, &task_id).expect("get task");
     assert_eq!(task.status, TaskStatus::Backlog);
 }
 
@@ -320,7 +320,9 @@ fn cross_workspace_resolves_update_to_done_is_rejected_scenario() {
     assert_friction_not_local(&error, &friction_id, &owner);
     assert_friction_still_open(&runtime_a, &friction_id);
     assert_eq!(
-        runtime_b.get_task(&task_id).expect("get task").status,
+        task::get_task(&runtime_b, &task_id)
+            .expect("get task")
+            .status,
         TaskStatus::Review
     );
 }
@@ -343,7 +345,9 @@ fn cross_workspace_resolves_automation_update_is_rejected_scenario() {
     assert_friction_not_local(&error, &friction_id, &owner);
     assert_friction_still_open(&runtime_a, &friction_id);
     assert_eq!(
-        runtime_b.get_task(&task_id).expect("get task").status,
+        task::get_task(&runtime_b, &task_id)
+            .expect("get task")
+            .status,
         TaskStatus::Backlog
     );
 }
@@ -524,8 +528,7 @@ fn manual_done_settles_a_text_target_without_resolving_it_scenario() {
     assert_friction_still_open(&runtime, &text);
     let settled = format!("target={text}");
     assert!(
-        runtime
-            .get_task_history(&task)
+        task::get_task_history(&runtime, &task)
             .expect("task history")
             .iter()
             .any(|entry| entry.event == "resolves_side_effect_recovered"

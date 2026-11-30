@@ -6,7 +6,7 @@
 use chrono::{DateTime, Duration, Utc};
 use orbit_core::app::agent::{AgentRole, Owner, Problem};
 use orbit_core::app::task;
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_types::task::TaskStatus;
 use orbit_types::task::{
     DESCRIPTION_DOCUMENT, DefectSeverity, RegressionClassification, RegressionEscape,

@@ -8,9 +8,10 @@ use orbit_types::workflow::automation::members::PreparationPolicy;
 use serde_json::{Value, json};
 
 use crate::OrbitRuntime;
+use crate::app::task;
+use crate::app::task::TaskAutomationPort;
+use crate::app::task::legacy_decision;
 use crate::application::contracts::SUPERSEDED_BY_SOURCE;
-use crate::application::task::TaskAutomationPort;
-use crate::application::task::legacy_decisions;
 
 use super::super::apply::admission::PreparedTaskSnapshot;
 use super::apply_task::{CONTEXT_CREATION_CHANGED, CONTEXT_CREATION_CHANGED_DETAIL};
@@ -39,12 +40,12 @@ pub(in super::super) fn superseded_task(
     if !matches!(snapshot.status, TaskStatus::Proposed | TaskStatus::Backlog) {
         return Ok(None);
     }
-    let current = match runtime.get_task(task_id) {
+    let current = match task::get_task(runtime, task_id) {
         Ok(task) => task,
         Err(OrbitError::NotFound { .. }) => return Ok(None),
         Err(error) => return Err(error),
     };
-    let history = runtime.get_task_history(task_id)?;
+    let history = task::get_task_history(runtime, task_id)?;
     superseded_with_current(runtime, &current, &history, snapshot, policy, ci_sweep)
 }
 
@@ -93,8 +94,7 @@ pub(in super::super) fn superseded_with_current(
         )));
     }
     if matches!(current.status, TaskStatus::InProgress | TaskStatus::Review)
-        && runtime
-            .inspect_task_execution_claims(task_id)?
+        && task::inspect_task_execution_claims(runtime, task_id)?
             .iter()
             .any(|inspection| inspection.claim.phase.protects_footprint())
     {
@@ -202,7 +202,7 @@ fn records_workflow_admission(entry: &TaskHistoryEntry) -> bool {
             entry.to_status == Some(TaskStatus::InProgress)
         }
         Some(_) => false,
-        None => legacy_decisions::workflow_admission_note(entry),
+        None => legacy_decision::workflow_admission_note(entry),
     }
 }
 

@@ -14,6 +14,7 @@ use super::contract::{
 };
 use crate::OrbitRuntime;
 use crate::app::review::{ReviewSwitches, review_switches};
+use crate::app::task;
 use crate::runtime::authorization::resolved_caller_capabilities;
 
 /// What the owner reports about itself before a follower enables pull.
@@ -287,7 +288,7 @@ pub fn lookup_admission_receipt(
 /// proof of death: nothing here reclaims, rebinds, or repairs.
 pub fn inspect_distributed_claims(rt: &OrbitRuntime) -> Result<Vec<serde_json::Value>, OrbitError> {
     super::contract::ensure_distributed_owner_workspace(rt)?;
-    rt.inspect_execution_claims()?
+    task::inspect_execution_claims(rt)?
         .iter()
         .map(|claim| serde_json::to_value(claim).map_err(json_error))
         .collect()

@@ -2,7 +2,7 @@
 //! operator request, while preserving execution and failure holds.
 
 use orbit_core::app::task;
-use orbit_core::application::task::TaskUpdateParams;
+use orbit_core::app::task::TaskUpdateParams;
 use orbit_engine::RunLifecycle;
 
 use super::freshness;
@@ -40,7 +40,7 @@ fn assessed_backlog_with(workspace: &Workspace, warning: bool) -> Task {
     )
     .unwrap();
     assert_eq!(
-        workspace.runtime.get_task(&task.id).unwrap().status,
+        task::get_task(&workspace.runtime, &task.id).unwrap().status,
         TaskStatus::Backlog
     );
     task
@@ -198,16 +198,16 @@ fn manual_backlog_starts_after_edits_without_a_routine_pilot() {
                 // Record a creation grant independently of any selector or
                 // requirement edit. The assessed file is absent from the
                 // checkout but is still in the pinned source.
-                let before = workspace.runtime.get_task(&task.id).unwrap();
+                let before = task::get_task(&workspace.runtime, &task.id).unwrap();
                 assert_eq!(before.context_files, ["file:README.md"]);
                 std::fs::remove_file(workspace.repo.join("README.md")).unwrap();
-                let history = workspace.runtime.get_task_history(&task.id).unwrap();
+                let history = task::get_task_history(&workspace.runtime, &task.id).unwrap();
                 update_as(&workspace, &task, field, json!(before.context_files));
-                let after = workspace.runtime.get_task(&task.id).unwrap();
+                let after = task::get_task(&workspace.runtime, &task.id).unwrap();
                 assert_eq!(after.context_files, before.context_files);
                 assert_eq!(after.acceptance_criteria, before.acceptance_criteria);
                 assert!(
-                    workspace.runtime.get_task_history(&task.id).unwrap()[history.len()..]
+                    task::get_task_history(&workspace.runtime, &task.id).unwrap()[history.len()..]
                         .iter()
                         .any(|entry| entry.event == "context_creation_authorized")
                 );
@@ -304,7 +304,7 @@ fn manual_backlog_starts_after_edits_without_a_routine_pilot() {
                 "{refused}"
             );
             assert_eq!(
-                workspace.runtime.get_task(&task.id).unwrap().status,
+                task::get_task(&workspace.runtime, &task.id).unwrap().status,
                 TaskStatus::Backlog
             );
         }
@@ -555,9 +555,7 @@ fn only_non_edit_writes_leave_a_held_backlog_task_unselected() {
         )
         .unwrap();
     assert!(
-        workspace
-            .runtime
-            .get_task(&task.id)
+        task::get_task(&workspace.runtime, &task.id)
             .unwrap()
             .context_files
             .contains(&"file:src/widened.rs".to_string())
@@ -569,7 +567,11 @@ fn only_non_edit_writes_leave_a_held_backlog_task_unselected() {
         &workspace,
         &task,
         "context_files",
-        json!(workspace.runtime.get_task(&task.id).unwrap().context_files),
+        json!(
+            task::get_task(&workspace.runtime, &task.id)
+                .unwrap()
+                .context_files
+        ),
     );
     assert!(!selected_for_repilot(&workspace, &task));
     let clean = Workspace::new();

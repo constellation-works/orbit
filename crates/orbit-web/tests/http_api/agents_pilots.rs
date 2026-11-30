@@ -6,7 +6,7 @@ use chrono::{DateTime, Duration, Utc};
 use orbit_common::OrbitError;
 use orbit_core::app::agent::{AgentQuery, AgentRole, agent_detail, agent_scorecard};
 use orbit_core::app::task;
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::test_support::fixture_store::InvocationInsertParams;
 use orbit_types::task::TaskComplexity;
 use orbit_types::task::TaskStatus;
@@ -319,9 +319,7 @@ fn pilots_attribute_assessments_to_recorded_activity() {
                         &[],
                         &["file:src/overlap.rs"],
                     );
-                    let operation = fixture
-                        .runtime
-                        .get_task_comments(&task)
+                    let operation = task::get_task_comments(&fixture.runtime, &task)
                         .unwrap()
                         .last()
                         .unwrap()

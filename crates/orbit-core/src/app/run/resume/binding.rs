@@ -3,7 +3,7 @@ use orbit_types::workflow::{ActivityV2Spec, JobRunState, JobV2, JobV2StepBody, P
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::application::task::SYSTEM_ACTOR_LABEL;
+use crate::app::task::SYSTEM_ACTOR_LABEL;
 use crate::runtime::run::task_coupling::FINAL_RECOVERY_REQUEUED_EVENT;
 use crate::runtime::run_input::carried_task_ids;
 

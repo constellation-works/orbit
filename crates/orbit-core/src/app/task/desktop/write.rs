@@ -15,8 +15,8 @@ use super::snapshot::desktop_task_snapshot;
 use super::validation::{bounded_text, criteria, invalid};
 use crate::OrbitRuntime;
 use crate::app::task;
-use crate::application::task::TaskRecords;
-use crate::application::task::{
+use crate::app::task::TaskRecords;
+use crate::app::task::{
     SYSTEM_ACTOR_LABEL, TaskAddParams, TaskResidentPort, TaskUpdateParams, effective_actor_label,
     pending_resolves_history,
 };
@@ -154,8 +154,7 @@ pub fn desktop_task_write(
         DesktopTaskOperation::Create { .. } => unreachable!(),
     };
     // Slow PR observation precedes the bundle lock; the locked revision guards the linkage.
-    for entry in rt
-        .get_task_history(&id)?
+    for entry in task::get_task_history(rt, &id)?
         .iter()
         .filter(|h| h.event == "desktop_mutation")
     {
@@ -169,15 +168,14 @@ pub fn desktop_task_write(
         }
     }
     let pull_request = if let DesktopTaskOperation::Review { verdict, .. } = &request.operation {
-        desktop_observe_pr_head(rt, &rt.get_task(&id)?, verdict)?
+        desktop_observe_pr_head(rt, &task::get_task(rt, &id)?, verdict)?
     } else {
         None
     };
     let head = pull_request.as_ref().map(|pr| pr.head.clone());
     let mut outcome = None;
     rt.stores().tasks().with_task_write_lock(&id, &mut || {
-        for entry in rt
-            .get_task_history(&id)?
+        for entry in task::get_task_history(rt, &id)?
             .iter()
             .filter(|h| h.event == "desktop_mutation")
         {
@@ -199,7 +197,7 @@ pub fn desktop_task_write(
                 task_id: id.clone(),
             });
         }
-        let task = rt.get_task(&id)?;
+        let task = task::get_task(rt, &id)?;
         let mut fields = DesktopTaskFields::default();
         let mut crew_source = None;
         let mut comment = None;
@@ -376,7 +374,7 @@ pub(in crate::app::task) fn desktop_write_result(
         }
         // A completion committed its targets as pending with its
         // receipt; any other write only retries earlier failures.
-        rt.record_resolves_side_effects(task.status, &task);
+        task::record_resolves_side_effects(rt, task.status, &task);
         Ok(DesktopTaskWriteResult {
             snapshot: desktop_task_snapshot(rt, id, session)?,
             replayed,
@@ -395,14 +393,14 @@ fn desktop_side_effect_task(rt: &OrbitRuntime, id: &str) -> Result<Task, OrbitEr
             "injected post-lock task read failure".to_string(),
         ));
     }
-    rt.get_task(id)
+    task::get_task(rt, id)
 }
 
 /// Close the PRs of the terminal transition `request_id` committed,
 /// unless a [`DESKTOP_PR_CLOSURE_EVENT`] records that the pass already
 /// ran. A later status decision wins over the request's transition.
 fn desktop_close_transition_prs(rt: &OrbitRuntime, request_id: &str, task: &Task) {
-    let history = match rt.get_task_history(&task.id) {
+    let history = match task::get_task_history(rt, &task.id) {
         Ok(history) => history,
         Err(error) => {
             tracing::warn!(
@@ -458,7 +456,7 @@ fn desktop_close_transition_prs(rt: &OrbitRuntime, request_id: &str, task: &Task
             }
         }
     }
-    if !rt.close_task_prs_after_transition(previous, task, None) {
+    if !task::close_task_prs_after_transition(rt, previous, task, None) {
         return;
     }
     let entry = TaskHistoryEntry {
@@ -473,7 +471,7 @@ fn desktop_close_transition_prs(rt: &OrbitRuntime, request_id: &str, task: &Task
         surface: None,
         caller: None,
     };
-    if let Err(error) = rt.append_system_history(&task.id, vec![entry]) {
+    if let Err(error) = task::append_system_history(rt, &task.id, vec![entry]) {
         tracing::warn!(
             task_id = %task.id,
             %error,

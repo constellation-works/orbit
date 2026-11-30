@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use orbit_common::OrbitError;
 use orbit_types::workflow::{AutoTaskAcceptedHistory, AutoTaskDefinition};
 
-use crate::application::task::TaskAddParams;
+use crate::app::task::TaskAddParams;
 
 /// Auto-task catalog, history, dedupe and mint reads automation code calls,
 /// implemented by `auto_task`.

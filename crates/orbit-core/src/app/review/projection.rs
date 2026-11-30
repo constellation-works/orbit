@@ -12,6 +12,7 @@ use orbit_types::workflow::{REVIEW_GATE_ARTIFACT, ReviewCertificate};
 use serde_json::{Value, json};
 
 use crate::OrbitRuntime;
+use crate::app::task;
 
 /// The review gate evidence for one task, if a gate ever settled it.
 ///
@@ -29,7 +30,7 @@ pub(crate) fn task_review_projection(
     {
         return Ok(None);
     }
-    let Some(artifact) = runtime.get_task_artifact(&task.id, REVIEW_GATE_ARTIFACT)? else {
+    let Some(artifact) = task::get_task_artifact(runtime, &task.id, REVIEW_GATE_ARTIFACT)? else {
         return Ok(None);
     };
     let certificate: ReviewCertificate = match serde_json::from_slice(&artifact.content) {

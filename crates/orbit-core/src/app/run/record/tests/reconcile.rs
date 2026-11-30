@@ -126,10 +126,10 @@ fn reconciling_a_reaped_worker_mid_cancel_leaves_the_outcome_to_the_canceller() 
 
     // The operator's outcome reaches the task: backlog, not a recovery block.
     assert_eq!(
-        runtime.get_task(&task_id).expect("task").status,
+        task::get_task(&runtime, &task_id).expect("task").status,
         TaskStatus::Backlog
     );
-    let history = runtime.get_task_history(&task_id).expect("task history");
+    let history = task::get_task_history(&runtime, &task_id).expect("task history");
     assert_eq!(
         history.last().expect("cancel history").event,
         "workflow_run_cancelled"
@@ -370,13 +370,13 @@ fn reconciliation_keeps_a_rescue_candidate_for_a_host_manager_stopped_worker() {
     assert_eq!(git(&repo, &["rev-parse", &rescue_ref]), commit);
     let task = task::add_task(
         &runtime,
-        crate::application::task::TaskAddParams {
+        crate::app::task::TaskAddParams {
             title: "Stopped worker task".into(),
             ..Default::default()
         },
     )
     .expect("add task");
-    let retained = runtime.retained_candidate(&task, Some(&run.run_id), Some(&shown));
+    let retained = task::retained_candidate(&runtime, &task, Some(&run.run_id), Some(&shown));
     assert!(
         retained.summary().contains(&rescue_ref),
         "{}",

@@ -17,6 +17,7 @@ mod owner_question;
 use chrono::Utc;
 use orbit_common::security::release::sha256_hex;
 use orbit_core::app::review::{EVIDENCE_FULFILMENT_AUDIT, REVIEW_EVIDENCE_FULFILMENT_JOB};
+use orbit_core::app::task;
 use orbit_engine::RunLifecycle;
 use orbit_engine::execute_deterministic_action;
 use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
@@ -170,12 +171,14 @@ fn held(stub: Stub, command: &str) -> (Fixture, ReviewEvidenceHold) {
     }));
     run_review_pipeline(&fixture);
     let hold: ReviewEvidenceHold = serde_json::from_slice(
-        &fixture
-            .runtime
-            .get_task_artifact(&fixture.task_id, REVIEW_EVIDENCE_HOLD_ARTIFACT)
-            .unwrap()
-            .expect("the review settled into an evidence hold")
-            .content,
+        &task::get_task_artifact(
+            &fixture.runtime,
+            &fixture.task_id,
+            REVIEW_EVIDENCE_HOLD_ARTIFACT,
+        )
+        .unwrap()
+        .expect("the review settled into an evidence hold")
+        .content,
     )
     .unwrap();
     std::fs::write(fixture.repo.join("candidate.txt"), "later\n").unwrap();
@@ -262,9 +265,7 @@ fn stub_runs(fixture: &Fixture) -> Vec<String> {
 }
 
 pub(super) fn artifact(fixture: &Fixture, path: &str) -> Option<Value> {
-    fixture
-        .runtime
-        .get_task_artifact(&fixture.task_id, path)
+    task::get_task_artifact(&fixture.runtime, &fixture.task_id, path)
         .unwrap()
         .map(|artifact| serde_json::from_slice(&artifact.content).unwrap())
 }
@@ -292,9 +293,7 @@ fn audit_rows(fixture: &Fixture) -> Vec<(AuditEventStatus, Value)> {
 /// The event of the task's latest delivery decision: a status change, or a
 /// review decision that keeps the status.
 pub(super) fn latest_decision(fixture: &Fixture) -> String {
-    fixture
-        .runtime
-        .get_task_history(&fixture.task_id)
+    task::get_task_history(&fixture.runtime, &fixture.task_id)
         .unwrap()
         .iter()
         .rev()
@@ -310,7 +309,7 @@ fn assert_still_held(fixture: &Fixture, why: &str) {
 
 /// The task still waits on its hold and `evidence` was never accepted.
 fn assert_held_without(fixture: &Fixture, evidence: &str, why: &str) {
-    let task = fixture.runtime.get_task(&fixture.task_id).unwrap();
+    let task = task::get_task(&fixture.runtime, &fixture.task_id).unwrap();
     assert_eq!(task.status, TaskStatus::InProgress, "{why}");
     assert_eq!(
         latest_decision(fixture),
@@ -403,7 +402,7 @@ fn a_held_codeql_check_runs_at_the_held_commit_and_its_result_requeues_review() 
     assert_eq!(log["exit_code"], 0);
     assert_eq!(log["sarif"]["results"], 0);
 
-    let task = fixture.runtime.get_task(&fixture.task_id).unwrap();
+    let task = task::get_task(&fixture.runtime, &fixture.task_id).unwrap();
     assert_eq!(
         task.status,
         TaskStatus::Backlog,
@@ -553,10 +552,10 @@ fn a_codeql_finding_is_attached_and_routes_the_kept_candidate_to_repair() {
         "the data flow runs from source to sink"
     );
 
-    let task = fixture.runtime.get_task(&fixture.task_id).unwrap();
+    let task = task::get_task(&fixture.runtime, &fixture.task_id).unwrap();
     assert_eq!(task.status, TaskStatus::Backlog, "the hold no longer waits");
     assert_eq!(latest_decision(&fixture), "review_evidence_findings");
-    let comments = fixture.runtime.get_task_comments(&fixture.task_id).unwrap();
+    let comments = task::get_task_comments(&fixture.runtime, &fixture.task_id).unwrap();
     assert!(
         comments
             .last()
@@ -647,18 +646,19 @@ fn owner_fulfilment_refuses_reserved_aliases_in_a_persisted_hold_without_overwri
             // reaches the owner's guard independently of the report guard.
             hold.requirements[0].artifact = alias.clone();
             seed_persisted_hold(&fixture, &hold);
-            let before_gate = fixture
-                .runtime
-                .get_task_artifact(&fixture.task_id, REVIEW_GATE_ARTIFACT)
-                .unwrap()
-                .unwrap()
-                .content;
-            let before_hold = fixture
-                .runtime
-                .get_task_artifact(&fixture.task_id, REVIEW_EVIDENCE_HOLD_ARTIFACT)
-                .unwrap()
-                .unwrap()
-                .content;
+            let before_gate =
+                task::get_task_artifact(&fixture.runtime, &fixture.task_id, REVIEW_GATE_ARTIFACT)
+                    .unwrap()
+                    .unwrap()
+                    .content;
+            let before_hold = task::get_task_artifact(
+                &fixture.runtime,
+                &fixture.task_id,
+                REVIEW_EVIDENCE_HOLD_ARTIFACT,
+            )
+            .unwrap()
+            .unwrap()
+            .content;
             // Submit the actual owner workflow directly: the unsafe path
             // must be refused before any sandbox or CodeQL prerequisite.
             // Unlike a tick, this boundary check also runs on Linux hosts
@@ -686,9 +686,7 @@ fn owner_fulfilment_refuses_reserved_aliases_in_a_persisted_hold_without_overwri
                 "{alias}: {output}"
             );
             assert_eq!(
-                fixture
-                    .runtime
-                    .get_task_artifact(&fixture.task_id, REVIEW_GATE_ARTIFACT)
+                task::get_task_artifact(&fixture.runtime, &fixture.task_id, REVIEW_GATE_ARTIFACT)
                     .unwrap()
                     .unwrap()
                     .content,
@@ -696,12 +694,14 @@ fn owner_fulfilment_refuses_reserved_aliases_in_a_persisted_hold_without_overwri
                 "ORB-14472: owner evidence must never overwrite the review certificate via {alias}",
             );
             assert_eq!(
-                fixture
-                    .runtime
-                    .get_task_artifact(&fixture.task_id, REVIEW_EVIDENCE_HOLD_ARTIFACT)
-                    .unwrap()
-                    .unwrap()
-                    .content,
+                task::get_task_artifact(
+                    &fixture.runtime,
+                    &fixture.task_id,
+                    REVIEW_EVIDENCE_HOLD_ARTIFACT
+                )
+                .unwrap()
+                .unwrap()
+                .content,
                 before_hold,
                 "ORB-14472: owner evidence must never overwrite the hold via {alias}",
             );
@@ -871,12 +871,14 @@ exit 0
     }));
     run_review_pipeline(&fixture);
     let hold: ReviewEvidenceHold = serde_json::from_slice(
-        &fixture
-            .runtime
-            .get_task_artifact(&fixture.task_id, REVIEW_EVIDENCE_HOLD_ARTIFACT)
-            .unwrap()
-            .expect("a deferred-only pass holds for host evidence instead of passing")
-            .content,
+        &task::get_task_artifact(
+            &fixture.runtime,
+            &fixture.task_id,
+            REVIEW_EVIDENCE_HOLD_ARTIFACT,
+        )
+        .unwrap()
+        .expect("a deferred-only pass holds for host evidence instead of passing")
+        .content,
     )
     .unwrap();
     assert_eq!(latest_decision(&fixture), "review_awaiting_evidence");
@@ -987,7 +989,9 @@ fn a_held_host_sandbox_test_runs_at_the_held_commit_and_its_result_requeues_revi
         "the held commit's probe ran, not the moved branch's: {log}"
     );
     assert_eq!(
-        fixture.runtime.get_task(&fixture.task_id).unwrap().status,
+        task::get_task(&fixture.runtime, &fixture.task_id)
+            .unwrap()
+            .status,
         TaskStatus::Backlog,
         "receipt queues a fresh review"
     );
@@ -1170,7 +1174,7 @@ fn a_custom_codeql_command_is_refused_with_the_published_script() {
         "a refused command never runs: {log}"
     );
     assert_still_held(&fixture, "custom codeql command");
-    let comments = fixture.runtime.get_task_comments(&fixture.task_id).unwrap();
+    let comments = task::get_task_comments(&fixture.runtime, &fixture.task_id).unwrap();
     let comment = comments
         .iter()
         .rev()
@@ -1271,12 +1275,14 @@ fn held_non_executable(stub: Stub, command: &str) -> (Fixture, ReviewEvidenceHol
     }));
     run_review_pipeline(&fixture);
     let hold: ReviewEvidenceHold = serde_json::from_slice(
-        &fixture
-            .runtime
-            .get_task_artifact(&fixture.task_id, REVIEW_EVIDENCE_HOLD_ARTIFACT)
-            .unwrap()
-            .expect("the review settled into an evidence hold")
-            .content,
+        &task::get_task_artifact(
+            &fixture.runtime,
+            &fixture.task_id,
+            REVIEW_EVIDENCE_HOLD_ARTIFACT,
+        )
+        .unwrap()
+        .expect("the review settled into an evidence hold")
+        .content,
     )
     .unwrap();
     std::fs::write(fixture.repo.join("candidate.txt"), "later\n").unwrap();

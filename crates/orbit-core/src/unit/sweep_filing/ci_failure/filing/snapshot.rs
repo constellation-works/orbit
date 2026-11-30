@@ -27,7 +27,7 @@ use super::{
     OUTCOME_HINT_RATE_LIMITED, SUPPORTED_SCHEMA_VERSION,
 };
 use crate::OrbitRuntime;
-use crate::application::task::TaskAddParams;
+use crate::app::task::TaskAddParams;
 use crate::unit::sweep_filing::bounded_u64;
 use crate::unit::sweep_filing::ci_failure::dependency_fold::{
     IncompleteWaiter, split_waiters_of_deferred_leaves,

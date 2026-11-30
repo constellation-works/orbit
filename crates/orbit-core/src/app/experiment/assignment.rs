@@ -4,6 +4,7 @@
 use super::definition::{ExperimentOverlay, PopulationFilter};
 use super::record::assign_experiments;
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::unit::crew_pool;
 use chrono::Utc;
 use orbit_common::OrbitError;
@@ -141,7 +142,7 @@ pub fn force_experiment_assignment(
     task_id: &str,
     arm: &str,
 ) -> Result<Vec<ExperimentAssignment>, OrbitError> {
-    let task = rt.get_task(task_id)?;
+    let task = task::get_task(rt, task_id)?;
     if task.status.is_terminal() {
         return Err(OrbitError::InvalidInput(
             "cannot assign an experiment to a terminal task".into(),

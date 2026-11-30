@@ -11,7 +11,7 @@
 //! delivers the same comment again.
 
 use orbit_core::app::task;
-use orbit_core::application::task::TaskUpdateParams;
+use orbit_core::app::task::TaskUpdateParams;
 use orbit_engine::Dispatch;
 use orbit_engine::SteeringGateReading;
 use orbit_types::tool::WorkerInvocation;
@@ -35,7 +35,7 @@ fn operator_comment(owner: &OrbitRuntime, task: &str, message: &str) -> CommentL
         "human:operator".into(),
     )
     .expect("an operator comments on the owner's task");
-    let comments = owner.get_task_comments(task).unwrap();
+    let comments = task::get_task_comments(owner, task).unwrap();
     CommentLogMark {
         position: (comments.len() - 1) as u64,
         at: comments.last().unwrap().at,
@@ -51,8 +51,7 @@ fn outstanding(reading: SteeringGateReading) -> Vec<CommentLogMark> {
 }
 
 fn owner_deliveries(owner: &OrbitRuntime, task: &str) -> Vec<Value> {
-    owner
-        .get_task_history(task)
+    task::get_task_history(owner, task)
         .unwrap()
         .into_iter()
         .filter(|entry| entry.event == "steering_delivered")
@@ -206,16 +205,16 @@ fn a_claimed_leaf_records_steering_on_its_owner_and_settlement_keeps_it() {
     // The owner settles the second claim itself, as it does for a leaf
     // whose host went away. The watermark survives, and the leaf, whose
     // claim the owner no longer runs, certifies nothing.
-    owner
-        .mutate_execution_claim(
-            Some(&second.worker),
-            "release",
-            &ClaimMutation::Release(ClaimEvidence {
-                summary: Some("The leaf's host stopped answering.".into()),
-                ..ClaimEvidence::default()
-            }),
-        )
-        .expect("the owner releases the claim");
+    task::mutate_execution_claim(
+        &owner,
+        Some(&second.worker),
+        "release",
+        &ClaimMutation::Release(ClaimEvidence {
+            summary: Some("The leaf's host stopped answering.".into()),
+            ..ClaimEvidence::default()
+        }),
+    )
+    .expect("the owner releases the claim");
     let kept = &pair.owner_claim(&second.claim_id)["steering"];
     assert_eq!(kept["comment"]["position"], steer.position, "{kept}");
     assert_eq!(owner_deliveries(&owner, &task).len(), 1);

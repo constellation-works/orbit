@@ -271,7 +271,7 @@ fn expired_inline_publication_gets_fresh_same_pr_repair() {
         "source_run":f.source,"source_state":original,
         "grant_run":retry,"grant_state":retry_before,
         "inherited_run":inherited,"inherited_state":inherited_before,
-        "grant_history":f.runtime.get_task_history(&f.task).unwrap().into_iter()
+        "grant_history":task::get_task_history(&f.runtime, &f.task).unwrap().into_iter()
             .filter(|entry|entry.event == "pr_auto_fix_out_of_run").collect::<Vec<_>>(),
         "audit":audit,"inspection":inspection,"fresh_input":admitted})
     )
@@ -302,9 +302,7 @@ fn expired_inline_publication_gets_fresh_same_pr_repair() {
     assert_eq!(resumed["reused_branch"], f.branch);
     assert_eq!(resumed["reused_head_sha"], f.head);
     assert_eq!(resumed["prior_pull_request"], "17");
-    let log = f
-        .runtime
-        .get_task_artifact(&f.task, &format!("validation/{id}/0.json"))
+    let log = task::get_task_artifact(&f.runtime, &f.task, &format!("validation/{id}/0.json"))
         .unwrap()
         .unwrap();
     let log: Value = serde_json::from_slice(&log.content).unwrap();
@@ -373,8 +371,8 @@ pub(super) fn rework(f: &Fixture) -> Value {
 
 pub(super) fn refused_without_effects(f: &Fixture, input: Value, case: &str) -> String {
     let snapshot = || {
-        json!({"task":f.runtime.get_task(&f.task).unwrap(),
-        "history":f.runtime.get_task_history(&f.task).unwrap(),
+        json!({"task":task::get_task(&f.runtime, &f.task).unwrap(),
+        "history":task::get_task_history(&f.runtime, &f.task).unwrap(),
         "source":orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id).unwrap(),
         "refs":git(&f.repo, &["ls-remote", "origin"])})
     };
@@ -467,11 +465,11 @@ fn inline_publication_refuses_changed_proof_scope_and_lineage() {
         refused_without_effects(&f, f.request("inspect"), field);
         std::fs::write(&f.answer, answer.to_string()).unwrap();
     }
-    let task = f.runtime.get_task(&f.task).unwrap();
+    let task = task::get_task(&f.runtime, &f.task).unwrap();
     task::update_task_as_human(
         &f.runtime,
         &f.task,
-        orbit_core::application::task::TaskUpdateParams {
+        orbit_core::app::task::TaskUpdateParams {
             description: Some("A different scope".into()),
             ..Default::default()
         },
@@ -482,7 +480,7 @@ fn inline_publication_refuses_changed_proof_scope_and_lineage() {
     task::update_task_as_human(
         &f.runtime,
         &f.task,
-        orbit_core::application::task::TaskUpdateParams {
+        orbit_core::app::task::TaskUpdateParams {
             description: Some(task.description),
             ..Default::default()
         },

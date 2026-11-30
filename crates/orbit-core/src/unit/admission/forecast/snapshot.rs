@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, HashMap};
 use super::model::ForecastAdmission;
 use super::task_set::ForecastTaskSet;
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::runtime::stored::locks::{
     active_task_lock_holders, lock_context_files_for_task, lock_holder_index, task_lock_overlaps,
 };
@@ -28,8 +29,7 @@ pub(crate) fn forecast_admission(
     // the conservative earliest start rather than forecasting early work.
     for task in &mut tasks {
         if let Some(at) = task.scheduled_after(now)
-            && rt
-                .get_task_history(&task.id)
+            && task::get_task_history(rt, &task.id)
                 .is_ok_and(|history| orbit_types::task::schedule_overridden(&history, at))
         {
             task.not_before = None;

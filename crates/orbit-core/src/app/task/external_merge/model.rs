@@ -1,7 +1,7 @@
 use orbit_types::task::TaskStatus;
 use serde_json::{Value, json};
 
-use crate::application::task::NativePublicationIdentity;
+use crate::app::task::NativePublicationIdentity;
 use crate::runtime::task_pr_forge::MergedPullRequest;
 
 /// The statuses a task settles from.

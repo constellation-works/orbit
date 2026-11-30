@@ -7,7 +7,7 @@
 
 use orbit_core::app::run::{CompletionPolicy, ShipMode};
 use orbit_core::app::task;
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_types::telemetry::AuditEventStatus;
 use serde_json::json;

@@ -3,7 +3,7 @@ use orbit_auth::scope::{
     HardLeasePermission, LeasePriorityCeiling, LeaseTokenScope, LeaseTokenVerb, PrincipalClass,
 };
 use orbit_core::app::task;
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::stored::locks::lease;
 use orbit_core::test_support::{FixtureRuntime, fixture_core};
 use orbit_types::task::TaskStatus;

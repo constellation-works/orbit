@@ -123,7 +123,7 @@ fn attach_script_files_attaches_verified_outputs_and_refuses_changed_bytes() {
     use orbit_types::workflow::{JobRunState, PipelineState};
     use serde_json::json;
 
-    use crate::application::task::TaskAddParams;
+    use crate::app::task::TaskAddParams;
 
     if crate::application::run_isolated_test(std::any::type_name_of_val(
         &attach_script_files_attaches_verified_outputs_and_refuses_changed_bytes,
@@ -242,7 +242,7 @@ fn attach_script_files_attaches_verified_outputs_and_refuses_changed_bytes() {
     let output = attach(json!({"task_id": reviewed, "step": "render", "path_prefix": "render/"}))
         .expect("attach the verified outputs");
     assert_eq!(output["set_id"], set.set_id);
-    let mut artifacts = runtime.get_task_artifacts(&reviewed).unwrap();
+    let mut artifacts = task::get_task_artifacts(&runtime, &reviewed).unwrap();
     artifacts.sort_by(|a, b| a.path.cmp(&b.path));
     let paths: Vec<_> = artifacts.iter().map(|a| a.path.as_str()).collect();
     assert_eq!(paths, ["render/report.json", "render/shot.png"]);
@@ -269,5 +269,9 @@ fn attach_script_files_attaches_verified_outputs_and_refuses_changed_bytes() {
         .unwrap_err()
         .to_string();
     assert!(refused.contains("changed"), "{refused}");
-    assert!(runtime.get_task_artifacts(&later).unwrap().is_empty());
+    assert!(
+        task::get_task_artifacts(&runtime, &later)
+            .unwrap()
+            .is_empty()
+    );
 }

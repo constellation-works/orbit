@@ -12,10 +12,8 @@ use super::{refusal, rescued};
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::EXTERNAL_MERGE_SETTLED_EVENT;
-use crate::application::task::SYSTEM_ACTOR_LABEL;
-use crate::application::task::{
-    TaskJobPort, TaskRecordUpdateParams, TaskRecords, TaskWorkspaceAutoPort,
-};
+use crate::app::task::SYSTEM_ACTOR_LABEL;
+use crate::app::task::{TaskJobPort, TaskRecordUpdateParams, TaskRecords, TaskWorkspaceAutoPort};
 use crate::runtime::task_pr_forge::MergedPullRequest;
 
 /// What a settlement's landing note records besides the merge.
@@ -50,9 +48,10 @@ pub(super) fn owner_publication_revision(
     let history = match rt.stores().task_history().task_history_stamp(&task.id)? {
         Some(stamp) => stamp,
         None => {
-            let history = serde_json::to_vec(&rt.get_task_history(&task.id)?).map_err(|error| {
-                OrbitError::Store(format!("could not encode task history: {error}"))
-            })?;
+            let history =
+                serde_json::to_vec(&task::get_task_history(rt, &task.id)?).map_err(|error| {
+                    OrbitError::Store(format!("could not encode task history: {error}"))
+                })?;
             blake3::hash(&history).to_hex().to_string()
         }
     };
@@ -116,7 +115,7 @@ fn write_revoked_handoff_settlement(
             landing.head_sha
         ));
     }
-    if let Some(live) = rt.live_task_run(observed) {
+    if let Some(live) = task::live_task_run(rt, observed) {
         return Err(refusal::refused(id, &live));
     }
     if let Some(owed) = owed_settlement_hold(rt, id) {
@@ -132,7 +131,8 @@ fn write_revoked_handoff_settlement(
         landing,
         ClaimInvocation::trusted_operator(id.to_string(), revoked.claim_id.clone(), history_actor),
     )?;
-    rt.mutate_execution_claim(
+    task::mutate_execution_claim(
+        rt,
         Some(&context),
         &format!(
             "external-merge:{}:{number}:{}",
@@ -148,7 +148,7 @@ fn write_revoked_handoff_settlement(
         },
     )
     .map_err(|error| refusal::refused(id, &error.to_string()))?;
-    let task = rt.get_task(id)?;
+    let task = task::get_task(rt, id)?;
     tracing::info!(
         target: "orbit.core.external_merge",
         task_id = id,
@@ -157,8 +157,8 @@ fn write_revoked_handoff_settlement(
         claim_id = %revoked.claim_id,
         "settled a revoked handoff and its task from the pull request merged outside Orbit"
     );
-    rt.record_resolves_side_effects(observed.status, &task);
-    rt.close_task_prs_after_transition(observed.status, &task, Some(&note));
+    task::record_resolves_side_effects(rt, observed.status, &task);
+    task::close_task_prs_after_transition(rt, observed.status, &task, Some(&note));
     Ok(ExternalMergeSettlement {
         task_id: task.id,
         previous_status: observed.status,
@@ -194,8 +194,8 @@ pub(super) fn write_external_merge_settlement_as(
             (landed, note, None, backlog_delivery, owner_revision)
         }
     };
-    let task = rt.with_task_write_locked(id, || {
-        let task = rt.get_task(id)?;
+    let task = task::with_task_write_locked(rt, id, || {
+        let task = task::get_task(rt, id)?;
         if task.status != observed.status {
             return Err(refusal::refused(
                 id,
@@ -214,7 +214,7 @@ pub(super) fn write_external_merge_settlement_as(
                 "the task changed after the merge was matched",
             ));
         }
-        if let Some(live) = rt.live_task_delivery(&task) {
+        if let Some(live) = task::live_task_delivery(rt, &task) {
             return Err(refusal::refused(id, &live));
         }
         if task.status == TaskStatus::Backlog {
@@ -290,8 +290,8 @@ pub(super) fn write_external_merge_settlement_as(
         from = %observed.status,
         "settled a task from its delivery pull request merged outside Orbit"
     );
-    rt.record_resolves_side_effects(observed.status, &task);
-    rt.close_task_prs_after_transition(observed.status, &task, Some(&note));
+    task::record_resolves_side_effects(rt, observed.status, &task);
+    task::close_task_prs_after_transition(rt, observed.status, &task, Some(&note));
     Ok(ExternalMergeSettlement {
         task_id: task.id,
         previous_status: observed.status,

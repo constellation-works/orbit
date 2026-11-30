@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::super::drains::LiveLeafRun;
 use super::hosts::{self, FollowerEvidence, FollowerEvidenceStatus};
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::app::task::ProviderLimitWaits;
 use crate::runtime::engine::crew::CrewAllowlist;
 use crate::runtime::host_resource::ResourceAdmission;
@@ -154,7 +155,7 @@ pub(super) fn project_readiness_tasks(
                         "On this {} host: {wait}", runtime.host_os().map_or("unknown", |os| os.as_str())
                     )));
                     object.insert("executor_evidence".to_string(), json!(follower_evidence.task_follower_evidence(task)));
-                    if let Some(fleet) = runtime.task_host_fleet_note(task) {
+                    if let Some(fleet) = task::task_host_fleet_note(runtime, task) {
                         object.insert("host_fleet".to_string(), json!(fleet));
                     }
                 }
@@ -283,7 +284,7 @@ pub(super) fn project_readiness_tasks(
                         let fleet = snapshot
                             .task_lookup
                             .get(&excluded.id)
-                            .and_then(|task| runtime.task_host_fleet_note(task));
+                            .and_then(|task| task::task_host_fleet_note(runtime, task));
                         if let Some(fleet) = fleet {
                             object.insert("host_fleet".to_string(), json!(fleet));
                         }

@@ -11,7 +11,7 @@ use super::validation::{criteria, invalid};
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::ensure_status_change_allowed;
-use crate::application::task::{TaskJobPort, TaskUpdateParams};
+use crate::app::task::{TaskJobPort, TaskUpdateParams};
 
 fn desktop_tool_allowed(session: &ToolSessionContext, name: &str) -> Result<(), OrbitError> {
     let operation = governed_tool(name).ok_or_else(|| invalid("unknown governed operation"))?;
@@ -52,7 +52,7 @@ pub(super) fn desktop_ship_allowed(
         return Err(invalid("shipment requires backlog"));
     }
     rt.resolve_crew_for_task(None, task.crew.as_deref())?;
-    let statuses = rt.dependency_status_index([task])?;
+    let statuses = task::dependency_status_index(rt, [task])?;
     if !orbit_types::task::unmet_task_dependencies(task, &statuses).is_empty() {
         return Err(invalid("task dependencies are not complete"));
     }

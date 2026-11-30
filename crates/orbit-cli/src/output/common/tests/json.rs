@@ -4,7 +4,7 @@ use orbit_common::OrbitError;
 use orbit_common::test_env;
 use orbit_core::app::resident;
 use orbit_core::app::task;
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_types::task::TaskArtifact;
 use orbit_types::workflow::{RESIDENT_ACTION_EVENT, ResidentActionPhase, ResidentActionRow};
 use serde_json::{Value, json};
@@ -190,9 +190,7 @@ fn failed_terminal_resident_ledger_append_keeps_started_action_key() {
         "{payload}"
     );
 
-    let comments = runtime
-        .get_task_comments(&watched)
-        .expect("watched comments");
+    let comments = task::get_task_comments(&runtime, &watched).expect("watched comments");
     assert!(
         comments
             .iter()
@@ -200,8 +198,7 @@ fn failed_terminal_resident_ledger_append_keeps_started_action_key() {
         "expected task.update handler to succeed before ledger close failed: {comments:?}"
     );
 
-    let rows: Vec<ResidentActionRow> = runtime
-        .get_task_history(&mandate)
+    let rows: Vec<ResidentActionRow> = task::get_task_history(&runtime, &mandate)
         .expect("mandate history")
         .iter()
         .filter(|entry| entry.event == RESIDENT_ACTION_EVENT)
@@ -220,8 +217,7 @@ fn failed_terminal_resident_ledger_append_keeps_started_action_key() {
     let denied = error_payload(&refusal);
     assert!(denied.get("action_key").is_none(), "{denied}");
     assert_eq!(
-        runtime
-            .get_task_history(&mandate)
+        task::get_task_history(&runtime, &mandate)
             .expect("mandate history after refusal")
             .iter()
             .filter(|entry| entry.event == RESIDENT_ACTION_EVENT)

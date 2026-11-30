@@ -26,6 +26,7 @@ use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
 
 use crate::OrbitRuntime;
+use crate::app::task;
 
 /// Maximum retry-parent hops followed when a resumed delivery run reuses an
 /// earlier run's `worktree_setup` checkpoint.
@@ -879,7 +880,7 @@ fn verify_admitted_singleton_task(
     owner_run_id: &str,
     expected_task_id: &str,
 ) -> Result<(), DispatchError> {
-    let admitted = runtime.list_run_tasks(owner_run_id).map_err(|error| {
+    let admitted = task::list_run_tasks(runtime, owner_run_id).map_err(|error| {
         DispatchError::action_failed(
             action,
             format!("list tasks admitted to run '{owner_run_id}': {error}"),

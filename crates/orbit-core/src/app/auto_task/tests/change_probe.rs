@@ -8,7 +8,7 @@ use crate::OrbitRuntime;
 use crate::app::auto_task::change_probe::newest_completed_sweep;
 use crate::app::auto_task::{DEFAULT_AUTO_TASK_FILES, render_default_auto_task};
 use crate::app::task;
-use crate::application::task::{TaskAddParams, TaskUpdateParams};
+use crate::app::task::{TaskAddParams, TaskUpdateParams};
 
 fn runtime() -> OrbitRuntime {
     OrbitRuntime::in_memory().expect("build in-memory runtime")

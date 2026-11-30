@@ -9,7 +9,7 @@ use orbit_common::fs::io::{
     FileLockOptions, with_exclusive_file_lock_options, with_shared_file_lock_options,
 };
 use orbit_core::app::task;
-use orbit_core::application::task::TaskUpdateParams;
+use orbit_core::app::task::TaskUpdateParams;
 use orbit_engine::RunLifecycle;
 use orbit_types::task::TaskArtifact;
 use std::path::{Path, PathBuf};

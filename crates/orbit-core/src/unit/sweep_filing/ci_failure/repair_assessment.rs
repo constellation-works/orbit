@@ -16,6 +16,7 @@ use super::fields::value_string;
 use super::filing::CI_FAILURE_KEY_TAG_PREFIX;
 use crate::OrbitRuntime;
 use crate::app::automation::source::Source;
+use crate::app::task;
 use crate::unit::sweep_filing::duplicate_tasks::DuplicateTaskLookup;
 use crate::unit::sweep_filing::full_revision;
 
@@ -148,9 +149,7 @@ impl<'a> Assessor<'a> {
                 return Err("assessment_budget_exhausted".into());
             }
             self.remaining -= 1;
-            let owner = self
-                .runtime
-                .get_task(&candidate.id)
+            let owner = task::get_task(self.runtime, &candidate.id)
                 .map_err(|_| "completed_owner_unavailable")?;
             match self.verify(&owner, cluster) {
                 Ok(evidence) => return Ok(Some((owner.id, evidence))),
@@ -198,9 +197,7 @@ impl<'a> Assessor<'a> {
         {
             return Err("invalid_artifact_reference".into());
         }
-        let manifest = self
-            .runtime
-            .get_task_artifact_manifest(&owner.id)
+        let manifest = task::get_task_artifact_manifest(self.runtime, &owner.id)
             .map_err(|_| "artifact_manifest_unavailable")?;
         let entry = manifest
             .iter()
@@ -209,9 +206,7 @@ impl<'a> Assessor<'a> {
         if entry.size_bytes > MAX_ARTIFACT_BYTES as u64 {
             return Err("artifact_budget_exhausted".into());
         }
-        let artifact = self
-            .runtime
-            .get_task_artifact(&owner.id, path)
+        let artifact = task::get_task_artifact(self.runtime, &owner.id, path)
             .map_err(|_| "artifact_unavailable")?
             .ok_or("artifact_missing")?;
         if artifact.content.len() > MAX_ARTIFACT_BYTES {
@@ -489,7 +484,7 @@ pub(super) fn retain(
         "ci-repair-observations/{}.json",
         sha256_hex(content.as_bytes())
     );
-    if runtime.get_task_artifact(owner, &path)?.is_some() {
+    if task::get_task_artifact(runtime, owner, &path)?.is_some() {
         return Ok(Vec::new());
     }
     let first_run = cluster.runs.first().unwrap_or(&Value::Null);

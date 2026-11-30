@@ -4,7 +4,7 @@
 //! disjoint siblings still apply.
 
 use orbit_core::app::task;
-use orbit_core::application::task::TaskUpdateParams;
+use orbit_core::app::task::TaskUpdateParams;
 use orbit_engine::Dispatch;
 use orbit_tools::ReservationOwnerContext;
 
@@ -117,9 +117,7 @@ fn outcome_for<'a>(output: &'a Value, task: &Task) -> &'a Value {
 }
 
 fn pilot_applied(workspace: &Workspace, task: &Task) -> bool {
-    workspace
-        .runtime
-        .get_task_history(&task.id)
+    task::get_task_history(&workspace.runtime, &task.id)
         .unwrap()
         .iter()
         .any(|entry| entry.event == "task_pilot_applied")
@@ -166,7 +164,7 @@ fn a_state_pilot_persists_findings_from_origin_while_the_primary_branch_lags() {
     let output = claimed(&workspace, &attempt, "apply_task_pilot_results", input);
     assert_eq!(output["status"], "succeeded", "{output}");
     assert_eq!(output["applied_count"], 1, "{output}");
-    let comments = workspace.runtime.get_task_comments(&task.id).unwrap();
+    let comments = task::get_task_comments(&workspace.runtime, &task.id).unwrap();
     let audit = super::pilot_audit(&workspace.runtime, &task.id, comments.last().unwrap());
     assert_eq!(
         audit["assessment"]["assessment_rationale"],
@@ -568,7 +566,7 @@ fn context_and_instruction_edits_skip_stale_partitions_and_requeue_without_failu
             .unwrap();
             "material_changed"
         };
-        let before = workspace.runtime.get_task(&edited.id).unwrap();
+        let before = task::get_task(&workspace.runtime, &edited.id).unwrap();
         let output = apply_claim(&workspace, &attempt, &prepared);
         let skip_count = if instructions { 2 } else { 1 };
         assert_eq!(output["status"], "succeeded", "{output}");
@@ -581,7 +579,10 @@ fn context_and_instruction_edits_skip_stale_partitions_and_requeue_without_failu
         assert_eq!(outcome_for(&output, &edited)["outcome"], "superseded");
         assert_eq!(outcome_for(&output, &edited)["reason"], expected_reason);
         assert_eq!(output["partition_decisions"][0]["outcome"], "superseded");
-        assert_eq!(workspace.runtime.get_task(&edited.id).unwrap(), before);
+        assert_eq!(
+            task::get_task(&workspace.runtime, &edited.id).unwrap(),
+            before
+        );
         assert!(!pilot_applied(&workspace, &edited));
         assert_eq!(pilot_applied(&workspace, &sibling), !instructions);
         assert_eq!(

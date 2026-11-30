@@ -147,7 +147,7 @@ neither an omitted entry nor a stale grantable classification can bypass a
 row that excludes `Agent`.
 
 Task creation and grant replacement both call `validate_granted_tools` in
-[`task/grants.rs`](../../../crates/orbit-core/src/application/task/grants.rs).
+[`task/grant.rs`](../../../crates/orbit-core/src/app/task/grant.rs).
 It refuses an always-operator-only tool, naming its governed row, and reuses
 the activity's exact-canonical, registered, agent-facing and enabled admission
 rule. Disabled grants fail at filing time, including a resubmitted unchanged

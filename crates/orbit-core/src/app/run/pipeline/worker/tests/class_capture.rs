@@ -10,7 +10,7 @@ use tempfile::TempDir;
 use crate::OrbitRuntime;
 use crate::app::run::pipeline::worker::class_capture::work_class;
 use crate::app::task;
-use crate::application::task::{TaskAddParams, TaskUpdateParams};
+use crate::app::task::{TaskAddParams, TaskUpdateParams};
 use crate::runtime::host_resource::delivery::RESOURCE_CLASS_KEY;
 
 fn tags(values: &[&str]) -> Vec<String> {

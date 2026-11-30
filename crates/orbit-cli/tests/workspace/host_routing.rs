@@ -7,7 +7,7 @@
 
 use orbit_core::app::task;
 use orbit_core::app::task::{FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest};
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::test_support::fixture_engine::RunLifecycle;
 use orbit_core::test_support::fixture_engine::TaskAutomationUpdate;
@@ -281,8 +281,7 @@ fn add_task(runtime: &OrbitRuntime, title: &str) -> String {
 }
 
 fn comments_in(runtime: &OrbitRuntime, id: &str) -> Vec<String> {
-    runtime
-        .get_task_comments(id)
+    task::get_task_comments(runtime, id)
         .expect("owning task comments")
         .into_iter()
         .map(|comment| comment.message)
@@ -414,7 +413,7 @@ fn block_with_final_recovery(runtime: &OrbitRuntime, repo: &Path, id: &str, run_
             },
         )
         .unwrap();
-    let task = runtime.get_task(id).unwrap();
+    let task = task::get_task(runtime, id).unwrap();
     let observed = task::final_recovery_revision(runtime, &task).unwrap();
     let outcome = task::apply_final_recovery(
         runtime,
@@ -943,8 +942,8 @@ fn a_write_through_a_mirror_selector_is_refused_by_that_hosts_sole_writer_rule()
 fn local_task_commands_refuse_remote_selection_without_delivering_or_mutating() {
     let routed = Routed::new();
     let selector = routed.bravo_selector();
-    let local_before = routed.local_runtime.list_tasks().expect("local tasks");
-    let remote_before = routed.remote_runtime.list_tasks().expect("remote tasks");
+    let local_before = task::list_tasks(&routed.local_runtime).expect("local tasks");
+    let remote_before = task::list_tasks(&routed.remote_runtime).expect("remote tasks");
     assert!(local_before.iter().any(|task| task.id == routed.local_task));
     assert!(
         remote_before
@@ -1004,12 +1003,12 @@ fn local_task_commands_refuse_remote_selection_without_delivering_or_mutating() 
         "refused local commands never contact the remote host"
     );
     assert_eq!(
-        routed.local_runtime.list_tasks().expect("local tasks"),
+        task::list_tasks(&routed.local_runtime).expect("local tasks"),
         local_before,
         "refused commands leave the local tasks unchanged"
     );
     assert_eq!(
-        routed.remote_runtime.list_tasks().expect("remote tasks"),
+        task::list_tasks(&routed.remote_runtime).expect("remote tasks"),
         remote_before,
         "refused commands leave the remote tasks unchanged"
     );
@@ -1029,7 +1028,7 @@ fn routed_task_update_refusals_offer_a_command_that_works() {
     let routed = Routed::new();
     let id = routed.remote_task.as_str();
     let selector = routed.bravo_selector();
-    let before = routed.remote_runtime.get_task(id).unwrap();
+    let before = task::get_task(&routed.remote_runtime, id).unwrap();
     for route in [
         vec!["--workspace", selector.as_str()],
         vec!["--host", "bravo", "--workspace", "bravo-ws"],
@@ -1040,7 +1039,7 @@ fn routed_task_update_refusals_offer_a_command_that_works() {
         let (code, message) = routed.refused(&args);
         assert_eq!(code, "invalid_input", "{message}");
         assert!(message.contains("unknown PR status 'aproved'"), "{message}");
-        assert_eq!(routed.remote_runtime.get_task(id).unwrap(), before);
+        assert_eq!(task::get_task(&routed.remote_runtime, id).unwrap(), before);
         // The qualified selector needs no discovery call. Starting an MCP
         // session here proves the CLI did not refuse the typo before routing.
         assert!(
@@ -1092,7 +1091,9 @@ fn routed_task_update_refusals_offer_a_command_that_works() {
         ]);
         let expected = (!value.trim().is_empty()).then(|| value.trim().to_string());
         assert_eq!(
-            routed.remote_runtime.get_task(id).unwrap().pr_status,
+            task::get_task(&routed.remote_runtime, id)
+                .unwrap()
+                .pr_status,
             expected,
             "{value:?}"
         );
@@ -1618,10 +1619,7 @@ fn routed_tool_run_carries_the_declared_model_to_the_owner() {
     };
     let owner_task = |added: &Value| {
         let id = added["id"].as_str().expect("routed task id");
-        routed
-            .remote_runtime
-            .get_task(id)
-            .expect("task on the owning host")
+        task::get_task(&routed.remote_runtime, id).expect("task on the owning host")
     };
 
     // Flag: the same attribution the owner records for a local `--model`.
@@ -1725,7 +1723,7 @@ fn routed_status_notes_use_owner_validation() {
         &note,
         "--json",
     ]);
-    let history = routed.remote_runtime.get_task_history(id).unwrap();
+    let history = task::get_task_history(&routed.remote_runtime, id).unwrap();
     assert!(
         history
             .iter()

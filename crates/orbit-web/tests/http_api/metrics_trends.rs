@@ -5,7 +5,7 @@
 use chrono::{DateTime, Duration, Utc};
 use orbit_core::app::gc::test_support as gc;
 use orbit_core::app::task;
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::test_support::fixture_store;
 use orbit_core::test_support::fixture_store::contract::InvocationInsertParams;
 use orbit_types::task::{

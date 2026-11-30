@@ -3,7 +3,7 @@
 use chrono::{Duration, Utc};
 use orbit_core::app::run::job_run_to_json;
 use orbit_core::app::task;
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task::TaskAddParams;
 use orbit_types::workflow::{ChildDispatch, DrainWorkerLimit, JobRunTrigger, PipelineState};
 use serde_json::json;
 
@@ -787,7 +787,7 @@ fn history_failures_reports_one_row_per_task_and_root_cause() {
     ) {
         return;
     }
-    use orbit_core::application::task::TaskAddParams;
+    use orbit_core::app::task::TaskAddParams;
     use orbit_types::workflow::{PipelineState, RunRootCause};
 
     let fixture = Fixture::terminal();

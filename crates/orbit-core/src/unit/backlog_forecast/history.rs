@@ -12,7 +12,8 @@ use super::outcomes::TaskEpisodes;
 use super::persistence::SCORED_FORECASTS;
 use super::{outcomes, rework, scoring};
 use crate::OrbitRuntime;
-use crate::application::task::{SYSTEM_ACTOR_LABEL, latest_status_entry_at};
+use crate::app::task;
+use crate::app::task::{SYSTEM_ACTOR_LABEL, latest_status_entry_at};
 
 pub(super) struct LoadedForecastHistory {
     pub(super) tasks: HashMap<String, Task>,
@@ -118,7 +119,7 @@ fn cached_history<'a>(
 ) -> Option<&'a [TaskHistoryEntry]> {
     cache
         .entry(id.to_string())
-        .or_insert_with(|| match runtime.get_task_history(id) {
+        .or_insert_with(|| match task::get_task_history(runtime, id) {
             Ok(history) => Some(history),
             Err(error) => {
                 tracing::warn!(task_id = %id, %error, "backlog forecast: task history unreadable");
@@ -139,8 +140,7 @@ pub(super) fn load_forecast_history(
         .then(|| now - Duration::days(options.lookback_days));
     let min_history = options.history_tasks.unwrap_or(MIN_HISTORY_TASKS);
     let arrival_start = now - Duration::days(ARRIVAL_DAYS);
-    let tasks: HashMap<String, Task> = runtime
-        .list_task_metadata()?
+    let tasks: HashMap<String, Task> = task::list_task_metadata(runtime)?
         .into_iter()
         .map(|task| (task.id.to_string(), task))
         .collect();
@@ -184,8 +184,7 @@ pub(super) fn load_forecast_history(
         cached_history(runtime, histories, task_id)
             .and_then(|task_history| latest_status_entry_at(task_history, TaskStatus::Done))
     };
-    for row in runtime
-        .task_terminal_transitions(transitions_since)?
+    for row in task::task_terminal_transitions(runtime, transitions_since)?
         .into_iter()
         .filter(|row| row.status == TaskStatus::Done)
     {
@@ -204,8 +203,7 @@ pub(super) fn load_forecast_history(
         .filter(|(at, _)| day_start.is_none_or(|start| *at >= start))
         .count();
     if in_days < min_history {
-        let mut older: Vec<_> = runtime
-            .task_terminal_transitions(None)?
+        let mut older: Vec<_> = task::task_terminal_transitions(runtime, None)?
             .into_iter()
             .filter(|row| {
                 row.status == TaskStatus::Done

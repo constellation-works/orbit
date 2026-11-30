@@ -5,7 +5,7 @@ use orbit_types::workflow::handoff::{
     AcceptedHandoff, LandingAttempt, LandingAttemptState, LandingStartRequest, LandingStartState,
 };
 
-use crate::application::task;
+use crate::app::task;
 
 pub(super) fn settled_claim_summary_json(claim: &ClaimInspection) -> serde_json::Value {
     let location = &claim.claim.executed_on;

@@ -426,7 +426,7 @@ pub(super) fn refreshed_preparation_retry_admits_unchanged_and_refuses_drift() {
     });
     assert!(outcome.success, "{outcome:?}");
     assert_eq!(
-        f.runtime.get_task(&f.task).unwrap().status,
+        task::get_task(&f.runtime, &f.task).unwrap().status,
         TaskStatus::Done
     );
     assert_eq!(git(&checkout, &["rev-parse", "HEAD"]), f.head);
@@ -509,7 +509,7 @@ fn unchanged_publication_tail(auto_fix: bool, review: bool) {
     assert_eq!(preparation["commits_behind"], 1);
     assert_ne!(state.pipeline["sync_base"]["head_sha_before"], f.head);
     let prefix = state.step_outputs.clone();
-    let artifacts = f.runtime.get_task_artifact_manifest(&f.task).unwrap();
+    let artifacts = task::get_task_artifact_manifest(&f.runtime, &f.task).unwrap();
     let (outcome, _) = run_tail(&f);
     let outcome = outcome.unwrap_or_else(|error| {
         panic!(
@@ -532,7 +532,7 @@ fn unchanged_publication_tail(auto_fix: bool, review: bool) {
         Some(f.head.as_str())
     );
     assert_eq!(
-        f.runtime.get_task(&f.task).unwrap().status,
+        task::get_task(&f.runtime, &f.task).unwrap().status,
         TaskStatus::Done
     );
     let after = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
@@ -549,8 +549,7 @@ fn unchanged_publication_tail(auto_fix: bool, review: bool) {
         a.path.starts_with("validation/") || a.path == orbit_types::workflow::REVIEW_GATE_ARTIFACT
     }) {
         assert!(
-            f.runtime
-                .get_task_artifact_manifest(&f.task)
+            task::get_task_artifact_manifest(&f.runtime, &f.task)
                 .unwrap()
                 .iter()
                 .any(|a| a.path == artifact.path && a.sha256 == artifact.sha256)
@@ -621,7 +620,7 @@ pub(super) fn moved_base_and_empty_requirements_retry_unchanged_completion() {
         });
         assert!(outcome.success, "{outcome:?}");
         assert_eq!(
-            f.runtime.get_task(&f.task).unwrap().status,
+            task::get_task(&f.runtime, &f.task).unwrap().status,
             TaskStatus::Done
         );
         assert_eq!(git(&checkout, &["rev-parse", "HEAD"]), f.head);
@@ -714,12 +713,11 @@ pub(super) fn repeated_observation_failure_holds_after_one_retry() {
         state.final_recovery
     );
     assert_eq!(
-        f.runtime.get_task(&f.task).unwrap().status,
+        task::get_task(&f.runtime, &f.task).unwrap().status,
         TaskStatus::Review
     );
     assert!(
-        !f.runtime
-            .get_task_comments(&f.task)
+        !task::get_task_comments(&f.runtime, &f.task)
             .unwrap()
             .iter()
             .any(|c| c.message.starts_with("Pull request completion stopped")),
@@ -771,7 +769,7 @@ pub(super) fn completion_reuse_refuses_drift() {
                 task::update_task_with_identity(
                     &f.runtime,
                     &f.task,
-                    orbit_core::application::task::TaskUpdateParams {
+                    orbit_core::app::task::TaskUpdateParams {
                         description: Some("changed mandate".into()),
                         ..Default::default()
                     },
@@ -1009,8 +1007,7 @@ pub(super) fn changed_base_gets_fresh_native_validation() {
     assert_eq!(validated["decision"], "passed");
     assert_eq!(validated["tested_head"], head);
     assert!(
-        f.runtime
-            .get_task_artifact_manifest(&f.task)
+        task::get_task_artifact_manifest(&f.runtime, &f.task)
             .unwrap()
             .iter()
             .any(|a| a.path.contains("/attempts/")),
@@ -1143,7 +1140,7 @@ pub(super) fn unknown_merge_reply_is_reconciled_without_republication() {
             .contains("completion_observation_unavailable:"),
         "a lost mutation reply is never read-only authority"
     );
-    let history = f.runtime.get_task_history(&f.task).unwrap();
+    let history = task::get_task_history(&f.runtime, &f.task).unwrap();
     assert!(
         history
             .iter()
@@ -1181,7 +1178,7 @@ pub(super) fn unknown_merge_reply_is_reconciled_without_republication() {
     let result = f.action("pr_complete", input);
     assert_eq!(result["phase"], "complete");
     assert_eq!(
-        f.runtime.get_task(&f.task).unwrap().status,
+        task::get_task(&f.runtime, &f.task).unwrap().status,
         TaskStatus::Done
     );
     assert_eq!(

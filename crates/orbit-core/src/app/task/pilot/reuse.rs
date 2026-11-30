@@ -7,7 +7,8 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
 use crate::OrbitRuntime;
-use crate::application::task::TaskUpdateParams;
+use crate::app::task;
+use crate::app::task::TaskUpdateParams;
 
 const PILOT_REQUIREMENTS_EDITED_EVENT: &str = "pilot_requirements_edited";
 
@@ -66,13 +67,13 @@ fn task_pilot_assessment_from_comments(
         };
         if reassess_requirements
             && pilot_requirements_stale(
-                &rt.get_task(task_id)?,
+                &task::get_task(rt, task_id)?,
                 &audit,
                 receipt.operation_id,
-                &|| rt.get_task_history(task_id),
+                &|| task::get_task_history(rt, task_id),
             )?
         {
-            let history = rt.get_task_history(task_id)?;
+            let history = task::get_task_history(rt, task_id)?;
             let latest_applied = history
                 .iter()
                 .rev()
@@ -166,7 +167,7 @@ pub(crate) fn pilot_context_files_edit_history(
     if next.iter().collect::<BTreeSet<_>>() == current {
         return Ok(None);
     }
-    let comments = rt.get_task_comments(&task.id)?;
+    let comments = task::get_task_comments(rt, &task.id)?;
     let Some((_, receipt)) = super::pilot_receipts(&comments).next() else {
         return Ok(None);
     };

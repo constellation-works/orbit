@@ -10,6 +10,7 @@
 //! once. The busy result is told apart by its typed lock-busy class, not by
 //! SQLite's message text, so that case holds a real writer lock.
 
+use orbit_core::app::task;
 use orbit_core::runtime::OrbitRuntime;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -49,7 +50,7 @@ fn committed_task_add_stays_success_when_its_audit_insert_fails() {
         "the success document must not carry an error code: {failed}"
     );
 
-    let stored = runtime.get_task(&id).expect("the task was committed");
+    let stored = task::get_task(&runtime, &id).expect("the task was committed");
     assert_eq!(stored.title, FAILED_AUDIT_TITLE);
     let committed = tasks_titled(&runtime, FAILED_AUDIT_TITLE);
     assert_eq!(
@@ -198,8 +199,7 @@ fn add_input(repo_root: &Path, title: &str) -> Value {
 }
 
 fn tasks_titled(runtime: &OrbitRuntime, title: &str) -> Vec<String> {
-    runtime
-        .list_tasks()
+    task::list_tasks(runtime)
         .expect("list tasks")
         .into_iter()
         .filter(|task| task.title == title)

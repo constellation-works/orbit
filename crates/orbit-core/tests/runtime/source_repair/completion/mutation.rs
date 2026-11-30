@@ -1,4 +1,5 @@
 //! Public refusal and reconciliation controls for completion mutation provenance.
+use orbit_core::app::task;
 use orbit_engine::{Recovery, RunLifecycle};
 
 use super::*;
@@ -108,8 +109,7 @@ pub(crate) fn enabled_completion_refuses_repair_and_mutation_provenance() {
         if case == "local" {
             assert_ne!(git(&checkout, &["rev-parse", "HEAD"]), f.head);
             assert!(
-                f.runtime
-                    .get_task_artifact_manifest(&f.task)
+                task::get_task_artifact_manifest(&f.runtime, &f.task)
                     .unwrap()
                     .iter()
                     .any(|a| a.path.contains("/attempts/")),

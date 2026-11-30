@@ -1,6 +1,6 @@
 //! Abandoned CI repairs must stop reserving unrelated remediation paths.
 use orbit_core::app::task;
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::task_pr_forge::{ForgePullRequest, TaskPrForge};
 use orbit_engine::{Dispatch, RunLifecycle};
 use orbit_types::task::ContextWideningStep;
@@ -202,7 +202,7 @@ fn published_repair_drop(use_pull: bool) {
         );
     }
     assert_eq!(
-        f.runtime.get_task(&f.task).unwrap().context_files,
+        task::get_task(&f.runtime, &f.task).unwrap().context_files,
         ["file:source.txt"]
     );
     orbit_core::test_support::EngineHost::new(&f.runtime)
@@ -273,7 +273,7 @@ fn refused_unpublished_repair_releases_after_worktree_restoration() {
             task::update_task_as_human(
                 &f.runtime,
                 &f.task,
-                orbit_core::application::task::TaskUpdateParams {
+                orbit_core::app::task::TaskUpdateParams {
                     discard_candidate: true,
                     ..Default::default()
                 },
@@ -288,7 +288,7 @@ fn refused_unpublished_repair_releases_after_worktree_restoration() {
             "a refused repair absent from both candidate and publication must release"
         );
         assert_eq!(
-            f.runtime.get_task(&f.task).unwrap().context_files,
+            task::get_task(&f.runtime, &f.task).unwrap().context_files,
             ["file:source.txt"]
         );
     }

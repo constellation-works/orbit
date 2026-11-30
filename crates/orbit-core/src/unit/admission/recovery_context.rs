@@ -22,8 +22,9 @@ use std::path::Path;
 
 use crate::OrbitRuntime;
 use crate::app::run::{RunOwnerLiveness, run_owner_liveness};
+use crate::app::task;
+use crate::app::task::{SYSTEM_ACTOR_LABEL, TaskRecordUpdateParams, TaskRecords};
 use crate::application::contracts::EngineHostPort;
-use crate::application::task::{SYSTEM_ACTOR_LABEL, TaskRecordUpdateParams, TaskRecords};
 
 const RECONCILED: &str = "recovery_context_reconciled";
 const RUN_WINDOW: usize = 128;
@@ -48,7 +49,7 @@ pub(super) fn reconcile_recovery_context(
 }
 
 fn reconcile_task(runtime: &OrbitRuntime, metadata: &Task) -> Result<Option<Task>, OrbitError> {
-    let history = runtime.get_task_history(&metadata.id)?;
+    let history = task::get_task_history(runtime, &metadata.id)?;
     let mut repair = BTreeMap::new();
     for entry in &history {
         if entry.by == SYSTEM_ACTOR_LABEL && entry.event == CONTEXT_FILES_WIDENED_EVENT {
@@ -81,11 +82,11 @@ fn reconcile_task(runtime: &OrbitRuntime, metadata: &Task) -> Result<Option<Task
     if repair.is_empty() {
         return Ok(None);
     }
-    let task = runtime.get_task(&metadata.id)?;
+    let task = task::get_task(runtime, &metadata.id)?;
     if task.updated_at != metadata.updated_at
         || task.status.is_terminal()
         || !runtime.task_run_is_local(&task)
-        || runtime.live_task_delivery(&task).is_some()
+        || task::live_task_delivery(runtime, &task).is_some()
     {
         return Ok(None);
     }
@@ -357,10 +358,10 @@ fn reconcile_task(runtime: &OrbitRuntime, metadata: &Task) -> Result<Option<Task
         .stores()
         .tasks()
         .with_task_write_lock(&task.id, &mut || {
-            let fresh = runtime.get_task(&task.id)?;
+            let fresh = task::get_task(runtime, &task.id)?;
             if fresh.updated_at != task.updated_at
                 || fresh.status.is_terminal()
-                || runtime.live_task_delivery(&fresh).is_some()
+                || task::live_task_delivery(runtime, &fresh).is_some()
             {
                 return Ok(());
             }

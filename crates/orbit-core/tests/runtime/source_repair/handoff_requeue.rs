@@ -127,7 +127,7 @@ pub(super) fn requeue(f: &Fixture, discard: bool) -> Result<Value, orbit_common:
 }
 
 pub(super) fn status(f: &Fixture) -> TaskStatus {
-    f.runtime.get_task(&f.task).unwrap().status
+    task::get_task(&f.runtime, &f.task).unwrap().status
 }
 
 /// The index of step `id` in the fixture's pipeline definition.
@@ -213,8 +213,9 @@ pub(super) fn assert_next_run_resumes_the_published_candidate(f: &Fixture) {
 /// A refused requeue leaves the task, its history and the run's receipts as
 /// they were.
 pub(super) fn refused(f: &Fixture, discard: bool, case: &str) -> String {
-    let task = serde_json::to_value(f.runtime.get_task(&f.task).unwrap()).unwrap();
-    let history = serde_json::to_value(f.runtime.get_task_history(&f.task).unwrap()).unwrap();
+    let task = serde_json::to_value(task::get_task(&f.runtime, &f.task).unwrap()).unwrap();
+    let history =
+        serde_json::to_value(task::get_task_history(&f.runtime, &f.task).unwrap()).unwrap();
     let state = serde_json::to_value(
         orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id).unwrap(),
     )
@@ -223,12 +224,12 @@ pub(super) fn refused(f: &Fixture, discard: bool, case: &str) -> String {
         .err()
         .unwrap_or_else(|| panic!("{case}: unexpectedly requeued"));
     assert_eq!(
-        serde_json::to_value(f.runtime.get_task(&f.task).unwrap()).unwrap(),
+        serde_json::to_value(task::get_task(&f.runtime, &f.task).unwrap()).unwrap(),
         task,
         "{case}: task changed"
     );
     assert_eq!(
-        serde_json::to_value(f.runtime.get_task_history(&f.task).unwrap()).unwrap(),
+        serde_json::to_value(task::get_task_history(&f.runtime, &f.task).unwrap()).unwrap(),
         history,
         "{case}: history written"
     );
@@ -249,8 +250,7 @@ fn operator_requeue_resumes_the_failure_handoff_candidate_and_pull_request() {
     let (f, _) = escalated_handoff_fixture(None, None);
     assert_eq!(status(&f), TaskStatus::Blocked);
     assert!(
-        f.runtime
-            .transient_infra_blocked_tasks()
+        task::transient_infra_blocked_tasks(&f.runtime)
             .unwrap()
             .is_empty(),
         "an agent's escalation is not an infra block"
@@ -263,12 +263,15 @@ fn operator_requeue_resumes_the_failure_handoff_candidate_and_pull_request() {
     assert_eq!(answer["resumes"]["head_sha"], f.head);
     assert_eq!(answer["candidate_discarded"], false);
     // Only a blocked task is requeued; a repeat writes nothing.
-    let history = f.runtime.get_task_history(&f.task).unwrap().len();
+    let history = task::get_task_history(&f.runtime, &f.task).unwrap().len();
     assert!(
         requeue(&f, false).is_err(),
         "a backlog task is not requeued"
     );
-    assert_eq!(f.runtime.get_task_history(&f.task).unwrap().len(), history);
+    assert_eq!(
+        task::get_task_history(&f.runtime, &f.task).unwrap().len(),
+        history
+    );
     assert_next_run_resumes_the_published_candidate(&f);
 }
 
@@ -413,7 +416,7 @@ fn changed_or_discarded_candidates_are_refused_with_a_discard_exit() {
     task::update_task_as_human(
         &f.runtime,
         &f.task,
-        orbit_core::application::task::TaskUpdateParams {
+        orbit_core::app::task::TaskUpdateParams {
             discard_candidate: true,
             ..Default::default()
         },
@@ -424,7 +427,7 @@ fn changed_or_discarded_candidates_are_refused_with_a_discard_exit() {
     task::update_task_as_human(
         &f.runtime,
         &f.task,
-        orbit_core::application::task::TaskUpdateParams {
+        orbit_core::app::task::TaskUpdateParams {
             description: Some("Repair the remaining compiler error and its sibling".into()),
             ..Default::default()
         },
@@ -470,25 +473,23 @@ fn changed_or_discarded_candidates_are_refused_with_a_discard_exit() {
 fn a_transient_infra_block_is_requeued_onto_its_candidate_after_the_probe() {
     let (f, _) = escalated_handoff_fixture(None, Some(TransientInfrastructure::StoreLocked));
     assert_eq!(status(&f), TaskStatus::Blocked);
-    let blocked = f.runtime.transient_infra_blocked_tasks().unwrap();
+    let blocked = task::transient_infra_blocked_tasks(&f.runtime).unwrap();
     assert_eq!(blocked.len(), 1, "{blocked:?}");
     assert_eq!(blocked[0].class, TransientInfrastructure::StoreLocked);
     assert_eq!(blocked[0].pull_request.as_deref(), Some("17"));
     assert!(blocked[0].cleared, "the store takes a write now");
     assert!(!blocked[0].exhausted);
-    let requeued = f.runtime.requeue_cleared_transient_infra_blocks().unwrap();
+    let requeued = task::requeue_cleared_transient_infra_blocks(&f.runtime).unwrap();
     assert_eq!(requeued.len(), 1);
     assert_eq!(status(&f), TaskStatus::Backlog);
     assert!(
-        f.runtime
-            .transient_infra_blocked_tasks()
+        task::transient_infra_blocked_tasks(&f.runtime)
             .unwrap()
             .is_empty(),
         "the block is spent"
     );
     assert!(
-        f.runtime
-            .requeue_cleared_transient_infra_blocks()
+        task::requeue_cleared_transient_infra_blocks(&f.runtime)
             .unwrap()
             .is_empty(),
         "a repeat requeues nothing"
@@ -529,13 +530,12 @@ fn transient_requeues_are_bounded_per_publication() {
             },
         )
         .unwrap();
-    let blocked = f.runtime.transient_infra_blocked_tasks().unwrap();
+    let blocked = task::transient_infra_blocked_tasks(&f.runtime).unwrap();
     assert_eq!(blocked.len(), 1);
     assert_eq!(blocked[0].requeues, 2);
     assert!(blocked[0].exhausted);
     assert!(
-        f.runtime
-            .requeue_cleared_transient_infra_blocks()
+        task::requeue_cleared_transient_infra_blocks(&f.runtime)
             .unwrap()
             .is_empty()
     );
@@ -552,7 +552,7 @@ fn transient_requeues_are_bounded_per_publication() {
         task::update_task_as_human(
             &f.runtime,
             &f.task,
-            orbit_core::application::task::TaskUpdateParams {
+            orbit_core::app::task::TaskUpdateParams {
                 status: Some(shelf),
                 ..Default::default()
             },
@@ -574,7 +574,7 @@ fn nothing_is_requeued_until_the_publishing_run_stops() {
     let (f, _) =
         escalated_handoff_fixture_with(None, Some(TransientInfrastructure::StoreLocked), &|f| {
             assert_eq!(status(f), TaskStatus::Blocked, "blocked before the handoff");
-            let blocked = f.runtime.transient_infra_blocked_tasks().unwrap();
+            let blocked = task::transient_infra_blocked_tasks(&f.runtime).unwrap();
             assert_eq!(blocked.len(), 1, "{blocked:?}");
             assert_eq!(blocked[0].pull_request, None, "nothing published yet");
             assert!(
@@ -585,8 +585,7 @@ fn nothing_is_requeued_until_the_publishing_run_stops() {
                 "{blocked:?}"
             );
             assert!(
-                f.runtime
-                    .requeue_cleared_transient_infra_blocks()
+                task::requeue_cleared_transient_infra_blocks(&f.runtime)
                     .unwrap()
                     .is_empty()
             );
@@ -615,14 +614,14 @@ fn a_human_word_on_a_transient_block_stands() {
     task::update_task_as_human(
         &f.runtime,
         &f.task,
-        orbit_core::application::task::TaskUpdateParams {
+        orbit_core::app::task::TaskUpdateParams {
             comment: Some("Holding this one: the lock holder is under investigation.".into()),
             ..Default::default()
         },
         "human".into(),
     )
     .unwrap();
-    let blocked = f.runtime.transient_infra_blocked_tasks().unwrap();
+    let blocked = task::transient_infra_blocked_tasks(&f.runtime).unwrap();
     assert_eq!(blocked.len(), 1);
     assert!(
         blocked[0]
@@ -638,8 +637,7 @@ fn a_human_word_on_a_transient_block_stands() {
 
 /// History entries of `event` recorded by Orbit on the fixture task.
 pub(super) fn recorded(f: &Fixture, event: &str) -> usize {
-    f.runtime
-        .get_task_history(&f.task)
+    task::get_task_history(&f.runtime, &f.task)
         .unwrap()
         .iter()
         .filter(|entry| entry.event == event && entry.by == "system")
@@ -700,8 +698,7 @@ fn automatic_authentication_failures_are_bounded() {
         let forge_calls_before =
             std::fs::read_to_string(&attempts).map_or(0, |calls| calls.lines().count());
         assert!(
-            f.runtime
-                .requeue_cleared_transient_infra_blocks()
+            task::requeue_cleared_transient_infra_blocks(&f.runtime)
                 .unwrap()
                 .is_empty(),
             "transient forge errors leave the publication blocked"
@@ -720,7 +717,7 @@ fn automatic_authentication_failures_are_bounded() {
 
     assert_eq!(recorded(&f, TRANSIENT_INFRA_REQUEUE_REFUSED_EVENT), 0);
     let forge_calls_at_cap = std::fs::read_to_string(&attempts).unwrap().lines().count();
-    let blocked = f.runtime.transient_infra_blocked_tasks().unwrap();
+    let blocked = task::transient_infra_blocked_tasks(&f.runtime).unwrap();
     assert_eq!(blocked.len(), 1, "{blocked:?}");
     assert!(
         blocked[0]
@@ -734,8 +731,7 @@ fn automatic_authentication_failures_are_bounded() {
     // do not retry, append deferral records, or release the blocked task.
     for _ in 0..2 {
         assert!(
-            f.runtime
-                .requeue_cleared_transient_infra_blocks()
+            task::requeue_cleared_transient_infra_blocks(&f.runtime)
                 .unwrap()
                 .is_empty()
         );
@@ -779,15 +775,14 @@ fn a_refused_publication_is_recorded_once() {
         .unwrap();
     for _ in 0..2 {
         assert!(
-            f.runtime
-                .requeue_cleared_transient_infra_blocks()
+            task::requeue_cleared_transient_infra_blocks(&f.runtime)
                 .unwrap()
                 .is_empty()
         );
     }
     assert_eq!(recorded(&f, TRANSIENT_INFRA_REQUEUE_REFUSED_EVENT), 1);
     assert_eq!(status(&f), TaskStatus::Blocked);
-    let blocked = f.runtime.transient_infra_blocked_tasks().unwrap();
+    let blocked = task::transient_infra_blocked_tasks(&f.runtime).unwrap();
     assert!(
         blocked[0]
             .held
@@ -850,8 +845,7 @@ fn a_requeue_without_a_receipt_refuses_an_unbound_pull_request() {
     state.failure_activity_checkpoint = None;
     orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &state).unwrap();
     assert!(
-        f.runtime
-            .get_task(&f.task)
+        task::get_task(&f.runtime, &f.task)
             .unwrap()
             .github_pr_number()
             .is_some()
@@ -871,7 +865,7 @@ pub(super) fn plain_backlog(f: &Fixture, discard: bool) -> Result<(), orbit_comm
         task::update_task_as_human(
             &f.runtime,
             &f.task,
-            orbit_core::application::task::TaskUpdateParams {
+            orbit_core::app::task::TaskUpdateParams {
                 status: Some(TaskStatus::Backlog),
                 discard_candidate: true,
                 ..Default::default()
@@ -889,18 +883,19 @@ pub(super) fn plain_backlog(f: &Fixture, discard: bool) -> Result<(), orbit_comm
 
 /// A refused plain update leaves the task and its history as they were.
 fn plain_refused(f: &Fixture, case: &str) -> String {
-    let task = serde_json::to_value(f.runtime.get_task(&f.task).unwrap()).unwrap();
-    let history = serde_json::to_value(f.runtime.get_task_history(&f.task).unwrap()).unwrap();
+    let task = serde_json::to_value(task::get_task(&f.runtime, &f.task).unwrap()).unwrap();
+    let history =
+        serde_json::to_value(task::get_task_history(&f.runtime, &f.task).unwrap()).unwrap();
     let error = plain_backlog(f, false)
         .err()
         .unwrap_or_else(|| panic!("{case}: unexpectedly returned to backlog"));
     assert_eq!(
-        serde_json::to_value(f.runtime.get_task(&f.task).unwrap()).unwrap(),
+        serde_json::to_value(task::get_task(&f.runtime, &f.task).unwrap()).unwrap(),
         task,
         "{case}: task changed"
     );
     assert_eq!(
-        serde_json::to_value(f.runtime.get_task_history(&f.task).unwrap()).unwrap(),
+        serde_json::to_value(task::get_task_history(&f.runtime, &f.task).unwrap()).unwrap(),
         history,
         "{case}: history written"
     );
@@ -928,7 +923,7 @@ fn plain_status_update_refuses_changed_publication_and_discard_closes_it() {
     task::update_task_as_human(
         &f.runtime,
         &f.task,
-        orbit_core::application::task::TaskUpdateParams {
+        orbit_core::app::task::TaskUpdateParams {
             description: Some("Repair the remaining compiler error and its sibling".into()),
             ..Default::default()
         },
@@ -960,9 +955,9 @@ fn plain_status_update_refuses_changed_publication_and_discard_closes_it() {
     );
     // The ordinary MCP update surface still refuses a top-level discard
     // field; only the operator CLI carries it.
-    let task_before = serde_json::to_value(f.runtime.get_task(&f.task).unwrap()).unwrap();
+    let task_before = serde_json::to_value(task::get_task(&f.runtime, &f.task).unwrap()).unwrap();
     let history_before =
-        serde_json::to_value(f.runtime.get_task_history(&f.task).unwrap()).unwrap();
+        serde_json::to_value(task::get_task_history(&f.runtime, &f.task).unwrap()).unwrap();
     let mcp_discard_error = f
         .runtime
         .run_tool(
@@ -983,12 +978,12 @@ fn plain_status_update_refuses_changed_publication_and_discard_closes_it() {
         "ORB-20955: the MCP refusal keeps the CLI-only contract: {mcp_discard_error}"
     );
     assert_eq!(
-        serde_json::to_value(f.runtime.get_task(&f.task).unwrap()).unwrap(),
+        serde_json::to_value(task::get_task(&f.runtime, &f.task).unwrap()).unwrap(),
         task_before,
         "ORB-20955: refused MCP discard changed the task"
     );
     assert_eq!(
-        serde_json::to_value(f.runtime.get_task_history(&f.task).unwrap()).unwrap(),
+        serde_json::to_value(task::get_task_history(&f.runtime, &f.task).unwrap()).unwrap(),
         history_before,
         "ORB-20955: refused MCP discard wrote history"
     );
@@ -1055,7 +1050,7 @@ fn a_backlog_return_that_selects_the_crew_keeps_the_candidate_resumable() {
     task::update_task_as_human(
         &f.runtime,
         &f.task,
-        orbit_core::application::task::TaskUpdateParams {
+        orbit_core::app::task::TaskUpdateParams {
             status: Some(TaskStatus::Backlog),
             crew: Some(Some("fixture".into())),
             ..Default::default()
@@ -1065,8 +1060,7 @@ fn a_backlog_return_that_selects_the_crew_keeps_the_candidate_resumable() {
     .unwrap();
     assert_eq!(status(&f), TaskStatus::Backlog);
     assert_eq!(
-        f.runtime
-            .get_task(&f.task)
+        task::get_task(&f.runtime, &f.task)
             .unwrap()
             .crew_source
             .as_ref()
@@ -1086,7 +1080,7 @@ fn a_backlog_return_that_redraws_the_crew_keeps_the_candidate_resumable() {
     task::update_task_as_human(
         &f.runtime,
         &f.task,
-        orbit_core::application::task::TaskUpdateParams {
+        orbit_core::app::task::TaskUpdateParams {
             crew: Some(Some("fixture".into())),
             ..Default::default()
         },
@@ -1094,8 +1088,7 @@ fn a_backlog_return_that_redraws_the_crew_keeps_the_candidate_resumable() {
     )
     .unwrap();
     assert_eq!(
-        f.runtime
-            .get_task(&f.task)
+        task::get_task(&f.runtime, &f.task)
             .unwrap()
             .crew_source
             .as_ref()
@@ -1106,7 +1099,7 @@ fn a_backlog_return_that_redraws_the_crew_keeps_the_candidate_resumable() {
     task::update_task_as_human(
         &f.runtime,
         &f.task,
-        orbit_core::application::task::TaskUpdateParams {
+        orbit_core::app::task::TaskUpdateParams {
             status: Some(TaskStatus::Backlog),
             crew: Some(None),
             ..Default::default()
@@ -1114,7 +1107,7 @@ fn a_backlog_return_that_redraws_the_crew_keeps_the_candidate_resumable() {
         "human".into(),
     )
     .unwrap();
-    let task = f.runtime.get_task(&f.task).unwrap();
+    let task = task::get_task(&f.runtime, &f.task).unwrap();
     assert_eq!(task.status, TaskStatus::Backlog);
     assert_ne!(
         task.crew_source

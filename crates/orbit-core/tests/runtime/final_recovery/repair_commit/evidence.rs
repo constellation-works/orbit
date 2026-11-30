@@ -23,7 +23,7 @@ pub(super) fn repair_evidence_output(fixture: &Fixture, step_id: &str) -> Value 
     };
     let other = task::add_task(
         &fixture.runtime,
-        orbit_core::application::task::TaskAddParams {
+        orbit_core::app::task::TaskAddParams {
             title: "Another task".into(),
             ..Default::default()
         },
@@ -71,24 +71,18 @@ pub(super) fn repair_evidence_output(fixture: &Fixture, step_id: &str) -> Value 
         "{error}"
     );
     assert!(
-        fixture
-            .runtime
-            .get_task_artifacts(&other)
+        task::get_task_artifacts(&fixture.runtime, &other)
             .unwrap()
             .is_empty()
     );
     assert!(
-        fixture
-            .runtime
-            .get_task(&other)
+        task::get_task(&fixture.runtime, &other)
             .unwrap()
             .execution_summary
             .is_empty()
     );
 
-    let original_summary = fixture
-        .runtime
-        .get_task(&fixture.task_id)
+    let original_summary = task::get_task(&fixture.runtime, &fixture.task_id)
         .unwrap()
         .execution_summary;
     let mut invalid = evidence.clone();
@@ -110,17 +104,13 @@ pub(super) fn repair_evidence_output(fixture: &Fixture, step_id: &str) -> Value 
             "the entire batch must be valid"
         );
         assert!(
-            fixture
-                .runtime
-                .get_task_artifact(&fixture.task_id, "recovery/repair.log")
+            task::get_task_artifact(&fixture.runtime, &fixture.task_id, "recovery/repair.log")
                 .unwrap()
                 .is_none(),
             "an invalid later entry cannot partially attach the earlier one"
         );
         assert_eq!(
-            fixture
-                .runtime
-                .get_task(&fixture.task_id)
+            task::get_task(&fixture.runtime, &fixture.task_id)
                 .unwrap()
                 .execution_summary,
             original_summary

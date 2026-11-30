@@ -3,6 +3,7 @@
 //! until the reading lapses, then runs them again in the same drain.
 
 use chrono::{Duration, SubsecRound};
+use orbit_core::app::task;
 use orbit_store::contract::{AdmissionCrewCapability, ExecutorCapability, ExecutorCensusEntry};
 use orbit_types::task::HostOs;
 use orbit_types::telemetry::{ProviderLimitObservation, ProviderLimitSource};
@@ -648,8 +649,8 @@ fn a_stopped_owner_census_row_falls_back_to_local_provider_limits() {
     owner
         .record_provider_limit(&codex_reading(95.0, resets_at))
         .unwrap();
-    let task_before = owner.get_task(&pair.tasks[0]).unwrap();
-    let history_before = owner.get_task_history(&pair.tasks[0]).unwrap();
+    let task_before = task::get_task(owner, &pair.tasks[0]).unwrap();
+    let history_before = task::get_task_history(owner, &pair.tasks[0]).unwrap();
     let census_before = owner.stores().tasks().recorded_executor_census().unwrap();
     let run_before = jobs.get_job_run(&run_id).unwrap().unwrap();
 
@@ -704,9 +705,9 @@ fn a_stopped_owner_census_row_falls_back_to_local_provider_limits() {
         "{item:#}"
     );
 
-    assert_eq!(owner.get_task(&pair.tasks[0]).unwrap(), task_before);
+    assert_eq!(task::get_task(owner, &pair.tasks[0]).unwrap(), task_before);
     assert_eq!(
-        owner.get_task_history(&pair.tasks[0]).unwrap(),
+        task::get_task_history(owner, &pair.tasks[0]).unwrap(),
         history_before
     );
     assert_eq!(

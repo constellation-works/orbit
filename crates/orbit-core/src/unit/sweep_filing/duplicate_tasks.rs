@@ -29,6 +29,8 @@ use std::cell::{OnceCell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
+use crate::app::task;
+
 const MAX_EVIDENCE_FIELDS: usize = 6;
 const MAX_EVIDENCE_CHARS: usize = 160;
 
@@ -91,27 +93,27 @@ pub(crate) trait DuplicateTaskLookup {
 
 impl DuplicateTaskLookup for crate::OrbitRuntime {
     fn list_tasks_by_tags(&self, tags: &[String]) -> Result<Vec<Task>, OrbitError> {
-        crate::OrbitRuntime::list_tasks_by_tags(self, tags)
+        task::list_tasks_by_tags(self, tags)
     }
 
     fn list_tasks(&self) -> Result<Rc<[Task]>, OrbitError> {
-        crate::OrbitRuntime::list_tasks(self).map(Rc::from)
+        task::list_tasks(self).map(Rc::from)
     }
 
     fn list_task_metadata(&self) -> Result<Rc<[Task]>, OrbitError> {
-        crate::OrbitRuntime::list_task_metadata(self).map(Rc::from)
+        task::list_task_metadata(self).map(Rc::from)
     }
 
     fn get_task(&self, task_id: &str) -> Result<Task, OrbitError> {
-        crate::OrbitRuntime::get_task(self, task_id)
+        task::get_task(self, task_id)
     }
 
     fn get_task_comments(&self, task_id: &str) -> Result<Rc<[TaskComment]>, OrbitError> {
-        crate::OrbitRuntime::get_task_comments(self, task_id).map(Rc::from)
+        task::get_task_comments(self, task_id).map(Rc::from)
     }
 
     fn get_task_history(&self, task_id: &str) -> Result<Rc<[TaskHistoryEntry]>, OrbitError> {
-        crate::OrbitRuntime::get_task_history(self, task_id).map(Rc::from)
+        task::get_task_history(self, task_id).map(Rc::from)
     }
 }
 

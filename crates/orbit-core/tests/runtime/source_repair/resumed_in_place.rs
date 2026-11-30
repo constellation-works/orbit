@@ -132,8 +132,7 @@ fn incident() -> (Fixture, PathBuf, String, String) {
 }
 
 fn history_events(f: &Fixture, event: &str) -> usize {
-    f.runtime
-        .get_task_history(&f.task)
+    task::get_task_history(&f.runtime, &f.task)
         .unwrap()
         .iter()
         .filter(|entry| entry.event == event)
@@ -146,7 +145,7 @@ fn resumed_in_place_publication_gets_fresh_same_pr_repair() {
     let original = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
         .unwrap()
         .unwrap();
-    let ledger = f.runtime.get_task_history(&f.task).unwrap();
+    let ledger = task::get_task_history(&f.runtime, &f.task).unwrap();
     let inspection = f
         .runtime
         .run_tool_as_human("orbit.workflow.run.resume", f.request("inspect"))
@@ -214,8 +213,7 @@ fn resumed_in_place_publication_gets_fresh_same_pr_repair() {
     );
     for entry in &ledger {
         assert!(
-            f.runtime
-                .get_task_history(&f.task)
+            task::get_task_history(&f.runtime, &f.task)
                 .unwrap()
                 .iter()
                 .any(|kept| kept.at == entry.at
@@ -372,11 +370,11 @@ fn resumed_in_place_publication_refuses_unproven_shapes_without_effects() {
     assert_eq!(f.inspect()["head_sha"], moved);
 
     // Changed task specification refuses, and a clean worktree is required.
-    let task = f.runtime.get_task(&f.task).unwrap();
+    let task = task::get_task(&f.runtime, &f.task).unwrap();
     task::update_task_as_human(
         &f.runtime,
         &f.task,
-        orbit_core::application::task::TaskUpdateParams {
+        orbit_core::app::task::TaskUpdateParams {
             description: Some("A different scope".into()),
             ..Default::default()
         },
@@ -387,7 +385,7 @@ fn resumed_in_place_publication_refuses_unproven_shapes_without_effects() {
     task::update_task_as_human(
         &f.runtime,
         &f.task,
-        orbit_core::application::task::TaskUpdateParams {
+        orbit_core::app::task::TaskUpdateParams {
             description: Some(task.description),
             ..Default::default()
         },

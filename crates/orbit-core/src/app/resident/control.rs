@@ -23,9 +23,7 @@ use super::due::checkpoints;
 use super::{ResidentMandateState, resident_mandate_ended, resident_mandate_from_artifact};
 use crate::OrbitRuntime;
 use crate::app::task;
-use crate::application::task::{
-    TaskNoticePort, TaskRecordUpdateParams, TaskRecords, TaskUpdateParams,
-};
+use crate::app::task::{TaskNoticePort, TaskRecordUpdateParams, TaskRecords, TaskUpdateParams};
 
 /// History event recording one control action on a mandate.
 pub(crate) const RESIDENT_CONTROL_EVENT: &str = "resident_control";
@@ -200,7 +198,7 @@ pub(crate) fn resident_control_state(
     rt: &OrbitRuntime,
     task_id: &str,
 ) -> Result<ResidentControlState, OrbitError> {
-    let history = rt.get_task_history(task_id)?;
+    let history = task::get_task_history(rt, task_id)?;
     resident_control_from_history(&history)
         .map(|control| control.state)
         .map_err(OrbitError::Execution)
@@ -229,13 +227,13 @@ pub fn control_resident(
     rt.stores()
             .tasks()
             .with_task_write_lock(&task_id, &mut || {
-                let task = rt.get_task(&task_id)?;
+                let task = task::get_task(rt, &task_id)?;
                 if !task.tags.iter().any(|tag| tag == RESIDENT_TAG) {
                     return Err(invalid(format!(
                         "task {task_id} is not a resident mandate: tag it `{RESIDENT_TAG}`"
                     )));
                 }
-                let history = rt.get_task_history(&task_id)?;
+                let history = task::get_task_history(rt, &task_id)?;
                 let control =
                     resident_control_from_history(&history).map_err(OrbitError::Execution)?;
                 let from = if resident_mandate_ended(task.status) {
@@ -335,7 +333,7 @@ pub fn expire_resident_mandates_past_deadline(
     }
     rt.ensure_coordination_task_write_permitted()?;
     let mut expired = Vec::new();
-    for task in rt.list_task_metadata()? {
+    for task in task::list_task_metadata(rt)? {
         if !task.tags.iter().any(|tag| tag == RESIDENT_TAG)
             || resident_mandate_ended(task.status)
             || task.status == TaskStatus::Review
@@ -343,7 +341,7 @@ pub fn expire_resident_mandates_past_deadline(
             continue;
         }
         let task_id = task.id.to_string();
-        let history = rt.get_task_history(&task_id)?;
+        let history = task::get_task_history(rt, &task_id)?;
         let view = super::read::resident_view(rt, task, &history)?;
         if view.state().0 == ResidentMandateState::Ended {
             // Already ended (by an earlier deadline tick, or a stop)
@@ -383,11 +381,11 @@ fn expire_resident_mandate_at_deadline(
 ) -> Result<bool, OrbitError> {
     let mut wrote = false;
     rt.stores().tasks().with_task_write_lock(task_id, &mut || {
-        let task = rt.get_task(task_id)?;
+        let task = task::get_task(rt, task_id)?;
         if resident_mandate_ended(task.status) || task.status == TaskStatus::Review {
             return Ok(());
         }
-        let history = rt.get_task_history(task_id)?;
+        let history = task::get_task_history(rt, task_id)?;
         let view = super::read::resident_view(rt, task, &history)?;
         if matches!(
             view.state().0,
@@ -513,11 +511,11 @@ pub(crate) fn hand_off_stopped_resident_at(
     task_id: &str,
     now: DateTime<Utc>,
 ) -> Result<String, OrbitError> {
-    let task = rt.get_task(task_id)?;
+    let task = task::get_task(rt, task_id)?;
     if task.status == TaskStatus::Review || resident_mandate_ended(task.status) {
         return Ok("already".into());
     }
-    let history = rt.get_task_history(task_id)?;
+    let history = task::get_task_history(rt, task_id)?;
     let control = resident_control_from_history(&history).map_err(OrbitError::Execution)?;
     let Some((entry, at)) = control
         .last
@@ -542,7 +540,7 @@ pub(crate) fn hand_off_stopped_resident_at(
         )?;
         super::cycle::set_resident_live_cycle(rt, task_id, Some(&live.cycle), None)?;
     }
-    let comments = rt.get_task_comments(task_id)?;
+    let comments = task::get_task_comments(rt, task_id)?;
     let recorded = checkpoints(task_id, &comments);
     // An incomplete synthetic checkpoint carries no observations. Keep the
     // last checkpoint that actually recorded state, if one exists.
@@ -613,13 +611,13 @@ pub fn relay_to_resident(
             ))
         })?;
     let task_id = params.task_id.trim().to_string();
-    let task = rt.get_task(&task_id)?;
+    let task = task::get_task(rt, &task_id)?;
     if !task.tags.iter().any(|tag| tag == RESIDENT_TAG) {
         return Err(invalid(format!(
             "task {task_id} is not a resident mandate: tag it `{RESIDENT_TAG}`"
         )));
     }
-    let history = rt.get_task_history(&task_id)?;
+    let history = task::get_task_history(rt, &task_id)?;
     let view = super::read::resident_view(rt, task, &history)?;
     if view.state().0 == super::ResidentMandateState::Ended {
         return Err(OrbitError::PolicyDenied(format!(
@@ -665,7 +663,7 @@ pub fn relay_to_resident(
         caller.model.clone(),
     )?;
     // Comments carry no ids: name the written one by its position.
-    let comments = rt.get_task_comments(&task_id)?;
+    let comments = task::get_task_comments(rt, &task_id)?;
     let comment = comments
         .iter()
         .enumerate()

@@ -4,7 +4,7 @@
 //! only the latest assessment is carried, as its summary line [ORB-23676].
 
 use orbit_core::app::task;
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::Dispatch;
 use serde_json::{Value, json};

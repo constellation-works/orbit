@@ -33,9 +33,7 @@ use orbit_types::workflow::activity_job::{
 
 use crate::OrbitRuntime;
 use crate::app::task;
-use crate::application::task::{
-    SYSTEM_ACTOR_LABEL, TaskAddParams, TaskRecordUpdateParams, TaskRecords,
-};
+use crate::app::task::{SYSTEM_ACTOR_LABEL, TaskAddParams, TaskRecordUpdateParams, TaskRecords};
 use crate::runtime::scripts::ScriptGrantOptions;
 
 /// The `raised_by` mechanism of a script grant request.
@@ -244,7 +242,7 @@ fn script_grant_holder(
     create: bool,
 ) -> Result<Option<Task>, OrbitError> {
     let title = holder_title(script);
-    let found = rt.list_task_metadata()?.into_iter().find(|task| {
+    let found = task::list_task_metadata(rt)?.into_iter().find(|task| {
         task.title == title
             && task.tags.iter().any(|tag| tag == SCRIPT_GRANT_TASK_TAG)
             && holder_open(task)

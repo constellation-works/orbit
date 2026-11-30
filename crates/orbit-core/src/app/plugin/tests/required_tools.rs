@@ -2,8 +2,8 @@ use super::fixture::{PluginFixture, PluginSpecFixture, enter_isolated_child};
 use crate::OrbitRuntime;
 use crate::app::plugin::{PluginAddOptions, PluginEnableOptions, enable_plugin, install_plugin};
 use crate::app::task;
+use crate::app::task::TaskAddParams;
 use crate::application::contracts::EngineHostPort;
-use crate::application::task::TaskAddParams;
 use orbit_engine::Recovery;
 
 #[test]
@@ -70,7 +70,7 @@ fn filing_requires_plugin_tools_an_agent_can_call() {
         error.to_string().contains("operator or runner capability"),
         "{error}"
     );
-    assert!(runtime.list_tasks().expect("tasks").is_empty());
+    assert!(task::list_tasks(&runtime).expect("tasks").is_empty());
     for name in ["demo.hello", "demo.propose"] {
         let task = file(name).expect("agent-callable plugin requirement is accepted");
         assert_eq!(task.required_tools, [name]);

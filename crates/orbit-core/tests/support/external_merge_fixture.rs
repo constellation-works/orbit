@@ -10,8 +10,8 @@ use orbit_core::app::review::{DistributedClaimState, ExpectedCandidate};
 use orbit_core::app::routine::{DiscoveredWorkspaces, RoutineWorkspaceProvider};
 use orbit_core::app::routine::{RoutineMachineIdentity, SweepOptions, SweepOutcome};
 use orbit_core::app::task::EXTERNAL_MERGE_SETTLED_EVENT;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::app::task::{self, ExternalMergeSettlement};
-use orbit_core::application::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::task_pr_forge::{
     ForgePullRequest, LeasePullRequest, MergedPullRequest, PullRequestBlockers,
@@ -495,7 +495,7 @@ impl Fixture {
     }
 
     pub(crate) fn status(&self, task_id: &str) -> TaskStatus {
-        self.runtime.get_task(task_id).unwrap().status
+        task::get_task(&self.runtime, task_id).unwrap().status
     }
 
     pub(crate) fn boundary(&self) -> TaskCommitBoundary {
@@ -594,16 +594,16 @@ impl Fixture {
             "follower".into(),
             None,
         );
-        self.runtime
-            .mutate_execution_claim(
-                Some(&worker),
-                "bind",
-                &ClaimMutation::Bind {
-                    run: run.clone(),
-                    ship,
-                },
-            )
-            .unwrap();
+        task::mutate_execution_claim(
+            &self.runtime,
+            Some(&worker),
+            "bind",
+            &ClaimMutation::Bind {
+                run: run.clone(),
+                ship,
+            },
+        )
+        .unwrap();
         let worker = ClaimInvocation::trusted_worker(
             task.clone(),
             claim.claim_id.clone(),
@@ -656,12 +656,9 @@ impl Fixture {
         } else {
             ClaimMutation::Fail(evidence)
         };
-        self.runtime
-            .mutate_execution_claim(Some(&worker), "release", &mutation)
-            .unwrap();
+        task::mutate_execution_claim(&self.runtime, Some(&worker), "release", &mutation).unwrap();
         assert!(
-            self.runtime
-                .get_task(&task)
+            task::get_task(&self.runtime, &task)
                 .unwrap()
                 .external_refs
                 .is_empty()
@@ -771,13 +768,13 @@ impl Fixture {
             known_red: vec![],
             light_delivery: vec![],
         };
-        self.runtime
-            .mutate_execution_claim(
-                Some(&worker.with_handoff_observation(observation)),
-                "handoff",
-                &ClaimMutation::AcceptHandoff(handoff),
-            )
-            .expect("the owner accepts the handoff");
+        task::mutate_execution_claim(
+            &self.runtime,
+            Some(&worker.with_handoff_observation(observation)),
+            "handoff",
+            &ClaimMutation::AcceptHandoff(handoff),
+        )
+        .expect("the owner accepts the handoff");
         assert_eq!(self.status(&task), TaskStatus::Review);
         let handoff_id = orbit_core::app::review::accepted_task_handoff(&self.runtime, &claim_id)
             .unwrap()
@@ -786,8 +783,7 @@ impl Fixture {
         let operator =
             ClaimInvocation::trusted_operator(task.clone(), claim_id.clone(), "operator".into());
         let landing = |mutation_id: &str, mutation: ClaimMutation| {
-            self.runtime
-                .mutate_execution_claim(Some(&operator), mutation_id, &mutation)
+            task::mutate_execution_claim(&self.runtime, Some(&operator), mutation_id, &mutation)
                 .unwrap_or_else(|error| panic!("{mutation_id}: {error}"));
         };
         if matches!(
@@ -846,8 +842,7 @@ impl Fixture {
 
     /// The phase of `claim_id` on the owner.
     pub(crate) fn claim_phase(&self, claim_id: &str) -> ExecutionClaimPhase {
-        self.runtime
-            .inspect_execution_claims()
+        task::inspect_execution_claims(&self.runtime)
             .unwrap()
             .into_iter()
             .find(|state| state.claim.claim_id == claim_id)
@@ -912,8 +907,7 @@ impl Fixture {
         );
     }
     pub(crate) fn settled_entry(&self, task: &str) -> orbit_types::task::TaskHistoryEntry {
-        self.runtime
-            .get_task_history(task)
+        task::get_task_history(&self.runtime, task)
             .unwrap()
             .into_iter()
             .find(|e| e.event == EXTERNAL_MERGE_SETTLED_EVENT)
@@ -924,9 +918,7 @@ impl Fixture {
     }
     pub(crate) fn assert_no_settled(&self, task: &str, case: &str) {
         assert!(
-            !self
-                .runtime
-                .get_task_history(task)
+            !task::get_task_history(&self.runtime, task)
                 .unwrap()
                 .iter()
                 .any(|e| e.event == EXTERNAL_MERGE_SETTLED_EVENT),

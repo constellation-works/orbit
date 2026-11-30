@@ -12,9 +12,9 @@ use orbit_types::workflow::handoff::AcceptedHandoff;
 
 use crate::OrbitRuntime;
 use crate::app::run::JobDrainPort;
+use crate::app::task;
 use crate::application::contracts::DISTRIBUTED_MUTATION_ENTRY_POINTS_ENABLED;
 use crate::application::operator_input;
-use crate::application::task;
 
 use super::candidate::ExpectedCandidate;
 use super::console_json::{
@@ -327,8 +327,11 @@ pub fn approve_handoff_as_operator(
         review: None,
         // Acceptance ran the known-red bases; approval rechecks the logs.
         known_red: Vec::new(),
-        light_delivery: rt
-            .owner_light_delivery(&accepted.handoff.task_id, &accepted.handoff.candidate)?,
+        light_delivery: task::owner_light_delivery(
+            rt,
+            &accepted.handoff.task_id,
+            &accepted.handoff.candidate,
+        )?,
     };
     let context = ClaimInvocation::trusted_operator(
         claim.claim.task_id.clone(),
@@ -423,8 +426,7 @@ pub fn recover_claim_as_operator<'a>(
     let request_id = operator_input::scoped_replay_key(replay_scope, claim_id, &request_key);
     let expected_phase = expected_phase.trim();
     rt.ensure_coordination_task_write_permitted()?;
-    let claim = rt
-        .resolve_execution_claims()?
+    let claim = task::resolve_execution_claims(rt)?
         .into_iter()
         .find(|claim| claim.claim.claim_id == claim_id)
         .ok_or_else(|| OrbitError::ClaimRefused {
@@ -440,7 +442,7 @@ pub fn recover_claim_as_operator<'a>(
     if claim.claim.phase != ExecutionClaimPhase::Revoked {
         crate::app::task::ensure_claim_recovery_target(
             rt,
-            &rt.get_task(&claim.claim.task_id)?,
+            &task::get_task(rt, &claim.claim.task_id)?,
             status,
         )?;
     }
@@ -459,7 +461,8 @@ pub fn recover_claim_as_operator<'a>(
         claim.claim.claim_id.clone(),
         actor.to_string(),
     );
-    let result = rt.mutate_execution_claim(
+    let result = task::mutate_execution_claim(
+        rt,
         Some(&context),
         &request_id,
         &ClaimMutation::Recover {
@@ -480,7 +483,7 @@ pub fn recover_claim_as_operator<'a>(
 /// rather than a claim's phase or creation time. A failed claim can remain
 /// in history after a newer pull; unreadable provenance proves no currency.
 fn claim_is_current_on_task(rt: &OrbitRuntime, claim: &ClaimInspection) -> bool {
-    let Ok(history) = rt.get_task_history(&claim.claim.task_id) else {
+    let Ok(history) = task::get_task_history(rt, &claim.claim.task_id) else {
         return false;
     };
     history
@@ -506,7 +509,7 @@ fn claim_recover_targets_json(
     }
     // A task this owner cannot read offers no target rather than failing
     // the whole console; the recovery itself reports why.
-    let Ok(task) = rt.get_task(&claim.claim.task_id) else {
+    let Ok(task) = task::get_task(rt, &claim.claim.task_id) else {
         return Ok(serde_json::json!([]));
     };
     let targets = crate::app::task::claim_recovery_targets(rt, &task);
@@ -527,7 +530,7 @@ fn console_handoff(
     handoff_id: &str,
 ) -> Result<(ClaimInspection, AcceptedHandoff), OrbitError> {
     rt.ensure_coordination_task_write_permitted()?;
-    for claim in rt.resolve_execution_claims()? {
+    for claim in task::resolve_execution_claims(rt)? {
         let Some(accepted) = rt
             .stores()
             .tasks()

@@ -12,7 +12,8 @@ use super::authentication::authenticate_published_backlog_return_with;
 use super::operator::unsettled_run_with;
 use super::{HandoffReceipt, operator_discard_hint};
 use crate::OrbitRuntime;
-use crate::application::task::TaskJobPort;
+use crate::app::task;
+use crate::app::task::TaskJobPort;
 
 /// Refuse a fresh requeue when the stopped local run recorded a worktree
 /// whose uncommitted candidate has not been carried by a supported route.
@@ -41,9 +42,9 @@ pub(crate) fn guard_uncommitted_requeue(rt: &OrbitRuntime, task: &Task) -> Resul
         return Ok(());
     };
     let run = crate::app::port::TaskJob(rt).stored_job_run(run_id)?;
-    let candidate = rt.retained_candidate(task, Some(run_id), run.as_ref());
+    let candidate = task::retained_candidate(rt, task, Some(run_id), run.as_ref());
     let detail = match candidate {
-        crate::application::task::RetainedCandidate::Present {
+        crate::app::task::RetainedCandidate::Present {
             path,
             changed_paths: Ok(paths),
             omitted_paths,
@@ -228,7 +229,7 @@ pub(crate) fn held_candidate_requeue(
     if !task.spec_digest_matches(&held.task_spec_digest) {
         return Ok(None);
     }
-    let history = rt.get_task_history(&task.id)?;
+    let history = task::get_task_history(rt, &task.id)?;
     if history.iter().any(|entry| {
         entry.event == orbit_types::task::CANDIDATE_DISCARDED_EVENT && entry.at >= held_at
     }) {
@@ -245,7 +246,7 @@ pub fn task_has_discardable_candidate(rt: &OrbitRuntime, task: &Task) -> Result<
     if matches!(task.status, TaskStatus::Done | TaskStatus::Archived) {
         return Ok(false);
     }
-    let history = rt.get_task_history(&task.id)?;
+    let history = task::get_task_history(rt, &task.id)?;
     let discarded_at = history
         .iter()
         .rev()
@@ -433,7 +434,7 @@ fn stopped_run_held_candidate_with(
     let history = match history {
         Some(history) => history,
         None => {
-            loaded = rt.get_task_history(&task.id)?;
+            loaded = task::get_task_history(rt, &task.id)?;
             &loaded
         }
     };

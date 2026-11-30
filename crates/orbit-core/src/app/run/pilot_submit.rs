@@ -27,6 +27,7 @@ use super::automation_port::JobAutomationPort;
 use crate::OrbitRuntime;
 use crate::app::run::JobRunListParams;
 use crate::app::run::PipelineInvokeResult;
+use crate::app::task;
 use crate::app::task::pilot::pilot_assessable_status;
 
 /// Bound on the live pilot runs scanned for one task; non-terminal runs are
@@ -494,7 +495,7 @@ fn check_task_pilot_request(
             },
         ));
     }
-    let task = rt.get_task(task_id)?;
+    let task = task::get_task(rt, task_id)?;
     if !pilot_assessable_status(task.status)
         && !(allow_blocked && task.status == TaskStatus::Blocked)
     {

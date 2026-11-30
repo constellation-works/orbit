@@ -24,7 +24,7 @@ mod out_of_run_auto_fix;
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_core::app::task;
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::JobRuns;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::task_pr_forge::{
@@ -429,7 +429,7 @@ fn a_dead_leafs_open_pull_request_is_adopted_once_by_a_drain_holding_its_authori
     );
     assert_eq!(entries[0]["resumed_run_id"], resumed.run_id, "{adopted}");
     assert_eq!(
-        fx.runtime.get_task(&task).unwrap().status,
+        task::get_task(&fx.runtime, &task).unwrap().status,
         TaskStatus::Review,
         "the task waits on the resumed run"
     );
@@ -468,7 +468,7 @@ fn base_chase_holds_resume_on_the_next_authorized_drain_pass() {
     assert_eq!(state.next_step_index, 2, "resume starts at completion");
     assert_eq!(state.pipeline["pr_open"]["head"], head);
     assert_eq!(
-        fx.runtime.get_task(&task).unwrap().status,
+        task::get_task(&fx.runtime, &task).unwrap().status,
         TaskStatus::Review
     );
     assert!(

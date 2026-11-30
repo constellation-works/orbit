@@ -1,7 +1,7 @@
 //! Recorded admission decisions reach both real CLI observation commands.
 
 use orbit_core::app::task;
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task::TaskAddParams;
 use orbit_types::task::{TaskComplexity, TaskStatus, TaskType};
 use orbit_types::workflow::{
     DrainAdmissionForecast, DrainAdmissionPass, DrainPassObservation, DrainPassOutcome,

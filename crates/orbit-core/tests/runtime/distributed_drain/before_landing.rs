@@ -40,7 +40,7 @@ fn a_claimed_before_landing_review_reads_the_current_implementers_summary() {
                 task::update_task_with_identity(
                     &pair.wire.owner,
                     &pair.tasks[0],
-                    orbit_core::application::task::TaskUpdateParams {
+                    orbit_core::app::task::TaskUpdateParams {
                         execution_summary: Some(owner_summary.into()),
                         ..Default::default()
                     },
@@ -74,10 +74,7 @@ fn a_claimed_before_landing_review_reads_the_current_implementers_summary() {
         .unwrap();
         assert_eq!(manifest.implementer_summaries[&leaf.task], expected);
         assert_eq!(
-            leaf.pair
-                .wire
-                .owner
-                .get_task(&leaf.task)
+            task::get_task(&leaf.pair.wire.owner, &leaf.task)
                 .unwrap()
                 .execution_summary,
             owner_summary,

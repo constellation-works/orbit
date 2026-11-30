@@ -3,6 +3,7 @@
 //! before them, or another step's checkpoint at their old position, never
 //! stands in for apply output [ORB-15197].
 
+use orbit_core::app::task;
 use orbit_engine::Dispatch;
 
 use super::races::apply_input;
@@ -293,9 +294,7 @@ fn a_one_task_apply_rejected_after_repair_is_held_not_failed() {
         "the failed attempt is exhausted, so the task is held for the operator: {members:?}"
     );
     assert!(
-        workspace
-            .runtime
-            .get_task_history(&task.id)
+        task::get_task_history(&workspace.runtime, &task.id)
             .unwrap()
             .iter()
             .all(|entry| entry.event != "task_pilot_applied"),

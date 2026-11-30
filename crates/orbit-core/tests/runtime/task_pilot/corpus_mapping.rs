@@ -3,7 +3,7 @@
 //! pilot-block-patterns pass only when no corpus is mapped.
 
 use orbit_core::app::task;
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task::TaskAddParams;
 use orbit_types::task::{NO_DIFF_EXPECTED_TAG, Task, TaskStatus};
 use serde_json::{Value, json};
 
@@ -86,7 +86,7 @@ fn apply_verified(workspace: &Workspace, prepared: &Value, task: &Task) -> Value
 }
 
 fn stored_warnings(workspace: &Workspace, task_id: &str) -> Vec<String> {
-    let comments = workspace.runtime.get_task_comments(task_id).unwrap();
+    let comments = task::get_task_comments(&workspace.runtime, task_id).unwrap();
     let audit = super::pilot_audit(&workspace.runtime, task_id, comments.last().unwrap());
     audit["assessment"]["utility_warnings"]
         .as_array()
@@ -131,7 +131,7 @@ fn mapped_pilot_block_patterns_states_the_mapping_and_does_not_tag_no_diff() {
 
     let applied = apply_verified(&workspace, &prepared, &task);
     assert_eq!(applied["status"], "succeeded", "{applied}");
-    let after = workspace.runtime.get_task(&task.id).unwrap();
+    let after = task::get_task(&workspace.runtime, &task.id).unwrap();
     assert!(
         !has_no_diff_tag(&after.tags),
         "a mapped pass must not gain no-diff-expected: {:?}",
@@ -222,7 +222,7 @@ fn unmapped_pilot_block_patterns_states_none_and_may_tag_no_diff() {
 
     let applied = apply_verified(&workspace, &prepared, &task);
     assert_eq!(applied["status"], "succeeded", "{applied}");
-    let after = workspace.runtime.get_task(&task.id).unwrap();
+    let after = task::get_task(&workspace.runtime, &task.id).unwrap();
     assert!(
         has_no_diff_tag(&after.tags),
         "without a mapping the pass may be tagged no-diff-expected: {:?}",
@@ -256,7 +256,7 @@ fn a_task_whose_template_does_not_depend_on_the_corpus_omits_the_mapping() {
 
     let applied = apply_verified(&workspace, &prepared, &task);
     assert_eq!(applied["status"], "succeeded", "{applied}");
-    let after = workspace.runtime.get_task(&task.id).unwrap();
+    let after = task::get_task(&workspace.runtime, &task.id).unwrap();
     assert!(
         has_no_diff_tag(&after.tags),
         "an ordinary verified no-diff verdict still tags the task: {:?}",

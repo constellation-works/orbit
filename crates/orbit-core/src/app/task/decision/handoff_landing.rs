@@ -13,7 +13,7 @@ use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::EXTERNAL_MERGE_SETTLED_EVENT;
 use crate::app::task::{PullRequestMergeAttribution, audited_forge_merge};
-use crate::application::task::{TaskJobPort, TaskRecordUpdateParams, TaskRecords, TaskReviewPort};
+use crate::app::task::{TaskJobPort, TaskRecordUpdateParams, TaskRecords, TaskReviewPort};
 use crate::runtime::task_pr_forge::PullRequestMergeOutcome;
 
 /// The audit step an operator's handoff landing decision names; its row's run
@@ -135,7 +135,7 @@ pub(super) fn land_handoff_decision(
             })
         })
         .ok_or_else(|| handoff_answer_refused("no approval requeue option is offered"))?;
-    let task = rt.get_task(&request.task_id)?;
+    let task = task::get_task(rt, &request.task_id)?;
     if request.gate != DecisionGate::BlockTriage || task.status != TaskStatus::Blocked {
         return Err(handoff_answer_refused(
             "the task is not blocked on a block decision",
@@ -151,7 +151,7 @@ pub(super) fn land_handoff_decision(
             "the task specification changed after publication",
         ));
     }
-    if rt.get_task_history(&task.id)?.iter().any(|entry| {
+    if task::get_task_history(rt, &task.id)?.iter().any(|entry| {
         entry.event == orbit_types::task::CANDIDATE_DISCARDED_EVENT && entry.at >= request.raised_at
     }) {
         return Err(handoff_answer_refused("the candidate was discarded"));
@@ -304,8 +304,8 @@ pub(super) fn land_handoff_decision(
             ..Default::default()
         },
     )?;
-    rt.record_resolves_side_effects(task.status, &updated);
-    rt.close_task_prs_after_transition(task.status, &updated, Some(&note));
+    task::record_resolves_side_effects(rt, task.status, &updated);
+    task::close_task_prs_after_transition(rt, task.status, &updated, Some(&note));
     Ok(())
 }
 

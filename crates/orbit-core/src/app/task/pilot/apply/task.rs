@@ -10,6 +10,7 @@ use super::super::persist::{
 use super::super::recheck::{complete_recheck, mark_full};
 use super::admission::{PreparedTaskSnapshot, PromotionAuthority, ValidatedTask};
 use super::{Applied, ApplyContext, assess, scope, write};
+use crate::app::task;
 use crate::app::task::pilot::{MachineRequirement, NativeOsRequirement};
 use orbit_common::OrbitError;
 use orbit_types::task::TaskComplexity;
@@ -65,7 +66,7 @@ pub(super) fn settle_task(
     // One pre-lock read covers the superseded, scope and assess checks below.
     // The locked write re-reads under the task locks, so sharing here changes
     // no decision, only work performed.
-    let pre_current = match context.runtime.get_task(task_id) {
+    let pre_current = match task::get_task(context.runtime, task_id) {
         Ok(task) => Some(task),
         Err(OrbitError::NotFound { .. }) => None,
         Err(error) => {
@@ -77,9 +78,7 @@ pub(super) fn settle_task(
         }
     };
     let pre_history = if pre_current.is_some() {
-        context
-            .runtime
-            .get_task_history(task_id)
+        task::get_task_history(context.runtime, task_id)
             .map_err(refused(task_id, "apply_failed"))?
     } else {
         Vec::new()

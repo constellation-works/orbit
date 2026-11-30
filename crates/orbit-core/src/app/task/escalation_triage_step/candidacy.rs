@@ -8,9 +8,10 @@ use serde_json::Value;
 
 use super::PILOT_WARNING_TRIAGED_EVENT;
 use crate::OrbitRuntime;
+use crate::app::task;
+use crate::app::task::SYSTEM_ACTOR_LABEL;
+use crate::app::task::TaskRow;
 use crate::app::task::pilot::{HeldPilotWarnings, held_pilot_warnings};
-use crate::application::task::SYSTEM_ACTOR_LABEL;
-use crate::application::task::TaskRow;
 
 /// Whether a task's pilot warning hold awaits triage, and why not.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,7 +75,7 @@ pub(crate) fn pilot_warning_candidacy_of(
     task: &Task,
 ) -> Result<PilotWarningCandidacy, OrbitError> {
     let comments = crate::app::task::pilot::get_task_pilot_comments(rt, &task.id)?;
-    let history = rt.get_task_history(&task.id)?;
+    let history = task::get_task_history(rt, &task.id)?;
     let dependencies = if task.status == TaskStatus::Proposed {
         crate::app::task::pilot::pilot_dependency_closure(rt, task)?
     } else {
@@ -85,7 +86,7 @@ pub(crate) fn pilot_warning_candidacy_of(
         &comments,
         &history,
         &dependencies,
-        &|id| rt.warning_prerequisite_is_done(id),
+        &|id| task::warning_prerequisite_is_done(rt, id),
     ))
 }
 

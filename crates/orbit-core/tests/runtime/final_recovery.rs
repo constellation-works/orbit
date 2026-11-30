@@ -345,9 +345,11 @@ impl Fixture {
             .into_iter()
             .find(|view| view.episode.task_id == task)
             .expect("blocked episode");
-        let observed =
-            task::final_recovery_revision(&self.runtime, &self.runtime.get_task(&task).unwrap())
-                .unwrap();
+        let observed = task::final_recovery_revision(
+            &self.runtime,
+            &task::get_task(&self.runtime, &task).unwrap(),
+        )
+        .unwrap();
         let episode = orbit_core::app::task::BlockedRecoveryInput {
             task_id: task.clone(),
             episode_key: view.episode.key(),

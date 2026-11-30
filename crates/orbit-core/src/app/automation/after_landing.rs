@@ -23,6 +23,7 @@ use super::{AutomationReviewPort, inspect};
 use crate::OrbitRuntime;
 use crate::app::automation::AutomationAutoTaskPort;
 use crate::app::automation::source::{RemoteObservation, Source};
+use crate::app::task;
 use crate::unit::crew_pool::seeded_crew_ticket;
 use orbit_types::task::TaskOsRequirement;
 use orbit_types::workflow::ReviewCrewPoolMember;
@@ -384,7 +385,7 @@ fn delivery_implementers(runtime: &OrbitRuntime, deliveries: &[Delivery]) -> BTr
     deliveries
         .iter()
         .flat_map(|delivery| delivery.task_ids.iter())
-        .filter_map(|task_id| runtime.get_task(task_id).ok())
+        .filter_map(|task_id| task::get_task(runtime, task_id).ok())
         .filter_map(|task| task.crew)
         .collect()
 }
@@ -654,7 +655,7 @@ pub(crate) fn after_landing_health(
             .receipts
             .iter()
             .max_by_key(|receipt| receipt.accepted_at)
-        && let Ok(task) = runtime.get_task(&receipt.action_id)
+        && let Ok(task) = task::get_task(runtime, &receipt.action_id)
     {
         health.last_batch_minted_at = Some(task.created_at);
     }

@@ -6,7 +6,7 @@
 mod admitted_scope;
 
 use orbit_core::app::task;
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_store::contract::TaskDocumentUpdateParams;
 use orbit_types::task::{Task, TaskComplexity, TaskStatus};
 use serde_json::{Value, json};
@@ -103,9 +103,7 @@ fn assess(workspace: &Workspace, task: &Task, complexity: TaskComplexity) -> Val
 }
 
 fn redraws(workspace: &Workspace, task: &Task) -> usize {
-    workspace
-        .runtime
-        .get_task_history(&task.id)
+    task::get_task_history(&workspace.runtime, &task.id)
         .unwrap()
         .iter()
         .filter(|entry| entry.event == "crew_redrawn")
@@ -153,7 +151,7 @@ fn pilot_redraws_automatic_assignments_and_preserves_add_and_update_pins() {
         assess(&workspace, &task, TaskComplexity::Low);
         assert_eq!(redraws(&workspace, &task), 0);
         let prepared = assess(&workspace, &task, TaskComplexity::Hard);
-        let rerated = workspace.runtime.get_task(&task.id).unwrap();
+        let rerated = task::get_task(&workspace.runtime, &task.id).unwrap();
         assert_eq!(rerated.complexity, Some(TaskComplexity::Hard));
         if pin == "pool" || pin == "default" {
             assert_eq!(rerated.crew.as_deref(), Some("hard_lane"));
@@ -165,7 +163,7 @@ fn pilot_redraws_automatic_assignments_and_preserves_add_and_update_pins() {
                     .as_deref(),
                 Some("pool:hard")
             );
-            let history = workspace.runtime.get_task_history(&task.id).unwrap();
+            let history = task::get_task_history(&workspace.runtime, &task.id).unwrap();
             let note = history
                 .iter()
                 .find(|entry| entry.event == "crew_redrawn")
@@ -198,7 +196,7 @@ fn pilot_redraws_automatic_assignments_and_preserves_add_and_update_pins() {
             &workspace.repo.join(".orbit"),
         );
         assert_eq!(
-            restarted.get_task(&task.id).unwrap().crew_source,
+            task::get_task(&restarted, &task.id).unwrap().crew_source,
             rerated.crew_source
         );
         assess(&workspace, &rerated, TaskComplexity::Hard);
@@ -397,7 +395,7 @@ fn admission_recovers_automatic_history_and_reports_current_tier_selection() {
         }
         // An explicit crew is kept; an automatic one is rewritten to the
         // crew admission drew [ORB-19416].
-        let persisted = workspace.runtime.get_task(&task.id).unwrap();
+        let persisted = task::get_task(&workspace.runtime, &task.id).unwrap();
         if explicit {
             assert_eq!(persisted.crew.as_deref(), Some("low_lane"));
             assert_eq!(

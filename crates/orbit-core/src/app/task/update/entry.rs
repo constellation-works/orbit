@@ -5,8 +5,8 @@ use orbit_types::identity::{all_agent_families, infer_agent_family_from_model};
 use orbit_types::task::{CrewSource, Task, TaskHistoryEntry, TaskStatus};
 
 use crate::OrbitRuntime;
+use crate::app::task::{SYSTEM_ACTOR_LABEL, TaskRow, TaskUpdateParams};
 use crate::application::contracts::CreationCrewAssignment;
-use crate::application::task::{SYSTEM_ACTOR_LABEL, TaskRow, TaskUpdateParams};
 
 /// Which lifecycle rules a status change on this write must satisfy
 /// [ORB-12245].
@@ -402,9 +402,7 @@ pub(crate) fn task_field_writer(
         || attributed_agent_identity(canonical_agent, canonical_model)
     {
         TaskFieldWriter::Agent
-    } else if operator_decision_authority
-        && !crate::application::task::is_automation_actor(actor_label)
-    {
+    } else if operator_decision_authority && !crate::app::task::is_automation_actor(actor_label) {
         TaskFieldWriter::Operator
     } else {
         TaskFieldWriter::Machinery

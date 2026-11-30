@@ -30,7 +30,7 @@ use orbit_core::adapter::command::ToolEntryPoint;
 use orbit_core::app::automation::evaluate_routine;
 use orbit_core::app::resident;
 use orbit_core::app::task;
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::JobRuns;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::HostEnvironment as _;
@@ -475,8 +475,7 @@ impl Fixture {
     }
 
     fn latest_action_row(&self, mandate: &str, cycle: &str) -> ResidentActionRow {
-        self.runtime
-            .get_task_history(mandate)
+        task::get_task_history(&self.runtime, mandate)
             .unwrap()
             .iter()
             .filter(|entry| entry.event == RESIDENT_ACTION_EVENT)
@@ -883,11 +882,11 @@ fn resident_status_line_does_not_consume_the_open_warning_cap() {
         assert_eq!(shown["notice"]["author"]["task_id"], mandate);
     }
     assert_eq!(
-        fx.runtime.get_task(&watched).unwrap().status,
+        task::get_task(&fx.runtime, &watched).unwrap().status,
         TaskStatus::Proposed
     );
     assert_eq!(
-        fx.runtime.get_task(&mandate).unwrap().status,
+        task::get_task(&fx.runtime, &mandate).unwrap().status,
         TaskStatus::InProgress
     );
 
@@ -1832,7 +1831,9 @@ fn restoring_lint_refuses_resident_cycles_without_partial_context_writes() {
             "dropped: file:pruned.rs (selector anchor not found in workspace)".into(),
         );
         assert_eq!(
-            fx.runtime.plan_context_file_restore(id).unwrap().restored,
+            task::plan_context_file_restore(&fx.runtime, id)
+                .unwrap()
+                .restored,
             ["file:pruned.rs"]
         );
     }
@@ -1868,8 +1869,8 @@ fn restoring_lint_refuses_resident_cycles_without_partial_context_writes() {
             .into_iter()
             .map(|id| {
                 (
-                    fx.runtime.get_task(id).unwrap().context_files,
-                    serde_json::to_value(fx.runtime.get_task_history(id).unwrap()).unwrap(),
+                    task::get_task(&fx.runtime, id).unwrap().context_files,
+                    serde_json::to_value(task::get_task_history(&fx.runtime, id).unwrap()).unwrap(),
                 )
             })
             .collect();
@@ -1896,12 +1897,12 @@ fn restoring_lint_refuses_resident_cycles_without_partial_context_writes() {
         });
         for (id, (selectors, history)) in [&named, &swept, &mandate].into_iter().zip(before) {
             assert_eq!(
-                fx.runtime.get_task(id).unwrap().context_files,
+                task::get_task(&fx.runtime, id).unwrap().context_files,
                 selectors,
                 "{state}: {id}"
             );
             assert_eq!(
-                serde_json::to_value(fx.runtime.get_task_history(id).unwrap()).unwrap(),
+                serde_json::to_value(task::get_task_history(&fx.runtime, id).unwrap()).unwrap(),
                 history,
                 "{state}: {id}: refusal and reads must not write history or a ledger"
             );
@@ -1916,12 +1917,11 @@ fn restoring_lint_refuses_resident_cycles_without_partial_context_writes() {
     }
     for id in [&named, &swept] {
         assert_eq!(
-            fx.runtime.get_task(id).unwrap().context_files,
+            task::get_task(&fx.runtime, id).unwrap().context_files,
             ["file:pruned.rs"]
         );
         assert_eq!(
-            fx.runtime
-                .get_task_history(id)
+            task::get_task_history(&fx.runtime, id)
                 .unwrap()
                 .iter()
                 .filter(|row| row.event == "context_files_restored")
@@ -2006,15 +2006,15 @@ fn a_killed_cycle_is_recovered_without_repeating_its_completed_actions() {
     });
     // Killed: no checkpoint, no finalize.
     fx.stop_run(&dead_run, JobRunState::Failed);
-    let comments = fx.runtime.get_task_comments(&watched).unwrap().len();
+    let comments = task::get_task_comments(&fx.runtime, &watched)
+        .unwrap()
+        .len();
 
     let run = fx.cycle_run(&mandate, "resident-cycle-2");
     let brief = fx.begin_cycle(&run, Utc::now() + Duration::minutes(11));
     assert_eq!(brief["cycle_count"], 1, "{brief}");
     assert_eq!(brief["recovery_of"], dead["cycle"]);
-    let synthesized = fx
-        .runtime
-        .get_task_comments(&mandate)
+    let synthesized = task::get_task_comments(&fx.runtime, &mandate)
         .unwrap()
         .iter()
         .find_map(
@@ -2038,7 +2038,9 @@ fn a_killed_cycle_is_recovered_without_repeating_its_completed_actions() {
     assert_eq!(retried["resident_action"], "already_done", "{retried}");
     assert_eq!(retried["key"], key);
     assert_eq!(
-        fx.runtime.get_task_comments(&watched).unwrap().len(),
+        task::get_task_comments(&fx.runtime, &watched)
+            .unwrap()
+            .len(),
         comments,
         "the recovered action did not run again"
     );
@@ -2058,7 +2060,9 @@ fn a_scalar_field_projection_is_refused_before_a_ledgered_write_runs() {
     let run = fx.cycle_run(&mandate, "resident-cycle-scalar-field");
     let brief = fx.begin_cycle(&run, Utc::now());
     let cycle = brief["cycle"].as_str().unwrap().to_string();
-    let comments = fx.runtime.get_task_comments(&watched).unwrap().len();
+    let comments = task::get_task_comments(&fx.runtime, &watched)
+        .unwrap()
+        .len();
 
     fx.as_cycle_agent(&run, || {
         let error = fx
@@ -2070,13 +2074,14 @@ fn a_scalar_field_projection_is_refused_before_a_ledgered_write_runs() {
         assert!(error.contains("resident_projection_refused"), "{error}");
     });
     assert_eq!(
-        fx.runtime.get_task_comments(&watched).unwrap().len(),
+        task::get_task_comments(&fx.runtime, &watched)
+            .unwrap()
+            .len(),
         comments,
         "the refused write did not run"
     );
     assert!(
-        fx.runtime
-            .get_task_history(&mandate)
+        task::get_task_history(&fx.runtime, &mandate)
             .unwrap()
             .iter()
             .all(|entry| entry.event != RESIDENT_ACTION_EVENT),
@@ -2113,7 +2118,9 @@ fn reordered_completed_actions_are_already_done_without_repeating() {
             .to_string()
     });
     fx.stop_run(&dead_run, JobRunState::Failed);
-    let comments = fx.runtime.get_task_comments(&watched).unwrap().len();
+    let comments = task::get_task_comments(&fx.runtime, &watched)
+        .unwrap()
+        .len();
     let run = fx.cycle_run(&mandate, "resident-cycle-2");
     let brief = fx.begin_cycle(&run, Utc::now() + Duration::minutes(11));
     assert_eq!(brief["recovery_of"], dead_cycle, "{brief}");
@@ -2124,7 +2131,9 @@ fn reordered_completed_actions_are_already_done_without_repeating() {
     assert_eq!(retried["resident_action"], "already_done", "{retried}");
     assert_eq!(retried["key"], key);
     assert_eq!(
-        fx.runtime.get_task_comments(&watched).unwrap().len(),
+        task::get_task_comments(&fx.runtime, &watched)
+            .unwrap()
+            .len(),
         comments,
         "reordered completed action did not run again"
     );
@@ -2148,7 +2157,9 @@ fn reordered_started_actions_remain_in_doubt() {
     row.phase = ResidentActionPhase::Started;
     fx.seed_action_row(&mandate, row);
     fx.stop_run(&dead_run, JobRunState::Failed);
-    let comments = fx.runtime.get_task_comments(&watched).unwrap().len();
+    let comments = task::get_task_comments(&fx.runtime, &watched)
+        .unwrap()
+        .len();
     let run = fx.cycle_run(&mandate, "resident-cycle-2");
     let brief = fx.begin_cycle(&run, Utc::now() + Duration::minutes(11));
     let reordered = json!({"model": "codex", "comment": "Checked CI.", "id": watched});
@@ -2158,7 +2169,9 @@ fn reordered_started_actions_remain_in_doubt() {
     });
     assert!(error.contains("resident_action_in_doubt"), "{error}");
     assert_eq!(
-        fx.runtime.get_task_comments(&watched).unwrap().len(),
+        task::get_task_comments(&fx.runtime, &watched)
+            .unwrap()
+            .len(),
         comments
     );
     fx.checkpoint(&brief, &run);
@@ -2176,7 +2189,9 @@ fn array_reordering_and_value_changes_are_distinct_actions() {
         fx.agent_call("orbit.task.update", first).unwrap();
     });
     fx.stop_run(&dead_run, JobRunState::Failed);
-    let comments = fx.runtime.get_task_comments(&watched).unwrap().len();
+    let comments = task::get_task_comments(&fx.runtime, &watched)
+        .unwrap()
+        .len();
     let run = fx.cycle_run(&mandate, "resident-cycle-2");
     let brief = fx.begin_cycle(&run, Utc::now() + Duration::minutes(11));
     let array_reordered = json!({"id": watched, "comment": "Checked CI.", "model": "codex", "tags": ["beta", "alpha"]});
@@ -2188,7 +2203,9 @@ fn array_reordering_and_value_changes_are_distinct_actions() {
         "{first_retry}"
     );
     assert_eq!(
-        fx.runtime.get_task_comments(&watched).unwrap().len(),
+        task::get_task_comments(&fx.runtime, &watched)
+            .unwrap()
+            .len(),
         comments + 1
     );
     let changed = json!({"id": watched, "comment": "Checked CI again.", "model": "codex", "tags": ["alpha", "beta"]});
@@ -2200,7 +2217,9 @@ fn array_reordering_and_value_changes_are_distinct_actions() {
         "{second_retry}"
     );
     assert_eq!(
-        fx.runtime.get_task_comments(&watched).unwrap().len(),
+        task::get_task_comments(&fx.runtime, &watched)
+            .unwrap()
+            .len(),
         comments + 2
     );
     fx.checkpoint(&brief, &run);
@@ -2233,7 +2252,9 @@ fn legacy_rows_never_replay_uncertain_writes() {
         },
     );
     fx.stop_run(&dead_run, JobRunState::Failed);
-    let comments = fx.runtime.get_task_comments(&watched).unwrap().len();
+    let comments = task::get_task_comments(&fx.runtime, &watched)
+        .unwrap()
+        .len();
     let run = fx.cycle_run(&mandate, "resident-cycle-2");
     let brief = fx.begin_cycle(&run, Utc::now() + Duration::minutes(11));
     // Reordered against a legacy digest cannot be established: refuse.
@@ -2244,7 +2265,9 @@ fn legacy_rows_never_replay_uncertain_writes() {
     });
     assert!(error.contains("resident_action_in_doubt"), "{error}");
     assert_eq!(
-        fx.runtime.get_task_comments(&watched).unwrap().len(),
+        task::get_task_comments(&fx.runtime, &watched)
+            .unwrap()
+            .len(),
         comments
     );
     // Byte-identical legacy input is recognised without running again.
@@ -2253,7 +2276,9 @@ fn legacy_rows_never_replay_uncertain_writes() {
     });
     assert_eq!(retried["resident_action"], "already_done", "{retried}");
     assert_eq!(
-        fx.runtime.get_task_comments(&watched).unwrap().len(),
+        task::get_task_comments(&fx.runtime, &watched)
+            .unwrap()
+            .len(),
         comments
     );
     fx.checkpoint(&brief, &run);
@@ -2336,7 +2361,7 @@ fn a_stopped_assignment_whose_live_cycle_dies_is_handed_to_review_without_a_new_
     );
     assert_eq!(stopped["handoff"], "cycle_live", "{stopped}");
     assert_eq!(
-        fx.runtime.get_task(&mandate).unwrap().status,
+        task::get_task(&fx.runtime, &mandate).unwrap().status,
         TaskStatus::InProgress
     );
 
@@ -2354,16 +2379,14 @@ fn a_stopped_assignment_whose_live_cycle_dies_is_handed_to_review_without_a_new_
     );
     assert_eq!(recovered["handoff"], "review", "{recovered}");
     assert_eq!(
-        fx.runtime.get_task(&mandate).unwrap().status,
+        task::get_task(&fx.runtime, &mandate).unwrap().status,
         TaskStatus::Review,
         "the stopped assignment reaches review"
     );
 
     // The dead cycle has its synthesized final checkpoint, and no
     // checkpoint (or cycle) was started for the recovery run.
-    let checkpoints: Vec<_> = fx
-        .runtime
-        .get_task_comments(&mandate)
+    let checkpoints: Vec<_> = task::get_task_comments(&fx.runtime, &mandate)
         .unwrap()
         .iter()
         .filter_map(
@@ -2412,7 +2435,9 @@ fn a_write_is_refused_when_the_run_lookup_errors_but_a_missing_run_proceeds() {
     // not `NotFound`: the row no longer parses as a job run.
     fx.set_run_state(&run, "not-a-state");
 
-    let comments_before = fx.runtime.get_task_comments(&watched).unwrap().len();
+    let comments_before = task::get_task_comments(&fx.runtime, &watched)
+        .unwrap()
+        .len();
     fx.as_cycle_agent(&run, || {
         // A write must fail closed rather than bypass the guard.
         let error = fx
@@ -2428,7 +2453,9 @@ fn a_write_is_refused_when_the_run_lookup_errors_but_a_missing_run_proceeds() {
             .unwrap();
     });
     assert_eq!(
-        fx.runtime.get_task_comments(&watched).unwrap().len(),
+        task::get_task_comments(&fx.runtime, &watched)
+            .unwrap()
+            .len(),
         comments_before,
         "the refused write did not run"
     );
@@ -2765,9 +2792,7 @@ PY
             checkpoint["checkpoint"]["continuity"], continuity,
             "{case}: expired reference must record continuity: rebuilt in checkpoint"
         );
-        let stored = fx
-            .runtime
-            .get_task_comments(&mandate)
+        let stored = task::get_task_comments(&fx.runtime, &mandate)
             .unwrap()
             .iter()
             .filter_map(

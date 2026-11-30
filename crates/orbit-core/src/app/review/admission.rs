@@ -30,9 +30,10 @@ use super::REVIEW_ADMITTED_JOBS;
 use super::crew::pre_landing_review_crew_unset;
 use crate::OrbitRuntime;
 use crate::app::run::ReviewAdmissionHook;
+use crate::app::task;
+use crate::app::task::TaskReviewPort;
 #[cfg(feature = "test-support")]
 use crate::application::contracts::review_layer_json_for_run;
-use crate::application::task::TaskReviewPort;
 use crate::runtime::run_input::carried_task_ids;
 
 /// Review's implementation of the job-owned [`ReviewAdmissionHook`], bound in
@@ -129,7 +130,7 @@ pub(crate) fn delivery_requires_security_state_review<'a>(
     task_ids: impl IntoIterator<Item = &'a str>,
 ) -> Result<bool, OrbitError> {
     for id in task_ids {
-        if requires_security_state_review(&rt.get_task(id)?.tags) {
+        if requires_security_state_review(&task::get_task(rt, id)?.tags) {
             return Ok(true);
         }
     }
@@ -162,9 +163,9 @@ pub(super) fn handoff_landing_review_ready_with(
     let mut security_review = requires_security_state_review(&task.tags);
     if !security_review && let Some(run_id) = &task.job_run_id {
         let run_tasks = if observational {
-            rt.observe_run_tasks(run_id)?
+            task::observe_run_tasks(rt, run_id)?
         } else {
-            rt.list_run_tasks(run_id)?
+            task::list_run_tasks(rt, run_id)?
         };
         security_review = run_tasks
             .iter()
@@ -183,7 +184,7 @@ pub(super) fn handoff_landing_review_ready_with(
     let manifest = match manifest {
         Some(manifest) => manifest,
         None => {
-            loaded_manifest = rt.get_task_artifact_manifest(&task.id)?;
+            loaded_manifest = task::get_task_artifact_manifest(rt, &task.id)?;
             &loaded_manifest
         }
     };
@@ -199,7 +200,7 @@ pub(super) fn handoff_landing_review_ready_with(
         return Ok(false);
     };
     let artifact = if observational {
-        rt.observe_task_artifact(&task.id, REVIEW_GATE_ARTIFACT)?
+        task::observe_task_artifact(rt, &task.id, REVIEW_GATE_ARTIFACT)?
     } else if use_snapshot {
         Some(
             rt.stores()
@@ -207,7 +208,7 @@ pub(super) fn handoff_landing_review_ready_with(
                 .read_manifest_artifact(&task.id, file)?,
         )
     } else {
-        rt.get_task_artifact(&task.id, REVIEW_GATE_ARTIFACT)?
+        task::get_task_artifact(rt, &task.id, REVIEW_GATE_ARTIFACT)?
     };
     let Some(artifact) = artifact else {
         return Ok(false);
@@ -259,9 +260,9 @@ pub(super) fn handoff_landing_review_ready_with(
                 task
             } else {
                 loaded_task = if observational {
-                    rt.observe_task(id)?
+                    task::observe_task(rt, id)?
                 } else {
-                    rt.get_task(id)?
+                    task::get_task(rt, id)?
                 };
                 &loaded_task
             };

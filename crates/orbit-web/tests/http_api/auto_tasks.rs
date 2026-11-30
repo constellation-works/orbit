@@ -3,7 +3,7 @@ use orbit_common::test_env::FixtureProgress;
 use orbit_core::app::auto_task::AutoTaskAddParams;
 use orbit_core::app::auto_task::{SchedulerOptions, run_auto_task_scheduler_at};
 use orbit_core::app::task;
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task::TaskAddParams;
 use orbit_types::task::Task;
 use orbit_types::task::{TaskPriority, TaskStatus, TaskType};
 use orbit_types::telemetry::AuditEventStatus;
@@ -71,7 +71,7 @@ fn instance(fixture: &Fixture, tags: Vec<String>, status: TaskStatus) -> Task {
     .unwrap();
     if status == TaskStatus::Archived {
         task::archive_task_as_operator(&fixture.runtime, &task.id, false).unwrap();
-        fixture.runtime.get_task(&task.id).unwrap()
+        task::get_task(&fixture.runtime, &task.id).unwrap()
     } else {
         task
     }

@@ -9,7 +9,7 @@ use orbit_types::workflow::{
 
 use crate::OrbitRuntime;
 use crate::app::task;
-use crate::application::task::TaskUpdateParams;
+use crate::app::task::TaskUpdateParams;
 
 /// Where delivery stands when a settlement comment is written [ORB-15130], so
 /// the comment says what is true instead of what the before-PR gate implies.

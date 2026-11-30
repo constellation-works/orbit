@@ -106,8 +106,7 @@ fn observe_passed(fx: &Fixture, task: &str) {
 }
 
 fn follow_ups(fx: &Fixture, task: &str) -> Vec<LandingFollowUp> {
-    fx.runtime
-        .get_task_history(task)
+    task::get_task_history(&fx.runtime, task)
         .unwrap()
         .iter()
         .filter(|entry| entry.event == LANDING_FOLLOW_UP_EVENT)

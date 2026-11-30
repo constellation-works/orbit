@@ -11,7 +11,7 @@ use orbit_common::OrbitError;
 use orbit_core::app::run::JobRunListParams;
 use orbit_core::app::run::{CompletionPolicy, ShipMode};
 use orbit_core::app::task;
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::Dispatch;
 use orbit_engine::HostEnvironment;
@@ -35,7 +35,7 @@ fn at(time: &str) -> chrono::DateTime<chrono::Utc> {
 fn task(runtime: &OrbitRuntime, title: &str, not_before: Option<&str>) -> Task {
     let file = format!(
         "fixture-{}.txt",
-        runtime.list_task_metadata().unwrap().len()
+        task::list_task_metadata(runtime).unwrap().len()
     );
     std::fs::write(runtime.paths().repo_root.join(&file), "fixture\n").unwrap();
     task::add_task(
@@ -142,8 +142,7 @@ fn runs(runtime: &OrbitRuntime) -> usize {
 }
 
 fn overrides(runtime: &OrbitRuntime, task: &str) -> Vec<String> {
-    runtime
-        .get_task_history(task)
+    task::get_task_history(runtime, task)
         .unwrap()
         .into_iter()
         .filter(|entry| entry.event == "schedule_overridden")
@@ -258,7 +257,7 @@ fn a_fractional_schedule_retains_its_instant_through_show_and_override() {
         )
         .expect("promote the task");
 
-    let scheduled = runtime.get_task(&id).expect("read the scheduled task");
+    let scheduled = task::get_task(&runtime, &id).expect("read the scheduled task");
     let requested = at(REQUESTED);
     assert_eq!(scheduled.not_before, Some(requested));
     assert_eq!(
@@ -325,7 +324,10 @@ fn add_and_update_set_clear_and_refuse_the_schedule() {
         .run_tool("orbit.task.show", json!({"id": id}))
         .unwrap();
     assert_eq!(shown["not_before"], FUTURE, "{shown}");
-    assert_eq!(runtime.get_task(&id).unwrap().not_before, Some(at(FUTURE)));
+    assert_eq!(
+        task::get_task(&runtime, &id).unwrap().not_before,
+        Some(at(FUTURE))
+    );
     assert!(excluded(&backlog(&runtime), &id).is_some());
 
     let malformed = runtime
@@ -338,7 +340,10 @@ fn add_and_update_set_clear_and_refuse_the_schedule() {
         matches!(&malformed, OrbitError::InvalidInput(message) if message.contains("`next tuesday`")),
         "{malformed:?}"
     );
-    assert_eq!(runtime.get_task(&id).unwrap().not_before, Some(at(FUTURE)));
+    assert_eq!(
+        task::get_task(&runtime, &id).unwrap().not_before,
+        Some(at(FUTURE))
+    );
 
     runtime
         .run_tool(
@@ -356,14 +361,17 @@ fn add_and_update_set_clear_and_refuse_the_schedule() {
                 "workspace": workspace}),
         )
         .expect("null leaves the schedule");
-    assert_eq!(runtime.get_task(&id).unwrap().not_before, Some(at(PAST)));
+    assert_eq!(
+        task::get_task(&runtime, &id).unwrap().not_before,
+        Some(at(PAST))
+    );
     runtime
         .run_tool(
             "orbit.task.update",
             json!({"id": id, "not_before": "", "model": "codex", "workspace": workspace}),
         )
         .expect("an empty string clears the schedule");
-    assert_eq!(runtime.get_task(&id).unwrap().not_before, None);
+    assert_eq!(task::get_task(&runtime, &id).unwrap().not_before, None);
     let cleared = runtime
         .run_tool("orbit.task.show", json!({"id": id}))
         .unwrap();
@@ -384,7 +392,7 @@ fn add_and_update_set_clear_and_refuse_the_schedule() {
         "{refused:?}"
     );
     assert_eq!(
-        runtime.list_tasks().unwrap().len(),
+        task::list_tasks(&runtime).unwrap().len(),
         1,
         "nothing was created"
     );

@@ -204,7 +204,7 @@ ordinary entry using its own `context_files`, and sequencing is expressed with d
   protects it through execution and review, including after reservation expiry; only owner-validated
   widening at handoff may add selectors, and checkout contents cannot shrink it.
 - Previously pruned declarations are restored from task history where possible
-  (`application/task/context_repair.rs`, via `orbit task lint --restore-pruned`) or reported for
+  (`app/task/context_repair.rs`, via `orbit task lint --restore-pruned`) or reported for
   operator repair, never guessed.
 
 **Preparation holds.** A successful prepare checkpoint of a pending, running, or

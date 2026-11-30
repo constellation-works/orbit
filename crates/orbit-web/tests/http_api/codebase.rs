@@ -10,7 +10,7 @@ use orbit_common::OrbitError;
 use orbit_core::app::gc::test_support as gc;
 use orbit_core::app::task;
 use orbit_core::app::task::TaskWriteScreen;
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::test_support::fixture_engine::Dispatch;
 use orbit_types::task::TaskStatus;
 use orbit_types::task::{

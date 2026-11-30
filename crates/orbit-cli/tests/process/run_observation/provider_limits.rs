@@ -3,7 +3,7 @@
 //! window, and the `doctor` and `doctor providers` provider-limits rows.
 use chrono::{DateTime, Duration, Utc};
 use orbit_core::app::task;
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task::TaskAddParams;
 use orbit_types::task::{TaskComplexity, TaskStatus, TaskType};
 use orbit_types::telemetry::{ProviderLimitObservation, ProviderLimitSource};
 use orbit_types::workflow::{PipelineState, PullCrewPreflight};

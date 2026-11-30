@@ -1,6 +1,7 @@
 use super::{Command, Operation, Outcome};
 use crate::app::run::V2JobRunResult;
 use crate::app::run::run_error_step;
+use crate::app::task;
 use crate::{
     JobRunState, OrbitError, OrbitRuntime, PipelineInvokeResult, PipelineWaitEntry,
     PipelineWaitStatus, find_workflow,
@@ -68,7 +69,7 @@ impl PilotRequest {
         let mut unsupported = Vec::new();
         let mut by_crew: Vec<(Option<String>, Vec<String>)> = Vec::new();
         for task_id in &self.task_ids {
-            let task = runtime.get_task(task_id)?;
+            let task = task::get_task(runtime, task_id)?;
             if !matches!(task.status, TaskStatus::Proposed | TaskStatus::Backlog) {
                 unsupported.push(format!("{} (status {})", task.id, task.status));
             }

@@ -1,7 +1,7 @@
 use chrono::Utc;
 use orbit_core::app::run::JobRunListParams;
 use orbit_core::app::task;
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::JobRuns;
 use orbit_core::test_support::fixture_store;
 use orbit_types::task::TaskPriority::{High, Low, Medium};

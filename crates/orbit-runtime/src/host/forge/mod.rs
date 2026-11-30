@@ -1,7 +1,7 @@
 //! The forge a task's terminal decision closes Orbit-authored PRs through.
 //!
 //! When a task lands, is rejected or is archived, Core closes the delivery
-//! and `[BLOCKED]` PRs Orbit opened for it (`application::task::pr_closure`),
+//! and `[BLOCKED]` PRs Orbit opened for it (`app::task::pr_closure`),
 //! and an owner drain checks a dead delivery leaf's PR is still open before
 //! it adopts the leaf. When an operator merges a task's delivery PR outside
 //! Orbit, Core settles the task from that merge

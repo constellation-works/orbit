@@ -28,6 +28,7 @@ use orbit_store::contract::CodebaseTaskFactsRow;
 
 use super::fact::{HistoryFacts, SettledFailure};
 use crate::OrbitRuntime;
+use crate::app::task;
 
 /// Bump when [`HistoryFacts`] or anything it serializes changes shape or
 /// meaning: every stored row is then recomputed and replaced.
@@ -88,7 +89,7 @@ impl StoredFacts {
         let stamps = stamps.unwrap_or_else(|| {
             workspace_id
                 .as_ref()
-                .map(|_| runtime.task_history_stamps(task_ids))
+                .map(|_| task::task_history_stamps(runtime, task_ids))
                 .unwrap_or_default()
         });
         Self {

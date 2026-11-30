@@ -195,7 +195,7 @@ fn linux_codex_side_roots_from_a_managed_checkout_reach_only_runtime_stores() {
 fn seed_indexed_task(runtime: &orbit_core::runtime::OrbitRuntime) -> std::path::PathBuf {
     task::add_task(
         runtime,
-        orbit_core::application::task::TaskAddParams {
+        orbit_core::app::task::TaskAddParams {
             title: "Resident indexing fixture quasarbeacon".into(),
             description: "Seeded so the lexical index file set exists.".into(),
             ..Default::default()

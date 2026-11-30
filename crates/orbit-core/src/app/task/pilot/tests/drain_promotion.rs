@@ -16,8 +16,8 @@ use super::super::drain_promotion::held_classification;
 use super::persist::{Workspace, proof, workspace};
 use crate::OrbitRuntime;
 use crate::app::task;
+use crate::app::task::{TaskAddParams, TaskUpdateParams};
 use crate::application::contracts::EngineHostPort;
-use crate::application::task::{TaskAddParams, TaskUpdateParams};
 
 /// A running run of `job`, as the drain and its pilot child are.
 fn running(runtime: &OrbitRuntime, job: &str, input: Value) -> String {
@@ -180,8 +180,7 @@ fn pilot_with_findings(
 }
 
 fn approvals(runtime: &OrbitRuntime, task: &Task) -> usize {
-    runtime
-        .get_task_history(&task.id)
+    task::get_task_history(runtime, &task.id)
         .expect("history")
         .iter()
         .filter(|entry| entry.event == "proposal_approved")
@@ -225,7 +224,7 @@ fn opt_out_landing_before_the_approval_lock_keeps_the_task_proposed() {
     );
     assert_eq!(decision["approved"], false, "{decision}");
     assert_eq!(
-        runtime.get_task(&task.id).expect("task").status,
+        task::get_task(runtime, &task.id).expect("task").status,
         TaskStatus::Proposed
     );
     assert_eq!(approvals(runtime, &task), 0);
@@ -233,7 +232,7 @@ fn opt_out_landing_before_the_approval_lock_keeps_the_task_proposed() {
     // The hold binds only automation: the operator can still approve.
     task::approve_task(runtime, &task.id, None, None).expect("manual approval");
     assert_eq!(
-        runtime.get_task(&task.id).expect("task").status,
+        task::get_task(runtime, &task.id).expect("task").status,
         TaskStatus::Backlog
     );
     assert_eq!(approvals(runtime, &task), 1);
@@ -425,7 +424,7 @@ fn material_edit_after_the_pilot_write_is_held_for_revalidation() {
         }
         assert_eq!(decision["approved"], false, "{decision}");
         assert_eq!(
-            runtime.get_task(&task.id).expect("task").status,
+            task::get_task(runtime, &task.id).expect("task").status,
             TaskStatus::Proposed
         );
         assert_eq!(approvals(runtime, &task), 0);
@@ -449,8 +448,7 @@ fn material_edit_after_the_pilot_write_is_held_for_revalidation() {
 
 /// The `task_pilot_applied` entry the pilot wrote for `task_id`.
 fn pilot_entry(runtime: &OrbitRuntime, task_id: &str) -> TaskHistoryEntry {
-    runtime
-        .get_task_history(task_id)
+    task::get_task_history(runtime, task_id)
         .expect("history")
         .into_iter()
         .find(|entry| entry.event == "task_pilot_applied")
@@ -511,7 +509,7 @@ fn a_drain_hold_is_the_typed_decision_and_rationale_text_cannot_forge_one() {
         &format!("{forged}."),
     );
     assert_eq!(
-        runtime.get_task(&approved.id).expect("task").status,
+        task::get_task(runtime, &approved.id).expect("task").status,
         TaskStatus::Backlog
     );
     let entry = pilot_entry(runtime, &approved.id);
@@ -549,7 +547,7 @@ fn prerequisite_covered_by_a_dependency_promotes_and_clears_pilot_warnings() {
     let decision = &applied["drain_approval"][0];
     assert_eq!(decision["decision"], "promote", "{decision}");
     assert_eq!(decision["approved"], true, "{decision}");
-    let current = runtime.get_task(&task.id).expect("task");
+    let current = task::get_task(runtime, &task.id).expect("task");
     assert_eq!(current.status, TaskStatus::Backlog);
     assert_eq!(current.dependencies(), [blocker.id.as_str()]);
     let comments =
@@ -560,7 +558,7 @@ fn prerequisite_covered_by_a_dependency_promotes_and_clears_pilot_warnings() {
         &current.dependencies(),
         &|id: &str| {
             matches!(
-                runtime.get_task(id),
+                task::get_task(runtime, id),
                 Ok(found) if found.status == TaskStatus::Done
             )
         },
@@ -608,7 +606,7 @@ fn prerequisite_covered_by_a_dependency_promotes_and_clears_pilot_warnings() {
         "{applied}"
     );
     assert_eq!(applied["drain_approval"][0]["approved"], true, "{applied}");
-    let current = runtime.get_task(&task.id).expect("task");
+    let current = task::get_task(runtime, &task.id).expect("task");
     assert_eq!(current.status, TaskStatus::Backlog);
     assert_eq!(current.dependencies(), [intermediate.id]);
 
@@ -644,7 +642,7 @@ fn prerequisite_covered_by_a_dependency_promotes_and_clears_pilot_warnings() {
         "{applied}"
     );
     assert_eq!(
-        runtime.get_task(&task.id).expect("task").status,
+        task::get_task(runtime, &task.id).expect("task").status,
         TaskStatus::Backlog
     );
 
@@ -669,7 +667,7 @@ fn prerequisite_covered_by_a_dependency_promotes_and_clears_pilot_warnings() {
         assert_eq!(decision["decision"], "withhold", "{decision}");
         assert_eq!(decision["classification"], "warnings", "{decision}");
         assert_eq!(
-            runtime.get_task(&task.id).expect("task").status,
+            task::get_task(runtime, &task.id).expect("task").status,
             TaskStatus::Proposed
         );
     }
@@ -795,7 +793,7 @@ fn prerequisite_lost_before_atomic_write_holds_both_authorities_and_replay() {
                 assert_eq!(output["status"], "succeeded", "{output}");
                 assert_eq!(output[field][0]["decision"], "withhold", "{output}");
                 assert_eq!(output[field][0]["classification"], "warnings", "{output}");
-                let current = runtime.get_task(&task.id).expect("task");
+                let current = task::get_task(runtime, &task.id).expect("task");
                 assert_eq!(current.status, TaskStatus::Proposed);
                 assert!(current.dependencies().is_empty());
                 assert_eq!(approvals(runtime, &task), 0);
@@ -843,7 +841,7 @@ fn contract_conflict_holds_promotion_and_advisory_matching_criterion_does_not() 
     assert_eq!(decision["decision"], "withhold", "{decision}");
     assert_eq!(decision["classification"], "warnings", "{decision}");
     assert_eq!(
-        runtime.get_task(&task.id).expect("task").status,
+        task::get_task(runtime, &task.id).expect("task").status,
         TaskStatus::Proposed
     );
     assert_eq!(approvals(runtime, &task), 0);
@@ -880,7 +878,7 @@ fn contract_conflict_holds_promotion_and_advisory_matching_criterion_does_not() 
     assert_eq!(decision["decision"], "promote", "{decision}");
     assert_eq!(decision["approved"], true, "{decision}");
     assert_eq!(
-        runtime.get_task(&task.id).expect("task").status,
+        task::get_task(runtime, &task.id).expect("task").status,
         TaskStatus::Backlog
     );
     assert_eq!(approvals(runtime, &task), 1);
@@ -931,7 +929,7 @@ fn completed_prerequisite_lost_before_approval_still_holds() {
         "{applied}"
     );
     assert_eq!(
-        runtime.get_task(&task.id).expect("task").status,
+        task::get_task(runtime, &task.id).expect("task").status,
         TaskStatus::Proposed
     );
     assert_eq!(approvals(runtime, &task), 0);

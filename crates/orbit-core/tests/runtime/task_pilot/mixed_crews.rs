@@ -6,7 +6,7 @@
 use orbit_common::OrbitError;
 use orbit_core::app::automation::pin_attempt_source;
 use orbit_core::app::task;
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_store::contract::KeyedJobRunAdmission;
 use orbit_types::resource::ExecutorResource;
 use orbit_types::task::TaskComplexity;
@@ -297,7 +297,9 @@ fn a_preparation_pass_assesses_two_crews_as_separate_partitions() {
     assert_eq!(pipeline["apply"]["applied_count"], 2, "{pipeline}");
     for id in [&haiku.id, &sol.id] {
         assert_eq!(
-            workspace.runtime.get_task(id).unwrap().context_files,
+            task::get_task(&workspace.runtime, id)
+                .unwrap()
+                .context_files,
             ["file:README.md"],
             "{id} was not assessed"
         );
@@ -314,7 +316,7 @@ fn an_operator_mixed_crew_bundle_is_still_refused() {
     let calls = install_provider(&workspace);
     let haiku = task(&workspace, "haiku sibling", "haiku");
     let sol = task(&workspace, "sol sibling", "sol");
-    let before = [&haiku.id, &sol.id].map(|id| workspace.runtime.get_task(id).unwrap());
+    let before = [&haiku.id, &sol.id].map(|id| task::get_task(&workspace.runtime, id).unwrap());
     let job = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("assets/jobs/task_pilot_pipeline.yaml");
     let error = orbit_core::app::run::run_job_v2_from_yaml(
@@ -336,7 +338,7 @@ fn an_operator_mixed_crew_bundle_is_still_refused() {
     );
     assert_eq!(std::fs::read_to_string(&calls).unwrap(), "", "{error}");
     for task in before {
-        assert_eq!(workspace.runtime.get_task(&task.id).unwrap(), task);
+        assert_eq!(task::get_task(&workspace.runtime, &task.id).unwrap(), task);
     }
 }
 
@@ -502,9 +504,7 @@ fn a_live_claim_admits_mixed_crews_only_in_its_own_pilot_run() {
     assert_eq!(std::fs::read_to_string(&calls).unwrap(), "");
     for id in [&haiku.id, &sol.id] {
         assert!(
-            workspace
-                .runtime
-                .get_task(id)
+            task::get_task(&workspace.runtime, id)
                 .unwrap()
                 .context_files
                 .is_empty()
