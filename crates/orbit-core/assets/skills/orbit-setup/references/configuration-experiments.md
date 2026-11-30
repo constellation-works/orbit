@@ -111,24 +111,35 @@ primary metric and guardrails. List experiments with `orbit_experiment_list`
 and `{"workspace":"<selector>"}`; optional `status` is one of `draft`,
 `running`, `paused`, `concluded` or `abandoned`.
 
-**Workspace.** Every MCP experiment tool is workspace-scoped. Whether
-`workspace` may be omitted depends on the session's binding:
+**Workspace.** Every MCP experiment tool is workspace-scoped. Whether a call
+needs `workspace` depends on the route and the session's binding:
 
-- **Bound:** the server was started with `--workspace <selector>`. `orbit mcp
-  init` writes that argument into the entry it generates for a workspace. Omit
-  `workspace` and the call uses the bound workspace; a `workspace` given on the
-  call overrides the binding.
-- **Unbound:** the entry above has no `--workspace`. Pass `workspace` on every
-  call, including `list`, `show` and `readout`. An experiment `id` does not
-  select a workspace, because experiment IDs are workspace-local.
-  - **Local:** call `orbit_workspace_list` with `{}`; it is always advertised.
-    Pass the workspace's logical `id` (`ws_…`) as `workspace`. A direct server
-    also resolves a registered name or checkout path, but the ID avoids
-    ambiguity.
-  - **Federated:** the session is always unbound. Call `orbit_workspace_list`
-    and copy that workspace's `selector` exactly; it is host-qualified, as
-    `hm_…/ws_…`. A bare name, a bare `ws_*` ID or a local path is refused as
-    `unknown_selector`.
+- **Local, bound:** the server can be started with `--workspace <selector>`;
+  `orbit mcp init` writes that argument into the entry it generates for a
+  workspace. A client can also announce `_meta.orbit.workspace` in its MCP
+  `initialize` request to bind that session. If both are present, the announced
+  selector takes precedence over the launch value. Omit `workspace` on a tool
+  call to use the session binding, or pass a `workspace` selector on that call
+  to override it. For example, an initialize request can announce
+  `{"_meta":{"orbit":{"workspace":"ws_default"}}}`; a later
+  `orbit_experiment_list` call with `{"workspace":"ws_override"}` uses
+  `ws_override`.
+- **Local, unbound:** if neither launch nor initialize supplies a workspace,
+  pass `workspace` on each call, including `list`, `show` and `readout`. An
+  experiment `id` does not select a workspace, because experiment IDs are
+  workspace-local. Call `orbit_workspace_list` with `{}`; it is always
+  advertised. Pass the workspace's logical `id` (`ws_…`) as `workspace`. A
+  direct server also resolves a registered name or checkout path, but the ID
+  avoids ambiguity.
+- **Federated:** launch is unbound by default. Call `orbit_workspace_list` and
+  copy its returned `selector` exactly into each call's `workspace`. The value
+  is host-qualified, as `hm_…/ws_…`; for example,
+  `{"workspace":"hm_…/ws_…"}`. A federated host can use a host-qualified
+  workspace announced in initialize metadata as a runtime fallback when a raw
+  tool request omits `workspace`. The advertised federated schema still
+  requires the explicit selector, so clients should pass the discovered
+  host-qualified value on each call. A bare name, a bare `ws_*` ID or a local
+  path is refused as `unknown_selector`.
 
 Arm assignments and exclusions are sticky and enrollment stays historical.
 Concluded and abandoned experiments apply no treatment to a fresh admission.
