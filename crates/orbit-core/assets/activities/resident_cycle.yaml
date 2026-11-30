@@ -162,9 +162,10 @@ spec:
     above does not extend to this route.
 
     Drain status. To learn drain admission, holds and capacity, read
-    `orbit.workflow` with `action` `auto` and `mode` `status`, adding
-    `workspace` to name a covered workspace other than your own. A live cycle
-    reads it in its covered workspaces without a right. The read is
+    `orbit.workflow` with `action` `auto` and `mode` `status`, always naming
+    `workspace` with the covered workspace to read: the cycle's own workspace
+    or another covered one. A live cycle reads it in its covered
+    workspaces without a right. The read is
     observation only: drain controls (`mode` `start`, `stop` or `resize`) stay
     operator-only and are never yours. Do not read drain state through
     operator-only observation routes such as `orbit.workflow.run.show`,

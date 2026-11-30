@@ -122,7 +122,7 @@ cycle's grant in a task comment when it approves the proposal.
 `delivery_stale_base`) and `host_unhealthy` for the covered workspaces while the cycle's grant is
 live; any other workspace still reports them as `capability` degraded.
 
-`orbit.workflow` action `auto` with `mode: "status"` reads drain readiness for the covered workspaces while the cycle is live, with or without any granted right, and refuses any other workspace as `resident_scope_refused`. Both are reads only: they grant no write, and drain controls (`start`, `stop`, `resize`) stay operator-only.
+`orbit.workflow` action `auto` with `mode: "status"` reads drain readiness for the covered workspaces while the cycle is live, with or without any granted right, and refuses any other workspace as `resident_scope_refused`. Every status read names its `workspace`, including a read of the cycle's own (home) workspace. Both are reads only: they grant no write, and drain controls (`start`, `stop`, `resize`) stay operator-only.
 
 Core enforces the grant on every call, not the prompt: a write without this
 cycle's live grant, outside the covered workspaces, or without its right is
