@@ -2,9 +2,9 @@
 title: Corpus Issue Recency — Decisions
 owner: codex
 created_date: 2026-11-29
-updated_date: 2026-11-29
+updated_date: 2026-11-30
 last_validated: 2026-11-29
-status: Draft
+status: Deprecated
 feature: corpus-issue-recency
 doc_role: decisions
 type: design
