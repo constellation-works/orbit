@@ -262,7 +262,7 @@ async function tall(height, fn) {
 }
 
 async function hostsShot() {
-  await open("fleet", "#fleet-body .fleet-host-card");
+  await open("fleet/hosts", "#fleet-body .fleet-host-card");
   // Show the Fleet heading and host cards, but leave per-host diagnostics in
   // the dialog, which can contain paths and other machine-local details.
   const targets = [
