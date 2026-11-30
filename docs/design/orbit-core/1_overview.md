@@ -573,16 +573,18 @@ checks, owner fencing and closure timing stay in notice. The guard refuses
 `application/task` paths referencing `app::notice`.
 
 `evolution` (the capability-gap ledger) sits outside the order but above
-`task` [ORB-23018]. It reads tasks for cost validation and proposal state and
-replays task comments for recovery. Task writes project checkpoint costs only
-through `task::TaskEvolutionPort::project_task_checkpoint_costs`, implemented
-in `app/evolution/ledger.rs` and bound in `app/port.rs`, forwarding to the existing
-`ingest_checkpoint_costs`. The call stays immediately after the durable task
+`task` [ORB-23018]. It reads tasks for cost validation and proposal state.
+Production task writes project costs from only the comments appended by that
+write through `task::TaskEvolutionPort::project_task_checkpoint_costs`,
+implemented in `app/evolution/ledger.rs` and bound in `app/port.rs`, forwarding
+to `ingest_checkpoint_costs`. The call stays immediately after the durable task
 mutation under the task lock: ingestion errors still propagate after the
 comment commits. Proposal refresh, coordination authority checks, source-key
-deduplication and persisted occurrences stay unchanged, as does the
-`reconcile_evolution_checkpoint` replay path for interrupted ingestion. The
-guard refuses `application/task` paths referencing `app::evolution`.
+deduplication and persisted occurrences stay unchanged. The hidden
+`reconcile_evolution_checkpoint` helper, available only with `test-support`,
+re-ingests costs from stored checkpoint comments for tests; no shipped recovery
+entry point can replay an interrupted projection. The guard refuses
+`application/task` paths referencing `app::evolution`.
 
 The remaining back-edges among the unordered modules (`resident`,
 `experiment`, `codebase`) and the rest of the application still keep the
