@@ -1,4 +1,11 @@
-Show the codebase rankings and the paths several share
+Show the codebase rankings and the paths several share.
+
+"Touched" means a task's declared footprint, not the landed diff. Regressions count
+against the paths their links record as sites, not the whole footprint.
+Follow a ranked path to its tasks with `orbit codebase show <path>`.
+Files absent from the checkout are marked; use --rollup dir for directory history.
+
+Details: the installed orbit skill reference `cli-command-details.md`.
 
 Usage: orbit codebase analytics [OPTIONS]
 
@@ -48,7 +55,4 @@ Global options (see 'orbit --help' for descriptions):
   --json
   --header
 
-"Touched" means a task's declared footprint, not the landed diff. Regressions count
-against the paths their links record as sites, not the whole footprint.
-Follow a ranked path to its tasks with `orbit codebase show <path>`.
-Files absent from the checkout are marked; use --rollup dir for directory history.
+Follow a ranked path with `orbit codebase show <path>`.

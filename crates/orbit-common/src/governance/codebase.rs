@@ -136,10 +136,10 @@ const ANALYTICS: OperationSpec<CodebaseVerb> = OperationSpec {
     tool_description: "Rank repository paths across codebase risk measures. Use action `show` on a ranked path to inspect its evidence. See the installed Orbit skill's `tool-surface-codebase.md` reference, Codebase analytics and path detail, for metrics, attribution, filters and response fields.",
     cli_about: "Show the codebase rankings and the paths several share",
     cli_help: CliHelp {
-        long_about: None,
-        after_help: Some(
-            "\"Touched\" means a task's declared footprint, not the landed diff. Regressions count\nagainst the paths their links record as sites, not the whole footprint.\nFollow a ranked path to its tasks with `orbit codebase show <path>`.\nFiles absent from the checkout are marked; use --rollup dir for directory history.",
+        long_about: Some(
+            "Show the codebase rankings and the paths several share.\n\n\"Touched\" means a task's declared footprint, not the landed diff. Regressions count\nagainst the paths their links record as sites, not the whole footprint.\nFollow a ranked path to its tasks with `orbit codebase show <path>`.\nFiles absent from the checkout are marked; use --rollup dir for directory history.\n\nDetails: the installed orbit skill reference `cli-command-details.md`.",
         ),
+        after_help: Some("Follow a ranked path with `orbit codebase show <path>`."),
         flag_order: &[],
         constraints: &[],
     },

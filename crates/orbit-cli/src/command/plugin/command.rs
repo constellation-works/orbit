@@ -35,12 +35,23 @@ pins them in `.orbit/plugins.yaml`, per-checkout state that git ignores with the
 rest of `.orbit/`; a plugin tree is never vendored into a checkout.
 Golden input and output strings may use {{workspace}} and {{plugin_root}};
 expect.error.code matches a backend's structured error code.
+
+Details: the installed orbit skill reference `cli-command-details.md`.
 ";
 
 #[derive(Args)]
 #[command(
     about = "Install and manage Orbit plugins (`plugin.yaml` v2)",
-    after_help = PLUGIN_COMMAND_AFTER_HELP
+    after_help = concat!(
+        "Examples:\n  orbit plugin scaffold demo\n  orbi",
+        "t plugin validate ./demo --render\n  orbit plu",
+        "gin test ./demo --case status_reports_ready\n ",
+        " orbit plugin test ./demo --update-goldens\n  ",
+        "orbit plugin add ./demo --enable\n  orbit plug",
+        "in secret set demo api_token < token.txt\n  or",
+        "bit plugin list",
+    ),
+    after_long_help = PLUGIN_COMMAND_AFTER_HELP
 )]
 pub struct PluginCommand {
     #[command(subcommand)]

@@ -28,14 +28,38 @@ impl ShipMode {
 #[command(
     about = "Ship backlog or explicitly selected tasks through the gated task pipeline",
     override_usage = "orbit run ship [<TASK_ID>...] [OPTIONS]",
-    after_help = "Examples:\n  orbit run ship\n  orbit run ship T123\n  orbit run ship T123 T456 --mode local\n  orbit run ship T123 --base main\n  orbit run ship T123 --allow-crew sol\n  orbit run ship T123 --complete\n  orbit run ship T123 --ignore-dependency-delivery\n  orbit run ship T123 --review before-landing\n\n\
-                  Named tasks ship even when a drain would wait on them (a pending\n\
-                  scheduled start, unassessed complexity, no context files, or\n\
-                  context locks another in-flight task holds); task history\n\
-                  records which readiness gates and lock holders it overrode.\n\
-                  Shipment is asynchronous: prints the run ID and returns before\n\
-                  the work completes. Follow it with `orbit run show <RUN_ID>`.\n\
-                  Details: the orbit-orchestrate skill, references/orchestration-dispatch.md."
+    after_help = concat!(
+        "Named tasks can override readiness gates and ",
+        "locks. Shipment is asynchronous; inspect with",
+        " `orbit run show <RUN_ID>`.\n\nExamples:\n  orbi",
+        "t run ship\n  orbit run ship T123\n  orbit run ",
+        "ship T123 T456 --mode local\n  orbit run ship ",
+        "T123 --base main\n  orbit run ship T123 --allo",
+        "w-crew sol\n  orbit run ship T123 --complete\n ",
+        " orbit run ship T123 --ignore-dependency-deli",
+        "very\n  orbit run ship T123 --review before-la",
+        "nding",
+    ),
+    after_long_help = concat!(
+        "Examples:\n  orbit run ship\n  orbit run ship T",
+        "123\n  orbit run ship T123 T456 --mode local\n ",
+        " orbit run ship T123 --base main\n  orbit run ",
+        "ship T123 --allow-crew sol\n  orbit run ship T",
+        "123 --complete\n  orbit run ship T123 --ignore",
+        "-dependency-delivery\n  orbit run ship T123 --",
+        "review before-landing\n\nNamed tasks ship even ",
+        "when a drain would wait on them (a pending\nsc",
+        "heduled start, unassessed complexity, no cont",
+        "ext files, or\ncontext locks another in-flight",
+        " task holds); task history\nrecords which read",
+        "iness gates and lock holders it overrode.\nShi",
+        "pment is asynchronous: prints the run ID and ",
+        "returns before\nthe work completes. Follow it ",
+        "with `orbit run show <RUN_ID>`.\nDetails: the ",
+        "orbit-orchestrate skill, references/orchestra",
+        "tion-dispatch.md.\n\nDetails: the installed orb",
+        "it skill reference `cli-command-details.md`.",
+    )
 )]
 pub struct ShipCommand {
     /// Optional task IDs to seed explicit gated shipment. Omit for auto mode.

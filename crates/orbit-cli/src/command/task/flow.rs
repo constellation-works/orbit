@@ -41,18 +41,35 @@ const MAX_BUCKETS: usize = 520;
 #[derive(Args)]
 #[command(
     about = "Show backlog inflow-vs-outflow rates over time (is it draining?)",
-    after_help = "Examples:\n  orbit task flow\n  orbit task flow --tag code-review\n  orbit task flow --tag security-review --window 14d --buckets 4\n  orbit task flow --type bug --json\n\n\
-                  FILED counts tasks created in the window. REOPENED counts terminal tasks that\n\
-                  re-entered the backlog. CLOSED counts tasks that reached\n\
-                  `done`; DROPPED counts `rejected` and `archived`, which clear the backlog\n\
-                  without fixing anything — a drain driven by DROPPED is not the same result\n\
-                  as one driven by CLOSED. NET is FILED plus REOPENED minus both outflows.\n\
-                  OPEN AT END is how much of the population was still open when that window\n\
-                  closed.\n\n\
-                  The verdict compares total inflow against total outflow across every\n\
-                  window: draining, flat, or growing.\n\n\
-                  Status transitions come from task history, so reopened tasks retain their prior\n\
-                  CLOSED or DROPPED events while their re-entry is counted as fresh inflow."
+    after_help = concat!(
+        "Examples:\n  orbit task flow\n  orbit task flow",
+        " --tag code-review\n  orbit task flow --tag se",
+        "curity-review --window 14d --buckets 4\n  orbi",
+        "t task flow --type bug --json",
+    ),
+    after_long_help = concat!(
+        "Examples:\n  orbit task flow\n  orbit task flow",
+        " --tag code-review\n  orbit task flow --tag se",
+        "curity-review --window 14d --buckets 4\n  orbi",
+        "t task flow --type bug --json\n\nFILED counts t",
+        "asks created in the window. REOPENED counts t",
+        "erminal tasks that\nre-entered the backlog. CL",
+        "OSED counts tasks that reached `done`; DROPPE",
+        "D counts\n`rejected` and `archived`, which cle",
+        "ar the backlog without fixing anything — a dr",
+        "ain driven by DROPPED is not the same result\n",
+        "as one driven by CLOSED. NET is FILED plus RE",
+        "OPENED minus both outflows.\nOPEN AT END is ho",
+        "w much of the population was still open when ",
+        "that window\nclosed.\n\nThe verdict compares tot",
+        "al inflow against total outflow across every\n",
+        "window: draining, flat, or growing.\n\nStatus t",
+        "ransitions come from task history, so reopene",
+        "d tasks retain their prior\nCLOSED or DROPPED ",
+        "events while their re-entry is counted as fre",
+        "sh inflow.\n\nDetails: the installed orbit skil",
+        "l reference `cli-command-details.md`.",
+    )
 )]
 pub struct TaskFlowArgs {
     /// Filter by tag. Repeat for AND semantics, matching `orbit task list`.
