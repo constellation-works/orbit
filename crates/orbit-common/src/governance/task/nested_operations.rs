@@ -154,22 +154,11 @@ pub(super) const LOCKS_RESERVE: TaskOperation = TaskOperation {
                  or a conflict list. Exactly one of `task_ids` or `files` must be provided.",
     cli_about: "Claim a file surface for a bounded window before starting work on it",
     cli_help: CliHelp {
-        long_about: None,
+        long_about: Some(
+            "Claim a file surface for a bounded window before starting work on it.\n\nReserving is how work outside the task pipeline takes the same locks the\npipeline takes: an editor session, a manual migration, a long refactor. The\nclaim is atomic and either grants the whole surface or grants nothing and\nreports who holds the overlap.\n\n`--task` reserves that task's declared context surface, pruned and expanded\nexactly as conflict admission expands it. `--file` reserves selectors\ndirectly. Exactly one of the two — they are mutually exclusive forms.\n\nReservations expire on their own, so the TTL is the safety net for a session\nthat dies holding one. Release early with `orbit task locks release <id>\n--confirm`; a denied reservation exits 3.\n\nReserving requires the `operator` or `runner` capability, same as releasing:\na caller that can lock a surface out from under everyone else must be the same\ncaller trusted to clear it. From a plain shell, set `ORBIT_OPERATOR=1`.\n\nDetails: the installed orbit skill reference `cli-command-details.md`.",
+        ),
         after_help: Some(
-            "Examples:\n  orbit task locks reserve --task <TASK_ID>\n  orbit task locks reserve --file dir:crates/orbit-cli --ttl 2h\n  orbit task locks reserve --file file:README.md --json\n\n\
-                  Reserving is how work outside the task pipeline takes the same locks the\n\
-                  pipeline takes: an editor session, a manual migration, a long refactor. The\n\
-                  claim is atomic and either grants the whole surface or grants nothing and\n\
-                  reports who holds the overlap.\n\n\
-                  `--task` reserves that task's declared context surface, pruned and expanded\n\
-                  exactly as conflict admission expands it. `--file` reserves selectors\n\
-                  directly. Exactly one of the two — they are mutually exclusive forms.\n\n\
-                  Reservations expire on their own, so the TTL is the safety net for a session\n\
-                  that dies holding one. Release early with `orbit task locks release <id>\n\
-                  --confirm`; a denied reservation exits 3.\n\n\
-                  Reserving requires the `operator` or `runner` capability, same as releasing:\n\
-                  a caller that can lock a surface out from under everyone else must be the same\n\
-                  caller trusted to clear it. From a plain shell, set `ORBIT_OPERATOR=1`.",
+            "The claim is atomic; a denied reservation exits 3. Requires operator or runner capability. Release early with `orbit task locks release <id> --confirm`.\n\nExamples:\n  orbit task locks reserve --task <TASK_ID>\n  orbit task locks reserve --file dir:crates/orbit-cli --ttl 2h\n  orbit task locks reserve --file file:README.md --json",
         ),
         flag_order: &[],
         constraints: &[

@@ -39,3 +39,5 @@ That picks this run's resolved crew; an activity with an explicit `crew` or
 
 The run is submitted to a detached worker and the command returns as soon as it is durable.
 Inspect it with `orbit run history -j <JOB_ID>` and `orbit run show <RUN_ID>`.
+
+Details: the installed orbit skill reference `cli-command-details.md`.
