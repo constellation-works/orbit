@@ -21,17 +21,18 @@ use orbit_types::task::{
 use serde_json::{Map, Value};
 use std::collections::BTreeSet;
 
-use super::ToolCaller;
+use super::pilot::{TaskPilotRefusal, TaskPilotSubmitError};
+use super::{TaskJobPort, ToolCaller};
 use crate::OrbitRuntime;
 use crate::adapter::tool_host::input::{
     empty_string_to_none, optional_bool_alias, parse_artifacts, parse_assessed_task_complexity,
     parse_optional_not_before, parse_optional_task_origin, parse_relations, parse_task_priority,
-    parse_task_status, parse_task_type,
+    parse_task_type,
 };
+use crate::app::port::TaskJob;
 use crate::app::resident;
 use crate::app::resident::ResidentActionTicket;
-use crate::app::run::{TaskPilotRefusal, TaskPilotSubmitError};
-use crate::app::task;
+use crate::app::task::{self, parse_task_status};
 use crate::app::task::{ContextCreationAuthorization, TaskAddParams, TaskUpdateParams};
 use crate::app::task::{
     ScreenedTaskWrite, TaskFieldProjection, TaskUpdateAuthority, TaskUpdateIdentity,
@@ -352,7 +353,8 @@ fn update_tool_task(
             // next automatic preparation pass, so do not submit a duplicate
             // run here. Selector-only edits are not enough to reopen a clean
             // assessment and must keep the live-pilot refusal.
-            let pilot_check = crate::app::run::check_explicit_task_pilot(runtime, &id);
+            let job = TaskJob(runtime);
+            let pilot_check = job.explicit_pilot_preflight(&id);
             let defer_to_next_pass = match &pilot_check {
                 Err(TaskPilotSubmitError::Refused(TaskPilotRefusal::PilotRunning { .. })) => {
                     let task = task::get_task(runtime, &id)?;
@@ -368,7 +370,7 @@ fn update_tool_task(
                 .ok_or_else(|| OrbitError::Execution("repilot update repeated its write".into()))?;
             let written = update_without_repilot(runtime, caller, input, operator)?;
             if !defer_to_next_pass {
-                crate::app::run::submit_explicit_task_pilot(runtime, &id, None, trigger.clone())
+                job.request_explicit_task_pilot(&id, None, trigger.clone(), Default::default())
                     .map_err(|error| {
                         OrbitError::Execution(format!(
                             "Task edits were saved, but the pilot request failed: {error}"

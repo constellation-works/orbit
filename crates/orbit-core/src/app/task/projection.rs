@@ -14,12 +14,12 @@ use orbit_types::task::{TaskPilotState, task_base_json};
 use serde_json::{Map, Value, json};
 
 use crate::app::codebase::{TASK_RISKINESS_ESTIMATOR_VERSION, TaskRiskinessModel};
-use crate::app::task::TaskAutomationPort;
 use crate::app::task::{
     DashboardPageReads, job_run_is_locally_navigable, link_pull_requests, mark_readiness_preparing,
     summary_status_transitions, task_detail_with_dashboard_extras, tasks_in_pilot_preparation,
 };
 use crate::app::task::{PullRequestLinks, TaskOsReadout, TaskRow};
+use crate::app::task::{TaskAutomationPort, TaskJobPort};
 use crate::runtime::engine::ConfiguredCrewRegistryProjection;
 use crate::{OrbitError, OrbitRuntime, ResolvedCrewProjection, Task, TaskStatus};
 
@@ -338,17 +338,8 @@ pub(super) fn task_detail_json(
             task_riskiness_json(riskiness, &row.task),
         );
         stamp_human_crew_from_runtime(runtime, object);
-        if let Some(triage) = crate::app::run::escalation_triage_eligibility_json(runtime, row)? {
-            object.insert("escalation_triage".to_string(), triage);
-        }
-        // Detail-only: the stage reads the run and its audit trail, which
-        // list rows never pay for.
-        if let Some(stage) = crate::app::run::job_run_stage(runtime, row)? {
-            object.insert("job_run_stage".to_string(), stage);
-        }
-        if let Some(worktree) = crate::app::run::job_run_worktree(runtime, row)? {
-            object.insert("job_run_worktree".to_string(), worktree);
-        }
+        let job = crate::app::port::TaskJob(runtime);
+        job.attach_task_run_detail(row, object)?;
         // Detail-only: the piloted, reviewed and recovered hands read pilot
         // runs, the review ledger and recovery invocations.
         let hands = crate::app::agent::task_handled_by(runtime, row);
@@ -373,7 +364,7 @@ pub(super) fn task_detail_json(
                 }
             }
         }
-        super::why_stuck::attach_why_stuck(runtime, row, object)?;
+        job.attach_why_stuck(row, object)?;
     }
     Ok(value)
 }

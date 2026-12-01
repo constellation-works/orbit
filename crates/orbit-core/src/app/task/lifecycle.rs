@@ -1,6 +1,6 @@
-use super::ToolCaller;
 use super::listing::statuses;
 use super::write::{TaskWriteOutput, write_response_fields};
+use super::{TaskJobPort, ToolCaller};
 use crate::OrbitRuntime;
 use crate::adapter::tool_host::json::{serialize_error, serialize_task_lint_report};
 use crate::app::task;
@@ -189,7 +189,8 @@ pub(super) fn delivery(
         )));
     }
     let run_id = input.optional_string("run_id")?;
-    let observation = crate::app::run::observe_task_delivery(runtime, id, run_id.as_deref())?;
+    let observation =
+        crate::app::port::TaskJob(runtime).delivery_observation(id, run_id.as_deref())?;
     serde_json::to_value(observation).map_err(serialize_error("serialize task delivery"))
 }
 

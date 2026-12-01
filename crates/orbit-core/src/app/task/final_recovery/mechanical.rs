@@ -2,7 +2,7 @@
 //! human anything:
 //!
 //! - **resume_run**: resume the blocking run from its checkpoints through
-//!   [`crate::app::run::submit_resume_run`], the path `orbit job resume` takes.
+//!   [`TaskJobPort::resume_failed_run`], the path `orbit job resume` takes.
 //!   At most once per run.
 //! - **rerun_ci**: re-request the checks that failed on the task's pull
 //!   request at the head the agent inspected, through the runtime's

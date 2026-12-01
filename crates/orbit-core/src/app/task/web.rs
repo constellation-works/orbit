@@ -10,7 +10,7 @@ use serde_json::Value;
 use super::projection::{TaskListProjection, task_detail_json};
 use super::{
     DashboardAction, DashboardWrite, Outcome, PageRead, PageSelection, Read, RowRead, RowsRead,
-    ScreenedWrite, TaskPages,
+    ScreenedWrite, TaskJobPort, TaskPageRunReads, TaskPages,
 };
 use crate::OrbitRuntime;
 use crate::app::codebase::TaskRiskinessModel;
@@ -272,9 +272,10 @@ fn pages(
     pages
         .into_iter()
         .map(|page| {
-            let delivery_attention =
-                crate::app::run::delivery_attention_map(runtime, page.items.iter())?;
-            let run_branches = crate::app::run::local_run_branches(runtime, page.items.iter());
+            let TaskPageRunReads {
+                delivery_attention,
+                run_branches,
+            } = crate::app::port::TaskJob(runtime).task_page_run_reads(&page.items)?;
             let detail_row = render
                 .detail
                 .and_then(|id| page.items.iter().find(|row| row.task.id == id));

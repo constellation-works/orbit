@@ -21,7 +21,7 @@
 //! Decision commands call the flows in `decision` and `decision_channel`.
 //! The tool dispatch shares the tool host's input and JSON helpers.
 //!
-//! Tier: core. Names: run, review, codebase, resident, agent, plugin, audit.
+//! Tier: core. Names: codebase, resident, agent, plugin, audit.
 
 mod add;
 mod audit;
@@ -54,7 +54,6 @@ mod show;
 mod surface;
 mod web;
 
-mod why_stuck;
 mod write;
 
 mod artifact_export;
@@ -274,7 +273,9 @@ pub(crate) use helpers::{
     implementation_label, is_automation_actor,
 };
 pub(crate) use human_format::human_task_format_warnings;
-pub(crate) use job_port::{CrewPools, DeliveryCompletion, NativePublicationIdentity, TaskJobPort};
+pub(crate) use job_port::{
+    CrewPools, DeliveryCompletion, NativePublicationIdentity, TaskJobPort, TaskPageRunReads,
+};
 pub(crate) use light_delivery::owner_light_delivery;
 pub(crate) use light_delivery::{
     carries, light_delivery_decision, record_light_delivery, review_skip_decisions,
@@ -293,6 +294,7 @@ pub(crate) use mutation_proposal::{
     unapplied_mutation_proposals,
 };
 pub(crate) use notice_port::TaskNoticePort;
+pub(crate) use operation::parse_task_status;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use os_readout::TaskOsReadout;
 pub(crate) use params::TaskRecordUpdateParams;

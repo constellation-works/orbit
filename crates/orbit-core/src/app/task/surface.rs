@@ -14,7 +14,8 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
-    Archive, Command, Outcome, Publication, Read, Rechecked, SettleMerged, Shown, Written,
+    Archive, Command, Outcome, Publication, Read, Rechecked, SettleMerged, Shown, TaskJobPort,
+    Written,
 };
 use crate::app::exec::Caller;
 use crate::app::exec::Operation;
@@ -242,7 +243,7 @@ fn shown(runtime: &OrbitRuntime, answer: Value) -> Result<Outcome, OrbitError> {
         .and_then(|_| answer.get("job_run_id").and_then(Value::as_str))
         .filter(|run_id| !run_id.is_empty())
         .map(
-            |run_id| match crate::app::run::show_job_run_observed(runtime, run_id) {
+            |run_id| match crate::app::port::TaskJob(runtime).observed_job_run(run_id) {
                 Ok(run) => Some(run),
                 Err(error) => {
                     tracing::warn!(

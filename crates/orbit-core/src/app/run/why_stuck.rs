@@ -7,9 +7,10 @@
 
 use serde_json::{Map, Value, json};
 
-use crate::app::run::failure_root_line;
-use crate::app::run::run_display_steps;
-use crate::app::run::{LANDING_REVIEW_SETTLE_STEP, landing_review_gate_facts};
+use super::{
+    LANDING_REVIEW_SETTLE_STEP, failure_root_line, landing_review_gate_facts,
+    newest_single_task_delivery_run, read_run_state, run_display_steps,
+};
 use crate::app::task::TaskRow;
 use crate::{JobRun, JobRunState, OrbitError, OrbitRuntime, Task, TaskStatus};
 
@@ -22,7 +23,7 @@ pub(super) fn attach_why_stuck(
     row: &TaskRow,
     detail: &mut Map<String, Value>,
 ) -> Result<(), OrbitError> {
-    let run = crate::app::run::newest_single_task_delivery_run(runtime, &row.task.id)?;
+    let run = newest_single_task_delivery_run(runtime, &row.task.id)?;
     if row.task.status != TaskStatus::Blocked && !held(&run) {
         return Ok(());
     }
@@ -67,7 +68,7 @@ fn landing_review(runtime: &OrbitRuntime, run: Option<&JobRun>) -> Value {
     let Some(run) = run else {
         return json!({ "availability": "unavailable" });
     };
-    let state = match crate::app::run::read_run_state(runtime, &run.run_id) {
+    let state = match read_run_state(runtime, &run.run_id) {
         Ok(state) => state,
         Err(error) => {
             tracing::warn!(

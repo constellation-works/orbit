@@ -294,6 +294,7 @@ pub(super) fn apply_option_answer(
             task_id,
             Some(actor_label),
             orbit_types::workflow::JobRunTrigger::cli(),
+            Default::default(),
         )
         .map_err(|error| OrbitError::Execution(format!(
             "The decision option's task edits were saved, but its pilot request failed and the \
@@ -343,8 +344,9 @@ pub(super) fn request_pilot_after_decision_rewrite(
                     task_id,
                     Some(actor_label),
                     orbit_types::workflow::JobRunTrigger::cli(),
+                    Default::default(),
                 )
-                .map_err(OrbitError::Execution)?;
+                .map_err(|error| OrbitError::Execution(error.to_string()))?;
         }
         Ok(())
     };
