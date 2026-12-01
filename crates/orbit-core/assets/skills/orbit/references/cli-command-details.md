@@ -28,9 +28,11 @@ caller trusted to clear it. From a plain shell, set `ORBIT_OPERATOR=1`.
 ## Automation explain
 
 Explain reads the task store, the drain's eligibility view, open runs and the
-condition's stored state, and writes nothing. A task-scope condition is evaluated over
-the tasks its status or tag prefilter selects, at most 200 per explain. Tracking shows
-arm states and holds, any stall, recent fires with their upstream chain, and `self`.
+condition's stored state, and writes nothing. A task-scope condition is matched against
+an aggregate sample of tasks selected by its status or tag prefilter, capped at 200 per
+explain. `--subject` separately evaluates the requested task's clause tree; that task
+may be outside the aggregate sample or the prefilter. Tracking shows arm states and
+holds, any stall, recent fires with their upstream chain, and `self`.
 job:<name> shows a job's auto-task steps as checked at load, with each named auto-task
 resolved; it evaluates no wait.
 
