@@ -145,6 +145,11 @@ WEB_FILES = (
 # plugin for registry edges. All three roots are mandatory.
 TOOLS_DIRECTORIES = ("builtin", "mcp", "plugin")
 
+# The orbit-mcp module-direction scan: the shared name_map leaf and the error
+# renderer are both mandatory roots, so each fixture tree must hold them.
+MCP_SRC = "crates/orbit-mcp/src"
+MCP_FILES = ("error.rs", "name_map.rs")
+
 
 def _touch(path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -185,6 +190,13 @@ def create_tools_paths(root: Path) -> None:
         (src / relative).mkdir(parents=True, exist_ok=True)
 
 
+def create_mcp_paths(root: Path) -> None:
+    """Create the orbit-mcp scan roots."""
+    src = root / MCP_SRC
+    for relative in MCP_FILES:
+        _touch(src / relative)
+
+
 def create_app_order(root: Path) -> None:
     """Copy the app-order helpers the guard runs and write an empty order table."""
     scripts = root / "scripts"
@@ -205,3 +217,4 @@ def create_scan_layout(root: Path) -> None:
     create_config_paths(root)
     create_web_paths(root)
     create_tools_paths(root)
+    create_mcp_paths(root)

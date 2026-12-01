@@ -2541,6 +2541,18 @@ if ! super_chains_into "$runtime_src" host "$runtime_run_names" crate-root; then
   fail=1
 fi
 
+# orbit-mcp keeps tool-name translation below both the adapter and error
+# renderer. Neither shared leaf may reach back into its consumers.
+mcp_src="$repo_root/crates/orbit-mcp/src"
+if ! module_paths_into "$mcp_src" error.rs adapter; then
+  echo "orbit-mcp error must not import adapter"
+  fail=1
+fi
+if ! module_paths_into "$mcp_src" name_map.rs 'adapter|error'; then
+  echo "orbit-mcp name_map must not import adapter or error"
+  fail=1
+fi
+
 if [[ "$fail" -ne 0 ]]; then
   exit 1
 fi

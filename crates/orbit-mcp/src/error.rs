@@ -1,10 +1,11 @@
-//! Translation of `OrbitError` values into structured MCP tool error payloads; imports `orbit-common` only.
+//! Translation of `OrbitError` values into structured MCP tool error payloads.
+//! Imports `name_map`, `orbit-common`, `rmcp`, and `serde_json` only.
 
 use orbit_common::{McpErrorSurface, OrbitError};
 use rmcp::model::CallToolResult;
 use serde_json::{Value, json};
 
-use crate::adapter::name_map::advertise_tool_names;
+use crate::name_map::advertise_tool_names;
 
 /// Map an [`OrbitError`] into a structured MCP error result.
 pub(crate) fn tool_error_result(err: &OrbitError) -> CallToolResult {
