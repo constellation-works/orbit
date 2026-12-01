@@ -37,12 +37,11 @@ use crate::command::{CommandOut, CommandOutput, ExecuteCore, Payload};
         "\n`crew_config_key` pool still routes there in",
         "stead. Check `activity_provenance` in\n`orbit ",
         "run show <RUN_ID> --json` for what actually d",
-        "ispatched.\n\nThe run is submitted to a detache",
-        "d worker and the command returns as soon as i",
-        "t is durable.\nInspect it with `orbit run hist",
-        "ory -j <JOB_ID>` and `orbit run show <RUN_ID>",
-        "`.\n\nDetails: the installed orbit skill refere",
-        "nce `cli-command-details.md`.",
+        "ispatched.\n\nBy default the run is submitted to a detached worker and the command ret",
+        "urns as soon as it is durable.\n`--wait` blocks until the run reaches a terminal ",
+        "outcome or the wait deadline (`--timeout-seconds`, 3600 seconds by default).\n",
+        "Inspect it with `orbit run history -j <JOB_ID>` and `orbit run show <RUN_ID>`.\n\n",
+        "Details: the installed orbit skill reference `cli-command-details.md`.",
     )
 )]
 pub struct JobRunArgs {
