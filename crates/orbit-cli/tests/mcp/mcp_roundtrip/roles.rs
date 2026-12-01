@@ -218,6 +218,15 @@ fn a_role_serves_only_its_toolsets_in_every_mode() {
         );
         assert_eq!(refused["action"], "put", "{case}: {refused}");
         assert_eq!(refused["toolset"], "tasks-write", "{case}: {refused}");
+        let message = refused["message"].as_str().unwrap_or_default();
+        assert!(
+            message.starts_with("action 'put' of tool 'orbit_task_artifact' is in"),
+            "{case}: the subject must use the advertised name: {refused}"
+        );
+        assert!(
+            message.contains("`orbit tool run orbit.task.artifact`"),
+            "{case}: the CLI example keeps the canonical name: {refused}"
+        );
     }
 
     // `--toolset` adds to the role rather than replacing it.
