@@ -797,6 +797,7 @@ pub(super) fn serve_fixture() {
                     "orbit.store.task_query",
                     "orbit.core.codebase",
                     "orbit.core.friction_stats",
+                    "orbit.core.friction_task_metadata",
                 ][..],
             )
         })

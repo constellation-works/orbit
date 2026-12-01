@@ -23,6 +23,8 @@ mod stats;
 mod tags;
 mod update;
 
+pub(crate) use stats::TaskSnapshot;
+
 use orbit_common::OrbitError;
 use orbit_common::governance::friction::FrictionVerb;
 use orbit_common::governance::operation::OperationVerb;
