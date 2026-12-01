@@ -195,11 +195,29 @@ impl OrbitToolServer {
         }
     }
 
+    /// Render `err` for this session: remedies follow what the session can
+    /// call, and every canonical tool name becomes its advertised name.
+    fn surface_error_result(
+        &self,
+        err: &OrbitError,
+        surface: &ToolSurface,
+        name_map: &HashMap<String, String>,
+    ) -> CallToolResult {
+        // Longest first, so a name is never matched as a prefix of a longer one.
+        let mut names = surface
+            .definitions
+            .iter()
+            .map(|definition| definition.schema.name.as_str())
+            .collect::<Vec<_>>();
+        names.sort_by_key(|name| std::cmp::Reverse(name.len()));
+        crate::error::tool_error_result_for_surface(err, self.error_surface(name_map), &names)
+    }
+
     fn tool_error_result_for_session(&self, err: &OrbitError) -> CallToolResult {
         if let Ok(surface) = self.load_tool_surface()
             && let Ok(name_map) = &surface.name_map
         {
-            return crate::error::tool_error_result_for_surface(err, self.error_surface(name_map));
+            return self.surface_error_result(err, &surface, name_map);
         }
         tool_error_result(err)
     }
@@ -430,10 +448,7 @@ impl OrbitToolServer {
                 }
                 Ok(mcp_tool_call_result(value))
             }
-            Ok(Err(error)) => Ok(crate::error::tool_error_result_for_surface(
-                &error,
-                self.error_surface(&name_map),
-            )),
+            Ok(Err(error)) => Ok(self.surface_error_result(&error, &surface, &name_map)),
             Err(join_error) => {
                 let error = OrbitError::Execution(format!(
                     "tool '{canonical}' worker panicked or was cancelled: {join_error}"

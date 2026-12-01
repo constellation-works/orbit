@@ -1434,7 +1434,7 @@ fn stdio_task_writes_refuse_unknown_retired_and_cli_only_fields() {
             &update,
             "artifacts",
             json!([]),
-            "use orbit.task.artifact with action put",
+            "use orbit_task_artifact with action put",
         ),
         (
             "orbit_task_update",

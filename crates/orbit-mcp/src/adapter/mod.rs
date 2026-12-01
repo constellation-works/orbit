@@ -1,7 +1,7 @@
 //! MCP tool dispatch, name translation, structured results, and input schemas.
 
 mod dispatch;
-mod name_map;
+pub(crate) mod name_map;
 mod presentation;
 pub(crate) mod schema;
 mod structured;

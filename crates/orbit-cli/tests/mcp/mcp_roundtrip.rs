@@ -1817,7 +1817,7 @@ fn mcp_schemas_omit_model_and_session_records_provenance() {
     assert_message_parts(
         &agent,
         &[
-            "orbit.task.list no longer accepts `agent`",
+            "orbit_task_list no longer accepts `agent`",
             "attribution comes from the session",
         ],
     );

@@ -27,7 +27,7 @@ fn mcp_missing_records_name_a_recovery_tool_or_field() {
             "orbit_decision",
             json!({"action": "show", "id": "missing-request"}),
             "request_not_found",
-            "`orbit.decision` with action `list`",
+            "`orbit_decision` with action `list`",
         ),
     ] {
         let error = client.call_tool_err(tool, input);
@@ -189,15 +189,15 @@ fn mcp_unknown_task_tools_suggest_visible_registered_tools_without_aliasing() {
     let workspace = McpWorkspace::init();
     let mut client = workspace.serve();
     for (name, hint) in [
-        ("orbit.task.get", Some("orbit.task.show")),
+        ("orbit.task.get", Some("orbit_task_show")),
         (
             "orbit.task.artifact.list",
-            Some("orbit.task.show with field: \"artifacts\""),
+            Some("orbit_task_show with field: \"artifacts\""),
         ),
-        ("orbit_task_get", Some("orbit.task.show")),
+        ("orbit_task_get", Some("orbit_task_show")),
         (
             "orbit_task_artifact_list",
-            Some("orbit.task.show with field: \"artifacts\""),
+            Some("orbit_task_show with field: \"artifacts\""),
         ),
         ("orbit.workflow.run.get", None),
         ("orbit.auto_task.get", None),
@@ -336,4 +336,112 @@ fn mcp_task_tools_accept_task_id_alias_without_advertising_it() {
     // 6. orbit_task_eligible declares no `id`, so `task_id` remains refused.
     let eligible_err = client.call_tool_err("orbit_task_eligible", json!({"task_id": task_id}));
     assert_eq!(eligible_err["code"], "invalid_input", "{eligible_err}");
+}
+
+/// Names of tools written in canonical dotted form (`orbit.task.update`) in `message`.
+/// `_meta.orbit.workspace`-style paths and `orbit tool run` examples are not tool names.
+fn dotted_tool_names(message: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut start = 0;
+    while let Some(offset) = message[start..].find("orbit.") {
+        let at = start + offset;
+        start = at + "orbit.".len();
+        let boundary = message[..at]
+            .chars()
+            .next_back()
+            .is_none_or(|c| !(c.is_alphanumeric() || c == '_' || c == '.'));
+        if boundary {
+            let name: String = message[at..]
+                .chars()
+                .take_while(|c| c.is_alphanumeric() || matches!(c, '_' | '.'))
+                .collect();
+            found.push(name.trim_end_matches('.').to_owned());
+        }
+    }
+    found
+}
+
+#[test]
+fn mcp_refusals_name_advertised_tools_and_the_cli_keeps_dotted_names() {
+    let workspace = McpWorkspace::init();
+    let mut client = workspace.serve();
+    let task_id = client.add_task("Refusal names", "Refusals name advertised tools");
+    let default_cases = [
+        (
+            "orbit_task_add",
+            json!({"title": "t", "description": "d", "complexity": "low", "plan": "p"}),
+            "set it with orbit_task_update",
+        ),
+        (
+            "orbit_task_update",
+            json!({"id": task_id, "artifacts": {"a.txt": "x"}}),
+            "use orbit_task_artifact with action put",
+        ),
+        (
+            "orbit_task_update",
+            json!({
+                "workspace": workspace.work, "id": task_id,
+                "request_id": "u1", "priority": "low",
+            }),
+            "orbit_task_show",
+        ),
+    ];
+    for (tool, input, expected) in default_cases {
+        let error = client.call_tool_err(tool, input);
+        let message = error["message"].as_str().expect("message");
+        assert!(message.contains(expected), "{message}");
+        assert_eq!(
+            dotted_tool_names(message),
+            Vec::<String>::new(),
+            "{message}"
+        );
+    }
+    drop(client);
+
+    let mut all = workspace.serve_with_args(&["--toolset", "all"]);
+    for (tool, input, expected) in [
+        (
+            "orbit_auto_task",
+            json!({"action": "show", "name": "x"}),
+            "`orbit_auto_task` action",
+        ),
+        (
+            "orbit_decision",
+            json!({"action": "bogus"}),
+            "`orbit_decision` action",
+        ),
+    ] {
+        let error = all.call_tool_err(tool, input);
+        let message = error["message"].as_str().expect("message");
+        assert!(message.contains(expected), "{message}");
+        assert_eq!(
+            dotted_tool_names(message),
+            Vec::<String>::new(),
+            "{message}"
+        );
+    }
+    drop(all);
+
+    let mut operator = workspace.serve_with_args(&["--operator"]);
+    let error = operator.call_tool_err("orbit_run", json!({"action": "show"}));
+    let message = error["message"].as_str().expect("message");
+    assert!(message.contains("`orbit_run` action `show`"), "{message}");
+    assert_eq!(
+        dotted_tool_names(message),
+        Vec::<String>::new(),
+        "{message}"
+    );
+    drop(operator);
+
+    // `orbit tool run` has no advertised aliases, so it keeps the canonical names.
+    let refused = workspace.run(&argv(&format!(
+        "tool run orbit.task.add --input {}",
+        json!({"title": "t", "description": "d", "complexity": "low", "plan": "p"})
+    )));
+    assert!(!refused.status.success());
+    assert!(
+        stderr(&refused).contains("set it with orbit.task.update"),
+        "{}",
+        stderr(&refused)
+    );
 }
