@@ -1204,15 +1204,25 @@ class RelativeImportTests(unittest.TestCase):
                 "use crate::unit::backlog_forecast::record;\n",
         }, rejected=False)
 
-    def app_order_result(self, rows, sources):
-        """Run the guard with an order table of `rows` (name, tier, names) and app `sources`."""
+    def app_order_files(self, rows, sources):
+        """The order table of `rows` (name, tier, names) and app `sources`, as fixture files."""
         page = dependency_guard_fixture.EMPTY_APP_ORDER + "".join(
             f"| `{name}` | {tier} | {names} |\n" for name, tier, names in rows)
         files = {dependency_guard_fixture.APP_ORDER_PAGE: page}
         files.update({f"crates/orbit-core/src/app/{relative}": source
                       for relative, source in sources.items()})
-        with self.fixture_files(self.root, files):
+        return files
+
+    def app_order_result(self, rows, sources):
+        """Run the guard with an order table of `rows` (name, tier, names) and app `sources`."""
+        with self.fixture_files(self.root, self.app_order_files(rows, sources)):
             return self.run_guard()
+
+    def ratchet_places(self, rows, sources):
+        """The wrong-direction places check-architecture-ratchet.py counts over the fixture."""
+        with self.fixture_files(self.root, self.app_order_files(rows, sources)):
+            return app_order.wrong_direction(app_order.read_order(self.root),
+                                             app_order.scan(self.root))
 
     def test_app_names_only_the_apps_its_order_row_lists(self):
         # [ORB-31022] Every shape of naming another app counts: an absolute
@@ -1291,6 +1301,44 @@ class RelativeImportTests(unittest.TestCase):
                         self.assertEqual(len(places), 1)
                         self.assertEqual(places[0].line, import_line)
                         self.assertEqual(len(wrong), 1)
+    def test_app_glob_re_exports_are_rejected_in_either_spelling(self):
+        # [ORB-31316] `pub use app::x::*;` and `pub use app::x::{*};` name the
+        # same module. With notice's Names empty, each one is an edge it may
+        # not name, and the diagnostic points at its file.
+        rows = [("notice", "core", app_order.NO_NAMES),
+                ("resident", "composing", app_order.NO_NAMES)]
+        sources = {"notice/plain.rs": "pub use crate::app::resident::*;\n",
+                   "notice/grouped.rs": "pub use crate::app::resident::{*};\n"}
+        result = self.app_order_result(rows, sources)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        app = self.root / "crates/orbit-core/src/app"
+        for relative in sources:
+            with self.subTest(path=relative):
+                self.assertIn(f"orbit-core app notice names app::resident at "
+                              f"{self.relative_core(app / relative)}:1,", result.stdout)
+
+    def test_declared_app_glob_re_exports_are_accepted_in_either_spelling(self):
+        # [ORB-31316] With the resident edge declared, the guard accepts both
+        # spellings. The ratchet still counts them (see the next test).
+        rows = [("notice", "core", "`resident`"),
+                ("resident", "composing", app_order.NO_NAMES)]
+        sources = {"notice/plain.rs": "pub use crate::app::resident::*;\n",
+                   "notice/grouped.rs": "pub use crate::app::resident::{*};\n"}
+        result = self.app_order_result(rows, sources)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("dependency direction guard passed", result.stdout)
+
+    def test_app_glob_re_export_counts_one_wrong_direction_place_per_spelling(self):
+        # [ORB-31316] While resident sits above notice, check-architecture-ratchet.py
+        # counts a glob re-export as one wrong-direction place, grouped or not.
+        rows = [("notice", "core", "`resident`"),
+                ("resident", "composing", app_order.NO_NAMES)]
+        for relative, source in (("notice/plain.rs", "pub use crate::app::resident::*;\n"),
+                                 ("notice/grouped.rs", "pub use crate::app::resident::{*};\n")):
+            with self.subTest(path=relative):
+                places = self.ratchet_places(rows, {relative: source})
+                self.assertEqual([(place.source, place.target, place.line) for place in places],
+                                 [("notice", "resident", 1)])
 
     def test_app_order_fails_closed_without_its_table(self):
         with self.fixture_files(self.root, {dependency_guard_fixture.APP_ORDER_PAGE: "# orbit-core\n"}):
