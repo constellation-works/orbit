@@ -43,7 +43,9 @@ Examples:
 
 The table shows each row's units, score and term counts; --json carries every rate per 100
 units and the term definitions. Follow a row to its tasks with
-`orbit agents show --role <role> --crew <crew>`.
+`orbit agents show --role <role> --crew <crew> --model <model> --effort <effort> --window <window>`,
+taking the row's model and effort and this scorecard's window. `--effort` also takes
+`provider_default` for a null effort and `unknown` for work with no recorded effort.
 
 `--per-task` (implementers only) exports one row per implemented task for offline analysis;
 use --json for the machine-readable export.
