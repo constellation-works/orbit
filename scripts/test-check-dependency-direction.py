@@ -15,6 +15,7 @@ import time
 import unittest
 import zlib
 
+import app_order
 import dependency_guard_batches as batches
 import dependency_guard_fixture
 
@@ -1250,6 +1251,46 @@ class RelativeImportTests(unittest.TestCase):
             [("notice", "composing", "`task`, `resident`, `evolution`")], sources)
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("orbit-core app notice no longer names app::evolution", result.stdout)
+
+    def test_cfg_must_require_test_to_hide_an_app_import(self):
+        rows = [
+            ("notice", "composing", "—"),
+            ("resident", "leaf", "—"),
+        ]
+        cases = (
+            ("#[cfg(all(test, unix))]\n", True, 2),
+            ("#[cfg(any(test, unix))]\n", False, 2),
+            ("", False, 1),
+        )
+        for cfg, test_only, import_line in cases:
+            with self.subTest(cfg=cfg or "ungated"):
+                source = f"{cfg}use crate::app::resident::Probe;\n"
+                page = dependency_guard_fixture.EMPTY_APP_ORDER + "".join(
+                    f"| `{name}` | {tier} | {names} |\n"
+                    for name, tier, names in rows)
+                files = {
+                    dependency_guard_fixture.APP_ORDER_PAGE: page,
+                    "crates/orbit-core/src/app/notice/probe.rs": source,
+                }
+                with self.fixture_files(self.root, files):
+                    places = app_order.scan(self.root)
+                    wrong = app_order.wrong_direction(
+                        app_order.read_order(self.root), places)
+                    result = self.run_guard()
+                    self.assertEqual(result.stderr, "", result.stderr)
+                    if test_only:
+                        self.assertEqual(result.returncode, 0, result.stdout)
+                        self.assertEqual(places, [])
+                        self.assertEqual(wrong, [])
+                    else:
+                        self.assertEqual(result.returncode, 1, result.stdout)
+                        expected = (
+                            "orbit-core app notice names app::resident at "
+                            f"crates/orbit-core/src/app/notice/probe.rs:{import_line},")
+                        self.assertIn(expected, result.stdout)
+                        self.assertEqual(len(places), 1)
+                        self.assertEqual(places[0].line, import_line)
+                        self.assertEqual(len(wrong), 1)
 
     def test_app_order_fails_closed_without_its_table(self):
         with self.fixture_files(self.root, {dependency_guard_fixture.APP_ORDER_PAGE: "# orbit-core\n"}):
