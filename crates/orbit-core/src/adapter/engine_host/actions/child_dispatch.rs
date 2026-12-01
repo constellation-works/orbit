@@ -304,7 +304,7 @@ fn record_child_audit(
     } = audit;
     let arguments_json = serde_json::to_string(&payload)
         .map_err(|error| action_failed(action, format!("serialize {command} payload: {error}")))?;
-    crate::app::audit::record_audit_event(
+    crate::app::exec::record_audit_event(
         runtime,
         &AuditEventInsertParams {
             execution_id: audit_execution_id("audit-child-dispatch"),
