@@ -1,7 +1,7 @@
 use orbit_common::OrbitError;
 use orbit_types::task::{
-    DEFAULT_TASK_LIST_LIMIT, TaskArtifact, TaskComplexity, TaskOrigin, TaskRelation, TaskStatus,
-    TaskType, media_type_for_artifact_path,
+    DEFAULT_TASK_LIST_LIMIT, TaskArtifact, TaskComplexity, TaskOrigin, TaskRelation, TaskType,
+    media_type_for_artifact_path,
 };
 use serde_json::Value;
 use std::str::FromStr;
@@ -181,11 +181,6 @@ pub(crate) fn optional_bool_alias(
         };
     }
     Ok(None)
-}
-
-pub(crate) fn parse_task_status(field: &str, raw: &str) -> Result<TaskStatus, OrbitError> {
-    TaskStatus::from_str(raw)
-        .map_err(|error| OrbitError::InvalidInput(format!("`{field}` {error}")))
 }
 
 fn parse_task_complexity(field: &str, raw: &str) -> Result<TaskComplexity, OrbitError> {

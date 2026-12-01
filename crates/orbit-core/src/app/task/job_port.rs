@@ -16,6 +16,8 @@
 //! [`contracts`](crate::application::contracts).
 
 use orbit_common::OrbitError;
+use orbit_common::governance::operation::OperationInput;
+use orbit_tools::ReservationOwnerContext;
 use orbit_types::identity::{AutoEffortChoice, Crew};
 use orbit_types::task::{
     CrewSource, DecisionRequest, ExecutorOsLimit, HostOs, Task, TaskComplexity, TaskHistoryEntry,
@@ -24,10 +26,11 @@ use orbit_types::workflow::{
     CrewPurpose, HostValidationGates, JobRun, JobRunTrigger, PipelineState, RunDeliveryObservation,
     ShipMode, SourceRepairBinding,
 };
-use serde_json::Value;
+use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashMap};
 
-use super::TaskRow;
+use super::pilot::{PilotRequestMode, TaskPilotSubmission, TaskPilotSubmitError};
+use super::{TaskRow, ToolCaller};
 use crate::application::contracts::{
     AutoEffortSubject, ConflictSourceRepairRoute, CreationCrewAssignment, CrewCandidate,
     CrewPoolDraw, InspectionPool, OwnerSourceIdentityRefusal, RetryKey,
@@ -74,6 +77,12 @@ pub(crate) struct NativePublicationIdentity {
     pub(crate) number: String,
     /// The pull request URL, when recorded.
     pub(crate) url: Option<String>,
+}
+
+/// Run data fetched in batches for the rows of one dashboard task page.
+pub(crate) struct TaskPageRunReads {
+    pub(crate) delivery_attention: BTreeMap<String, Value>,
+    pub(crate) run_branches: BTreeMap<String, String>,
 }
 
 /// The job-dispatch and crew-pool operations task code calls, implemented
@@ -373,18 +382,39 @@ pub(crate) trait TaskJobPort {
         via: &str,
     ) -> Result<(), OrbitError>;
 
+    /// Reserve the task locks requested by the task tool after stale-owner reconciliation.
+    fn reserve_task_locks(
+        &self,
+        input: Value,
+        agent: Option<String>,
+        model: Option<String>,
+        reservation_owner: Option<ReservationOwnerContext>,
+    ) -> Result<Value, OrbitError>;
+
+    /// Resume a delivery through the operator or resident task tool.
+    fn resume_delivery(
+        &self,
+        caller: ToolCaller<'_>,
+        input: &OperationInput,
+        resident_action_key: Option<&str>,
+        managed_agent: bool,
+    ) -> Result<(Value, Option<String>), OrbitError>;
+
+    /// Check an explicit pilot request before saving its task edit.
+    fn explicit_pilot_preflight(&self, task_id: &str) -> Result<(), TaskPilotSubmitError>;
+
     /// Whether a decision option may request a task-pilot for `task_id`;
     /// the refusal or failure is returned as its display text.
     fn decision_pilot_preflight(&self, task_id: &str) -> Result<(), String>;
 
-    /// Submit an explicit task-pilot run for `task_id`; the refusal or
-    /// failure is returned as its display text.
+    /// Submit an explicit task-pilot run for `task_id` with the requested mode.
     fn request_explicit_task_pilot(
         &self,
         task_id: &str,
         actor: Option<&str>,
         trigger: JobRunTrigger,
-    ) -> Result<(), String>;
+        mode: PilotRequestMode,
+    ) -> Result<TaskPilotSubmission, TaskPilotSubmitError>;
 
     /// The authenticated publication identity of the exact native run
     /// `task` names.
@@ -449,6 +479,23 @@ pub(crate) trait TaskJobPort {
         &self,
         run_ids: &[String],
     ) -> Result<HashMap<String, Option<PipelineState>>, OrbitError>;
+
+    /// Read the run data for a dashboard task page without per-row queries.
+    fn task_page_run_reads(&self, rows: &[TaskRow]) -> Result<TaskPageRunReads, OrbitError>;
+
+    /// Attach triage eligibility, run stage and recorded worktree to a task detail.
+    fn attach_task_run_detail(
+        &self,
+        row: &TaskRow,
+        detail: &mut Map<String, Value>,
+    ) -> Result<(), OrbitError>;
+
+    /// Attach the blocked-task or held-run explanation, using the detail's block evidence.
+    fn attach_why_stuck(
+        &self,
+        row: &TaskRow,
+        detail: &mut Map<String, Value>,
+    ) -> Result<(), OrbitError>;
 
     /// The delivery attention marker for one task row, if any.
     fn task_row_delivery_attention(&self, row: &TaskRow) -> Result<Option<Value>, OrbitError>;

@@ -8,12 +8,14 @@
 //! on a runtime-backed adapter bound in `app::port`.
 
 use orbit_common::OrbitError;
+use orbit_common::governance::operation::OperationInput;
 use orbit_types::task::{ArtifactManifestFileV2, Task};
+use orbit_types::tool::ToolSessionContext;
 use orbit_types::workflow::ReviewAdmission;
 use orbit_types::workflow::handoff::AcceptedHandoff;
 use serde_json::Value;
 
-use crate::app::task::HandoffPullRequest;
+use super::{HandoffPullRequest, ToolCall, ToolCaller};
 
 /// Whether a blocked task's owner-question hold still owes Linux host
 /// evidence [ORB-29978].
@@ -29,6 +31,30 @@ pub(crate) enum OwnerQuestionEvidence {
 
 /// The review-evidence operations task code calls, implemented by `review`.
 pub(crate) trait TaskReviewPort {
+    /// Reset a task's review through the task tool.
+    fn reset_review(&self, input: &Value) -> Result<Value, OrbitError>;
+
+    /// Reconcile a task's review through the task tool.
+    fn reconcile_review(
+        &self,
+        context: &ToolSessionContext,
+        input: &Value,
+    ) -> Result<Value, OrbitError>;
+
+    /// Recover a claim through the operator or resident task tool.
+    fn recover_claim(
+        &self,
+        call: ToolCall<'_>,
+        input: &OperationInput,
+    ) -> Result<(Value, Option<String>), OrbitError>;
+
+    /// Revoke an owner handoff through the task tool.
+    fn revoke_handoff(
+        &self,
+        caller: ToolCaller<'_>,
+        input: &OperationInput,
+    ) -> Result<(Value, Option<String>), OrbitError>;
+
     /// The authenticated, accepted and complete review's final candidate, if any.
     fn accepted_review_candidate(&self, task: &Task) -> Result<Option<String>, OrbitError>;
 

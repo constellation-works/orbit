@@ -327,7 +327,7 @@ The number of ports is not reduced by this design. §12 says why that matters.
 
 ### App tiers
 
-**Status.** The operator approved this on 2026-11-30 [ORB-31016]. The declared order and its gates are built [ORB-31022]; no edge is removed yet. It extends the declared order above; it replaces none of it. The order it declares is checked in at [App order](../../architecture/orbit-core.md#app-order).
+**Status.** The operator approved this on 2026-11-30 [ORB-31016]. The declared order and its gates are built [ORB-31022]. The task app no longer names run or review [ORB-31026]. It extends the declared order above; it replaces none of it. The order it declares is checked in at [App order](../../architecture/orbit-core.md#app-order).
 
 **Today (design time, before [ORB-31022]).** The order above covered four apps (`task < run < automation < review`). The other 24 were outside that complete shared order, so it did not say how every pair relates. Some relationships already had targeted direction checks: `scripts/check-dependency-direction.sh` rejects `app::auto_task → app::routine` and `app::resident → app::routine`; resident must use its `ResidentRoutineStatusPort`. Those specific prohibitions still apply, but they did not establish a complete shared order for all the other apps. Measured at `2c351f203d`, in production code only:
 
@@ -342,9 +342,9 @@ The number of ports is not reduced by this design. §12 says why that matters.
 
 `task` here is the subject in `app/task`, where all of it now lives. An app that looks standalone may not be: `config` builds its view from `review::review_switches_view` and `auto_task::auto_task_listing`.
 
-The cycle has three causes, read from the places that close it:
+The starting cycle had three causes, read from the places that closed it:
 
-- **A core app's command files compose what sits above it.** `app/run/dashboard.rs` names `audit`, `codebase`, `experiment`, `plugin` and `search`. `app/run/drain.rs` names `unit::distributed`. `app/task/operation.rs` sends task verbs to `run` and `review`, and `app/task/projection.rs` adds `agent` and `codebase` data to a task row. The folder holds both the machinery that higher units call and the commands that call those units.
+- **A core app's command files compose what sits above it.** `app/run/dashboard.rs` names `audit`, `codebase`, `experiment`, `plugin` and `search`. `app/run/drain.rs` names `unit::distributed`. `app/task/operation.rs` named `run` and `review` when dispatching task verbs, and `app/task/projection.rs` adds `agent` and `codebase` data to a task row. The folder holds both the machinery that higher units call and the commands that call those units.
 - **Two apps share an item and name each other.** `notice` reads the resident mandate and `resident` posts notices. `crew_memory` and `experiment` do the same.
 - **The frame names an app.** The chokepoint writes its rows through the `audit` app, and `audit` names `run`.
 

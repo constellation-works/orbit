@@ -1,10 +1,10 @@
 use crate::OrbitRuntime;
 use crate::adapter::tool_host::input::{
-    parse_optional_task_origin, parse_task_priority, parse_task_status, parse_task_type,
+    parse_optional_task_origin, parse_task_priority, parse_task_type,
 };
-use crate::app::task;
 use crate::app::task::TaskAutomationPort;
 use crate::app::task::TaskFieldProjection;
+use crate::app::task::{self, parse_task_status};
 use crate::app::task::{
     TaskEligibilityQuery, TaskListFilter, TaskListHydration, TaskListQuery, TaskOsReadout, TaskRow,
     task_listing_field_json,

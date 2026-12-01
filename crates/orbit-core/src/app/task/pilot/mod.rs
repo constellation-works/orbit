@@ -69,6 +69,7 @@ mod post_deploy;
 mod prepare;
 mod promotion;
 mod recheck;
+mod request;
 mod skip;
 mod source;
 
@@ -139,6 +140,10 @@ pub(crate) use promotion::{
     held_pilot_warnings, observe_held_pilot_warnings, observe_task_pilot_warning_findings,
     promotion_findings, recommendation_has_evidence, resident_promotion_assessment,
     warning_hold_findings,
+};
+pub(crate) use request::PilotRequestMode;
+pub use request::{
+    TaskPilotRefusal, TaskPilotSubmission, TaskPilotSubmissionDashboardView, TaskPilotSubmitError,
 };
 pub(crate) use reuse::{
     pilot_context_files_edit_history, pilot_requirement_edit_history,

@@ -31,6 +31,7 @@ mod standing_drain_keeper;
 mod task_port;
 mod triage_submit;
 mod upgrade_resume;
+mod why_stuck;
 
 mod catalog;
 
@@ -109,6 +110,9 @@ use pr_repair::{auto_fix_stopped, unrepaired_check_repair};
 use resume::{OUT_OF_RUN_AUTO_FIX_KEY, shelving_run_id};
 use resume::{plan_completion_repair_resume, resume_lineage_run_ids, submit_completion_repair_run};
 
+pub use crate::app::task::pilot::{
+    TaskPilotRefusal, TaskPilotSubmission, TaskPilotSubmissionDashboardView, TaskPilotSubmitError,
+};
 #[cfg(test)]
 pub(crate) use activity_tool_requirements::set_grant_classification_override;
 pub(crate) use activity_tool_requirements::{
@@ -181,13 +185,7 @@ pub use metrics::{
 pub(crate) use orphan_adoption::{AdoptionAuthority, adopt_orphaned_deliveries};
 #[cfg(not(feature = "test-support"))]
 pub(crate) use pilot_submit::submit_explicit_task_pilot;
-pub(crate) use pilot_submit::{
-    PilotRequestMode, check_decision_task_pilot, check_explicit_task_pilot, live_task_pilot_run,
-    submit_explicit_task_pilot_in_mode, validate_pilot_string_task_ids_input,
-};
-pub use pilot_submit::{
-    TaskPilotRefusal, TaskPilotSubmission, TaskPilotSubmissionDashboardView, TaskPilotSubmitError,
-};
+pub(crate) use pilot_submit::{live_task_pilot_run, validate_pilot_string_task_ids_input};
 #[cfg(not(feature = "test-support"))]
 pub(crate) use pipeline::auto_drain_submission_receipt;
 #[cfg(all(test, unix))]
