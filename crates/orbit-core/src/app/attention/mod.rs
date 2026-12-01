@@ -16,6 +16,8 @@
 //! side of federation. Filters, the cursor and the public page live with the
 //! operation in `orbit_common::governance::attention`, so the federated
 //! aggregator applies the same rules once over every host.
+//!
+//! Tier: composing. Names: task, run, notice, resident, routine.
 
 mod drain_keeper_source;
 

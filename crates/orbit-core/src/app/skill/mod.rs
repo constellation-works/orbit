@@ -1,5 +1,7 @@
 //! The skill app: file-skill listing, inspection, doctor diagnostics and
 //! client discovery-link management (`orbit skill`).
+//!
+//! Tier: leaf. Names: none.
 
 mod catalog;
 

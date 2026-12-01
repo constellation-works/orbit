@@ -3,6 +3,8 @@
 //! Each [`Command`] names one garbage class. Without `confirm` a command only
 //! reports what it would reclaim; with it, the command reaps, and only then is
 //! the caller held to the class's `gc <class>` governance row.
+//!
+//! Tier: composing. Names: run.
 
 mod deployment;
 

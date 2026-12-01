@@ -1,5 +1,7 @@
 //! The config app: `orbit config` CLI commands and the dashboard's Config tab
 //! reads and writes.
+//!
+//! Tier: composing. Names: task, review, auto_task.
 
 mod dashboard;
 

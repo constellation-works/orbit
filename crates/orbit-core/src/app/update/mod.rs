@@ -1,4 +1,6 @@
 //! Workspace-less update application.
+//!
+//! Tier: leaf. Names: none.
 
 mod admission;
 

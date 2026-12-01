@@ -9,6 +9,8 @@
 //! reaches the memory tool handler. The handler calls [`exec`] again from
 //! inside that entry, and that call runs the flow with the caller's trusted
 //! run binding.
+//!
+//! Tier: composing. Names: task, agent, experiment.
 
 mod agent;
 

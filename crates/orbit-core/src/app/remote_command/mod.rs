@@ -1,5 +1,7 @@
 //! The remote-command app: execute one explicit-argv command in an explicit
 //! working directory (`orbit.command.exec`).
+//!
+//! Tier: leaf. Names: none.
 
 mod flow;
 

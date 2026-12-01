@@ -12,6 +12,8 @@
 //! The ranking, its calibration and the vision probe are hand-written
 //! commands outside the registry. The scan and the facts the dashboard slices
 //! from it are read models: their [`Outcome`] is the model.
+//!
+//! Tier: composing. Names: task, codebase.
 
 mod api;
 

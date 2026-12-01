@@ -20,6 +20,8 @@
 //!
 //! Decision commands call the flows in `decision` and `decision_channel`.
 //! The tool dispatch shares the tool host's input and JSON helpers.
+//!
+//! Tier: core. Names: run, review, codebase, resident, agent, plugin, audit.
 
 mod add;
 mod audit;

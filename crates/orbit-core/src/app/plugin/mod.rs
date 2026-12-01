@@ -14,6 +14,8 @@
 //! Everything a plugin contributes is refused as a unit: a manifest whose
 //! definitions break the §4.5 rules registers no tools either, because half a
 //! plugin is not a state an operator can reason about.
+//!
+//! Tier: composing. Names: skill, task, auto_task.
 
 mod build;
 

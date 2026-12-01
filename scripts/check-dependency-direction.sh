@@ -2043,6 +2043,20 @@ if ! super_chains_into "$core_src/app" resident 'crate::app::routine' named-path
   fail=1
 fi
 
+# [ORB-31022] The declared app order (docs/architecture/orbit-core.md, App
+# order) lists the apps each app and frame module names. Production code names
+# only those, and a row lists none it no longer names; a missing page, section
+# or app directory fails closed. A listed edge that points up the order stays
+# allowed and is counted by check-architecture-ratchet.py; the targeted
+# prohibitions above still apply.
+app_order_status=0
+app_order_output="$(python3 "$repo_root/scripts/app_order.py" check-names --root "$repo_root")" ||
+  app_order_status=$?
+if [[ "$app_order_status" -ne 0 ]]; then
+  printf '%s\n' "${app_order_output:-app order: check-names exited $app_order_status}"
+  fail=1
+fi
+
 # Selective-review retirement removed review's risk-model freeze and its
 # codebase dependency. Keep that direction closed: review has no
 # `app::codebase` exception, and reads candidate size only through

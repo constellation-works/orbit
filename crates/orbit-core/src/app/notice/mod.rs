@@ -11,6 +11,8 @@
 //! The dashboard's list, post and close are typed commands: the list's
 //! [`Outcome`] is the effective-state listing, and a write's is the record it
 //! wrote. Each write records its own notice audit row, as it did before.
+//!
+//! Tier: composing. Names: task, resident.
 
 mod audit;
 

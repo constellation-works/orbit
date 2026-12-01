@@ -11,6 +11,8 @@
 //!
 //! The scans and the regression layers the dashboard slices and checks its
 //! selection against are read models: their [`Outcome`] is the model.
+//!
+//! Tier: composing. Names: task, run, review.
 
 mod detail;
 

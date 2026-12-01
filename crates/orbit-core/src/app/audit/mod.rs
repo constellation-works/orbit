@@ -1,5 +1,7 @@
 //! The audit app: `orbit audit`, `orbit log tail`, and the dashboard's audit
 //! listing, summary and denial read models.
+//!
+//! Tier: composing. Names: run.
 
 mod event;
 

@@ -1,5 +1,7 @@
 //! The tool app: tool registry management (`orbit tool list|show|add|remove|enable|disable|doctor`)
 //! and the generic JSON tool entry shared by `orbit tool run`, plugin CLI groups and MCP.
+//!
+//! Tier: leaf. Names: none.
 
 use std::any::Any;
 use std::path::PathBuf;

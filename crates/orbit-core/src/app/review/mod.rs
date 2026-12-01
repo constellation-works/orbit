@@ -27,6 +27,8 @@
 //! Store persists ledgers, certificates and landings; Engine owns the Git
 //! mechanics. The internal handoff seam records explicit operator completion
 //! approval; it never merges or reads a verdict from a tag or timestamp.
+//!
+//! Tier: core. Names: task, run, automation.
 
 mod admission;
 

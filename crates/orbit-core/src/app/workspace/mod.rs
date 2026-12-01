@@ -6,6 +6,9 @@
 //! workspace this `Core` is bound to. Removal and teardown are run by the
 //! caller's own flow, which the app runs once it has admitted the command:
 //! that flow lives above this crate.
+//!
+//! Tier: composing. Names: skill, task, run, codebase, agent, plugin, auto_task, routine,
+//! doctor, host.
 
 mod gitignore;
 

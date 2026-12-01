@@ -35,6 +35,9 @@
 //! its own time bound, so both surfaces report the same checks with the same
 //! fields ([`doctor_row_json`]). Repairs stay on [`DoctorCommands`] and are
 //! never part of the report.
+//!
+//! Tier: composing. Names: skill, task, run, automation, review, gc, search, plugin,
+//! auto_task, routine, workspace.
 
 mod activity_catalog;
 

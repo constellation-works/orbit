@@ -1,5 +1,7 @@
 //! Run commands and their typed results. Only this module and its flows can
 //! construct a command, pairing its operation with the work it authorizes.
+//!
+//! Tier: core. Names: task, codebase, gc, search, experiment, plugin, workspace, audit.
 
 mod activity_tool_requirements;
 mod admission_port;

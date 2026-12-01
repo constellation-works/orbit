@@ -224,6 +224,72 @@ class ArchitectureMapGateTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("mapped crate 'demo-ghost' does not exist in cargo metadata", result.stderr)
 
+    def write_app_order(self, rows):
+        """Lay out a small orbit-core app/ tree and its declared order with `rows`."""
+        app = self.root / "crates/orbit-core/src/app"
+        app.mkdir(parents=True, exist_ok=True)
+        for frame in ("invocation", "tool_call", "tool_fields", "port"):
+            (app / f"{frame}.rs").write_text(f"//! The {frame} frame module.\n", encoding="utf-8")
+        (app / "exec").mkdir(exist_ok=True)
+        (app / "exec/mod.rs").write_text("//! The chokepoint.\n", encoding="utf-8")
+        for name, line in (("task", "//! Tier: core. Names: none.\n"),
+                           ("notice", "//! Tier: composing. Names: task.\n")):
+            (app / name).mkdir(exist_ok=True)
+            (app / name / "mod.rs").write_text(
+                f"//! The {name} app.\n//!\n{line}\nmod flow;\n", encoding="utf-8")
+        (self.root / "docs/architecture/orbit-core.md").write_text(
+            "# orbit-core\n\n## App order\n\n| App | Tier | Names |\n|---|---|---|\n"
+            + "".join(f"| `{name}` | {tier} | {names} |\n" for name, tier, names in rows),
+            encoding="utf-8",
+        )
+        return app
+
+    APP_ORDER_ROWS = (
+        ("exec", "frame", "—"),
+        ("invocation", "frame", "—"),
+        ("tool_call", "frame", "—"),
+        ("tool_fields", "frame", "—"),
+        ("port", "binder", "exempt"),
+        ("task", "core", "—"),
+        ("notice", "composing", "`task`"),
+    )
+
+    def test_app_order_matching_tier_lines_passes(self):
+        app = self.write_app_order(self.APP_ORDER_ROWS)
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        # A long Tier line may wrap onto the next `//!` line.
+        (app / "notice/mod.rs").write_text(
+            "//! The notice app.\n//!\n//! Tier: composing.\n//! Names: task.\n", encoding="utf-8")
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_rejects_app_without_order_row(self):
+        self.write_app_order([row for row in self.APP_ORDER_ROWS if row[0] != "notice"])
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("docs/architecture/orbit-core.md: no row for app::notice in `## App order`",
+                      result.stderr)
+
+    def test_rejects_tier_line_that_differs_from_its_row(self):
+        rows = [row if row[0] != "notice" else ("notice", "composing", "`task`, `run`")
+                for row in self.APP_ORDER_ROWS]
+        rows.insert(6, ("run", "core", "—"))
+        app = self.write_app_order(rows)
+        (app / "run").mkdir()
+        (app / "run/mod.rs").write_text("//! Run.\n//! Tier: core. Names: none.\n", encoding="utf-8")
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("crates/orbit-core/src/app/notice/mod.rs:3: Tier line differs from its row in "
+                      "docs/architecture/orbit-core.md:14; expected "
+                      "`//! Tier: composing. Names: task, run.`", result.stderr)
+
+        (app / "notice/mod.rs").write_text("//! The notice app.\n", encoding="utf-8")
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("crates/orbit-core/src/app/notice/mod.rs: module documentation lacks "
+                      "`//! Tier: composing. Names: task, run.`", result.stderr)
+
     def test_fails_closed_when_cargo_metadata_fails(self):
         cargo = self.root / "bin/cargo"
         cargo.write_text("#!/bin/sh\necho 'metadata error' >&2\nexit 1\n", encoding="utf-8")
