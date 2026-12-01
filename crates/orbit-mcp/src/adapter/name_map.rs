@@ -84,7 +84,7 @@ pub(super) fn build_name_map(
 /// can only call `orbit_task_show`, so the prose it reads must say that. Only
 /// the exact canonical names in `canonical_names` are rewritten, and only as
 /// whole names: `_meta.orbit.workspace` and a longer dotted path are left alone.
-pub(super) fn advertise_tool_names(text: &str, canonical_names: &[&str]) -> String {
+pub(crate) fn advertise_tool_names(text: &str, canonical_names: &[&str]) -> String {
     const CLI_TOOL_RUN_PREFIX: &str = "orbit tool run ";
     let is_path_char = |c: char| c.is_alphanumeric() || c == '_' || c == '.';
     let mut out = String::with_capacity(text.len());
