@@ -109,6 +109,11 @@ fn validate_guarded_write_fields(
             continue;
         };
         if value.is_null() {
+            // Guarded creation names a null `title` like an omission, with its
+            // selector and requirements, instead of the spec's plain refusal.
+            if create && param.name == "title" {
+                continue;
+            }
             if param.required {
                 return Err(OrbitError::InvalidInput(format!(
                     "missing `{}`",
@@ -371,6 +376,17 @@ pub(super) fn write(
     reject_guarded_unknown_fields(&input, &keys, create, mode, &accepted)?;
     if create {
         guarded_required_field(&input, "acceptance_criteria", CREATE_REQUIRED_KEYS, true)?;
+        for field in ["title", "description"] {
+            if input.get(field).is_none_or(Value::is_null) {
+                return Err(guarded_missing_required_field(
+                    &input,
+                    field,
+                    CREATE_REQUIRED_KEYS,
+                    true,
+                ));
+            }
+            required_string(&input, &[field], field)?;
+        }
     }
     let values = allowed
         .iter()
