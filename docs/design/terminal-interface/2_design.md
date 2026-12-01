@@ -95,7 +95,7 @@ Built-binary tests cover the global JSON shorthand at every command level, confl
 
 **Terminal width detection needed no new dependency.** The sink asks `TIOCGWINSZ` through the `libc` dependency `orbit-cli` already carries on unix, after `COLUMNS`. Non-unix has no query and falls back to `COLUMNS` alone. `comfy-table` no longer resolves width for the tables it draws — `Table::render_at` passes an absolute constraint per column — so the 0 fallback ("do not truncate") reaches a real consumer and is asserted against one.
 
-**The role vocabulary is lossy on purpose and may be wrong.** Collapsing `in-progress`, `review`, and `proposed` into `active`/`neutral` discards distinctions operators may be reading today. No one has checked whether the current colors are load-bearing in practice.
+**The role vocabulary is lossy on purpose and may be wrong.** Collapsing `in-progress` into `active` and `review` into `neutral` discards distinctions operators may be reading today. No one has checked whether the current colors are load-bearing in practice.
 
 **Accessibility is unaudited.** The palette has never had a contrast check against common terminal themes, and the specs' "color is never the sole carrier" rule is asserted, not verified.
 
