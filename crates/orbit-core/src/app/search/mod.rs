@@ -10,6 +10,8 @@
 //! again from inside that entry, and that call runs the flow.
 //!
 //! Reindexing is local maintenance outside the registry.
+//!
+//! Tier: composing. Names: task.
 
 mod candidate;
 

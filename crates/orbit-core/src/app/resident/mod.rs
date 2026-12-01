@@ -18,6 +18,8 @@
 //! The dashboard's commands have no registry verb. Its two reads answer the
 //! Residents view's models; each of its writes is decided against the
 //! dashboard's resident operation and leaves one `dashboard.operations` row.
+//!
+//! Tier: composing. Names: task, run, notice, evolution.
 
 mod assignment;
 

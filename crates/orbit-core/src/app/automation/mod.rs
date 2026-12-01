@@ -14,6 +14,8 @@
 //!
 //! The flows beside those commands are the Core composition of source facts,
 //! existing lifecycle actions and evidence.
+//!
+//! Tier: core. Names: task, run, notice, resident.
 
 mod after_landing;
 

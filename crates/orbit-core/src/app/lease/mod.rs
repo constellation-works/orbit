@@ -1,5 +1,7 @@
 //! The lease app: path-lease operations (`request`, `renew`, `expand`,
 //! `release`, `show`, `list`, `check`, `notices`) and live notice feeds.
+//!
+//! Tier: composing. Names: run.
 
 mod flow;
 

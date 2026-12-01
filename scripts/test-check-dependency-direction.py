@@ -1203,6 +1203,63 @@ class RelativeImportTests(unittest.TestCase):
                 "use crate::unit::backlog_forecast::record;\n",
         }, rejected=False)
 
+    def app_order_result(self, rows, sources):
+        """Run the guard with an order table of `rows` (name, tier, names) and app `sources`."""
+        page = dependency_guard_fixture.EMPTY_APP_ORDER + "".join(
+            f"| `{name}` | {tier} | {names} |\n" for name, tier, names in rows)
+        files = {dependency_guard_fixture.APP_ORDER_PAGE: page}
+        files.update({f"crates/orbit-core/src/app/{relative}": source
+                      for relative, source in sources.items()})
+        with self.fixture_files(self.root, files):
+            return self.run_guard()
+
+    def test_app_names_only_the_apps_its_order_row_lists(self):
+        # [ORB-31022] Every shape of naming another app counts: an absolute
+        # path, a grouped tree, a `super::` chain and a `pub use`. Test code,
+        # comments and literals do not.
+        sources = {
+            "notice/probe.rs": "use crate::app::resident::Mandate;\n",
+            "notice/deep/probe.rs":
+                "fn probe() { crate::app::resident::mandate(); }\n",
+            "notice/grouped.rs": "use crate::{app::{task::Row, resident::Mandate}};\n",
+            "notice/mod.rs": "pub use super::resident::Mandate;\n",
+            "notice/relative.rs": "use super::super::{resident::Mandate};\n",
+            "notice/quiet.rs":
+                "// crate::app::resident::Mandate\n"
+                'const NOTE: &str = "crate::app::resident::Mandate";\n'
+                "#[cfg(test)]\nmod tests { use crate::app::resident::Mandate; }\n"
+                "use crate::app::task::Row;\n",
+        }
+        result = self.app_order_result([("notice", "composing", "`task`")], sources)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        app = self.root / "crates/orbit-core/src/app"
+        for relative, line in (("notice/probe.rs", 1), ("notice/deep/probe.rs", 1),
+                               ("notice/grouped.rs", 1), ("notice/mod.rs", 1),
+                               ("notice/relative.rs", 1)):
+            with self.subTest(path=relative):
+                self.assertIn(f"orbit-core app notice names app::resident at "
+                              f"{self.relative_core(app / relative)}:{line},", result.stdout)
+        self.assertNotIn("notice/quiet.rs", result.stdout)
+
+        result = self.app_order_result(
+            [("notice", "composing", "`task`, `resident`")], sources)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("dependency direction guard passed", result.stdout)
+
+        result = self.app_order_result(
+            [("notice", "composing", "`task`, `resident`, `evolution`")], sources)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("orbit-core app notice no longer names app::evolution", result.stdout)
+
+    def test_app_order_fails_closed_without_its_table(self):
+        with self.fixture_files(self.root, {dependency_guard_fixture.APP_ORDER_PAGE: "# orbit-core\n"}):
+            result = self.run_guard()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("missing `## App order` section", result.stdout)
+
+    def relative_core(self, path):
+        return f"crates/orbit-core/src/{path.relative_to(self.root / 'crates/orbit-core/src').as_posix()}"
+
     def test_resident_reaches_routine_status_only_through_its_port(self):
         self.check_rows([
             ("../app/resident/probe.rs", "use crate::app::routine::Probe;\n"),

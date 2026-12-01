@@ -53,6 +53,8 @@
 //! - `delete` — audited delete, and restore of a deleted shipped default.
 //! - `setting` — operator settings layered over bundled bodies, and the
 //!   sync migration of settings-only forks.
+//!
+//! Tier: composing. Names: task, run, automation, plugin.
 
 mod automation_port;
 

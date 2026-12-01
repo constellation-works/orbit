@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Enforce STD-02 §R43: unit map in ARCHITECTURE.md + crate pages, path existence, first-line //! docs, and one destination row per orbit-core application entry."""
+"""Enforce STD-02 §R43: unit map in ARCHITECTURE.md + crate pages, path existence, first-line //! docs, one destination row per orbit-core application entry, and one declared-order row per orbit-core app matching its mod.rs Tier line."""
 
 import argparse
 from dataclasses import dataclass
@@ -9,6 +9,8 @@ import re
 import subprocess
 import sys
 from urllib.parse import unquote, urlsplit
+
+import app_order
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -485,6 +487,65 @@ def check_application_map(root):
     return errors
 
 
+def check_app_order(root):
+    """Require a declared-order row per app, frame module, binder and unit, and a matching
+    `Tier: ... Names: ...` line in each app's mod.rs (design §5, App tiers)."""
+    app_dir = root / app_order.APP_DIR
+    if not app_dir.is_dir():
+        return []
+    label = app_order.ORDER_PAGE
+    try:
+        rows = app_order.read_order(root)
+    except app_order.OrderError as error:
+        return [str(error)]
+    errors = []
+    by_name = {row.name: row for row in rows}
+    apps = app_order.app_names(root)
+    expected = {name: app_order.APP_TIERS for name in apps}
+    expected.update({name: ("frame",) for name in app_order.FRAME})
+    expected.update({name: ("binder",) for name in app_order.BINDER})
+    unit_dir = root / app_order.UNIT_DIR
+    if unit_dir.is_dir():
+        expected.update({f"unit::{name}": ("unit",)
+                         for name in app_order.module_entries(unit_dir)})
+    for name in sorted(expected):
+        row = by_name.get(name)
+        if row is None:
+            errors.append(f"{label}: no row for {app_order.row_label(name)} in `## "
+                          f"{app_order.ORDER_HEADING}`")
+        elif row.tier not in expected[name]:
+            errors.append(f"{label}:{row.line}: `{name}` must have tier "
+                          f"{' or '.join(expected[name])}, not {row.tier}")
+    for row in rows:
+        if row.name not in expected:
+            errors.append(f"{label}:{row.line}: row `{row.name}` does not match an app, "
+                          "frame module or unit of orbit-core")
+        for named in row.names or ():
+            if named not in apps:
+                errors.append(f"{label}:{row.line}: `{row.name}` names `{named}`, which is not an app")
+    app_rows = [row for row in rows if row.tier in app_order.APP_TIERS]
+    ranks = [app_order.APP_TIERS.index(row.tier) for row in app_rows]
+    if ranks != sorted(ranks):
+        errors.append(f"{label}: app rows must run leaf, then core, then composing")
+    for name in sorted(apps):
+        row = by_name.get(name)
+        if row is None or row.tier not in app_order.APP_TIERS:
+            continue
+        mod_rs = app_dir / name / "mod.rs"
+        mod_label = rel(root, mod_rs)
+        if not mod_rs.is_file():
+            errors.append(f"{mod_label}: missing mod.rs for app `{name}`")
+            continue
+        found = app_order.read_tier_line(mod_rs.read_text(encoding="utf-8"))
+        want = app_order.tier_line(row)
+        if found is None:
+            errors.append(f"{mod_label}: module documentation lacks `{want}` ({label}:{row.line})")
+        elif (found[1], found[2]) != (row.tier, row.names):
+            errors.append(f"{mod_label}:{found[0]}: Tier line differs from its row in "
+                          f"{label}:{row.line}; expected `{want}`")
+    return errors
+
+
 def check(root):
     root = root.resolve()
     crates, discovery_errors = discover_workspace_crates(root)
@@ -597,6 +658,7 @@ def check(root):
         errors.extend(check_doc_paths_and_links(readme_path, readme_masked, root))
 
     errors.extend(check_application_map(root))
+    errors.extend(check_app_order(root))
     return crates, errors
 
 

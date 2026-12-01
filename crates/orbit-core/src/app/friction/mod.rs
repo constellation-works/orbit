@@ -12,6 +12,8 @@
 //! from inside that entry, and that call runs the flow. So every friction
 //! entry ends in the flows below, and the surface's call is the one the
 //! chokepoint audits.
+//!
+//! Tier: composing. Names: task, search.
 
 mod add;
 mod list;

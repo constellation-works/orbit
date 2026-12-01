@@ -10,6 +10,8 @@
 //! Routine status is assembled above this crate, from every registered
 //! workspace. A command that needs it carries the read as a [`Statuses`]
 //! closure, which the flow calls only once the caller is admitted.
+//!
+//! Tier: composing. Names: task, run, automation, review, notice, resident, plugin, auto_task.
 
 mod dashboard;
 

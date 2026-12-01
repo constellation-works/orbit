@@ -21,6 +21,57 @@ Composes the runtime. `OrbitRuntime` owns a `RuntimeKernel` and derefs to it. In
 - The adapter sits above application and the units, which reach it only through ports they own (`contracts::EngineHostPort`, `contracts::ToolInvocationPort`, `unit::pull_drain::PullTransportPort`). `adapter::engine_host::EngineHost` is the sole production implementor of `orbit-engine`'s host traits.
 - `scripts/check-dependency-direction.sh` refuses paths, grouped trees, `super::` chains and calls to higher-module inherent methods that break these rules. Core never depends on `orbit-agent`, `orbit-cmd` or transport crates.
 
+## App order
+
+Every app and subsystem unit in one declared order, lowest first ([design §5, App tiers](../design/architecture-restructure/2_design.md#app-tiers)). The frame (`exec`, `invocation`, `tool_call`, `tool_fields`) is what every app runs against and names no app. `port` is the binder, the one file that names both sides of a port, and is exempt. A leaf app names no app; a core app (`task < run < automation < review`) names leaf apps and the core apps before it; a composing app names leaf and core apps and the composing apps before it. The units keep the places the chain in [Layering](#layering) gives them; `unit::managed_asset`, outside that chain and naming no app or unit, sits lowest, and `unit::landing` above the chain. A unit's row only places it: the chain rules govern what it names.
+
+Names lists, in declared order, every app an app or frame module names today in production code, including those that point the wrong way. Each app's `mod.rs` module documentation carries the same tier and names as a `Tier: <tier>. Names: <app>, ….` line (`none` when it names no app; a long line wraps onto the next `//!` lines). A new or removed edge changes the row and that line in the same change. `scripts/check-architecture-map.py` refuses an app without a row or a line that differs from its row; `scripts/check-dependency-direction.sh` refuses an app or frame module that names an app its row does not list, or lists one it no longer names; and `scripts/check-architecture-ratchet.py` counts, as `app_wrong_direction_places`, every place where an app or frame module names an app or unit above it, or a leaf app names any app. `scripts/app_order.py names` prints what each one names today.
+
+| App | Tier | Names |
+|---|---|---|
+| `exec` | frame | `audit` |
+| `invocation` | frame | `audit` |
+| `tool_call` | frame | — |
+| `tool_fields` | frame | — |
+| `port` | binder | exempt |
+| `unit::managed_asset` | unit | chain rules |
+| `remote_command` | leaf | — |
+| `skill` | leaf | — |
+| `tool` | leaf | — |
+| `update` | leaf | — |
+| `task` | core | `run`, `review`, `codebase`, `resident`, `agent`, `plugin`, `audit` |
+| `unit::crew_pool` | unit | chain rules |
+| `run` | core | `task`, `codebase`, `gc`, `search`, `experiment`, `plugin`, `workspace`, `audit` |
+| `automation` | core | `task`, `run`, `notice`, `resident` |
+| `review` | core | `task`, `run`, `automation` |
+| `unit::distributed` | unit | chain rules |
+| `unit::pull_drain` | unit | chain rules |
+| `unit::admission` | unit | chain rules |
+| `unit::workspace_auto` | unit | chain rules |
+| `unit::backlog_forecast` | unit | chain rules |
+| `unit::sweep_filing` | unit | chain rules |
+| `unit::landing` | unit | chain rules |
+| `notice` | composing | `task`, `resident` |
+| `evolution` | composing | `task` |
+| `codebase` | composing | `task`, `run`, `review` |
+| `resident` | composing | `task`, `run`, `notice`, `evolution` |
+| `gc` | composing | `run` |
+| `agent` | composing | `task`, `codebase` |
+| `search` | composing | `task` |
+| `friction` | composing | `task`, `search` |
+| `crew_memory` | composing | `task`, `agent`, `experiment` |
+| `experiment` | composing | `task`, `run`, `codebase`, `agent`, `crew_memory` |
+| `plugin` | composing | `skill`, `task`, `auto_task` |
+| `auto_task` | composing | `task`, `run`, `automation`, `plugin` |
+| `config` | composing | `task`, `review`, `auto_task` |
+| `lease` | composing | `run` |
+| `routine` | composing | `task`, `run`, `automation`, `review`, `notice`, `resident`, `plugin`, `auto_task` |
+| `attention` | composing | `task`, `run`, `notice`, `resident`, `routine` |
+| `doctor` | composing | `skill`, `task`, `run`, `automation`, `review`, `gc`, `search`, `plugin`, `auto_task`, `routine`, `workspace` |
+| `host` | composing | `run`, `doctor` |
+| `workspace` | composing | `skill`, `task`, `run`, `codebase`, `agent`, `plugin`, `auto_task`, `routine`, `doctor`, `host` |
+| `audit` | composing | `run` |
+
 ## Main modules and types
 
 `application` (`contracts`, `task_bundle`, `tag_instructions` and other modules awaiting their move), `unit` (admission, backlog_forecast, crew_pool, distributed, landing, managed_asset, pull_drain, sweep_filing, workspace_auto), `app` (`agent`, `attention`, `audit`, `auto_task`, `automation`, `codebase`, `config`, `crew_memory`, `doctor`, `evolution`, `experiment`, `friction`, `gc`, `host`, `lease`, `notice`, `plugin`, `remote_command`, `resident`, `review`, `routine`, `run`, `search`, `skill`, `task`, `tool`, `update`, `workspace`), `adapter`, `composition` (`Core` in `crates/orbit-core/src/composition/core.rs`), `bootstrap`, `runtime` (`OrbitRuntime` in `crates/orbit-core/src/runtime/mod.rs`). See ``crates/orbit-core/src/lib.rs``.

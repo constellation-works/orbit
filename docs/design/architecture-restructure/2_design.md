@@ -327,7 +327,7 @@ The number of ports is not reduced by this design. §12 says why that matters.
 
 ### App tiers
 
-**Status.** The operator approved this on 2026-11-30 [ORB-31016]. None of it is built. It extends the declared order above; it replaces none of it.
+**Status.** The operator approved this on 2026-11-30 [ORB-31016]. The declared order and its gates are built [ORB-31022]; no edge is removed yet. It extends the declared order above; it replaces none of it.
 
 **Today.** The order above covers four apps (`task < run < automation < review`). The other 24 are outside that complete shared order, so it does not say how every pair relates. Some relationships already have targeted direction checks: `scripts/check-dependency-direction.sh` rejects `app::auto_task → app::routine` and `app::resident → app::routine`; resident must use its `ResidentRoutineStatusPort`. Those specific prohibitions apply now, but they do not establish a complete shared order for all the other apps. Measured at `2c351f203d`, in production code only:
 
@@ -375,7 +375,7 @@ The cycle has three causes, read from the places that close it:
 | Core | `task`, `run`, `automation`, `review` |
 | Composing | `notice`, `evolution`, `codebase`, `resident`, `gc`, `agent`, `search`, `friction`, `crew_memory`, `experiment`, `plugin`, `auto_task`, `config`, `lease`, `routine`, `attention`, `doctor`, `host`, `workspace`, `audit` |
 
-Against that order, 20 pairs at 60 places point the wrong way. The largest are `task → run` (20 places), `task → review` (6), `notice → resident` (4) and `crew_memory → experiment` (4). The search is a heuristic, so 20 is an upper bound on the fewest possible. Seven more pairs, at 31 places, have a core app naming a unit that the existing chain puts above it, which the direction script does not refuse today: `run → unit::distributed` (16), `run → unit::workspace_auto` (9), `run → unit::pull_drain` (2), and one place each for `run → unit::backlog_forecast`, `task → unit::backlog_forecast`, `task → unit::landing` and `review → unit::landing`.
+Against that order, `scripts/check-architecture-ratchet.py` counts 95 places at `82954878c2` (`app_wrong_direction_places`; `--list` prints each). 20 pairs at 61 places point the wrong way between apps. The largest are `task → run` (21 places), `task → review` (6), `notice → resident` (4) and `crew_memory → experiment` (4). The search is a heuristic, so 20 pairs is an upper bound on the fewest possible. Seven more pairs, at 31 places, have a core app naming a unit that the existing chain puts above it, which the direction script does not refuse: `run → unit::distributed` (16), `run → unit::workspace_auto` (9), `run → unit::pull_drain` (2), and one place each for `run → unit::backlog_forecast`, `task → unit::backlog_forecast`, `task → unit::landing` and `review → unit::landing`. The frame names `audit` at 3 places. `unit::managed_asset`, outside the chain and naming no app or unit, sits lowest, so the leaf `skill` and the core `run` may name it.
 
 **The gate.**
 
@@ -386,7 +386,7 @@ Against that order, 20 pairs at 60 places point the wrong way. The largest are `
 
 - **The order is over whole app folders.** A core app's command files that compose higher apps and units count as wrong edges, and each needs one of the three removals. Splitting a core app into a machinery unit and an entry app would remove them at once. It was not chosen, for the reasons in the [decisions](4_decisions.md#apps-sit-in-three-tiers-above-a-frame).
 - **A port lowers the count without untangling anything.** The task that removes an edge says which of the three ways it used.
-- **The counts are from one scan, not from the gate.** It used the ratchet's masking of comments, literals and test code, and read `crate::app::<name>` paths, grouped imports and `super::` chains that reach `app`. It does not follow a glob import or a name re-exported through a third module, so it undercounts there. The gate's own count replaces these figures when it lands.
+- **The Today figures are from one scan at `2c351f203d`; the wrong-direction figures are the gate's count at `82954878c2`.** Both use the ratchet's masking of comments, literals and test code, and read `crate::app::<name>` paths, grouped imports and `super::` chains that reach `app`; the gate counts one place per line and target. Neither follows a glob import or a name re-exported through a third module, so both undercount there.
 - **Test code is not covered**, as with the existing path checks.
 
 ## 6. Host traits
@@ -482,7 +482,7 @@ Each rule gets the strongest mechanism available (STD-02 §R6).
 | A surface cannot name the runtime, the store or the engine | `orbit-core` exports `app`, `Core`, `Error` only; surfaces have no edge to the lower crates | crate edge and visibility |
 | An app exposes `Command`, `Outcome`, `Error`, `exec`; its flows are private | private child modules; the map script checks each `app/<subject>/` has the four | visibility and `check-architecture-map.py` |
 | Apps and subsystem units follow one declared order | import rule per unit | `check-dependency-direction.sh` |
-| An app names only apps below it, and a leaf app and the frame name none (§5, not built) | the declared app table, and each app's tier line | `check-dependency-direction.sh` and `check-architecture-map.py`; a ratchet count until it is zero |
+| An app names only apps below it, and a leaf app and the frame name none (§5; the table, tier lines and ratchet are built, the count is not zero) | the declared app table, and each app's tier line | `check-dependency-direction.sh` and `check-architecture-map.py`; a ratchet count (`app_wrong_direction_places`) until it is zero |
 | Every operation is authorized and audited once | `app/exec/` is the only caller of the authorization and audit functions | visibility |
 | A write happens in one transaction | the writer connection is private to the driver; writing methods take `&Tx` | visibility |
 | Only stores that own a database use SQLite | `rusqlite` in four manifests | crate edge |
@@ -561,6 +561,7 @@ Follow-ups filed while building: [ORB-28488] restored the writer-lock ratchet af
 
 - [ORB-28318] — carried this proposal to Daniel's approval.
 - [ORB-31016] — designed the app tiers in §5.
+- [ORB-31022] — built the declared app order, the tier lines and their gates in §5.
 - [ORB-28362] — added the ratchet check and its baseline; the first of the filed tasks (`orbit task list --tag architecture-restructure`).
 - [ORB-28364] — wrote the app and unit table.
 - [ORB-28365] — added the one environment capture in `main`.

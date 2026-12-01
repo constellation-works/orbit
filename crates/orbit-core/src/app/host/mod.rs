@@ -23,6 +23,8 @@
 //! checkouts are inspection inputs, not the command's selected workspace.
 //! The live probe and pull-drain opener sit above this crate; a surface passes
 //! them in as [`Ports`].
+//!
+//! Tier: composing. Names: run, doctor.
 
 pub mod browser_kit;
 

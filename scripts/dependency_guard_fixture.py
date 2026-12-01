@@ -9,13 +9,24 @@ in `check-dependency-direction.sh` is then added once, in this file, instead of
 in each suite, which broke hosted CI when only one was updated (ORB-25492).
 
 Each suite keeps its own temporary root and its suite-specific files (the guard
-copy, the cargo stub, the metadata document). Nothing here touches the guard:
+copy, the cargo stub, the metadata document). Besides the empty scan roots,
+this copies the app-order helpers the guard runs and writes an empty order
+table. Nothing here touches the guard:
 a test that removes one of these paths still observes the production guard
 failing closed. Every builder is idempotent and never overwrites an existing
 file, so a case may rebuild the layout after it parked or removed a path.
 """
 
 from pathlib import Path
+import shutil
+
+SCRIPTS = Path(__file__).resolve().parent
+# The guard runs app_order.py, which imports rust_source.py, against the
+# declared app order. A fixture gets copies of both and an order table with no
+# rows, so no app's names are checked unless a case adds its row.
+APP_ORDER_HELPERS = ("app_order.py", "rust_source.py")
+APP_ORDER_PAGE = "docs/architecture/orbit-core.md"
+EMPTY_APP_ORDER = "# orbit-core\n\n## App order\n\n| App | Tier | Names |\n|---|---|---|\n"
 
 CORE_APPLICATION = "crates/orbit-core/src/application"
 VCS = "crates/orbit-engine/src/executor/automation/vcs"
@@ -174,9 +185,23 @@ def create_tools_paths(root: Path) -> None:
         (src / relative).mkdir(parents=True, exist_ok=True)
 
 
+def create_app_order(root: Path) -> None:
+    """Copy the app-order helpers the guard runs and write an empty order table."""
+    scripts = root / "scripts"
+    scripts.mkdir(parents=True, exist_ok=True)
+    for name in APP_ORDER_HELPERS:
+        if not (scripts / name).exists():
+            shutil.copy2(SCRIPTS / name, scripts / name)
+    page = root / APP_ORDER_PAGE
+    if not page.exists():
+        page.parent.mkdir(parents=True, exist_ok=True)
+        page.write_text(EMPTY_APP_ORDER)
+
+
 def create_scan_layout(root: Path) -> None:
     """Create every mandatory scan root of the guard under `root`."""
     create_core_paths(root)
+    create_app_order(root)
     create_config_paths(root)
     create_web_paths(root)
     create_tools_paths(root)

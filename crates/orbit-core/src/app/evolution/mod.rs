@@ -9,6 +9,8 @@
 //! checks the fields against the spec, decides the tool row and reaches the
 //! evolution tool handler. The handler calls [`exec`] again from inside that
 //! entry, and that call runs the flow.
+//!
+//! Tier: composing. Names: task.
 
 mod ledger;
 
