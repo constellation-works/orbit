@@ -301,7 +301,9 @@ fn read_var(value: Option<&OsStr>) -> Option<String> {
 
 // Return the literal first-line prefix and its display width. ANSI SGR sequences
 // in labels are retained but do not occupy columns. Keep at least one column
-// available for prose on unusually narrow terminals.
+// available for prose on unusually narrow terminals. A `- ` bullet, a leading
+// timestamp (see `stamp_prefix_end`) or a `Label: ` hangs its continuation
+// under the text it introduces.
 fn prose_prefix(line: &str, width: usize) -> (&str, &str, usize) {
     use unicode_width::UnicodeWidthStr;
 
@@ -310,6 +312,8 @@ fn prose_prefix(line: &str, width: usize) -> (&str, &str, usize) {
     let mut end = leading;
     if rest.starts_with("- ") {
         end += 2;
+    } else if let Some(stamp_end) = stamp_prefix_end(rest) {
+        end = leading + stamp_end;
     } else {
         let mut visible = String::new();
         let mut chars = rest.char_indices().peekable();
@@ -366,6 +370,52 @@ fn prose_prefix(line: &str, width: usize) -> (&str, &str, usize) {
         return ("", line, 0);
     }
     (prefix, &line[end..], indent)
+}
+
+/// The byte offset just past a timestamp that opens `rest` and the space after
+/// it: `[04:03] `, `[11-30 04:03] ` or `[2026-11-30 04:03] `. A history or
+/// comment row starts this way, so its wrapped text hangs under the words after
+/// the stamp instead of falling back to the entry's own column.
+fn stamp_prefix_end(rest: &str) -> Option<usize> {
+    let mut visible = visible_chars(rest);
+    if visible.next()?.1 != '[' {
+        return None;
+    }
+    let mut colon = false;
+    while let Some((_, ch)) = visible.next() {
+        match ch {
+            ']' => {
+                let (offset, space) = visible.next()?;
+                return (colon && space == ' ').then_some(offset + 1);
+            }
+            ':' => colon = true,
+            '0'..='9' | '-' | ' ' => {}
+            _ => return None,
+        }
+    }
+    None
+}
+
+/// The characters of `text` outside ANSI CSI sequences, each with its byte
+/// offset in `text`. Escape sequences are skipped whole, so a dimmed stamp is
+/// read as its visible text.
+fn visible_chars(text: &str) -> impl Iterator<Item = (usize, char)> + '_ {
+    let mut chars = text.char_indices().peekable();
+    std::iter::from_fn(move || {
+        loop {
+            let (offset, ch) = chars.next()?;
+            if ch == '\x1b' && chars.peek().is_some_and(|(_, c)| *c == '[') {
+                chars.next();
+                for (_, c) in chars.by_ref() {
+                    if ('@'..='~').contains(&c) {
+                        break;
+                    }
+                }
+                continue;
+            }
+            return Some((offset, ch));
+        }
+    })
 }
 
 /// Whether process stdin is a terminal.
