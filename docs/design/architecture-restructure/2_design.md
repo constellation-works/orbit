@@ -327,9 +327,9 @@ The number of ports is not reduced by this design. §12 says why that matters.
 
 ### App tiers
 
-**Status.** The operator approved this on 2026-11-30 [ORB-31016]. The declared order and its gates are built [ORB-31022]; no edge is removed yet. It extends the declared order above; it replaces none of it.
+**Status.** The operator approved this on 2026-11-30 [ORB-31016]. The declared order and its gates are built [ORB-31022]; no edge is removed yet. It extends the declared order above; it replaces none of it. The order it declares is checked in at [App order](../../architecture/orbit-core.md#app-order).
 
-**Today.** The order above covers four apps (`task < run < automation < review`). The other 24 are outside that complete shared order, so it does not say how every pair relates. Some relationships already have targeted direction checks: `scripts/check-dependency-direction.sh` rejects `app::auto_task → app::routine` and `app::resident → app::routine`; resident must use its `ResidentRoutineStatusPort`. Those specific prohibitions apply now, but they do not establish a complete shared order for all the other apps. Measured at `2c351f203d`, in production code only:
+**Today (design time, before [ORB-31022]).** The order above covered four apps (`task < run < automation < review`). The other 24 were outside that complete shared order, so it did not say how every pair relates. Some relationships already had targeted direction checks: `scripts/check-dependency-direction.sh` rejects `app::auto_task → app::routine` and `app::resident → app::routine`; resident must use its `ResidentRoutineStatusPort`. Those specific prohibitions still apply, but they did not establish a complete shared order for all the other apps. Measured at `2c351f203d`, in production code only:
 
 | Measure | Count |
 |---|---|
@@ -365,7 +365,7 @@ The cycle has three causes, read from the places that close it:
   1. *Move the code.* A read that joins several subjects goes to the composing app that owns that view. An item two apps share goes to the lower of them, or below both (STD-02 §R39).
   2. *Pass the value in.* The higher caller reads it and hands it to the lower flow as an argument.
   3. *A port the lower app owns*, as above. Last, because each port adds to the count §12 calls a symptom.
-- **The frame names no app.** The audit row writer moves into the frame. The `audit` app keeps its reads.
+- **The frame names no app (target).** Today `exec` and `invocation` name `audit`, as [App order](../../architecture/orbit-core.md#app-order) records. The audit row writer moves into the frame. The `audit` app keeps its reads.
 
 **The starting order.** A search for the order with the fewest wrong edges, keeping the chain, gave the list below. It was not made by reading each app, so the task that removes an edge may move an app, in the same change as the table.
 
@@ -375,7 +375,7 @@ The cycle has three causes, read from the places that close it:
 | Core | `task`, `run`, `automation`, `review` |
 | Composing | `notice`, `evolution`, `codebase`, `resident`, `gc`, `agent`, `search`, `friction`, `crew_memory`, `experiment`, `plugin`, `auto_task`, `config`, `lease`, `routine`, `attention`, `doctor`, `host`, `workspace`, `audit` |
 
-Against that order, `scripts/check-architecture-ratchet.py` counts 95 places at `82954878c2` (`app_wrong_direction_places`; `--list` prints each). 20 pairs at 61 places point the wrong way between apps. The largest are `task → run` (21 places), `task → review` (6), `notice → resident` (4) and `crew_memory → experiment` (4). The search is a heuristic, so 20 pairs is an upper bound on the fewest possible. Seven more pairs, at 31 places, have a core app naming a unit that the existing chain puts above it, which the direction script does not refuse: `run → unit::distributed` (16), `run → unit::workspace_auto` (9), `run → unit::pull_drain` (2), and one place each for `run → unit::backlog_forecast`, `task → unit::backlog_forecast`, `task → unit::landing` and `review → unit::landing`. The frame names `audit` at 3 places. `unit::managed_asset`, outside the chain and naming no app or unit, sits lowest, so the leaf `skill` and the core `run` may name it.
+The declared order in [App order](../../architecture/orbit-core.md#app-order) keeps this order for the apps and adds the frame, the subsystem units and the binder. Against that starting order, `scripts/check-architecture-ratchet.py` counts 95 places at `82954878c2` (`app_wrong_direction_places`; `--list` prints each). 20 pairs at 61 places point the wrong way between apps. The largest are `task → run` (21 places), `task → review` (6), `notice → resident` (4) and `crew_memory → experiment` (4). The search is a heuristic, so 20 pairs is an upper bound on the fewest possible. Seven more pairs, at 31 places, have a core app naming a unit that the existing chain puts above it, which the direction script does not refuse: `run → unit::distributed` (16), `run → unit::workspace_auto` (9), `run → unit::pull_drain` (2), and one place each for `run → unit::backlog_forecast`, `task → unit::backlog_forecast`, `task → unit::landing` and `review → unit::landing`. The frame names `audit` at 3 places. `unit::managed_asset`, outside the chain and naming no app or unit, sits lowest, so the leaf `skill` and the core `run` may name it.
 
 **The gate.**
 
