@@ -235,8 +235,11 @@ def use_trees(masked, start, stop):
             elif text in ("}", ","):
                 break
             elif text == "*":
+                # A glob names the module its path reaches. In a group, `{*}`
+                # leaves the path equal to the prefix, so it cannot fall
+                # through to the `path != prefix` test below.
                 position += 1
-                break
+                return [path]
             elif text == "as":
                 position += 2
                 break
