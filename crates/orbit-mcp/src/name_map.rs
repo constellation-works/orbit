@@ -1,3 +1,6 @@
+//! MCP canonical-to-advertised tool-name mapping shared by `adapter` and `error`.
+//! Imports `orbit-types` and `serde_json`.
+
 use orbit_types::tool::{ToolSchema, mcp_advertised_tool_name};
 #[cfg(test)]
 use rmcp::ErrorData as McpError;

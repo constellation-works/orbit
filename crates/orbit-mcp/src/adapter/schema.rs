@@ -8,7 +8,7 @@ use rmcp::model::{JsonObject, Tool, ToolAnnotations};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
-use super::name_map::sanitize_tool_name;
+use crate::name_map::sanitize_tool_name;
 
 /// One description for every advertised `workspace` selector.
 ///

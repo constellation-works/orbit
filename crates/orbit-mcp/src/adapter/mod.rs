@@ -1,7 +1,8 @@
-//! MCP tool dispatch, name translation, structured results, and input schemas.
+//! MCP tool dispatch, structured results, and input schemas.
+//! Imports `error`, `internal_drain`, `name_map`, `presentation_definition`,
+//! `orbit-common`, `orbit-types`, `rmcp`, and `serde_json`.
 
 mod dispatch;
-pub(crate) mod name_map;
 mod presentation;
 pub(crate) mod schema;
 mod structured;

@@ -23,6 +23,7 @@ mod error;
 pub mod federated;
 mod internal_drain;
 mod listener;
+mod name_map;
 mod presentation_definition;
 mod remote;
 mod stdio_session;

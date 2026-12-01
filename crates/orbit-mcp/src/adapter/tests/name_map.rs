@@ -1,7 +1,7 @@
 use serde_json::Value;
 
-use super::super::name_map::build_name_map;
 use super::super::test_support::tool_schema;
+use crate::name_map::build_name_map;
 
 #[test]
 fn build_name_map_rejects_sanitized_name_collisions() {

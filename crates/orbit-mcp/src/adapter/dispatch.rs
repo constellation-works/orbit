@@ -21,7 +21,6 @@ use serde_json::{Map, Value};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
-use super::name_map::{advertise_tool_names, advertise_tool_names_in_schema, build_name_map};
 use super::presentation;
 use super::schema::{
     SelectorAdvertisement, WorkspaceBinding, ensure_workspace_selector, host_owns_plugin_selector,
@@ -30,6 +29,9 @@ use super::schema::{
 use super::structured::mcp_tool_call_result;
 use super::{OrbitToolServer, ToolSurface};
 use crate::error::tool_error_result;
+use crate::name_map::{
+    advertise_tool_names, advertise_tool_names_in_schema, build_name_map, sanitize_tool_name,
+};
 
 impl OrbitToolServer {
     /// Load and validate once per immutable or live host surface snapshot.
@@ -54,9 +56,7 @@ impl OrbitToolServer {
         definitions
             .retain(|definition| crate::internal_drain_name(&definition.schema.name).is_none());
         if definitions.iter().any(|definition| {
-            presentation::is_presentation(&super::name_map::sanitize_tool_name(
-                &definition.schema.name,
-            ))
+            presentation::is_presentation(&sanitize_tool_name(&definition.schema.name))
         }) {
             return Err(OrbitError::InvalidInput(
                 "host tool collides with an adapter presentation entrypoint".into(),
