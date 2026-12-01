@@ -28,15 +28,19 @@ pub use event::{
 pub use event::{
     audit_denials_by_operation, audit_event_count, audit_event_stats, audit_failure_incidents,
     audit_policy_denial_stats, list_audit_events, list_audit_events_by_ids,
-    list_audit_events_filtered, list_audit_events_with_kind, record_audit_event,
+    list_audit_events_filtered, list_audit_events_with_kind,
 };
 #[cfg(not(feature = "test-support"))]
 pub(crate) use event::{
     audit_event_count, audit_failure_incidents, list_audit_events_by_ids,
-    list_audit_events_filtered, record_audit_event,
+    list_audit_events_filtered,
 };
 pub use orbit_store::contract::V2AuditEventRow;
 pub use summary::{AuditSummary, AuditToolDuration};
+
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use super::exec::record_audit_event;
 
 // Surface re-exports: what the CLI, dashboard and composition name from this subject.
 pub use orbit_runtime::context::ActorIdentity;

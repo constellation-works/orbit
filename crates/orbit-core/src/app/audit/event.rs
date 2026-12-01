@@ -5,9 +5,8 @@ use std::collections::{BTreeMap, HashSet};
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_store::contract::{
-    AuditActorAggregate, AuditAttributionAggregate, AuditEventFilter, AuditEventInsertParams,
-    AuditInvocationFields, AuditToolAggregate, AuditToolModelAggregate, FailureIncidentQuery,
-    FailureIncidentReport,
+    AuditActorAggregate, AuditAttributionAggregate, AuditEventFilter, AuditToolAggregate,
+    AuditToolModelAggregate, FailureIncidentQuery, FailureIncidentReport,
 };
 use orbit_types::identity::{infer_agent_family_from_model, normalize_attribution_label};
 use orbit_types::telemetry::{AuditEvent, AuditEventStatus, AuditStats};
@@ -559,13 +558,6 @@ pub fn audit_event_count(
         .read()?
         .audit_event()
         .count(since.as_ref())
-}
-
-pub fn record_audit_event(
-    rt: &OrbitRuntime,
-    params: &AuditEventInsertParams,
-) -> Result<(), OrbitError> {
-    rt.record_audit_event_with_invocation(params, AuditInvocationFields::default())
 }
 
 /// Hourly count buckets `(rfc3339_hour_start, count)` for audit events at or

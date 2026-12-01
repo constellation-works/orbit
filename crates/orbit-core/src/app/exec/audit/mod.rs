@@ -106,3 +106,14 @@ fn unattributed_row(execution_id: String, command: &str) -> AuditEventInsertPara
         step_index: None,
     }
 }
+
+/// Write a persistent audit row with the default invocation fields.
+pub fn record_audit_event(
+    rt: &crate::OrbitRuntime,
+    params: &orbit_store::contract::AuditEventInsertParams,
+) -> Result<(), orbit_common::OrbitError> {
+    rt.record_audit_event_with_invocation(
+        params,
+        orbit_store::contract::AuditInvocationFields::default(),
+    )
+}
