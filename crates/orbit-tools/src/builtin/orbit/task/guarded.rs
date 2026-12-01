@@ -327,9 +327,6 @@ pub(super) fn write(
     validate_guarded_write_fields(&input, create, allowed)?;
     let workspace = guarded_required_string(&input, "workspace", create)?;
     let request_id = guarded_required_string(&input, "request_id", create)?;
-    if create {
-        guarded_required_field(&input, "acceptance_criteria", CREATE_REQUIRED_KEYS, true)?;
-    }
     let mut operation = serde_json::Map::new();
     if create {
         operation.insert("kind".into(), json!("create"));
@@ -372,6 +369,9 @@ pub(super) fn write(
     }
     keys.extend(allowed);
     reject_guarded_unknown_fields(&input, &keys, create, mode, &accepted)?;
+    if create {
+        guarded_required_field(&input, "acceptance_criteria", CREATE_REQUIRED_KEYS, true)?;
+    }
     let values = allowed
         .iter()
         .filter_map(|key| input.get(*key).map(|value| ((*key).into(), value.clone())))
