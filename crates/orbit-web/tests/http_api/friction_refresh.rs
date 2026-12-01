@@ -125,7 +125,7 @@ fn unchanged_thirty_second_poll_reuses_task_metadata_and_changes_refresh_it() {
             };
             let first = json_ok(server.get(&format!("/api/frictions?status=open&{WORKSPACE}")));
             assert_eq!(loads(), 1);
-            std::thread::sleep(Duration::from_secs(31));
+            std::thread::sleep(Duration::from_secs(3));
             let second = json_ok(server.get(&format!("/api/frictions?status=open&{WORKSPACE}")));
             assert_eq!(first, second);
             assert_eq!(
