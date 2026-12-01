@@ -37,6 +37,7 @@ use crate::application::contracts::ToolInvocationPort;
 // What the worker's owner-routed friction write shares with `add`.
 pub(crate) use self::add::add_params;
 pub(crate) use self::record::record_to_json_with_tag_normalizations;
+pub(crate) use stats::TaskSnapshot;
 
 /// What the friction app can be asked to do: one variant per registry verb.
 pub enum Command {

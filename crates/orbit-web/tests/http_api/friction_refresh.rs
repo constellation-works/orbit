@@ -95,3 +95,69 @@ fn one_frictions_refresh_computes_the_rates_once() {
         },
     );
 }
+
+#[test]
+fn unchanged_thirty_second_poll_reuses_task_metadata_and_changes_refresh_it() {
+    isolated(
+        "friction_refresh::unchanged_thirty_second_poll_reuses_task_metadata_and_changes_refresh_it",
+        || {
+            use orbit_core::app::task::{self, TaskAddParams, TaskUpdateParams};
+            use orbit_types::task::TaskStatus;
+
+            let fixture = Fixture::new();
+            let task = task::add_task(
+                &fixture.runtime,
+                TaskAddParams {
+                    title: "Attribution fixture".into(),
+                    description: "Count the completed task".into(),
+                    status: Some(TaskStatus::Backlog),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            let server = fixture.counted_task_server();
+            let loads = || {
+                server
+                    .task_query_trace()
+                    .iter()
+                    .filter(|span| span["target"] == "orbit.core.friction_task_metadata")
+                    .count()
+            };
+            let first = json_ok(server.get(&format!("/api/frictions?status=open&{WORKSPACE}")));
+            assert_eq!(loads(), 1);
+            std::thread::sleep(Duration::from_secs(31));
+            let second = json_ok(server.get(&format!("/api/frictions?status=open&{WORKSPACE}")));
+            assert_eq!(first, second);
+            assert_eq!(
+                loads(),
+                1,
+                "an unchanged poll must not load task metadata again"
+            );
+
+            fixture
+                .runtime
+                .run_tool(
+                    "orbit.friction.add",
+                    json!({"body":"external change", "model":"grok"}),
+                )
+                .unwrap();
+            task::force_update_task_with_identity(
+                &fixture.runtime,
+                &task.id,
+                TaskUpdateParams {
+                    status: Some(TaskStatus::Done),
+                    implemented_by: Some(Some("grok".into())),
+                    ..Default::default()
+                },
+                None,
+                None,
+            )
+            .unwrap();
+            std::thread::sleep(Duration::from_secs(3));
+            let changed = json_ok(server.get(&format!("/api/frictions?status=open&{WORKSPACE}")));
+            assert_eq!(changed["stats"]["total"], 1);
+            assert_eq!(changed["stats"]["by_family"]["grok"]["tasks_done"], 1);
+            assert_eq!(loads(), 2);
+        },
+    );
+}

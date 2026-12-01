@@ -45,7 +45,8 @@ pub fn core_for_command(runtime: OrbitRuntime) -> Core {
 
 /// Open the `Core` of a long-lived server that answers for no session, over
 /// the runtime composed for one of its workspaces. Its caller holds no grant.
-pub fn core_for_service(runtime: OrbitRuntime) -> Core {
+pub fn core_for_service(mut runtime: OrbitRuntime) -> Core {
+    runtime.cache_friction_tasks = true;
     core_for_session(runtime, Session::new(false))
 }
 
