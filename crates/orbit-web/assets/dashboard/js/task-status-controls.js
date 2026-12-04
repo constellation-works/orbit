@@ -1,6 +1,6 @@
 // Orbit dashboard task status and crew controls: the status and crew selects, their forced-status confirmation and their apply functions.
 
-import { captureWorkspaceVisit, el, escCloseButton, patchJson, isAggregateView, confirmForceOverride, forceOverrideGuardText } from './common.js';
+import { captureWorkspaceVisit, el, openModalDialog, patchJson, isAggregateView, confirmForceOverride, forceOverrideGuardText } from './common.js';
 import { taskState, rerender, statusOrder, statusTransitions, statusTransition, usesHumanCrewBypass, canMutateTask, aggregateRefusalTitle, taskMutationPath, MUTATION_UNDO_WINDOW_MS, STATUS_LABELS, taskDispatchIdentity, isSelectedTask } from './task-shared.js';
 import { scheduleFeedbackExpiry, buildMutationFeedback, explicitCrewValue, hasStaleExplicitCrew, findConfiguredCrew, resolvedCrewName, defaultCrewOptionText, crewOptionTitle, aggregateCrewPayload, aggregateCrewUnavailable } from './task-crew.js';
 import { applyUpdatedTask, currentCrewTask, loadTaskDetail, mergeTaskRecord } from './task-data.js';
@@ -15,7 +15,6 @@ const FORCED_STATUS_GROUP_LABEL = "force (off-table)";
 // PATCH leaves the browser.
 const HOLD_STATUS_TARGETS = new Set(["blocked", "archived", "rejected"]);
 
-let holdDialogSequence = 0;
 
 export function buildStatusUpdateControl(task, context) {
   // A human crew's task takes every status directly: no off-table group and
@@ -403,114 +402,21 @@ function confirmHoldStatusChange(task, nextStatus, { forced = false } = {}) {
       : `${heading}\n\n${consequence}`;
     return window.confirm(promptText) ? { note: "" } : null;
   };
-  if (typeof document === "undefined" || typeof document.createElement !== "function") {
-    return Promise.resolve(fallback());
-  }
-  const dialog = document.createElement("dialog");
-  if (!dialog || typeof dialog.showModal !== "function") {
-    return Promise.resolve(fallback());
-  }
-  return new Promise((resolve) => {
-    holdDialogSequence += 1;
-    const headingId = `status-hold-heading-${holdDialogSequence}`;
-    const bodyId = `status-hold-body-${holdDialogSequence}`;
-    const noteId = `status-hold-note-${holdDialogSequence}`;
-    dialog.className = "force-override-dialog status-hold-dialog dialog-surface";
-    dialog.setAttribute("aria-labelledby", headingId);
-    dialog.setAttribute("aria-describedby", bodyId);
-
-    const title = el("h3", { id: headingId, text: heading });
-    const noteLabel = el("label", {
-      class: "status-hold-note-label",
-      for: noteId,
-      text: "Note (optional)",
-    });
-    const noteInput = el("input", {
-      id: noteId,
-      class: "status-hold-note-input",
-      type: "text",
-      maxlength: "500",
-      placeholder: "Reason recorded in task history",
-    });
-    const bodyParagraphs = [el("p", { text: consequence })];
-    if (forced) bodyParagraphs.push(el("p", { text: forcedNote }));
-    const copy = el("div", { id: bodyId, class: "dialog-body" }, [
-      ...bodyParagraphs,
-      el("div", { class: "status-hold-note-field" }, [noteLabel, noteInput]),
-    ]);
-
-    const confirmTone = nextStatus === "rejected" ? "reject" : nextStatus === "archived" ? "archive" : "save";
-    const confirmLabel = forced ? `Force to ${toLabel}` : `Move to ${toLabel}`;
-    const confirmButton = el("button", {
-      class: `action ${confirmTone}`,
-      text: confirmLabel,
-      type: "button",
-    });
-    const cancelButton = el("button", {
-      class: "action cancel",
-      text: "Cancel",
-      type: "button",
-    });
-    const actions = el("div", { class: "force-override-actions dialog-actions" }, [
-      confirmButton,
-      cancelButton,
-    ]);
-
-    const previouslyFocused = document.activeElement;
-    let settled = false;
-    const onDocumentEscape = (event) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      settle(null);
-    };
-    const settle = (result) => {
-      if (settled) return;
-      settled = true;
-      document.removeEventListener("keydown", onDocumentEscape, true);
-      if (dialog.open) dialog.close();
-      dialog.remove();
-      if (previouslyFocused && typeof previouslyFocused.focus === "function") {
-        previouslyFocused.focus();
-      }
-      resolve(result);
-    };
-
-    const closeButton = escCloseButton("Cancel (Esc)", { onClick: () => settle(null) });
-    dialog.append(el("header", { class: "dialog-header" }, [title, closeButton]), copy, actions);
-
-    confirmButton.addEventListener("click", () => settle({ note: noteInput.value.trim() }));
-    cancelButton.addEventListener("click", () => settle(null));
-    noteInput.addEventListener("keydown", (event) => {
-      if (event.key === "Enter") {
-        event.preventDefault();
-        settle({ note: noteInput.value.trim() });
-      }
-    });
-    dialog.addEventListener("cancel", (event) => {
-      event.preventDefault();
-      settle(null);
-    });
-    dialog.addEventListener("close", () => settle(null));
-    dialog.addEventListener("keydown", (event) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        settle(null);
-        return;
-      }
-      if (event.key !== "Tab" || event.altKey || event.ctrlKey || event.metaKey) return;
-      const controls = [closeButton, noteInput, confirmButton, cancelButton].filter((node) => !node.disabled);
-      if (!controls.length) return;
-      const active = document.activeElement;
-      if (event.shiftKey ? active === controls[0] : active === controls[controls.length - 1]) {
-        event.preventDefault();
-        (event.shiftKey ? controls[controls.length - 1] : controls[0]).focus();
-      }
-    });
-    document.addEventListener("keydown", onDocumentEscape, true);
-    document.body.appendChild(dialog);
-    dialog.showModal();
-    noteInput.focus();
-  });
+  return openModalDialog({ title: heading, className: "force-override-dialog status-hold-dialog", fallback, build: settle => {
+    const noteInput = el("input", { class: "status-hold-note-input", type: "text", maxlength: "500", placeholder: "Reason recorded in task history" });
+    const paragraphs = [el("p", { text: consequence })];
+    if (forced) paragraphs.push(el("p", { text: forcedNote }));
+    paragraphs.push(el("label", { class: "status-hold-note-field" }, [el("span", { class: "status-hold-note-label", text: "Note (optional)" }), noteInput]));
+    const body = el("div", { class: "dialog-body" }, paragraphs);
+    const tone = nextStatus === "rejected" ? "reject" : nextStatus === "archived" ? "archive" : "save";
+    const confirm = el("button", { class: `action ${tone}`, text: forced ? `Force to ${toLabel}` : `Move to ${toLabel}`, type: "button" });
+    const cancel = el("button", { class: "action cancel", text: "Cancel", type: "button" });
+    const accept = () => settle({ note: noteInput.value.trim() });
+    confirm.addEventListener("click", accept);
+    cancel.addEventListener("click", () => settle(null));
+    noteInput.addEventListener("keydown", event => { if (event.key === "Enter") { event.preventDefault(); accept(); } });
+    return { body, actions: el("div", { class: "force-override-actions dialog-actions" }, [confirm, cancel]), initialFocus: noteInput };
+  } });
 }
 
 // One confirm, naming the exact move, before the override leaves the browser.
