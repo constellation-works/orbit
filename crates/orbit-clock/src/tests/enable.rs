@@ -8,12 +8,13 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use tempfile::TempDir;
 
-use super::super::enable::{set_clock_enabled_with, set_clock_enabled_with_version_probe};
-use super::super::install::{launchd_plist_path, write_launchd_unit};
-use super::super::manager::{ClockPlatform, ManagerCommandOutput};
-use super::super::program::discover_clock_unit_program;
-use super::super::settings::ClockSettings;
 use super::support::{MockRunner, systemd_activation_outputs};
+use crate::enable::{set_clock_enabled_with, set_clock_enabled_with_version_probe};
+use crate::install::write_launchd_unit;
+use crate::manager::{ClockPlatform, ManagerCommandOutput};
+use crate::path::launchd_plist_path;
+use crate::program::discover_clock_unit_program;
+use crate::settings::ClockSettings;
 
 type VersionProbe = fn(&std::path::Path) -> Result<String, String>;
 

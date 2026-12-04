@@ -5,8 +5,6 @@ use orbit_common::process::run_bounded_capped;
 use std::process::Command;
 use std::time::Duration;
 
-use super::status::manager_probe_failure;
-
 /// How long one `launchctl` or `systemctl` call may take. These answer in
 /// milliseconds; a manager that does not is wedged, and clock status, repair
 /// and `orbit update` convergence must report that instead of hanging.
@@ -120,5 +118,56 @@ impl ClockCommandRunner for NativeClockCommandRunner {
 
     fn probe(&self, command: &ManagerCommand) -> Result<ManagerCommandOutput, OrbitError> {
         Self::execute(command, MANAGER_COMMAND_TIMEOUT)
+    }
+}
+
+pub(crate) fn manager_probe_failure(
+    command: &ManagerCommand,
+    output: &ManagerCommandOutput,
+) -> OrbitError {
+    OrbitError::Execution(manager_probe_diagnostic(command, output))
+}
+
+pub(crate) fn manager_probe_diagnostic(
+    command: &ManagerCommand,
+    output: &ManagerCommandOutput,
+) -> String {
+    let exit = output.exit_code.map_or_else(
+        || "by signal".to_string(),
+        |code| format!("with exit code {code}"),
+    );
+    let stdout = bounded_manager_text(&output.stdout);
+    let stderr = bounded_manager_text(&output.stderr);
+    let mut detail = Vec::new();
+    if !stdout.is_empty() {
+        detail.push(format!("stdout: {stdout}"));
+    }
+    if !stderr.is_empty() {
+        detail.push(format!("stderr: {stderr}"));
+    }
+    if detail.is_empty() {
+        format!("`{}` failed {exit} without output", command.display())
+    } else {
+        format!(
+            "`{}` failed {exit} ({})",
+            command.display(),
+            detail.join(", ")
+        )
+    }
+}
+
+pub(crate) fn bounded_manager_text(value: &str) -> String {
+    const MAX_DIAGNOSTIC_CHARS: usize = 512;
+
+    let collapsed = value.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut chars = collapsed.chars();
+    let bounded = chars
+        .by_ref()
+        .take(MAX_DIAGNOSTIC_CHARS)
+        .collect::<String>();
+    if chars.next().is_some() {
+        format!("{bounded}…")
+    } else {
+        bounded
     }
 }

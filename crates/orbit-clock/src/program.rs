@@ -3,8 +3,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::install::{launchd_plist_path, systemd_service_path};
 use super::manager::ClockPlatform;
+use super::path::{launchd_plist_path, systemd_service_path};
 
 type ClockUnitProgram = (PathBuf, PathBuf, bool);
 type ClockUnitParseError = (PathBuf, String);

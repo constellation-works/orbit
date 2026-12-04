@@ -1,23 +1,24 @@
 //! Query the native manager for the clock's loaded, enabled and health state.
 
+mod command;
 mod doctor;
 mod launchd;
 mod manager_error;
+mod probe;
 mod query;
 mod systemd;
 
 pub use doctor::doctor_clock_not_running_issue;
-pub(super) use launchd::{LaunchdHealthProbe, launchd_health_issue, launchd_reports_not_loaded};
-pub(super) use manager_error::{
-    clock_manager_probe_error, clock_manager_unavailable_error, manager_command_error,
-    manager_probe_failure, systemd_unschedulable_error,
+pub(super) use launchd::{LaunchdHealthProbe, launchd_health_issue};
+pub(super) use manager_error::{manager_command_error, systemd_unschedulable_error};
+pub(super) use probe::{
+    clock_unit_registered, observe_clock_enabled_for_enable, observe_clock_enabled_for_pause,
 };
 pub use query::clock_status;
+pub(super) use query::clock_status_from;
 pub(super) use query::clock_status_with;
-pub(super) use query::{clock_status_from, launchd_manager_probe_command, manager_status_command};
 pub(super) use systemd::{
     SystemdClockDetails, monotonic_usec, query_systemd_clock_details,
-    systemd_reports_disabled_or_missing, systemd_reports_missing,
     systemd_schedulability_with_health,
 };
 

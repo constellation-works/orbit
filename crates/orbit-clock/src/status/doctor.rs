@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use super::ClockStatus;
-use crate::settings::{LAUNCHD_LABEL, SYSTEMD_UNIT};
+use crate::path::{LAUNCHD_LABEL, SYSTEMD_UNIT};
 
 /// Why `orbit doctor`'s `clock-unit` row must not be ok.
 ///
@@ -55,7 +55,7 @@ fn launchd_doctor_activity_issue(status: &ClockStatus, global_root: &Path) -> Op
 
 /// `None` when the sweep log was written within the tick interval and deadline.
 fn sweep_log_tick_issue(global_root: &Path, cadence_seconds: u64) -> Option<String> {
-    let path = crate::install::sweep_log_path(global_root);
+    let path = crate::path::sweep_log_path(global_root);
     let displayed = path.display().to_string();
     let freshness_limit =
         std::time::Duration::from_secs(cadence_seconds).saturating_add(crate::TICK_DEADLINE);

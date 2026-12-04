@@ -2,30 +2,18 @@
 
 use orbit_common::OrbitError;
 use orbit_common::fs::io::atomic_write_text;
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::inspect::{RunningBinary, systemd_unit_safety_issue};
 use super::install::{
-    launchd_manual_steps, launchd_plist_path, reload_launchd_unit, restart_systemd_unit,
-    systemd_manual_steps, write_launchd_unit, write_systemd_units,
+    launchd_manual_steps, reload_launchd_unit, restart_systemd_unit, systemd_manual_steps,
+    write_launchd_unit, write_systemd_units,
 };
 use super::manager::{ClockCommandRunner, ClockPlatform, NativeClockCommandRunner};
+use super::path::{clear_clock_reload_pending, clock_reload_pending_path, launchd_plist_path};
 use super::program::{discover_clock_unit_program, same_program};
 use super::settings::load_clock_settings;
-use super::status::{
-    clock_manager_probe_error, launchd_manager_probe_command, launchd_reports_not_loaded,
-    manager_status_command, systemd_reports_disabled_or_missing,
-};
-
-/// Marker written next to `clock.toml` when a convergence pass rewrote a
-/// registered unit but the manager would not re-register it.
-///
-/// `launchctl load` failing after the `unload` leaves the job unloaded, which
-/// is exactly what a clock the operator paused looks like to `launchctl list`.
-/// The marker is the only signal that tells the next pass apart from a paused
-/// clock, so it retries activation instead of reporting the unit current.
-const CLOCK_RELOAD_PENDING_FILE: &str = "clock.reload-pending";
+use super::status::clock_unit_registered;
 
 /// Where the installed clock unit lives and what program it names.
 ///
@@ -286,46 +274,6 @@ pub(super) fn converge_clock_unit_with(
     }))
 }
 
-/// Whether the manager currently has the clock unit registered.
-///
-/// Recognized disabled, missing, and not-loaded diagnostics are a paused
-/// clock. The same classification as pause observation applies, except that
-/// an unreachable or ambiguous manager is registered rather than an error:
-/// convergence still rewrites the drifted unit, attempts activation, and
-/// leaves the reload-pending marker when activation fails. A probe that
-/// cannot be spawned is an error, because there is no output to classify.
-fn clock_unit_registered(
-    platform: ClockPlatform,
-    runner: &dyn ClockCommandRunner,
-) -> Result<bool, OrbitError> {
-    let status_command = manager_status_command(platform);
-    let status_output = runner
-        .probe(&status_command)
-        .map_err(|error| clock_manager_probe_error(platform, &status_command, &error))?;
-    if status_output.success {
-        return Ok(true);
-    }
-
-    match platform {
-        ClockPlatform::Systemd if systemd_reports_disabled_or_missing(&status_output) => Ok(false),
-        ClockPlatform::Systemd => Ok(true),
-        ClockPlatform::Launchd if launchd_reports_not_loaded(&status_output) => Ok(false),
-        ClockPlatform::Launchd => {
-            let manager_command = launchd_manager_probe_command();
-            let manager_output = runner
-                .probe(&manager_command)
-                .map_err(|error| clock_manager_probe_error(platform, &manager_command, &error))?;
-            // A manager that answers, while this agent is not loaded, is a
-            // paused clock. A manager that cannot be queried is not.
-            if manager_output.success {
-                Ok(false)
-            } else {
-                Ok(true)
-            }
-        }
-    }
-}
-
 /// Re-register the installed unit with its manager and name the commands the
 /// operator has to run when the manager refuses.
 fn activate_unit(
@@ -346,11 +294,6 @@ fn activate_unit(
     }
 }
 
-/// Where the reload-pending marker lives for this Orbit root.
-pub(super) fn clock_reload_pending_path(global_root: &Path) -> PathBuf {
-    global_root.join(CLOCK_RELOAD_PENDING_FILE)
-}
-
 fn mark_clock_reload_pending(global_root: &Path, unit_path: &Path) -> Result<(), OrbitError> {
     let path = clock_reload_pending_path(global_root);
     let content = format!(
@@ -360,20 +303,6 @@ fn mark_clock_reload_pending(global_root: &Path, unit_path: &Path) -> Result<(),
     );
     atomic_write_text(&path, &content)
         .map_err(|error| OrbitError::Io(format!("write {}: {error}", path.display())))
-}
-
-/// Forget a pending reload: activation succeeded, or the operator set the
-/// clock's state explicitly and a retry would second-guess them.
-pub(super) fn clear_clock_reload_pending(global_root: &Path) -> Result<(), OrbitError> {
-    let path = clock_reload_pending_path(global_root);
-    match fs::remove_file(&path) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(OrbitError::Io(format!(
-            "remove {}: {error}",
-            path.display()
-        ))),
-    }
 }
 
 /// The installed unit and the program it names, without probing that program.

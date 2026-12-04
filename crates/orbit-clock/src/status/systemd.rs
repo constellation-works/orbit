@@ -2,10 +2,10 @@
 
 use orbit_common::OrbitError;
 
-use super::{manager_error, query};
+use super::{command, manager_error};
 use crate::inspect::systemd_recovery_issue;
 use crate::manager::{ClockCommandRunner, ManagerCommand, ManagerCommandOutput};
-use crate::settings::SYSTEMD_UNIT;
+use crate::path::SYSTEMD_UNIT;
 
 struct SystemdServiceHealth {
     running: bool,
@@ -232,7 +232,7 @@ fn systemd_reports_transport_failure(lowercase_diagnostic: &str) -> bool {
 pub(crate) fn query_systemd_clock_details(
     runner: &dyn ClockCommandRunner,
 ) -> Result<SystemdClockDetails, OrbitError> {
-    let command = query::systemd_next_trigger_command();
+    let command = command::systemd_next_trigger_command();
     let output = runner.stdout(&command)?.ok_or_else(|| {
         OrbitError::Execution(format!(
             "{} failed; inspect `systemctl --user status {SYSTEMD_UNIT}.timer`",
