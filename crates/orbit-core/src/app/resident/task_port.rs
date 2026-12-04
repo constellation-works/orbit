@@ -1,14 +1,15 @@
 //! Resident's side of the task-owned resident port [ORB-22955].
 
 use orbit_common::OrbitError;
-use orbit_types::task::{DecisionRequest, Task};
+use orbit_types::task::{DecisionRequest, Task, TaskStatus};
 
 use super::assignment::finish_resident_mandate_attachment;
 use super::comment::{ensure_resident_comment_redaction_safe, validate_resident_comment_write};
 use super::grant::apply_resident_grant_answer;
+use super::guard::{ResidentActionTicket, resident_task_update_audit};
 use super::read::check_resident_mandate;
 use crate::OrbitRuntime;
-use crate::app::task::{ResidentMandateAttachment, TaskResidentPort};
+use crate::app::task::{ResidentMandateAttachment, TaskResidentPort, TaskResidentTicket};
 
 /// Binds task's resident policy to the current workspace runtime.
 pub(crate) struct TaskPort<'a>(pub(crate) &'a OrbitRuntime);
@@ -51,5 +52,21 @@ impl TaskResidentPort for TaskPort<'_> {
         task_id: &str,
     ) -> (Option<Task>, ResidentMandateAttachment) {
         finish_resident_mandate_attachment(self.0, task_id)
+    }
+}
+
+impl TaskResidentTicket for ResidentActionTicket {
+    fn cycle_scope(&self) -> String {
+        ResidentActionTicket::cycle_scope(self)
+    }
+
+    fn task_update_audit(
+        &self,
+        task: &Task,
+        status: Option<TaskStatus>,
+        tags: Option<&[String]>,
+        assess_held: &dyn Fn(&Task) -> Result<String, OrbitError>,
+    ) -> Result<Option<String>, OrbitError> {
+        resident_task_update_audit(self, task, status, tags, assess_held)
     }
 }

@@ -5,6 +5,7 @@ use orbit_types::task::AgentDecisionOptionInput;
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use serde_json::{Value, json};
 
+use super::TaskPluginApplyPort;
 use super::{
     AgentDecisionRaise, DecisionListProfile, DecisionListQuery, DecisionSubmitCaller,
     DecisionSubmitParams,
@@ -66,7 +67,7 @@ pub(super) fn dispatch(
             Ok(value)
         }
         DecisionVerb::PluginRaise => raise_plugin_decision(runtime, input.as_value(), |plugin| {
-            Ok(crate::app::plugin::workspace_plugin_toggles(runtime)?.get(plugin) != Some(&false))
+            crate::app::port::TaskPluginApply(runtime).plugin_enabled_in_workspace(plugin)
         }),
         DecisionVerb::Digest => {
             let caller = submit_caller(runtime, session_context, agent, model)?;

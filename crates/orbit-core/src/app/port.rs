@@ -12,7 +12,7 @@ use crate::app::automation::{
 };
 use crate::app::crew_memory::CrewMemoryExperimentPort;
 use crate::app::notice::NoticeResidentPort;
-use crate::app::resident::ResidentRoutineStatusPort;
+use crate::app::resident::{ResidentActionTicket, ResidentRoutineStatusPort};
 use crate::app::review::{
     ReviewCandidateSizePort, ReviewDistributedPort, ReviewLandingDispatchPort,
 };
@@ -21,9 +21,9 @@ use crate::app::run::{
     JobDrainPort, JobExperimentPort, JobGcPort, JobPullSettlementPort, ReviewAdmissionHook,
 };
 use crate::app::task::{
-    TaskAutomationPort, TaskCodebasePort, TaskDistributedPort, TaskEvolutionPort,
-    TaskExperimentPort, TaskNoticePort, TaskPluginApplyPort, TaskResidentPort, TaskReviewPort,
-    TaskSweepFilingPort, TaskWorkspaceAutoPort,
+    TaskAgentPort, TaskAutomationPort, TaskCodebasePort, TaskDistributedPort, TaskEvolutionPort,
+    TaskExperimentPort, TaskNoticePort, TaskPluginApplyPort, TaskResidentPort, TaskResidentTicket,
+    TaskReviewPort, TaskRiskinessEstimator, TaskSweepFilingPort, TaskWorkspaceAutoPort,
 };
 use crate::app::{codebase, gc};
 use crate::application::tag_instructions::TagInstructionExperimentPort;
@@ -33,6 +33,7 @@ use crate::unit::distributed::{
 use crate::unit::landing;
 use crate::{OrbitError, OrbitRuntime};
 
+pub(crate) use super::agent::TaskPort as TaskAgent;
 pub(crate) use super::auto_task::{
     AutomationPort as AutomationAutoTask, DistributedPort as DistributedAutoTask,
     JobPort as JobAutoTask,
@@ -87,6 +88,7 @@ const _: () = {
 };
 
 const _: () = {
+    const fn binds_task_agent<T: TaskAgentPort>() {}
     const fn binds_task_automation<T: TaskAutomationPort>() {}
     const fn binds_task_distributed<T: TaskDistributedPort>() {}
     const fn binds_task_evolution<T: TaskEvolutionPort>() {}
@@ -98,6 +100,7 @@ const _: () = {
     const fn binds_task_sweep_filing<T: TaskSweepFilingPort>() {}
     const fn binds_task_workspace_auto<T: TaskWorkspaceAutoPort>() {}
 
+    binds_task_agent::<TaskAgent<'_>>();
     binds_task_automation::<TaskAutomation<'_>>();
     binds_task_distributed::<TaskDistributed<'_>>();
     binds_task_evolution::<TaskEvolution<'_>>();
@@ -166,6 +169,14 @@ const _: () = {
 const _: for<'a> fn(&'a TaskCodebase<'a>) -> &'a dyn TaskCodebasePort = |port| port;
 
 const _: for<'a> fn(&'a ReviewCandidateSize<'a>) -> &'a dyn ReviewCandidateSizePort = |port| port;
+
+/// `task`'s dashboard reads hold the riskiness model a caller lends as
+/// [`TaskRiskinessEstimator`]; `app::codebase` builds it.
+const _: fn(&codebase::TaskRiskinessModel) -> &dyn TaskRiskinessEstimator = |model| model;
+
+/// A tool call carries `resident`'s ledger ticket as `task`'s
+/// [`TaskResidentTicket`].
+const _: fn(&ResidentActionTicket) -> &dyn TaskResidentTicket = |ticket| ticket;
 
 impl ResidentRoutineStatusPort for ResidentRoutineStatus<'_> {
     fn disabled_resident_cycle_routine_name(&self) -> Option<String> {
