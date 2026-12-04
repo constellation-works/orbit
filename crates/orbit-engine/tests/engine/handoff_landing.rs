@@ -79,6 +79,8 @@ const UNTOUCHED_TEST_FAILURE: &str = "error: shutdown test timed out\n --> READM
 const RETRY_UNREADABLE: &str =
     "workflow prerequisite evidence is unavailable (retry requires a completed failed attempt)";
 
+type RecordError = (fn(&HandoffLandingStep) -> bool, OrbitError);
+
 struct LandingHost {
     repo: PathBuf,
     context: HandoffLandingContext,
@@ -86,7 +88,7 @@ struct LandingHost {
     intents: Mutex<Vec<(DirectLandingRequest, String)>>,
     /// Errors the owner's journal returns, in order, for the next recorded
     /// step each predicate matches; the step is not recorded.
-    record_errors: Mutex<VecDeque<(fn(&HandoffLandingStep) -> bool, OrbitError)>>,
+    record_errors: Mutex<VecDeque<RecordError>>,
 }
 
 impl LandingHost {
