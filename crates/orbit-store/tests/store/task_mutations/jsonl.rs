@@ -882,8 +882,11 @@ fn live_pending_write_between_rename_and_finish_is_skipped_by_settled_envelope_r
         .unwrap();
     assert_eq!(initial.items.len(), 2);
 
-    let (paused_tx, paused_rx) = std::sync::mpsc::channel();
-    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    // One-shot handshakes: each signal is sent exactly once, so capacity 1
+    // always has room for it. A sender that finds the slot full waits
+    // (backpressure) until the receiver drains it; the test never reaches that.
+    let (paused_tx, paused_rx) = std::sync::mpsc::sync_channel(1);
+    let (release_tx, release_rx) = std::sync::mpsc::sync_channel(1);
     let timeout = std::time::Duration::from_secs(10);
 
     std::thread::scope(|scope| {
