@@ -7,7 +7,7 @@ use orbit_common::{HostRegistryCode, OrbitError};
 use orbit_registry::hosts::{HostEntry, TaskPrefixRoute, TaskPrefixTable, unknown_task_prefix};
 use orbit_types::tool::{
     McpToolAnnotations, McpToolDefinition, McpToolScope, ToolSchema, ToolSessionContext,
-    mcp_advertised_tool_name,
+    mcp_advertised_tool_name, tool_operation_name,
 };
 use orbit_types::workspace::WorkspaceStatus;
 use serde_json::{Map, Value, json};
@@ -24,6 +24,10 @@ use super::task_route::id_only_task_target;
 /// Every other advertised tool is delivered to the destination encoded in the
 /// caller's host-qualified selector.
 pub const FEDERATED_WORKSPACE_LIST_TOOL: &str = "orbit.workspace.list";
+
+/// Arguments the mux rewrites or every destination accepts, so the
+/// destination's advertised schema is not consulted for them.
+const MUX_OWNED_ARGUMENTS: [&str; 3] = ["workspace", "model", "action"];
 
 /// Names the local workspace holding a mirror of a task id, if one exists.
 ///
@@ -621,28 +625,6 @@ fn ensure_on_public_surface(
     // advertised schema carries the operation's arguments.
     let surface_name =
         orbit_types::tool::tool_family_of_operation(name).map_or(name, |(family, _)| family.name);
-    for argument in [
-        "view",
-        "snapshot",
-        "request_id",
-        "expected_revision",
-        "verdict",
-        "complete",
-        "approve_proposed",
-        "expected_enabled",
-        "acknowledge_unconditional",
-        "default_input",
-        "include_catalog",
-    ] {
-        if input.get(argument).is_some()
-            && !session.supports_tool_argument(surface_name, argument)?
-        {
-            return Err(OrbitError::ToolNotOnThisHost(format!(
-                "'{name}' argument '{argument}' is unsupported on '{}'",
-                destination.machine_id
-            )));
-        }
-    }
     if !tool_on_surface(&advertised, surface_name)
         && !session_cannot_authorize_governed_tool(name, session_context)
     {
@@ -651,7 +633,57 @@ fn ensure_on_public_surface(
             destination.machine_id
         )));
     }
+    // A tool omitted only because this session cannot authorize it has no
+    // advertised schema to check; it reaches the destination's own refusal.
+    if tool_on_surface(&advertised, surface_name) {
+        // A `_`-prefixed key (`_worker_read`, `_worker_update`, ...) marks a
+        // host-owned worker projection: its fields are the projection's, not
+        // the public schema's, and the destination authenticates it.
+        let internal_projection = input
+            .as_object()
+            .is_some_and(|object| object.keys().any(|key| key.starts_with('_')));
+        let carried = input
+            .as_object()
+            .filter(|_| !internal_projection)
+            .into_iter()
+            .flat_map(|object| object.keys().map(String::as_str))
+            .filter(|argument| !MUX_OWNED_ARGUMENTS.contains(argument))
+            // A spoke broker's path-free payload is undeclared by design; the
+            // destination's handler authenticates it.
+            .filter(|argument| {
+                *argument != "artifacts"
+                    || !orbit_tools::is_preloaded_artifact_payload(
+                        tool_operation_name(name, input),
+                        input,
+                    )
+            });
+        if let Some(argument) = unsupported_arguments(session, surface_name, carried)?
+            .first()
+            .copied()
+        {
+            return Err(OrbitError::ToolNotOnThisHost(format!(
+                "'{name}' argument '{argument}' is unsupported on '{}'",
+                destination.machine_id
+            )));
+        }
+    }
     Ok(())
+}
+
+/// The arguments among `arguments` that the destination's advertised schema
+/// for `tool` does not declare, in input order.
+pub(super) fn unsupported_arguments<'a>(
+    session: &mut dyn RoutedSession,
+    tool: &str,
+    arguments: impl IntoIterator<Item = &'a str>,
+) -> Result<Vec<&'a str>, OrbitError> {
+    let mut unsupported = Vec::new();
+    for argument in arguments {
+        if !session.supports_tool_argument(tool, argument)? {
+            unsupported.push(argument);
+        }
+    }
+    Ok(unsupported)
 }
 
 /// Whether the public-list filter would omit this governed tool for the caller.

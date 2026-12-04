@@ -325,7 +325,7 @@ fn action_required_fields(member: &FamilyMember) -> Vec<(String, String)> {
 
 /// A spoke broker sends `orbit.task.artifact.put` a path-free `artifacts`
 /// payload that the public schema does not declare; the handler checks it.
-pub(crate) fn is_preloaded_artifact_payload(operation: &str, input: &Value) -> bool {
+pub fn is_preloaded_artifact_payload(operation: &str, input: &Value) -> bool {
     operation == "orbit.task.artifact.put" && input.get("artifacts").is_some()
 }
 

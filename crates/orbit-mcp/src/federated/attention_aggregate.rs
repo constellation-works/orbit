@@ -38,7 +38,9 @@ use std::time::{Duration, Instant};
 
 use super::config::{Destination, MachineQualifiedSelector};
 use super::descriptor::WorkspaceDescriptor;
-use super::host::{FederatedMcpHost, confirm_pinned_identity, tool_on_surface};
+use super::host::{
+    FederatedMcpHost, confirm_pinned_identity, tool_on_surface, unsupported_arguments,
+};
 use super::probe::{DestinationProbe, DestinationSnapshot};
 
 const ATTENTION_TOOL: &str = "orbit.attention";
@@ -628,10 +630,10 @@ fn read_destination(
     }
     // A destination whose schema predates the candidate read gets the public
     // arguments; completeness then judges its body.
-    if !session
-        .supports_tool_argument(ATTENTION_TOOL, "candidate_read")
-        .unwrap_or(false)
-        && let Some(object) = hop.as_object_mut()
+    if !matches!(
+        unsupported_arguments(session.as_mut(), ATTENTION_TOOL, ["candidate_read"]),
+        Ok(unsupported) if unsupported.is_empty()
+    ) && let Some(object) = hop.as_object_mut()
     {
         object.remove("candidate_read");
     }
