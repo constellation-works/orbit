@@ -253,9 +253,6 @@ impl HostTunnels {
         target: &HostTarget,
         lease: &Lease,
     ) -> Result<Option<(tokio::net::UnixStream, crate::forward_socket::WriteTunnel)>, String> {
-        if lease.identity.write_socket.is_none() {
-            return Ok(None);
-        }
         let identity_target = target.clone();
         let local_port = lease.local_port;
         let timeout = self.config.identity_timeout;
