@@ -1076,6 +1076,35 @@ class RelativeImportTests(unittest.TestCase):
                 "fn enter(rt: &OrbitRuntime) { crate::app::run::submit_probe_run(rt); }\n",
         }, rejected=False)
 
+    def test_final_recovery_siblings_form_a_dag(self):
+        # `requeue_count` and `publication` are leaves, `mechanical` reads only
+        # them, `planning` calls `mechanical`, and `apply` calls `planning`.
+        recovery = self.root / "crates/orbit-core/src/app/task/final_recovery"
+        self.check_rejected_exact_rows(recovery, [
+            (f"{unit}.rs", source, 1) for unit, sources in (
+                ("requeue_count", ("use super::apply::Probe;\n",
+                                   "use super::{mechanical::Probe};\n")),
+                ("publication", ("use super::planning::Probe;\n",
+                                 "use super::requeue_count::Probe;\n")),
+                ("mechanical", ("use super::apply::recent_probe;\n",
+                                "use super::planning::unresumable_probe;\n")),
+                ("planning", ("use super::apply::recent_probe;\n",
+                              "use crate::app::task::final_recovery::{apply::Probe};\n")),
+            ) for source in sources
+        ])
+        self.check_files({
+            "requeue_count.rs": "use super::FINAL_RECOVERY_REQUEUED_EVENT;\n",
+            "publication.rs": "use super::plan::Plan;\nuse super::request::Probe;\n",
+            "mechanical.rs":
+                "use super::publication::unresumable_probe;\n"
+                "use super::requeue_count::recent_probe;\n",
+            "planning.rs":
+                "use super::mechanical::plan_probe;\n"
+                "use super::publication::unresumable_probe;\n"
+                "use super::requeue_count::recent_probe;\n",
+            "apply.rs": "use super::planning::{plan, refusal};\n",
+        }, rejected=False, base=recovery)
+
     def test_moved_job_pipelines_keep_the_job_rules(self):
         # The job pipelines, pipeline actions and catalog moved to `app::run`
         # as they were. The rules that held them under `application::job`

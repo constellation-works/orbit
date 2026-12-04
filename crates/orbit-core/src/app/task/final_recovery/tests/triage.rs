@@ -56,7 +56,8 @@ fn an_unreadable_requeue_count_refuses_the_requeue_and_records_nothing() {
         .expect("comments")
         .len();
 
-    crate::app::task::final_recovery::apply::FAIL_REQUEUE_COUNT_READ.with(|fail| fail.set(true));
+    crate::app::task::final_recovery::requeue_count::FAIL_REQUEUE_COUNT_READ
+        .with(|fail| fail.set(true));
     let error = apply_final_recovery(
         &runtime,
         &request,

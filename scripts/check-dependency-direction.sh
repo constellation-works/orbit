@@ -1832,6 +1832,30 @@ for task_flow in "${task_flows[@]}"; do
   fi
 done
 
+# Final recovery's sibling modules form a DAG [STD-02 §R39]: the shared
+# requeue count (`requeue_count`) and the unresumable-publication escalation
+# (`publication`) are leaves; the mechanical planners (`mechanical`) read only
+# them; `planning` calls the mechanical planners and the leaves; `apply` calls
+# `planning`. A `super::` chain, path or grouped tree that names a module above
+# or beside a unit is a reintroduced edge.
+final_recovery_path='crate::app::task::final_recovery'
+declare -A final_recovery_forbidden=(
+  [requeue_count]="apply|planning|mechanical|publication"
+  [publication]="apply|planning|mechanical|requeue_count"
+  [mechanical]="apply|planning"
+  [planning]="apply"
+)
+for unit in requeue_count publication mechanical planning; do
+  forbidden=""
+  for peer in ${final_recovery_forbidden[$unit]//|/ }; do
+    forbidden+="|${final_recovery_path}::${peer}"
+  done
+  if ! super_chains_into "$core_src" "app/task/final_recovery/${unit}.rs" "${forbidden#|}" named-path; then
+    echo "orbit-core final_recovery ${unit} must depend only on lower sibling modules: requeue_count and publication < mechanical < planning < apply"
+    fail=1
+  fi
+done
+
 # [ORB-17937] `job` reaches the distributed drain and pull settlement only
 # through the ports it owns (`JobDrainPort`, `JobPullSettlementPort`), which
 # `unit::distributed` and `unit::pull_drain` implement on adapters bound in
