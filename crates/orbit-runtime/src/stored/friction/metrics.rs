@@ -15,6 +15,17 @@ impl WorkspaceFrictions {
     /// The `orbit.friction.stats` projection, computed entirely from SQL
     /// aggregates plus the caller's task attribution.
     pub fn stats(&self, tasks: &[Task]) -> Result<Value, OrbitError> {
+        let tasks_done = completed_tasks_by_family(tasks);
+        self.stats_with_family_counts(&tasks_done)
+    }
+
+    /// The `orbit.friction.stats` projection using pre-aggregated completed
+    /// task counts per agent family, so cached stats refreshes do not re-scan
+    /// every completed task envelope.
+    pub fn stats_with_family_counts(
+        &self,
+        tasks_done: &BTreeMap<String, u64>,
+    ) -> Result<Value, OrbitError> {
         let now = Utc::now();
         let month_start = Utc
             .with_ymd_and_hms(now.year(), now.month(), 1, 0, 0, 0)
@@ -41,7 +52,6 @@ impl WorkspaceFrictions {
             )
         };
 
-        let tasks_done = completed_tasks_by_family(tasks);
         let mut frictions_by_family: BTreeMap<String, u64> = BTreeMap::new();
         let mut families = BTreeSet::new();
         for entry in &by_model {
@@ -92,7 +102,8 @@ impl WorkspaceFrictions {
     }
 }
 
-fn completed_tasks_by_family(tasks: &[Task]) -> BTreeMap<String, u64> {
+/// Aggregate completed (`Done` / `Archived`) task counts by normalized agent family.
+pub fn completed_tasks_by_family(tasks: &[Task]) -> BTreeMap<String, u64> {
     let mut counts = BTreeMap::new();
     for task in tasks {
         if !matches!(task.status, TaskStatus::Done | TaskStatus::Archived) {

@@ -3,13 +3,91 @@
 use orbit_common::OrbitError;
 use orbit_common::fs::io::atomic_write_text;
 use orbit_common::governance::friction::DEFAULT_FRICTION_TAGS;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::time::SystemTime;
 
 use crate::fs::yaml::{parse_yaml_with, serialize_yaml_with};
 
 const TAGS_FILENAME: &str = "tags.yaml";
+
+const TAXONOMY_CACHE_CAPACITY: usize = 256;
+
+static TAXONOMY_CACHE: OnceLock<Mutex<TaxonomyCache>> = OnceLock::new();
+
+type TaxonomyCache = HashMap<PathBuf, (TaxonomyStamp, Arc<BTreeMap<String, String>>)>;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct TaxonomyStamp {
+    len: u64,
+    modified: Option<SystemTime>,
+    #[cfg(unix)]
+    dev: u64,
+    #[cfg(unix)]
+    ino: u64,
+    #[cfg(unix)]
+    ctime: i64,
+    #[cfg(unix)]
+    ctime_nsec: i64,
+}
+
+impl TaxonomyStamp {
+    fn read(path: &Path) -> Option<Self> {
+        let meta = fs::metadata(path).ok()?;
+        if !meta.is_file() {
+            return None;
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            Some(Self {
+                len: meta.len(),
+                modified: meta.modified().ok(),
+                dev: meta.dev(),
+                ino: meta.ino(),
+                ctime: meta.ctime(),
+                ctime_nsec: meta.ctime_nsec(),
+            })
+        }
+        #[cfg(not(unix))]
+        {
+            Some(Self {
+                len: meta.len(),
+                modified: meta.modified().ok(),
+            })
+        }
+    }
+}
+
+fn taxonomy_cache() -> std::sync::MutexGuard<'static, TaxonomyCache> {
+    TAXONOMY_CACHE
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+}
+
+fn cached_taxonomy(path: &Path, stamp: TaxonomyStamp) -> Option<BTreeMap<String, String>> {
+    let cache = taxonomy_cache();
+    let (cached_stamp, tags) = cache.get(path)?;
+    (*cached_stamp == stamp).then(|| (**tags).clone())
+}
+
+fn store_cached_taxonomy(
+    path: PathBuf,
+    stamp: Option<TaxonomyStamp>,
+    tags: &BTreeMap<String, String>,
+) {
+    let Some(stamp) = stamp else {
+        return;
+    };
+    let mut cache = taxonomy_cache();
+    if cache.len() >= TAXONOMY_CACHE_CAPACITY && !cache.contains_key(&path) {
+        cache.clear();
+    }
+    cache.insert(path, (stamp, Arc::new(tags.clone())));
+}
 
 /// Seed or merge the default friction tag taxonomy into `tags.yaml`.
 ///
@@ -18,14 +96,37 @@ const TAGS_FILENAME: &str = "tags.yaml";
 /// values are left in place. Parse failures and empty taxonomies fail closed
 /// without rewriting the file.
 pub fn ensure_default_tag_taxonomy(frictions_root: &Path) -> Result<PathBuf, OrbitError> {
+    let (path, _) = ensure_and_load_tag_taxonomy(frictions_root)?;
+    Ok(path)
+}
+
+fn ensure_and_load_tag_taxonomy(
+    frictions_root: &Path,
+) -> Result<(PathBuf, BTreeMap<String, String>), OrbitError> {
     let path = frictions_root.join(TAGS_FILENAME);
+    if let Some(stamp) = TaxonomyStamp::read(&path)
+        && let Some(cached) = cached_taxonomy(&path, stamp)
+    {
+        return Ok((path, cached));
+    }
+
+    let _span = orbit_common::tracing::trace_span!(
+        target: "orbit.store.friction_taxonomy_load",
+        "friction_taxonomy_load"
+    )
+    .entered();
+
     if !path.exists() {
         atomic_write_text(&path, &default_taxonomy_body())
             .map_err(|error| OrbitError::from_write_io(&path, error))?;
-        return Ok(path);
+        let tags = default_taxonomy_map();
+        store_cached_taxonomy(path.clone(), TaxonomyStamp::read(&path), &tags);
+        return Ok((path, tags));
     }
-    merge_missing_default_tags(&path)?;
-    Ok(path)
+
+    let tags = load_and_merge_missing_default_tags(&path)?;
+    store_cached_taxonomy(path.clone(), TaxonomyStamp::read(&path), &tags);
+    Ok((path, tags))
 }
 
 fn default_taxonomy_body() -> String {
@@ -36,7 +137,16 @@ fn default_taxonomy_body() -> String {
     body
 }
 
-fn merge_missing_default_tags(path: &Path) -> Result<(), OrbitError> {
+fn default_taxonomy_map() -> BTreeMap<String, String> {
+    DEFAULT_FRICTION_TAGS
+        .iter()
+        .map(|&(tag, description)| (tag.to_string(), description.to_string()))
+        .collect()
+}
+
+fn load_and_merge_missing_default_tags(
+    path: &Path,
+) -> Result<BTreeMap<String, String>, OrbitError> {
     let raw = fs::read_to_string(path)
         .map_err(|error| OrbitError::Io(format!("read {}: {error}", path.display())))?;
     let mut value: serde_yaml::Value = parse_yaml_with(&raw, path, |_, error| {
@@ -57,14 +167,16 @@ fn merge_missing_default_tags(path: &Path) -> Result<(), OrbitError> {
         }
     }
     if missing.is_empty() {
-        return Ok(());
+        return Ok(tags);
     }
     insert_default_tags(&mut value, &missing, path)?;
     let serialized = serialize_yaml_with(&value, |error| {
         OrbitError::Store(format!("serialize {}: {error}", path.display()))
     })?;
     atomic_write_text(path, &serialized).map_err(|error| OrbitError::from_write_io(path, error))?;
-    Ok(())
+    let mut merged = BTreeMap::new();
+    collect_tag_descriptions_from_yaml(&value, &mut merged);
+    Ok(merged)
 }
 
 fn insert_default_tags(
@@ -133,20 +245,7 @@ pub fn load_tag_taxonomy(frictions_root: &Path) -> Result<BTreeSet<String>, Orbi
 pub fn load_tag_taxonomy_with_descriptions(
     frictions_root: &Path,
 ) -> Result<BTreeMap<String, String>, OrbitError> {
-    let path = ensure_default_tag_taxonomy(frictions_root)?;
-    let raw = fs::read_to_string(&path)
-        .map_err(|error| OrbitError::Io(format!("read {}: {error}", path.display())))?;
-    let value: serde_yaml::Value = parse_yaml_with(&raw, &path, |_, error| {
-        OrbitError::InvalidInput(format!("parse {}: {error}", path.display()))
-    })?;
-    let mut tags = BTreeMap::new();
-    collect_tag_descriptions_from_yaml(&value, &mut tags);
-    if tags.is_empty() {
-        return Err(OrbitError::InvalidInput(format!(
-            "{} must define at least one friction tag",
-            path.display()
-        )));
-    }
+    let (_, tags) = ensure_and_load_tag_taxonomy(frictions_root)?;
     Ok(tags)
 }
 

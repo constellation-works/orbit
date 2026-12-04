@@ -7,8 +7,9 @@ use orbit_types::telemetry::incident::classify_failure;
 use rusqlite::functions::FunctionFlags;
 use rusqlite::types::{Value, ValueRef};
 use rusqlite::{Connection, MAIN_DB, OpenFlags, Transaction, TransactionBehavior};
-use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use super::read_pool::{ReadGuard, ReadPool};
 use super::schema;
@@ -43,6 +44,10 @@ pub struct Store {
     /// this handle makes (reservations, claims, admission) applies. A handle
     /// opened without them treats every overlap as blocking.
     footprint_lock_modes: FootprintLockModes,
+    /// `(workspace_id, files_root)` pairs whose one-time legacy friction import
+    /// has already been verified complete on this store handle. Shared across
+    /// clones so repeated reads skip the `friction_import_state` check.
+    prepared_frictions: Arc<Mutex<HashSet<(String, PathBuf)>>>,
 }
 
 pub struct StoreTx<'a> {
@@ -116,6 +121,7 @@ impl Store {
             readers: (!read_only).then(|| Arc::new(ReadPool::new(path.to_path_buf()))),
             forward_compatible: forward_compatible.map(Arc::new),
             footprint_lock_modes: FootprintLockModes::default(),
+            prepared_frictions: Arc::new(Mutex::new(HashSet::new())),
         })
     }
 
@@ -136,6 +142,29 @@ impl Store {
     /// supports, in additive-only read-only mode (ORB-12434).
     pub fn forward_compatible_open(&self) -> Option<&ForwardCompatibleOpen> {
         self.forward_compatible.as_deref()
+    }
+
+    /// Whether `(workspace_id, files_root)` already completed its one-time
+    /// legacy friction import check on this store handle.
+    pub(crate) fn is_friction_workspace_prepared(
+        &self,
+        workspace_id: &str,
+        files_root: &Path,
+    ) -> bool {
+        self.prepared_frictions
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .any(|(ws, root)| ws == workspace_id && root == files_root)
+    }
+
+    /// Record that `(workspace_id, files_root)` completed its one-time legacy
+    /// friction import check on this store handle.
+    pub(crate) fn mark_friction_workspace_prepared(&self, workspace_id: &str, files_root: &Path) {
+        self.prepared_frictions
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert((workspace_id.to_string(), files_root.to_path_buf()));
     }
 
     /// The scoped refusal for a write attempted against a forward-compatible
@@ -185,6 +214,10 @@ impl Store {
         }
 
         readers.clear_idle()?;
+        self.prepared_frictions
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
         Ok(())
     }
 
@@ -202,6 +235,7 @@ impl Store {
             readers: None,
             forward_compatible: None,
             footprint_lock_modes: FootprintLockModes::default(),
+            prepared_frictions: Arc::new(Mutex::new(HashSet::new())),
         })
     }
 
@@ -215,6 +249,7 @@ impl Store {
             readers: None,
             forward_compatible: None,
             footprint_lock_modes: FootprintLockModes::default(),
+            prepared_frictions: Arc::new(Mutex::new(HashSet::new())),
         })
     }
 
