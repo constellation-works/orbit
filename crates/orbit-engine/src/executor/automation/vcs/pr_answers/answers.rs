@@ -132,7 +132,7 @@ impl PullRequestStatus {
     }
 
     /// The provider's answer exactly as received, for diagnostic projection only.
-    pub(in crate::executor::automation::vcs) fn provider_state(&self) -> &Value {
+    pub(super) fn provider_state(&self) -> &Value {
         &self.raw
     }
 }
@@ -230,26 +230,8 @@ impl StatusCheck {
     /// conclusion counts as satisfied here. Owner-owed checks use
     /// [`Self::classify_owed`].
     fn classify(check: &Value) -> Option<CheckState> {
-        if let Some(state) = check.get("state").and_then(Value::as_str) {
-            return match state {
-                "PENDING" | "EXPECTED" => Some(CheckState::Pending),
-                "SUCCESS" => Some(CheckState::Passed),
-                "FAILURE" | "ERROR" => Some(CheckState::Failed),
-                _ => None,
-            };
-        }
-        match check.get("status").and_then(Value::as_str)? {
-            "QUEUED" | "IN_PROGRESS" | "PENDING" | "REQUESTED" | "WAITING" => {
-                Some(CheckState::Pending)
-            }
-            "COMPLETED" => match check.get("conclusion").and_then(Value::as_str)? {
-                "SUCCESS" | "NEUTRAL" | "SKIPPED" => Some(CheckState::Passed),
-                "FAILURE" | "CANCELLED" | "TIMED_OUT" | "ACTION_REQUIRED" | "STARTUP_FAILURE"
-                | "STALE" => Some(CheckState::Failed),
-                _ => None,
-            },
-            _ => None,
-        }
+        let field = |name: &str| check.get(name).and_then(Value::as_str);
+        classify_check_fields(field("state"), field("status"), field("conclusion"))
     }
 
     /// Owner-owed checks accept only an explicit success. A StatusContext
@@ -268,6 +250,33 @@ impl StatusCheck {
             }
             other => other,
         }
+    }
+
+    /// Whether `name` answers this entry: its own name, or
+    /// `<workflow> / <name>` as the forge displays a workflow's job. An empty
+    /// workflow qualifies nothing.
+    pub(crate) fn matches_name(&self, name: &str) -> bool {
+        let own = self.name.as_deref().unwrap_or_default();
+        own == name
+            || self
+                .workflow()
+                .is_some_and(|workflow| name == format!("{workflow} / {own}"))
+    }
+
+    /// The name the forge displays: `<workflow> / <name>`, or the bare name
+    /// when no workflow produced the entry.
+    pub(crate) fn display_name(&self) -> String {
+        let own = self.name.as_deref().unwrap_or_default();
+        match self.workflow() {
+            Some(workflow) => format!("{workflow} / {own}"),
+            None => own.to_string(),
+        }
+    }
+
+    fn workflow(&self) -> Option<&str> {
+        self.workflow_name
+            .as_deref()
+            .filter(|workflow| !workflow.is_empty())
     }
 }
 
@@ -609,6 +618,38 @@ impl RequiredChecks {
 /// must bucket every context treat `None` as pending.
 pub fn classify_rollup_context(check: &Value) -> Option<CheckState> {
     StatusCheck::classify(check)
+}
+
+/// The one spelling of the state/status/conclusion → pass/fail/pending
+/// mapping, shared by GraphQL rollup entries (uppercase) and REST check runs
+/// and statuses (lowercase). A StatusContext carries `state`; a CheckRun
+/// carries `status` and, once completed, `conclusion`. A value outside the
+/// allowlists is `None`: unknown is never read as pending or running
+/// (`STD-02 §R29`).
+pub(super) fn classify_check_fields(
+    state: Option<&str>,
+    status: Option<&str>,
+    conclusion: Option<&str>,
+) -> Option<CheckState> {
+    let word = |value: &str| value.to_ascii_uppercase();
+    if let Some(state) = state {
+        return match word(state).as_str() {
+            "PENDING" | "EXPECTED" => Some(CheckState::Pending),
+            "SUCCESS" => Some(CheckState::Passed),
+            "FAILURE" | "ERROR" => Some(CheckState::Failed),
+            _ => None,
+        };
+    }
+    match word(status?).as_str() {
+        "QUEUED" | "IN_PROGRESS" | "PENDING" | "REQUESTED" | "WAITING" => Some(CheckState::Pending),
+        "COMPLETED" => match word(conclusion?).as_str() {
+            "SUCCESS" | "NEUTRAL" | "SKIPPED" => Some(CheckState::Passed),
+            "FAILURE" | "CANCELLED" | "TIMED_OUT" | "ACTION_REQUIRED" | "STARTUP_FAILURE"
+            | "STALE" => Some(CheckState::Failed),
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 /// Read pull request `pr_number`'s merge-relevant state.

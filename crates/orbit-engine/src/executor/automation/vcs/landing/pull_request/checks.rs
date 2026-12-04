@@ -11,7 +11,6 @@ use super::super::super::checks::{
     CheckRecoveryStep, ReadWait, failed_checks, landing_log_read_wait, landing_read_wait,
     recover_failed_checks,
 };
-use super::super::super::operations;
 use super::super::super::pr::diagnostics;
 use super::super::super::pr::{
     BlockedCheckWait, OwedHostedChecks, PrMergeState, PullRequestStatus, checked_pr_state,
@@ -24,6 +23,7 @@ use super::poll::{LandingPoll, Step};
 use crate::context::{
     HandoffLandingStep, HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
 };
+use crate::executor::automation::vcs::pr_answers::current_gate::read_current_gates;
 
 impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>
     LandingPoll<'a, H>
@@ -282,17 +282,15 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvi
         &mut self,
         status: &PullRequestStatus,
     ) -> Result<Step, OrbitError> {
-        let current = self
-            .host
-            .run_private_vcs_operation(
-                operations::CI_CURRENT_GATES,
-                json!({"workspace_path":self.workspace,"pr":self.pr_number,
-                    "head_sha":status.head_sha,"head_branch":status.head_branch,
-                    "base_branch":status.base_branch,"deadline_ms":self.deadline_ms,
-                    "poll_interval_seconds":self.poll_interval_seconds}),
-            )
-            .map_err(|error| self.stop_on(error))?;
-        if current["gates_passed"] == true {
+        let current = read_current_gates(
+            self.host,
+            json!({"workspace_path":self.workspace,"pr":self.pr_number,
+                "head_sha":status.head_sha,"head_branch":status.head_branch,
+                "base_branch":status.base_branch,"deadline_ms":self.deadline_ms,
+                "poll_interval_seconds":self.poll_interval_seconds}),
+        )
+        .map_err(|error| self.stop_on(error))?;
+        if current.gates_passed() {
             return Ok(Step::Proceed);
         }
         if self.max_wait_seconds == 0 {
