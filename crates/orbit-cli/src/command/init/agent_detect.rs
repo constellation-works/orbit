@@ -7,6 +7,7 @@
 //! host.
 
 use orbit_common::Env;
+use orbit_common::fs::path::is_executable_file;
 use std::env;
 use std::path::PathBuf;
 
@@ -61,22 +62,6 @@ fn binary_on_path(name: &str, env: &Env) -> bool {
         }
     }
     false
-}
-
-#[cfg(unix)]
-fn is_executable_file(path: &std::path::Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    match std::fs::metadata(path) {
-        Ok(meta) => meta.is_file() && (meta.permissions().mode() & 0o111) != 0,
-        Err(_) => false,
-    }
-}
-
-#[cfg(not(unix))]
-fn is_executable_file(path: &std::path::Path) -> bool {
-    std::fs::metadata(path)
-        .map(|m| m.is_file())
-        .unwrap_or(false)
 }
 
 /// Probe the host `PATH` and return a [`DetectedAgents`] snapshot.

@@ -20,3 +20,4 @@ pub mod reverse_lines;
 pub mod selector;
 
 pub use io::open_read_only_no_follow;
+pub use path::{find_in_colon_path, is_executable_file};

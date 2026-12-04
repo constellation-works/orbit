@@ -40,6 +40,7 @@ use orbit_common::env_vars;
 /// Disables Python `.pyc` / `__pycache__/` writes in validation and agent
 /// subprocesses so repository scripts do not dirty delivery worktrees.
 use orbit_common::env_vars::PYTHONDONTWRITEBYTECODE as PYTHON_NO_BYTECODE_ENV;
+use orbit_common::fs::path::{find_in_colon_path, is_executable_file};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
@@ -647,7 +648,7 @@ impl ValidationEnvironment {
                 continue;
             }
             let candidate = Path::new(entry).join(program);
-            if !is_executable(&candidate) {
+            if !is_executable_file(&candidate) {
                 continue;
             }
             let target = candidate
@@ -719,23 +720,9 @@ impl ValidationEnvironment {
 /// Whether `program` resolves to an executable file through `path`.
 pub fn program_on_path(program: &str, path: &str) -> bool {
     if program.contains('/') {
-        return is_executable(Path::new(program));
+        return is_executable_file(Path::new(program));
     }
-    path.split(':')
-        .filter(|entry| !entry.is_empty())
-        .any(|entry| is_executable(&Path::new(entry).join(program)))
-}
-
-#[cfg(unix)]
-fn is_executable(path: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    path.metadata()
-        .is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
-}
-
-#[cfg(not(unix))]
-fn is_executable(path: &Path) -> bool {
-    path.is_file()
+    find_in_colon_path(program, path).is_some()
 }
 
 /// The POSIX printer the login shell execs. It contains no single quote and
@@ -880,7 +867,7 @@ fn account_entry() -> Option<(PathBuf, PathBuf)> {
 fn account_shell() -> Option<PathBuf> {
     account_entry()
         .map(|(shell, _)| shell)
-        .filter(|shell| shell.is_absolute() && is_executable(shell))
+        .filter(|shell| shell.is_absolute() && is_executable_file(shell))
 }
 
 fn account_home() -> Option<PathBuf> {

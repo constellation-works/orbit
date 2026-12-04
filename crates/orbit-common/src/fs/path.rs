@@ -12,6 +12,30 @@ pub use crate::env_vars::ORBIT_SCRATCH_DIR as ORBIT_SCRATCH_DIR_ENV;
 /// Runtime storage and both sandbox boundaries use this same directory.
 pub const APPLICATION_CONSENT_WITNESS_DIR: &str = "state/application-consents";
 
+/// Whether `path` names a regular file with an executable bit set.
+pub fn is_executable_file(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        std::fs::metadata(path)
+            .is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
+    }
+
+    #[cfg(not(unix))]
+    {
+        path.is_file()
+    }
+}
+
+/// Find the first executable `program` in a colon-separated PATH value.
+pub fn find_in_colon_path(program: &str, path: &str) -> Option<PathBuf> {
+    path.split(':')
+        .filter(|entry| !entry.is_empty())
+        .map(|entry| Path::new(entry).join(program))
+        .find(|candidate| is_executable_file(candidate))
+}
+
 /// The directory that holds `path`, with the empty parent of a bare relative
 /// name (`state.json`) read as the current directory (`.`), as an atomic write
 /// target does. `None` for a path with no parent, such as a root.
