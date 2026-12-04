@@ -24,6 +24,7 @@ mod routine;
 mod session_log;
 mod skill;
 mod task;
+mod task_import;
 mod v2_audit;
 
 pub use admission_load::*;
@@ -52,4 +53,5 @@ pub use routine::*;
 pub use session_log::*;
 pub use skill::*;
 pub use task::*;
+pub use task_import::*;
 pub use v2_audit::*;

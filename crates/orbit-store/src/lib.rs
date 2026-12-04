@@ -40,6 +40,15 @@ pub mod skill_store {
     pub use crate::driver::file::skill_store::*;
     pub use crate::repository::skill::SkillRepository;
 }
+
+/// Live friction submission and identity backfill.
+pub mod friction_submission {
+    pub use crate::repository::friction::{
+        add, add_or_reuse, add_or_reuse_with_key, backfill_friction_identities,
+        next_friction_sequence, submit,
+    };
+}
+
 /// Workspace configuration for friction tags.
 pub mod friction_taxonomy {
     pub use crate::repository::friction::taxonomy::{

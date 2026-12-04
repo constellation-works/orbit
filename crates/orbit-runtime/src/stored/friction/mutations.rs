@@ -7,8 +7,8 @@ use orbit_store::contract::{
     FrictionAddParams, FrictionLandingOutcome, FrictionListFilter, FrictionRehomeOutcome,
     FrictionRehomeParams, FrictionUpdateParams, StoredFrictionRecord,
 };
+use orbit_store::friction_submission as submission;
 use orbit_store::friction_taxonomy::load_tag_taxonomy;
-use orbit_store::migrate::friction as submission;
 use orbit_types::identity::validate_friction_id;
 use orbit_types::record::{FrictionDedupeKey, FrictionRecord, FrictionStatus};
 use std::collections::BTreeSet;

@@ -209,7 +209,7 @@ fn friction_projection_follows_commit_and_silences_replays_and_rollbacks() {
 
     let mut automatic = params;
     automatic.body = "dedupe-key: report-once\nPrivate automation evidence".into();
-    let created = orbit_store::migrate::friction::add_or_reuse(
+    let created = orbit_store::friction_submission::add_or_reuse(
         &store,
         PARTITION_ID,
         &files_root,
@@ -227,7 +227,7 @@ fn friction_projection_follows_commit_and_silences_replays_and_rollbacks() {
         Some(FrictionDedupeKey::new("report-once").unwrap()),
     );
     assert_eq!(
-        orbit_store::migrate::friction::add_or_reuse(
+        orbit_store::friction_submission::add_or_reuse(
             &store,
             PARTITION_ID,
             &files_root,
@@ -239,7 +239,7 @@ fn friction_projection_follows_commit_and_silences_replays_and_rollbacks() {
         created.record
     );
     let typed_key = FrictionDedupeKey::new("typed-no-body-marker").unwrap();
-    let typed_created = orbit_store::migrate::friction::add_or_reuse_with_key(
+    let typed_created = orbit_store::friction_submission::add_or_reuse_with_key(
         &store,
         PARTITION_ID,
         &files_root,
@@ -265,7 +265,7 @@ fn friction_projection_follows_commit_and_silences_replays_and_rollbacks() {
             tx.friction().put(PARTITION_ID, &edited, &month, seq, None)
         })
         .unwrap();
-    let typed_reused = orbit_store::migrate::friction::add_or_reuse_with_key(
+    let typed_reused = orbit_store::friction_submission::add_or_reuse_with_key(
         &store,
         PARTITION_ID,
         &files_root,
@@ -301,7 +301,7 @@ fn friction_projection_follows_commit_and_silences_replays_and_rollbacks() {
         created_at: Utc::now(),
     };
     assert!(
-        orbit_store::migrate::friction::add(&store, PARTITION_ID, &files_root, failed)
+        orbit_store::friction_submission::add(&store, PARTITION_ID, &files_root, failed)
             .unwrap_err()
             .to_string()
             .contains("fixture refuses friction insert")
@@ -508,7 +508,7 @@ fn pre_migration_friction_dedupe_rows_remain_readable_and_coexist_with_typed_key
         created_at: Utc.with_ymd_and_hms(2026, 9, 10, 0, 0, 0).unwrap(),
     };
     assert_eq!(
-        orbit_store::migrate::friction::add_or_reuse_with_key(
+        orbit_store::friction_submission::add_or_reuse_with_key(
             &store,
             "ws_a",
             &files_a,
@@ -521,7 +521,7 @@ fn pre_migration_friction_dedupe_rows_remain_readable_and_coexist_with_typed_key
         "F2026-09-002"
     );
     assert_eq!(
-        orbit_store::migrate::friction::add_or_reuse(
+        orbit_store::friction_submission::add_or_reuse(
             &store,
             "ws_a",
             &files_a,
@@ -643,7 +643,7 @@ fn pre_migration_friction_dedupe_rows_remain_readable_and_coexist_with_typed_key
     );
 
     // Equal key in a fresh workspace creates one new row and emits exactly one log event.
-    let created_ws_c = orbit_store::migrate::friction::add_or_reuse_with_key(
+    let created_ws_c = orbit_store::friction_submission::add_or_reuse_with_key(
         &store,
         "ws_c",
         &files_c,
@@ -652,7 +652,7 @@ fn pre_migration_friction_dedupe_rows_remain_readable_and_coexist_with_typed_key
     )
     .unwrap();
     assert_eq!(
-        orbit_store::migrate::friction::add_or_reuse_with_key(
+        orbit_store::friction_submission::add_or_reuse_with_key(
             &store,
             "ws_c",
             &files_c,
@@ -667,7 +667,7 @@ fn pre_migration_friction_dedupe_rows_remain_readable_and_coexist_with_typed_key
 
     // Invalid empty or multiline keys are refused without creating rows or log events.
     for invalid in ["", "   ", "a\nb", "a\rb"] {
-        let error = orbit_store::migrate::friction::add_or_reuse(
+        let error = orbit_store::friction_submission::add_or_reuse(
             &store,
             "ws_c",
             &files_c,
