@@ -21,6 +21,14 @@ use crate::app::task::{ToolCall, ToolCaller};
 use crate::app::tool_call;
 use crate::runtime::authorization::resolved_caller_capabilities;
 
+/// The `task.mutation` row a call owes beyond its outcome.
+struct MutationAudit {
+    verb: &'static str,
+    detail: Value,
+    /// Recorded when the call's result names no target of its own.
+    requested_target: Option<String>,
+}
+
 /// Provenance for a run this call submits [ORB-13016].
 ///
 /// The MCP adapter mints an origin session id for every session it serves;
@@ -35,14 +43,20 @@ fn submission_trigger(session_context: &ToolSessionContext) -> JobRunTrigger {
 
 /// Native commands have no transport; `tool run` supplies a local one.
 /// MCP (including local stdio) always mints an origin session id.
-fn session_write_provenance(session: &ToolSessionContext) -> TaskWriteProvenance {
-    let surface = session.write_surface.unwrap_or_else(|| {
+fn session_write_surface(session: &ToolSessionContext) -> TaskWriteSurface {
+    session.write_surface.unwrap_or_else(|| {
         if session.origin_session_id.is_some() || session.transport == Some(McpTransport::SshMcp) {
             TaskWriteSurface::Mcp
         } else {
             TaskWriteSurface::Cli
         }
-    });
+    })
+}
+
+fn session_write_provenance(
+    session: &ToolSessionContext,
+    surface: TaskWriteSurface,
+) -> TaskWriteProvenance {
     let caller = match surface {
         TaskWriteSurface::Mcp => session.resolved_session_caller(),
         TaskWriteSurface::Cli | TaskWriteSurface::Web => session
@@ -54,6 +68,61 @@ fn session_write_provenance(session: &ToolSessionContext) -> TaskWriteProvenance
             .or_else(|| session.remote_caller_machine_id().map(ToOwned::to_owned)),
     };
     TaskWriteProvenance::new(Some(surface), caller)
+}
+
+/// Run `run` under the session's write provenance and, when `audit` is set and
+/// the caller is a session, record its `task.mutation` row. `written_target`
+/// names the task a successful result wrote.
+fn run_audited_task_mutation<T>(
+    core: &Core,
+    session_context: &ToolSessionContext,
+    (agent, model): (Option<&str>, Option<&str>),
+    audit: Option<MutationAudit>,
+    written_target: impl FnOnce(&T) -> Option<String>,
+    run: impl FnOnce() -> Result<T, OrbitError>,
+) -> Result<T, OrbitError> {
+    let runtime = core.runtime();
+    let surface = session_write_surface(session_context);
+    let provenance = session_write_provenance(session_context, surface);
+    let caller = provenance.caller.clone();
+    let started = Instant::now();
+    let result = with_task_write_provenance(provenance, run);
+    let is_session = session_context.transport.is_some()
+        || session_context.origin_session_id.is_some()
+        || session_context.write_surface.is_some();
+    if let Some(audit) = audit
+        && is_session
+    {
+        let (status, error_message, target_id) = match &result {
+            Ok(value) => (
+                AuditEventStatus::Success,
+                None,
+                written_target(value).or(audit.requested_target),
+            ),
+            Err(error) => (
+                audit_status_for_task_mutation_error(error),
+                Some(error.to_string()),
+                audit.requested_target,
+            ),
+        };
+        let role = task::resolve_task_mutation_audit_role(runtime, agent, model);
+        task::record_task_mutation_audit(
+            runtime,
+            TaskMutationAudit {
+                verb: audit.verb,
+                target_id: target_id.as_deref(),
+                role: &role,
+                surface,
+                caller: caller.as_deref(),
+                status,
+                duration_ms: started.elapsed().as_millis() as i64,
+                error_message,
+                detail: audit.detail,
+                session_context: Some(session_context),
+            },
+        );
+    }
+    result
 }
 
 fn task_verb_mutation_name(verb: TaskVerb, input: &Value) -> Option<&'static str> {
@@ -186,53 +255,19 @@ fn execute_admitted(
         OrbitBuiltinAction::DesktopTaskSnapshot => {
             super::desktop::task::snapshot(runtime, session_context, input)
         }
-        OrbitBuiltinAction::DesktopTaskWrite => {
-            let provenance = session_write_provenance(session_context);
-            let surface = provenance.surface.unwrap_or(TaskWriteSurface::Mcp);
-            let caller = provenance.caller.clone();
-            let started = Instant::now();
-            let result = with_task_write_provenance(provenance, || {
-                super::desktop::task::write(runtime, session_context, input, agent, model)
-            });
-            if session_context.transport.is_some()
-                || session_context.origin_session_id.is_some()
-                || session_context.write_surface.is_some()
-            {
-                let target_id = result
-                    .as_ref()
-                    .ok()
-                    .and_then(|value| value.get("id").and_then(Value::as_str))
-                    .map(ToOwned::to_owned);
-                let (status, error_message) = match &result {
-                    Ok(_) => (AuditEventStatus::Success, None),
-                    Err(error) => (
-                        audit_status_for_task_mutation_error(error),
-                        Some(error.to_string()),
-                    ),
-                };
-                let role = task::resolve_task_mutation_audit_role(
-                    runtime,
-                    agent_for_audit.as_deref(),
-                    model_for_audit.as_deref(),
-                );
-                task::record_task_mutation_audit(
-                    runtime,
-                    TaskMutationAudit {
-                        verb: "desktop_write",
-                        target_id: target_id.as_deref(),
-                        role: &role,
-                        surface,
-                        caller: caller.as_deref(),
-                        status,
-                        duration_ms: started.elapsed().as_millis() as i64,
-                        error_message,
-                        detail: json!({"tool": "orbit.desktop.task.write"}),
-                        session_context: Some(session_context),
-                    },
-                );
-            }
-            result
-        }
+        OrbitBuiltinAction::DesktopTaskWrite => run_audited_task_mutation(
+            core,
+            session_context,
+            (agent_for_audit.as_deref(), model_for_audit.as_deref()),
+            Some(MutationAudit {
+                verb: "desktop_write",
+                detail: json!({"tool": "orbit.desktop.task.write"}),
+                requested_target: None,
+            }),
+            |(_, target_id): &(Value, Option<String>)| target_id.clone(),
+            || super::desktop::task::write(runtime, session_context, input, agent, model),
+        )
+        .map(|(value, _)| value),
         OrbitBuiltinAction::Agents(verb) => super::agents_tools::dispatch(
             core,
             verb,
@@ -265,12 +300,30 @@ fn execute_admitted(
         OrbitBuiltinAction::Automation(verb) => {
             super::automation_tools::dispatch(core, verb, input, tool_call::Caller::default())
         }
-        OrbitBuiltinAction::Decision(verb) => {
-            let provenance = session_write_provenance(session_context);
-            let surface = provenance.surface.unwrap_or(TaskWriteSurface::Mcp);
-            let caller = provenance.caller.clone();
-            let started = Instant::now();
-            let result = with_task_write_provenance(provenance, || {
+        OrbitBuiltinAction::Decision(verb) => run_audited_task_mutation(
+            core,
+            session_context,
+            (agent_for_audit.as_deref(), model_for_audit.as_deref()),
+            matches!(
+                verb,
+                DecisionVerb::Submit | DecisionVerb::Raise | DecisionVerb::PluginRaise
+            )
+            .then(|| MutationAudit {
+                verb: match verb {
+                    DecisionVerb::Submit => "decision_submit",
+                    DecisionVerb::PluginRaise => "decision_plugin_raise",
+                    _ => "decision_raise",
+                },
+                detail: json!({"tool": "orbit.decision"}),
+                requested_target: None,
+            }),
+            |value: &Value| {
+                value
+                    .get("task_id")
+                    .and_then(Value::as_str)
+                    .map(ToOwned::to_owned)
+            },
+            || {
                 super::decision_tools::dispatch(
                     core,
                     ToolCall {
@@ -288,54 +341,8 @@ fn execute_admitted(
                     verb,
                     input,
                 )
-            });
-            if matches!(
-                verb,
-                DecisionVerb::Submit | DecisionVerb::Raise | DecisionVerb::PluginRaise
-            ) && (session_context.transport.is_some()
-                || session_context.origin_session_id.is_some()
-                || session_context.write_surface.is_some())
-            {
-                let target_id = result
-                    .as_ref()
-                    .ok()
-                    .and_then(|value| value.get("task_id").and_then(Value::as_str))
-                    .map(ToOwned::to_owned);
-                let (status, error_message) = match &result {
-                    Ok(_) => (AuditEventStatus::Success, None),
-                    Err(error) => (
-                        audit_status_for_task_mutation_error(error),
-                        Some(error.to_string()),
-                    ),
-                };
-                let role = task::resolve_task_mutation_audit_role(
-                    runtime,
-                    agent_for_audit.as_deref(),
-                    model_for_audit.as_deref(),
-                );
-                let verb_label = match verb {
-                    DecisionVerb::Submit => "decision_submit",
-                    DecisionVerb::PluginRaise => "decision_plugin_raise",
-                    _ => "decision_raise",
-                };
-                task::record_task_mutation_audit(
-                    runtime,
-                    TaskMutationAudit {
-                        verb: verb_label,
-                        target_id: target_id.as_deref(),
-                        role: &role,
-                        surface,
-                        caller: caller.as_deref(),
-                        status,
-                        duration_ms: started.elapsed().as_millis() as i64,
-                        error_message,
-                        detail: json!({"tool": "orbit.decision"}),
-                        session_context: Some(session_context),
-                    },
-                );
-            }
-            result
-        }
+            },
+        ),
         OrbitBuiltinAction::Experiment(verb) => super::experiment_tools::dispatch(
             core,
             verb,
@@ -369,23 +376,22 @@ fn execute_admitted(
             super::search_tools::dispatch(core, verb, input, tool_call::Caller::default())
         }
         OrbitBuiltinAction::Task(verb) => {
-            let provenance = session_write_provenance(session_context);
-            let surface = provenance.surface.unwrap_or(TaskWriteSurface::Cli);
-            let caller = provenance.caller.clone();
-            let mutation_verb = task_verb_mutation_name(verb, &input);
             let input_task_id = input
                 .get("id")
                 .and_then(Value::as_str)
                 .map(ToOwned::to_owned);
-            let requested_status = input
-                .get("status")
-                .and_then(Value::as_str)
-                .map(ToOwned::to_owned);
-            let should_audit_mutation = mutation_verb.is_some()
-                && (session_context.transport.is_some()
-                    || session_context.origin_session_id.is_some()
-                    || session_context.write_surface.is_some());
-            let started = Instant::now();
+            let audit = task_verb_mutation_name(verb, &input).map(|mutation_verb| {
+                let mut detail = serde_json::Map::new();
+                detail.insert("tool".into(), json!(verb.tool_name()));
+                if let Some(requested_status) = input.get("status").and_then(Value::as_str) {
+                    detail.insert("status".into(), json!(requested_status));
+                }
+                MutationAudit {
+                    verb: mutation_verb,
+                    detail: Value::Object(detail),
+                    requested_target: input_task_id.clone(),
+                }
+            });
             let comment_checkpoint = (verb == TaskVerb::Update)
                 .then(|| {
                     input
@@ -395,25 +401,32 @@ fn execute_admitted(
                         .map(ToOwned::to_owned)
                 })
                 .flatten();
-            let result = with_task_write_provenance(provenance, || {
-                super::task::dispatch(
-                    core,
-                    ToolCall {
-                        caller: ToolCaller {
-                            session_context,
-                            agent,
-                            model,
-                            reservation_owner,
-                            activity,
+            let result = run_audited_task_mutation(
+                core,
+                session_context,
+                (agent_for_audit.as_deref(), model_for_audit.as_deref()),
+                audit,
+                |(_, written_id): &(Value, Option<String>)| written_id.clone(),
+                || {
+                    super::task::dispatch(
+                        core,
+                        ToolCall {
+                            caller: ToolCaller {
+                                session_context,
+                                agent,
+                                model,
+                                reservation_owner,
+                                activity,
+                            },
+                            operator,
+                            resident_action_key,
+                            resident_ticket: resident_call.map(|(ticket, _)| ticket),
                         },
-                        operator,
-                        resident_action_key,
-                        resident_ticket: resident_call.map(|(ticket, _)| ticket),
-                    },
-                    verb,
-                    input,
-                )
-            });
+                        verb,
+                        input,
+                    )
+                },
+            );
             if let Some(comment) = comment_checkpoint.as_deref()
                 && let Some(target_id) = input_task_id.as_deref()
             {
@@ -433,47 +446,6 @@ fn execute_admitted(
                         error,
                     ),
                 }
-            }
-            if let Some(mutation_verb) = mutation_verb
-                && should_audit_mutation
-            {
-                let (status, error_message, resolved_target) = match &result {
-                    Ok((_, written_id)) => (
-                        AuditEventStatus::Success,
-                        None,
-                        written_id.clone().or(input_task_id),
-                    ),
-                    Err(error) => (
-                        audit_status_for_task_mutation_error(error),
-                        Some(error.to_string()),
-                        input_task_id,
-                    ),
-                };
-                let role = task::resolve_task_mutation_audit_role(
-                    runtime,
-                    agent_for_audit.as_deref(),
-                    model_for_audit.as_deref(),
-                );
-                let mut detail = serde_json::Map::new();
-                detail.insert("tool".into(), json!(verb.tool_name()));
-                if let Some(requested_status) = requested_status {
-                    detail.insert("status".into(), json!(requested_status));
-                }
-                task::record_task_mutation_audit(
-                    runtime,
-                    TaskMutationAudit {
-                        verb: mutation_verb,
-                        target_id: resolved_target.as_deref(),
-                        role: &role,
-                        surface,
-                        caller: caller.as_deref(),
-                        status,
-                        duration_ms: started.elapsed().as_millis() as i64,
-                        error_message,
-                        detail: Value::Object(detail),
-                        session_context: Some(session_context),
-                    },
-                );
             }
             let (response, written) = result?;
             persisted_task_id = written;

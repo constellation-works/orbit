@@ -2,7 +2,7 @@
 
 use orbit_common::OrbitError;
 use orbit_common::protocol::tool_input::required_string;
-use orbit_types::desktop::DesktopTaskRequest;
+use orbit_types::desktop::{DesktopTaskOperation, DesktopTaskRequest};
 use orbit_types::tool::ToolSessionContext;
 use serde_json::Value;
 
@@ -31,13 +31,15 @@ pub(in crate::adapter::tool_host) fn snapshot(
     value["workspace"] = input["workspace"].clone();
     Ok(value)
 }
+
+/// The response and the task the write targeted, which the caller audits.
 pub(in crate::adapter::tool_host) fn write(
     runtime: &OrbitRuntime,
     session: &ToolSessionContext,
     mut input: Value,
     agent: Option<String>,
     model: Option<String>,
-) -> Result<Value, OrbitError> {
+) -> Result<(Value, Option<String>), OrbitError> {
     let workspace = input["workspace"].clone();
     if let Some(object) = input.as_object_mut() {
         object.remove("workspace");
@@ -45,11 +47,25 @@ pub(in crate::adapter::tool_host) fn write(
     }
     let request: DesktopTaskRequest = serde_json::from_value(input)
         .map_err(|error| OrbitError::InvalidInput(format!("invalid desktop operation: {error}")))?;
+    let requested_task_id = match &request.operation {
+        DesktopTaskOperation::Create { .. } => None,
+        DesktopTaskOperation::Edit { id, .. }
+        | DesktopTaskOperation::Comment { id, .. }
+        | DesktopTaskOperation::Review { id, .. } => Some(id.clone()),
+    };
     let outcome = crate::app::task::desktop_task_write(runtime, request, agent, model, session);
     let written_task_id = outcome
         .as_ref()
         .ok()
         .map(|result| result.snapshot.task.id.clone());
+    let target_id = match &outcome {
+        Ok(_) => written_task_id.clone(),
+        Err(
+            OrbitError::DesktopWriteAccepted { task_id, .. }
+            | OrbitError::TaskRevisionConflict { task_id },
+        ) => Some(task_id.clone()),
+        Err(_) => requested_task_id,
+    };
     let mut value = match outcome {
         Ok(result) => serde_json::to_value(result),
         Err(OrbitError::DesktopWriteAccepted { task_id, reason }) => {
@@ -83,5 +99,5 @@ pub(in crate::adapter::tool_host) fn write(
         value["url"] = serde_json::Value::String(url);
     }
     value["workspace"] = workspace;
-    Ok(value)
+    Ok((value, target_id))
 }

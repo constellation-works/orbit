@@ -411,6 +411,68 @@ fn desktop_replays_pre_upgrade_redacted_resident_comment() {
     );
 }
 
+// A session's guarded task write owes a `task.mutation` row naming the task it
+// wrote, whether the write applied or lost a revision race.
+fn desktop_tool_write_audit_records_target_task() {
+    use orbit_engine::HostEnvironment;
+    use orbit_tools::ToolContext;
+    use orbit_types::task::TaskWriteSurface;
+    use orbit_types::tool::{McpCapability, ToolSessionContext};
+
+    let (_root, runtime) = test_runtime();
+    let workspace = runtime.paths().repo_root.display().to_string();
+    let call = |name: &str, input: Value| {
+        orbit_core::test_support::EngineHost::new(&runtime)
+            .run_tool_with_context(
+                name,
+                input,
+                ToolContext {
+                    session_context: ToolSessionContext {
+                        effective_capabilities: [McpCapability::Operator].into(),
+                        write_surface: Some(TaskWriteSurface::Mcp),
+                        ..ToolSessionContext::default()
+                    },
+                    ..ToolContext::default()
+                },
+            )
+            .unwrap()
+    };
+    let created = call(
+        "orbit.task.add",
+        json!({"workspace": workspace, "model": "codex", "request_id": "audit-create",
+            "title": "Audit target", "description": "bounded",
+            "acceptance_criteria": ["verified behavior"]}),
+    );
+    let id = created["snapshot"]["task"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let stale = call(
+        "orbit.task.update",
+        json!({"workspace": workspace, "model": "codex", "request_id": "audit-stale",
+            "id": id, "expected_revision": "stale-revision", "comment": "lost the race"}),
+    );
+    assert_eq!(stale["conflict"]["code"], "revision_conflict", "{stale}");
+
+    let rows = orbit_core::app::audit::list_audit_events(
+        &runtime,
+        None,
+        Some("task.mutation".to_string()),
+        None,
+        None,
+        20,
+    )
+    .unwrap();
+    let desktop: Vec<_> = rows
+        .iter()
+        .filter(|row| row.subcommand.as_deref() == Some("desktop_write"))
+        .collect();
+    assert_eq!(desktop.len(), 2, "{rows:?}");
+    for row in desktop {
+        assert_eq!(row.target_id.as_deref(), Some(id.as_str()), "{row:?}");
+    }
+}
+
 // Related boundary scenarios share the isolated table fixture.
 crate::scenario_table!(
     desktop_redacts_before_receipt_and_preserves_retries_scenarios,
@@ -418,5 +480,6 @@ crate::scenario_table!(
     desktop_legacy_edit_receipt_survives_status_contract_extension,
     desktop_typed_receipts_control_runtime_and_store_replay,
     desktop_refuses_resident_records_that_need_redaction,
-    desktop_replays_pre_upgrade_redacted_resident_comment
+    desktop_replays_pre_upgrade_redacted_resident_comment,
+    desktop_tool_write_audit_records_target_task
 );
