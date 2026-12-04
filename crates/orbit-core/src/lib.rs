@@ -53,6 +53,8 @@ pub mod adapter;
 pub(crate) mod adapter;
 pub mod app;
 
+mod fan_out;
+
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub mod application;

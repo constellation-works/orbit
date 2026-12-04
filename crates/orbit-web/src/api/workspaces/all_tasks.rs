@@ -9,13 +9,14 @@ use orbit_core::app::workspace::{
     AggregateTaskSection, AggregateWorkspace, AggregateWorkspaceSource, Command, Outcome,
     UnavailableWorkspace,
 };
+use orbit_core::app::workspace::{available_workers, fan_out};
 use orbit_types::task::TaskStatus;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use super::fan_out::fan_out;
+use super::MAX_AGGREGATE_FAN_OUT;
 use super::list::{abbreviate_home, entry_is_owned};
 use crate::api::pagination::TaskPageQuery;
 use crate::api::{bad_request, blocking, server_error};
@@ -195,20 +196,24 @@ fn aggregate_task_scope(pinned: &Pinned) -> String {
 }
 
 fn open_workspaces(pinned: &Pinned, entries: &[&WsEntry]) -> Vec<Result<Source, String>> {
-    fan_out(entries.len(), |index| {
-        let entry = entries[index];
-        if !entry.active {
-            return Err("workspace is unavailable".to_string());
-        }
-        let runtime = pinned.runtime_for(&entry.id).map_err(|_| {
-            tracing::warn!(workspace = %entry.id, "fleet task list could not open a workspace");
-            "failed to open workspace".to_string()
-        })?;
-        Ok(Source {
-            core: WsCore::over(&runtime, pinned.session()).0,
-            ws: Ws(runtime),
-        })
-    })
+    fan_out(
+        entries.len(),
+        available_workers(MAX_AGGREGATE_FAN_OUT),
+        |index| {
+            let entry = entries[index];
+            if !entry.active {
+                return Err("workspace is unavailable".to_string());
+            }
+            let runtime = pinned.runtime_for(&entry.id).map_err(|_| {
+                tracing::warn!(workspace = %entry.id, "fleet task list could not open a workspace");
+                "failed to open workspace".to_string()
+            })?;
+            Ok(Source {
+                core: WsCore::over(&runtime, pinned.session()).0,
+                ws: Ws(runtime),
+            })
+        },
+    )
 }
 
 fn section_spec(query: &TaskPageQuery) -> AggregateTaskSection {

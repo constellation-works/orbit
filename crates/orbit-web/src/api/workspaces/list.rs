@@ -4,12 +4,13 @@
 use axum::extract::State;
 use axum::response::{IntoResponse, Json, Response};
 use orbit_core::app::run::Command as RunCommand;
+use orbit_core::app::workspace::{available_workers, fan_out};
 use orbit_types::workspace::WorkspaceCheckoutRole;
 use serde_json::{Value, json};
 use std::path::Path;
 
 use super::super::blocking;
-use super::fan_out::fan_out;
+use super::MAX_AGGREGATE_FAN_OUT;
 use crate::state::DashboardState;
 use crate::state::run_read;
 
@@ -43,14 +44,18 @@ fn list_workspaces_json(state: &DashboardState) -> Vec<Value> {
     // `lease_enabled` lets the dashboard hide its Leases destination where
     // leases are off; null when the workspace's runtime can't be opened, so an
     // unknown setting reads as today's behaviour (shown).
-    let lease_enabled = fan_out(entries.len(), |index| {
-        let entry = &entries[index];
-        if !entry.active {
-            return None;
-        }
-        let runtime = pinned.runtime_for(&entry.id).ok()?;
-        run_read(&runtime, RunCommand::leases_enabled()).ok()
-    });
+    let lease_enabled = fan_out(
+        entries.len(),
+        available_workers(MAX_AGGREGATE_FAN_OUT),
+        |index| {
+            let entry = &entries[index];
+            if !entry.active {
+                return None;
+            }
+            let runtime = pinned.runtime_for(&entry.id).ok()?;
+            run_read(&runtime, RunCommand::leases_enabled()).ok()
+        },
+    );
     entries
         .iter()
         .zip(lease_enabled)

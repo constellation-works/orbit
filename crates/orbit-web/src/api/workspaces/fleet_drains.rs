@@ -3,12 +3,12 @@
 use axum::extract::State;
 use axum::response::{IntoResponse, Json, Response};
 use orbit_core::app::drain;
-use orbit_core::app::workspace::FleetReadinessFacts;
+use orbit_core::app::workspace::{FleetReadinessFacts, available_workers, fan_out};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashSet};
 
 use super::super::blocking;
-use super::fan_out::fan_out;
+use super::MAX_AGGREGATE_FAN_OUT;
 use crate::state::run_read;
 use crate::state::{DashboardState, Pinned};
 
@@ -29,9 +29,11 @@ pub(in crate::api) async fn list_fleet_drains(State(state): State<DashboardState
             .unwrap_or_default();
         // One readiness snapshot per workspace, computed concurrently: the
         // row order stays the pinned entries' order.
-        let items = fan_out(entries.len(), |index| {
-            fleet_drain_row(&pinned, &entries[index], &facts)
-        });
+        let items = fan_out(
+            entries.len(),
+            available_workers(MAX_AGGREGATE_FAN_OUT),
+            |index| fleet_drain_row(&pinned, &entries[index], &facts),
+        );
         Ok::<_, orbit_common::OrbitError>(json!({"items": items}))
     })
     .await
