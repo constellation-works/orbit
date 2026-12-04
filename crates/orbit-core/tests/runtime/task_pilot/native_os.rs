@@ -805,6 +805,51 @@ fn an_explicit_owner_host_criterion_requires_machine_while_bridge_and_post_deplo
         assert_eq!(exclusion(&follower_ws, &portable), None, "{criterion}");
     }
 
+    // A deployed release named only as the comparison baseline still needs the
+    // candidate to run on the owner before merge, so an empty finding is refused.
+    for criterion in [
+        "Run the candidate timing protocol on the workspace owner host against the deployed release as the baseline.",
+        "Measure candidate latency on the owner host and compare it with the deployed release.",
+    ] {
+        let baseline_ws = Workspace::new();
+        let baseline_task = backlog_task(&baseline_ws, &[criterion], &[]);
+        let refused = apply_findings(
+            &baseline_ws,
+            &baseline_task,
+            Some(json!({"required_machine": []})),
+        );
+        assert_eq!(refused["applied_count"], 0, "{criterion}: {refused}");
+        let error = refused["task_outcomes"][0]["error"]
+            .as_str()
+            .unwrap_or_default();
+        assert!(
+            error.contains("required_machine") && error.contains("criterion 1"),
+            "{criterion}: {refused}"
+        );
+    }
+
+    // Measuring the deployed candidate itself stays a typed post-deploy handoff.
+    let deployed_ws = Workspace::new();
+    let deployed_task = backlog_task(
+        &deployed_ws,
+        &["Measure the deployed candidate's readiness p95 latency on the workspace owner host."],
+        &[],
+    );
+    let applied = apply_findings(
+        &deployed_ws,
+        &deployed_task,
+        Some(json!({
+            "required_machine": [],
+            "post_deploy": [{
+                "criterion": 1,
+                "host": "fixture-machine",
+                "command": "orbit-latency --samples 20 /api/readiness",
+                "evidence": "Only the deployed service on the owner serves live readiness.",
+            }]
+        })),
+    );
+    assert_eq!(applied["applied_count"], 1, "{applied}");
+
     // Genuine post-deploy criteria mentioning the owner host stay in `post_deploy`
     // and are not forced into `required_machine`.
     let post_deploy_ws = Workspace::new();

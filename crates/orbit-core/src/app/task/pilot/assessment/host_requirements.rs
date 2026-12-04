@@ -505,9 +505,9 @@ fn sentence_excludes_owner_host(tokens: &[String]) -> bool {
             "stubbed",
             "not_run",
             "post-deploy",
-            "deployed",
         ],
-    ) {
+    ) || mentions_deployed_build_as_subject(tokens)
+    {
         return true;
     }
     const EXCLUDED_SEQUENCES: &[&[&str]] = &[
@@ -533,6 +533,35 @@ fn sentence_excludes_owner_host(tokens: &[String]) -> bool {
     EXCLUDED_SEQUENCES
         .iter()
         .any(|sequence| contains_token_sequence(tokens, sequence))
+}
+
+/// True when a `deployed` token names the build being measured. A `deployed`
+/// token that only names a comparison input (`against the deployed release`,
+/// `the deployed release as the baseline`) is a reference, so the candidate
+/// still runs on the owner before merge.
+fn mentions_deployed_build_as_subject(tokens: &[String]) -> bool {
+    const COMPARISON_MARKERS: &[&str] = &[
+        "against",
+        "versus",
+        "vs",
+        "compare",
+        "compared",
+        "comparing",
+        "comparison",
+        "baseline",
+        "baselines",
+    ];
+    tokens
+        .iter()
+        .enumerate()
+        .filter(|(_, token)| token.as_str() == "deployed")
+        .any(|(index, _)| {
+            let after = &tokens[index + 1..tokens.len().min(index + 4)];
+            let before = &tokens[index.saturating_sub(4)..index];
+            let referenced = has_any_token(before, COMPARISON_MARKERS)
+                || has_any_token(after, &["baseline", "baselines"]);
+            !referenced
+        })
 }
 
 fn clause_requires_owner_host(clause: &str) -> bool {
