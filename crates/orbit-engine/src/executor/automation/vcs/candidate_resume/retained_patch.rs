@@ -14,8 +14,8 @@ use std::collections::BTreeMap;
 use std::path::{Component, Path};
 
 use crate::executor::automation::vcs::git::{
-    git_output, git_output_bytes, git_output_bytes_with_env, git_output_with_env, git_run_bytes,
-    git_success, git_timeout_error, timeout_recovery_error,
+    git_output, git_output_bytes, git_output_bytes_with_env, git_output_with_env, git_path,
+    git_run_bytes, git_success, git_timeout_error, timeout_recovery_error,
 };
 
 const CONFLICT_SIDES_DIR: &str = ".orbit/tmp/retained-patch-conflicts";
@@ -401,20 +401,11 @@ fn configured_conflict_marker_size_from_scratch_index(
     pre_apply_tree: &str,
     path: &str,
 ) -> Result<Vec<u8>, OrbitError> {
-    let raw_git_path = git_output(
+    let scratch_path = git_path(
         process_env,
         workspace,
-        &[
-            "rev-parse",
-            "--git-path",
-            &format!("orbit-retained-attr-index-{}", std::process::id()),
-        ],
+        &format!("orbit-retained-attr-index-{}", std::process::id()),
     )?;
-    let scratch_path = if Path::new(&raw_git_path).is_absolute() {
-        std::path::PathBuf::from(raw_git_path)
-    } else {
-        workspace.join(raw_git_path)
-    };
     let index_env = scratch_path.to_string_lossy().into_owned();
     let env = [("GIT_INDEX_FILE", index_env.as_str())];
     let result = (|| {
