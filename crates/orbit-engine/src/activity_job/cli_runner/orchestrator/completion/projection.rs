@@ -1,36 +1,28 @@
 //! Completion contracts, invocation telemetry and output projection.
 
 use orbit_agent::{
-    ParsedStdout, antigravity_background_task_diagnostic, antigravity_terminal_error_diagnostic,
-    assign_recorded_tool_calls, is_missing_envelope_violation, is_success_carrying_error_violation,
-    latest_assistant_message, muse_terminal_failure_diagnostic, muse_terminal_rejects_model,
-    normalize_cli_stdout, project_cli_response, provider_invocation_diagnostic,
+    ParsedStdout, assign_recorded_tool_calls, latest_assistant_message,
+    muse_terminal_rejects_model, normalize_cli_stdout, project_cli_response,
     provider_long_prompt_requests,
 };
 use orbit_common::security::redaction::redact_all_json;
 use orbit_types::workflow::activity_job::Provider;
 use orbit_types::workflow::{MUSE_MODEL_ACCESS_OUTPUT_KEY, MuseModelAccess};
 use serde_json::Value;
-use std::time::Duration;
 
 use super::super::super::envelope::{
     parse_cli_invocation_trace_from, parse_cli_response_result_from,
 };
-use super::super::super::response_diagnostics::{
-    bounded_diagnostic, completion_diagnostic, response_diagnostic,
-};
 use super::super::super::spawn_diagnostics::linux_bwrap_failed_write_diagnostic;
 use super::super::super::stdout_preview::{
     BoundedMessage, FINAL_MESSAGE_LIMIT_BYTES, STDOUT_TEXT_PREVIEW_LIMIT_BYTES, StdoutTextPreview,
-    bounded_assistant_message, bounded_redacted_text, stdout_text_preview,
+    bounded_assistant_message, stdout_text_preview,
 };
-use super::super::limit::{record_limit, record_usage_windows, structured_provider_limit};
 use super::ProviderExit;
-use super::frames::{
-    PROVIDER_FAILURE_PREDICATES, provider_reported, provider_reported_failure,
-    structured_provider_auth_error, structured_provider_quota_error, structured_provider_refusal,
-};
-use super::{failure, frames};
+use super::observation::{EnvelopeFacts, ProviderTerminal};
+use super::{decision, failure};
+use crate::activity_job::cli_runner::orchestrator::limit::{record_limit, record_usage_windows};
+use crate::activity_job::cli_runner::response_diagnostics::bounded_diagnostic;
 use crate::activity_job::dispatcher::{DispatchError, DispatchInvocationTrace, DispatchOutcome};
 use crate::context::dispatch_contract::DECLARED_FAILURE_EVIDENCE_KEY;
 use crate::context::{
@@ -84,41 +76,6 @@ const ORBIT_OWNED_STEP_OUTPUT_KEYS: &[&str] = &[
     "stderr_capture_truncated",
     "stderr_capture_limit_bytes",
 ];
-
-/// Inclusive provider-budget boundary, independent of envelope policy flags.
-pub(in super::super) fn print_budget_exhausted(
-    exit_success: bool,
-    envelope_missing: bool,
-    budget: Option<Duration>,
-    elapsed: Duration,
-) -> bool {
-    exit_success && envelope_missing && budget.is_some_and(|budget| elapsed >= budget)
-}
-
-/// Did the provider say why an exit 0 ended without an envelope, in text no
-/// failure frame carries [ORB-22427]? A corrected reply cannot change any of
-/// these, so they keep their own failure.
-fn provider_reported_ending(
-    provider: Provider,
-    stdout: &[u8],
-    stderr: &str,
-    duration: Duration,
-) -> bool {
-    let terminal_error = antigravity_terminal_error_diagnostic(provider, stdout);
-    terminal_error.is_some()
-        || antigravity_background_task_diagnostic(provider, stdout, duration, str::to_string)
-            .is_some()
-        || PROVIDER_FAILURE_PREDICATES.into_iter().any(|matches| {
-            provider_reported(provider.as_str(), stdout, stderr, None, matches).is_some()
-        })
-}
-
-/// Is `message` a provider's own frame rather than anything the agent wrote?
-/// The assistant-message reader falls back to the whole document when a wrapper
-/// holds no answer [ORB-22427].
-fn is_provider_frame(message: &str) -> bool {
-    serde_json::from_str::<Value>(message).is_ok_and(|value| value.get("type").is_some())
-}
 
 /// [ORB-23898] The terminal assistant message of a truncated capture, when the
 /// answer projection holds no response envelope yet that message does.
@@ -288,11 +245,6 @@ where
         .flatten();
     let envelope_parsed =
         ParsedStdout::parse(recovered_message.as_deref().unwrap_or(answer_text.as_ref()));
-    let declared_failure = envelope_parsed.peek_declared_response_failure();
-    let envelope_status = declared_failure
-        .as_ref()
-        .map(|failure| failure.status.clone())
-        .or_else(|| envelope_parsed.peek_response_status());
     // The operator-facing preview stays on the *raw* capture: normalization
     // drops the session control plane, and that is where a provider puts the
     // policy and authentication failures an operator needs to see.
@@ -309,220 +261,47 @@ where
             true,
         )
     });
-    let response_envelope_valid = matches!(parsed_result.as_ref(), Some(Ok(_)));
-    let response_envelope_error = parsed_result
-        .as_ref()
-        .and_then(|result| result.as_ref().err())
-        .map(|error| response_diagnostic(error, redaction));
-    // [ORB-10449]: the step-completion protocol check. Content-blind
-    // by construction — `response_envelope_protocol_check` reads the envelope
-    // frame and never `result`/`error`, so this asks only "did the invocation
-    // run its contract to the end", never "do we believe what it said". An
-    // agent that declares `status: "failed"` passes this frame check; one that
-    // yielded mid-turn emitted no envelope and does not.
-    //
-    // Only meaningful on an otherwise-clean exit: a timeout or nonzero exit
-    // already fails the step with a more specific message.
-    let completion_envelope_error = exit_success
-        .then(|| envelope_parsed.response_envelope_protocol_check())
-        .and_then(Result::err)
-        .map(|error| completion_diagnostic(&error.to_string(), redaction));
-    let completion_protocol_violation =
-        spec.require_completion_envelope && completion_envelope_error.is_some();
-    // [ORB-14683] An exit 0 with no envelope that ran for the whole provider
-    // print-timeout is a spent budget, not a yielded agent. The elapsed time is
-    // the only evidence: `agy` ends at its budget with a `SUCCESS` wrapper of
-    // progress text. It fails whatever the activity's envelope
-    // flags say, because the run was cut off rather than finished, and it is
-    // reported as a timeout like the wall-clock kill it stands in for.
-    // [ORB-15206]
-    let print_timeout_reached = print_budget_exhausted(
+    // [ORB-14683] [ORB-10449] [ORB-10733] The envelope facts every outcome
+    // below reads, and the provider's terminal frames beside them.
+    let envelope = EnvelopeFacts::read(
+        spec,
+        &envelope_parsed,
+        parsed_result.as_ref(),
         exit_success,
-        completion_envelope_error.is_some(),
         print_timeout,
         duration,
+        redaction,
     );
-    // [ORB-10733] Protocol termination and control-plane outcome are distinct:
-    // all recognized status tokens finish the frame, but a required completion
-    // contract cannot checkpoint an explicit failed/timeout outcome. Only the
-    // token controls this; the envelope's result/error payload stays advisory.
-    let completion_status_failure = spec.require_completion_envelope
-        && completion_envelope_error.is_none()
-        && matches!(envelope_status.as_deref(), Some("failed") | Some("timeout"));
-    let provider_auth_error = structured_provider_auth_error(&provider, stdout.protocol_bytes());
-    // [ORB-24694] A quota/billing failure frame ends the turn like an auth
-    // failure, whatever the exit code.
-    let provider_quota_error = structured_provider_quota_error(&provider, stdout.protocol_bytes());
-    // [ORB-14266] A provider's terminal refusal frame ends the turn whatever
-    // the exit code, so it fails the invocation like an authentication error.
-    let provider_refusal = structured_provider_refusal(&provider, stdout.protocol_bytes());
-    // [ORB-14695] So does Claude's terminal error result for a usage limit.
-    let provider_limit = structured_provider_limit(provider_enum, stdout.protocol_bytes());
-    let structured_output_exhaustion = (!stdout.truncated())
-        .then(|| frames::claude_structured_output_exhaustion(&provider, stdout.protocol_bytes()))
-        .flatten()
-        .map(|diagnostic| bounded_diagnostic(&diagnostic, redaction));
-    // [ORB-16597] A non-completed Muse terminal's own failure reason, for
-    // the operator diagnostic on either exit path. Classification of that
-    // reason stays with the shared readers above and below.
-    let muse_terminal_failure =
-        muse_terminal_failure_diagnostic(provider_enum, stdout.protocol_bytes());
-    let muse_model_refused = muse_terminal_failure.is_some()
+    let terminal = ProviderTerminal::read(&provider, provider_enum, &stdout, redaction);
+    let muse_model_refused = terminal.muse_failure.is_some()
         && !timed_out
         && !stalled
         && sandbox_write_diagnostic.is_none()
         && model
             .as_deref()
             .is_some_and(|model| muse_terminal_rejects_model(stdout.protocol_bytes(), model));
-    // [ORB-24697] A provider `result` terminal's error subtype/reason, for
-    // naming a non-zero exit before its stderr tail. Read from the retained
-    // protocol tail, so a truncated capture still names its final frame.
-    let provider_result_terminal_error =
-        frames::provider_result_terminal_error(&provider, stdout.protocol_bytes());
-    // Two orthogonal contracts. `require_completion_envelope` gates step
-    // completion and its status outcome (above); `require_response_envelope` additionally gates the
-    // envelope's *content* for activities whose downstream templates consume it
-    // (ADR-0224 / L-0087) — outside that opt-in, parsing stays advisory.
-    let success = exit_success
-        && provider_auth_error.is_none()
-        && provider_quota_error.is_none()
-        && provider_refusal.is_none()
-        && provider_limit.is_none()
-        && structured_output_exhaustion.is_none()
-        && muse_terminal_failure.is_none()
-        && !completion_protocol_violation
-        && !print_timeout_reached
-        && !completion_status_failure
-        && (!spec.require_response_envelope || response_envelope_valid);
-
-    // [ORB-21837] The typed unfinished-work signal, read only when the
-    // declared `failed` token is the step's sole failure: a clean exit with a
-    // complete envelope and no provider, limit, refusal or budget failure.
-    // The continuation loop in the dispatch entry decides admission.
-    let continuation_request = (spec.incomplete_continuation.is_some()
-        && completion_status_failure
-        && exit_success
-        && provider_auth_error.is_none()
-        && provider_quota_error.is_none()
-        && provider_refusal.is_none()
-        && provider_limit.is_none()
-        && structured_output_exhaustion.is_none()
-        && muse_terminal_failure.is_none()
-        && !print_timeout_reached)
-        .then(|| {
-            declared_failure
-                .as_ref()
-                .and_then(|failure| failure.continuation.clone())
-        })
-        .flatten();
-
-    // [ORB-22426] [ORB-22427] The reply the parser rejected, read only when that
-    // rejection is the step's sole failure. `parsed_result` exists only for a
-    // clean exit. Any failure frame the provider wrote, even one no reader above
-    // recognizes, rules it out: the turn may have ended for that reason rather
-    // than for its formatting. The correction loop in the dispatch entry decides
-    // admission.
-    let parse_rejection = (spec.response_correction.is_some()
-        && spec.require_response_envelope
-        && provider_auth_error.is_none()
-        && provider_quota_error.is_none()
-        && provider_refusal.is_none()
-        && provider_limit.is_none()
-        && muse_terminal_failure.is_none()
-        && !print_timeout_reached
-        && !completion_status_failure
-        && !provider_reported_failure(&provider, stdout.protocol_bytes()))
-    .then(|| {
-        parsed_result
-            .as_ref()
-            .and_then(|result| result.as_ref().err())
-    })
-    .flatten();
-    let mut response_correction_request = parse_rejection
-        .and_then(|error| {
-            if is_success_carrying_error_violation(error) {
-                if completion_protocol_violation {
-                    return None;
-                }
-                let reply = envelope_parsed.peek_response_envelope()?.to_string();
-                let reply =
-                    bounded_redacted_text(&reply, redaction, false, FINAL_MESSAGE_LIMIT_BYTES);
-                return Some((
-                    super::super::response_correction::CONTRADICTORY_REPLY,
-                    reply.text,
-                    reply.truncated,
-                ));
-            }
-            // The generic refusal alone is not enough: the reply below must be what
-            // ended the turn, not what a lost capture, a denied write or a provider
-            // failure left behind.
-            let clean_omission = is_missing_envelope_violation(error)
-                && !stdout.truncated()
-                && sandbox_write_diagnostic.is_none()
-                && !provider_reported_ending(
-                    provider_enum,
-                    stdout.protocol_bytes(),
-                    &stderr_text,
-                    duration,
-                );
-            if !clean_omission {
-                return None;
-            }
-            let reply = bounded_assistant_message(
-                provider_enum,
-                stdout.protocol_bytes(),
-                redaction,
-                FINAL_MESSAGE_LIMIT_BYTES,
-            )
-            .filter(|reply| !is_provider_frame(&reply.text))?;
-            Some((
-                super::super::response_correction::MISSING_ENVELOPE,
-                reply.text,
-                reply.truncated,
-            ))
-        })
-        .map(|(rejection, reply, truncated)| {
-            serde_json::json!({
-                "rejection": rejection,
-                "rejected_reply": reply,
-                "rejected_reply_truncated": truncated,
-            })
-        });
-
-    // A failed process remains failed. Only this provider-owned formatting
-    // terminal may ask the existing read-only loop for a fresh answer. Do not
-    // project prior StructuredOutput tool arguments, or treat a partial stream
-    // as proof that nothing else ended the invocation.
-    if spec.response_correction.is_some()
-        && spec.require_response_envelope
-        && exit_code == Some(1)
-        && !timed_out
-        && !stalled
-        && !stderr.truncated()
-        && !stderr_text.to_ascii_lowercase().contains("api error")
-        && sandbox_write_diagnostic.is_none()
-        && provider_auth_error.is_none()
-        && provider_quota_error.is_none()
-        && provider_refusal.is_none()
-        && provider_limit.is_none()
-        && !completion_status_failure
-        && let Some(diagnostic) = structured_output_exhaustion.as_ref()
-        && !provider_reported_ending(
-            provider_enum,
-            stdout.protocol_bytes(),
-            &stderr_text,
+    let success = decision::succeeded(spec, exit_success, &terminal, &envelope);
+    let continuation_request =
+        decision::continuation_request(spec, exit_success, &terminal, &envelope);
+    let response_correction_request = decision::response_correction_request(
+        &decision::ReplyFacts {
+            spec,
+            provider: provider_enum,
+            stdout: &stdout,
+            stderr: &stderr,
+            stderr_text: &stderr_text,
+            trace_stdout_text: trace_stdout_text.as_ref(),
+            envelope: &envelope_parsed,
+            exit_code,
+            timed_out,
+            stalled,
             duration,
-        )
-        && provider_invocation_diagnostic(&trace_stdout_text, &stderr_text).is_none()
-    {
-        response_correction_request = Some(serde_json::json!({
-            "rejection": super::super::response_correction::STRUCTURED_OUTPUT_EXHAUSTED,
-            "rejected_reply": diagnostic,
-            // There is no accepted answer to copy: the terminal diagnostic is
-            // all this request carries, and the whole result must be supplied.
-            "rejected_reply_truncated": true,
-        }));
-    }
+            sandbox_write_diagnostic: sandbox_write_diagnostic.as_deref(),
+            redaction,
+        },
+        &terminal,
+        &envelope,
+    );
 
     // A conflict-recovery provider repairs files only. Once its process has
     // satisfied the activity completion contract, the host-side boundary
@@ -614,22 +393,11 @@ where
         stall_window,
         timeout_seconds,
         duration,
-        provider_auth_error,
-        provider_quota_error,
-        provider_refusal,
-        provider_limit,
-        structured_output_exhaustion,
-        muse_terminal_failure,
+        terminal: &terminal,
         muse_model_refused,
-        provider_result_terminal_error,
         sandbox_write_diagnostic: &sandbox_write_diagnostic,
         print_timeout,
-        print_timeout_reached,
-        envelope_status: &envelope_status,
-        declared_failure: &declared_failure,
-        response_envelope_error: &response_envelope_error,
-        completion_envelope_error: &completion_envelope_error,
-        completion_protocol_violation,
+        envelope: &envelope,
     });
     let account = spec.crew_account.as_deref();
     audit.emit_lossy(
@@ -679,14 +447,14 @@ where
     output.retain(|key, _| !ORBIT_OWNED_STEP_OUTPUT_KEYS.contains(&key.as_str()));
     // The envelope `result` keys that are not invocation metadata, so a
     // reader can tell the agent's answer from Orbit's record of the run.
-    let response_result_fields = if response_envelope_valid {
+    let response_result_fields = if envelope.response_valid {
         serde_json::json!(output.keys().collect::<Vec<_>>())
     } else {
         Value::Null
     };
     if provider_enum == Provider::Muse
         && let Some(model) = &model
-        && (muse_model_refused || (success && response_envelope_valid))
+        && (muse_model_refused || (success && envelope.response_valid))
     {
         insert_orbit_owned_output(
             &mut output,
@@ -710,7 +478,7 @@ where
     insert_orbit_owned_output(
         &mut output,
         "timed_out",
-        Value::Bool(timed_out || print_timeout_reached),
+        Value::Bool(timed_out || envelope.print_timeout_reached),
     );
     insert_orbit_owned_output(&mut output, "stalled", Value::Bool(stalled));
     if let Some(evidence) = declared_failure_evidence {
@@ -789,15 +557,15 @@ where
         ),
         (
             "response_envelope_valid",
-            Value::Bool(response_envelope_valid),
+            Value::Bool(envelope.response_valid),
         ),
         (
             "response_envelope_status",
-            envelope_status.map_or(Value::Null, Value::String),
+            envelope.status.map_or(Value::Null, Value::String),
         ),
         (
             "response_envelope_error",
-            response_envelope_error.map_or(Value::Null, Value::String),
+            envelope.response_error.map_or(Value::Null, Value::String),
         ),
         (
             "completion_envelope_required",
@@ -805,11 +573,11 @@ where
         ),
         (
             "completion_envelope_satisfied",
-            Value::Bool(!exit_success || completion_envelope_error.is_none()),
+            Value::Bool(!exit_success || envelope.completion_error.is_none()),
         ),
         (
             "completion_envelope_error",
-            completion_envelope_error.map_or(Value::Null, Value::String),
+            envelope.completion_error.map_or(Value::Null, Value::String),
         ),
         (
             "sandbox_write_diagnostic",

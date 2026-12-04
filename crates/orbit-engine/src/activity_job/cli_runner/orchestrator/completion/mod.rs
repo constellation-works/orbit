@@ -1,11 +1,10 @@
 //! Projection and diagnostics for a finished provider subprocess.
 
+mod decision;
 mod failure;
 mod frames;
+mod observation;
 mod projection;
-
-#[cfg(test)]
-mod tests;
 
 use orbit_common::process::build_budget::BuildBudgetWaits;
 use orbit_common::security::redaction::PatternRedactor;
@@ -21,7 +20,7 @@ use crate::activity_job::workspace::WorktreeBoundaryGuard;
 
 pub(super) use frames::{provider_failure, stdout_frames};
 #[cfg(test)]
-pub(super) use projection::print_budget_exhausted;
+pub(super) use observation::print_budget_exhausted;
 pub(super) use projection::project_completion;
 
 /// Everything a provider subprocess left behind once it exited, plus the
@@ -64,3 +63,6 @@ pub(super) struct ProviderExit<'a, H: ?Sized> {
     pub(super) usage_context: UsageWindowContext,
     pub(super) build_budget_waits: BuildBudgetWaits,
 }
+
+#[cfg(test)]
+mod tests;
