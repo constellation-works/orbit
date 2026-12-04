@@ -420,16 +420,19 @@ impl TaskV2Store {
                 envelopes.push(envelope);
             }
         }
-        let mut stale_envelopes = Vec::with_capacity(usable.stale.len());
+        let can_repair = repair_stale && !self.registry.is_read_only()?;
         for task_id in &usable.stale {
-            if let Some(bundle) = self.bundle_store.read_bundle_if_settled(task_id)? {
-                stale_envelopes.push(bundle.envelope);
+            let envelope = if can_repair {
+                self.read_and_repair_stale_task_envelope(task_id)?
+            } else {
+                self.bundle_store
+                    .read_bundle_if_settled(task_id)?
+                    .map(|bundle| bundle.envelope)
+            };
+            if let Some(envelope) = envelope {
+                envelopes.push(envelope);
             }
         }
-        if repair_stale {
-            self.repair_stale_index_rows(&stale_envelopes);
-        }
-        envelopes.extend(stale_envelopes);
         Ok(envelopes)
     }
 
