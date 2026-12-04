@@ -196,6 +196,9 @@ pub fn unknown_task_show_field_message(name: &str) -> String {
         "pr_url" => format!(
             "{message}. `pr_url` is not a projection field; use `pr_status` for the task's pull-request status."
         ),
+        "url" => format!(
+            "{message}. `url` is not a projection field; it is returned on an unprojected single-task result only when a public URL is configured. Omit `fields` to receive it."
+        ),
         _ => message,
     }
 }
