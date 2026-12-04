@@ -23,22 +23,12 @@ pub(super) fn lexical_task_hit(task: &orbit_types::task::Task) -> GlobalSearchHi
         source: "lexical".to_string(),
         id: Some(task.id.clone()),
         canonical_id: None,
-        path: None,
         title: Some(task.title.clone()),
         summary: Some(task_search_summary(&task.description)),
         status: Some(task.status.to_string()),
-        best_field: None,
         snippet: None,
-        score: None,
-        score_breakdown: None,
         matched_by: None,
         workspace: None,
         record: None,
     }
-}
-
-pub(super) fn fill_task_record_fields(hit: &mut GlobalSearchHit, task: &orbit_types::task::Task) {
-    hit.title = Some(task.title.clone());
-    hit.summary = Some(task_search_summary(&task.description));
-    hit.status = Some(task.status.to_string());
 }

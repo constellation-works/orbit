@@ -5,13 +5,12 @@ use orbit_common::OrbitError;
 use orbit_search::{SOURCE_KIND_TASK, bm25_or_page, bm25_page};
 use orbit_types::task::TaskStatus;
 
+use super::convert::lexical_task_hit;
+use super::filter::{SearchStatusFilters, resolve_task_statuses, task_has_all_tags};
+use super::{GlobalSearchHit, GlobalSearchParams};
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::TaskListFilter;
-
-use super::convert::{fill_task_record_fields, lexical_task_hit};
-use super::filter::{SearchStatusFilters, resolve_task_statuses, task_has_all_tags};
-use super::{GlobalSearchHit, GlobalSearchParams};
 use crate::app::task::task_selectors_contain_path;
 
 /// Ranked any-term chunks read per requested result by the partial-match fill.
@@ -67,8 +66,7 @@ fn task_branch_in_section(
     };
 
     let mut out = Vec::new();
-    for (mut hit, task) in candidates {
-        fill_task_record_fields(&mut hit, &task);
+    for (hit, _) in candidates {
         out.push(hit);
     }
     out.truncate(limit);
