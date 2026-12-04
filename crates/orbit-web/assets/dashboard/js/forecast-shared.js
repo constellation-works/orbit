@@ -2,9 +2,9 @@
 // the labels several tabs read, and the card, table, collapsed-section and
 // info-icon builders.
 
-import { el, pinnedInfoHint, detailsPanel } from './common.js';
+import { el, detailsPanel } from './common.js';
 
-export { el, pinnedInfoHint };
+export { el };
 
 // `render` is set by forecast.js, which owns fetching and the page.
 export const forecastView = {
