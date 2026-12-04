@@ -4,14 +4,13 @@ The **Theme** control sits in the dashboard's top bar, beside **Notify** and
 **New task**. It offers three choices: **Dark**, **Light** and **System**.
 Orbit has used two forms of the control:
 
-- **Icon control** (builds after v0.57.0): three icon buttons.
+- **Icon control** (post-v0.57.0 development builds that include the icon-choices change): three icon buttons.
   - **Dark** (moon): the default, the dark palette.
   - **Light** (sun): the light palette.
   - **System** (monitor): light or dark, following the operating system's
     appearance as the browser reports it. It follows a change to that setting
     while the tab is open.
-- **Dropdown** (v0.56.0 and v0.57.0): a box labelled **Theme** that lists
-  **Dark**, **Light** and **System** by name, with no icons.
+- **Dropdown** (v0.56.0, v0.57.0, and post-v0.57.0 development builds before the icon-choices change): a box showing the current choice — **Dark**, **Light** or **System** (initially **Dark**) — whose accessible name is **Theme**, with no icons.
 
 The choice belongs to one browser. Nothing on the host stores or configures it:
 no `orbit config` key or server setting holds it. Theme selection appears in
@@ -19,8 +18,9 @@ Orbit 0.56.0 and later; an older dashboard has no **Theme** control.
 
 ## Which control you have
 
-Three icons in the top bar mean the icon control. A box labelled **Theme** that
-shows the words means the dropdown. To confirm in the browser's developer
+Three icons in the top bar mean the icon control. A box showing **Dark**,
+**Light** or **System** means the dropdown (its accessible name is **Theme**).
+To confirm in the browser's developer
 console, run `document.getElementById("dashboard-theme").tagName`: it prints
 `"DIV"` for the icon control and `"SELECT"` for the dropdown.
 
