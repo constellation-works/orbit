@@ -504,10 +504,14 @@ fn conclude_infrastructure(attempt: &Attempt<'_, '_>) -> Option<types::FinalReco
 /// completion waits for the reset within its own fresh budget. A claimed
 /// leaf's task is its owner's, as above.
 fn conclude_rate_limit(attempt: &Attempt<'_, '_>) -> Option<types::FinalRecoveryVerdict> {
-    let DispatchError::DeterministicActionFailed { action, message } = attempt.error else {
-        return None;
+    let rate_limited = match attempt.error {
+        DispatchError::PrOpenGraphqlQuota { .. } => true,
+        DispatchError::DeterministicActionFailed { action, message } => {
+            orbit_types::workflow::is_github_rate_limit_failure(action, message)
+        }
+        _ => false,
     };
-    if !orbit_types::workflow::is_github_rate_limit_failure(action, message) || attempt.claimed() {
+    if !rate_limited || attempt.claimed() {
         return None;
     }
     let step = attempt.step;

@@ -287,6 +287,19 @@ fn run_deterministic(
                 Some(&state_context),
             )
             .map_err(|error| {
+                if action == orbit_types::workflow::EngineDeterministicAction::PrOpen
+                    && let Some(failure) = error.private_vcs_failure()
+                    && failure.class == PrivateVcsFailureClass::LocalGraphqlPrListQuotaRefused
+                    && let Some(reset_epoch_seconds) = failure
+                        .read_throttle
+                        .as_ref()
+                        .and_then(|throttle| throttle.reset_epoch_seconds)
+                {
+                    return DispatchError::PrOpenGraphqlQuota {
+                        reset_epoch_seconds,
+                        message: failure.message.clone(),
+                    };
+                }
                 if let Some(failure) = error.private_vcs_failure()
                     && let Some(hold) = failure
                         .read_throttle

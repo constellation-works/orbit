@@ -356,6 +356,13 @@ fn refusal_error(
         operation,
         class: if merge_unsent {
             PrivateVcsFailureClass::LocalMergeQuotaRefused
+        } else if refusal.caller == GithubCaller::Delivery
+            && refusal.reason == QuotaRefusalReason::Exhausted
+            && refusal.resource == RESOURCE_GRAPHQL
+            && request.args.first().is_some_and(|arg| arg == "pr")
+            && request.args.get(1).is_some_and(|arg| arg == "list")
+        {
+            PrivateVcsFailureClass::LocalGraphqlPrListQuotaRefused
         } else {
             PrivateVcsFailureClass::Other
         },
