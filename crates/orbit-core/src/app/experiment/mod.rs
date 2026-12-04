@@ -100,7 +100,7 @@ pub use readout::experiment_readout;
 pub(crate) use readout::experiment_readout;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
-pub use record::{assign_experiments, write_experiment};
+pub use record::{AssignmentMode, assign_experiments, write_experiment};
 
 /// Experiments that may run at once in one workspace.
 ///

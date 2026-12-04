@@ -2,7 +2,7 @@
 //! so concurrent admissions and reweights cannot mix segments or surfaces.
 
 use super::definition::{ExperimentOverlay, PopulationFilter};
-use super::record::assign_experiments;
+use super::record::{AssignmentMode, assign_experiments};
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::unit::crew_pool;
@@ -27,7 +27,11 @@ pub(crate) fn admit_task_experiments(
     rt: &OrbitRuntime,
     task: &Task,
 ) -> Result<Vec<ExperimentAssignment>, OrbitError> {
-    let enabled = rt.current_experiments_enabled();
+    let mode = if rt.current_experiments_enabled() {
+        AssignmentMode::AdmitEnabled
+    } else {
+        AssignmentMode::AdmitDisabled
+    };
     // Read before the store transaction: recovering a legacy crew's
     // provenance reads the task's history.
     let explicit_crew = task
@@ -41,8 +45,7 @@ pub(crate) fn admit_task_experiments(
             tx,
             &workspace,
             &task.id,
-            true,
-            enabled,
+            mode,
             &|records, existing, admitted| {
                 // The first enabled admission decided the population, even
                 // when nothing matched; the store keeps the same rule.
@@ -159,8 +162,7 @@ pub fn force_experiment_assignment(
             tx,
             &workspace,
             &task.id,
-            false,
-            true,
+            AssignmentMode::Forced,
             &|records, existing, _| {
                 let record = records
                     .iter()
