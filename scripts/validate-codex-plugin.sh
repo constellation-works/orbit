@@ -6,22 +6,33 @@
 # used by the plugin-creator validator for the fields Orbit ships.
 set -euo pipefail
 
-repo_root="${1:-${ORBIT_REPO_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}}"
+script_dir="$(cd "$(dirname "$0")" && pwd)"
+repo_root="${1:-${ORBIT_REPO_ROOT:-$(cd "$script_dir/.." && pwd)}}"
 
 if ! command -v python3 >/dev/null 2>&1; then
   echo "validate-codex-plugin: required binary 'python3' not on PATH" >&2
   exit 2
 fi
 
-python3 - "$repo_root" <<'PY'
+python3 - "$repo_root" "$script_dir" <<'PY'
 from __future__ import annotations
 
-import json
 import re
 import sys
 from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import urlparse
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(sys.argv[2]).resolve()))
+
+from plugin_validation import (
+    SEMVER_RE,
+    load_json,
+    reject_todos,
+    require_string,
+    validate_skill_frontmatter,
+)
 
 repo = Path(sys.argv[1]).resolve()
 plugin_root = repo / "plugin"
@@ -31,58 +42,9 @@ EXPECTED_OWNER_NAME = "constellation-works"
 EXPECTED_OWNER_URL = "https://github.com/constellation-works"
 EXPECTED_MCP_COMMAND = "npx"
 
-SEMVER_RE = re.compile(
-    r"^(0|[1-9]\d*)\."
-    r"(0|[1-9]\d*)\."
-    r"(0|[1-9]\d*)"
-    r"(?:-(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\."
-    r"(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*)?"
-    r"(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$"
-)
 HEX_COLOR_RE = re.compile(r"^#[0-9A-F]{6}$", re.IGNORECASE)
 
 errors: list[str] = []
-
-
-def load_json(path: Path, label: str) -> dict[str, Any] | None:
-    if not path.is_file():
-        errors.append(f"{label} is missing")
-        return None
-    try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as exc:
-        errors.append(f"{label} is not valid JSON: {exc}")
-        return None
-    except UnicodeDecodeError as exc:
-        errors.append(f"{label} is not valid JSON: {exc}")
-        return None
-    except OSError as exc:
-        errors.append(f"{label} cannot be read: {exc}")
-        return None
-    if not isinstance(payload, dict):
-        errors.append(f"{label} must contain a JSON object")
-        return None
-    return payload
-
-
-def reject_todos(value: Any, path: str) -> None:
-    if isinstance(value, str):
-        if "[TODO:" in value:
-            errors.append(f"{path} still contains a [TODO: ...] placeholder")
-    elif isinstance(value, list):
-        for index, item in enumerate(value):
-            reject_todos(item, f"{path}[{index}]")
-    elif isinstance(value, dict):
-        for key, item in value.items():
-            reject_todos(item, f"{path}.{key}")
-
-
-def require_string(payload: dict[str, Any], key: str, label: str) -> str | None:
-    value = payload.get(key)
-    if not isinstance(value, str) or not value.strip():
-        errors.append(f"{label}.{key} must be a non-empty string")
-        return None
-    return value
 
 
 def require_owner(payload: dict[str, Any] | None, label: str) -> None:
@@ -141,38 +103,9 @@ def reject_user_specific_paths(value: Any, path: str) -> None:
             reject_user_specific_paths(item, f"{path}.{key}")
 
 
-def validate_skill_frontmatter(skill_dir: Path) -> None:
-    skill_path = skill_dir / "SKILL.md"
-    if not skill_path.is_file():
-        errors.append(f"skill {skill_dir.name} is missing SKILL.md")
-        return
-    try:
-        text = skill_path.read_text(encoding="utf-8")
-    except (UnicodeDecodeError, OSError) as exc:
-        errors.append(f"skill {skill_dir.name} SKILL.md cannot be read: {exc}")
-        return
-    if not text.startswith("---\n"):
-        errors.append(f"skill {skill_dir.name} must start with YAML frontmatter")
-        return
-    end = text.find("\n---", 4)
-    if end == -1:
-        errors.append(f"skill {skill_dir.name} frontmatter is not closed")
-        return
-    frontmatter = text[4:end]
-    fields: dict[str, str] = {}
-    for line in frontmatter.splitlines():
-        if ":" not in line:
-            continue
-        key, value = line.split(":", 1)
-        fields[key.strip()] = value.strip().strip('"').strip("'")
-    for key in ("name", "description"):
-        if not fields.get(key):
-            errors.append(f"skill {skill_dir.name} frontmatter field {key} must be non-empty")
-
-
-manifest = load_json(manifest_path, "plugin/.codex-plugin/plugin.json")
+manifest = load_json(manifest_path, "plugin/.codex-plugin/plugin.json", errors)
 if manifest is not None:
-    reject_todos(manifest, "plugin.json")
+    reject_todos(manifest, "plugin.json", errors)
     allowed_keys = {
         "id",
         "name",
@@ -191,9 +124,9 @@ if manifest is not None:
     for key in sorted(set(manifest) - allowed_keys):
         errors.append(f"plugin.json field {key} is not supported")
 
-    name = require_string(manifest, "name", "plugin.json")
-    version = require_string(manifest, "version", "plugin.json")
-    require_string(manifest, "description", "plugin.json")
+    name = require_string(manifest, "name", "plugin.json", errors)
+    version = require_string(manifest, "version", "plugin.json", errors)
+    require_string(manifest, "description", "plugin.json", errors)
     if version is not None and SEMVER_RE.fullmatch(version) is None:
         errors.append("plugin.json.version must use strict semver")
 
@@ -201,7 +134,7 @@ if manifest is not None:
     if not isinstance(author, dict):
         errors.append("plugin.json.author must be an object")
     else:
-        require_string(author, "name", "plugin.json.author")
+        require_string(author, "name", "plugin.json.author", errors)
         optional_https(author, "url", "plugin.json.author")
         require_owner(author, "plugin.json.author")
 
@@ -265,7 +198,7 @@ if manifest is not None:
             "developerName",
             "category",
         ):
-            require_string(interface, field, "plugin.json.interface")
+            require_string(interface, field, "plugin.json.interface", errors)
         if interface.get("developerName") != EXPECTED_OWNER_NAME:
             errors.append(
                 "plugin.json.interface.developerName must be "
@@ -292,8 +225,8 @@ if manifest is not None:
         errors.append("plugin/skills is missing")
     else:
         for skill_dir in sorted(path for path in skills_root.iterdir() if path.is_dir()):
-            validate_skill_frontmatter(skill_dir)
-    marketplace = load_json(marketplace_path, ".agents/plugins/marketplace.json")
+            validate_skill_frontmatter(skill_dir, errors)
+    marketplace = load_json(marketplace_path, ".agents/plugins/marketplace.json", errors)
     if marketplace is not None and name is not None:
         if not isinstance(marketplace.get("name"), str) or not marketplace["name"].strip():
             errors.append("marketplace.name must be a non-empty string")
