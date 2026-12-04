@@ -67,7 +67,7 @@ impl CodexSideRootFixture {
             global.join("cache/artifact"),
         ];
         #[cfg(target_os = "macos")]
-        let root = orbit_exec::physical_with_missing_tail(
+        let root = orbit_common::fs::physical::physical_with_missing_tail(
             runtime.paths().repo_root.parent().expect("fixture root"),
         );
         Self {
@@ -309,7 +309,7 @@ fn macos_codex_side_roots_from_a_managed_checkout_reach_only_runtime_stores() {
         )
         .expect("compile Codex profile");
         for path in &fixture.protected {
-            let physical = orbit_exec::physical_with_missing_tail(path);
+            let physical = orbit_common::fs::physical::physical_with_missing_tail(path);
             assert!(
                 !last_compiled_file_write_allows_under(&sbpl, &physical, &fixture.root),
                 "Codex from {} must not write {}:\n{sbpl}",
@@ -318,7 +318,7 @@ fn macos_codex_side_roots_from_a_managed_checkout_reach_only_runtime_stores() {
             );
         }
         for path in fixture.granted.iter().chain([&cwd.join("src/lib.rs")]) {
-            let physical = orbit_exec::physical_with_missing_tail(path);
+            let physical = orbit_common::fs::physical::physical_with_missing_tail(path);
             assert!(
                 last_compiled_file_write_allows_under(&sbpl, &physical, &fixture.root),
                 "Codex from {} must keep writing {}:\n{sbpl}",
@@ -364,7 +364,7 @@ fn macos_reviewer_profile_grants_only_the_lexical_index_in_workspace_state() {
 
     for suffix in ["", "-wal", "-shm"] {
         let path = std::path::PathBuf::from(format!("{}{suffix}", semantic_db.display()));
-        let physical = orbit_exec::physical_with_missing_tail(&path);
+        let physical = orbit_common::fs::physical::physical_with_missing_tail(&path);
         assert!(
             last_compiled_file_write_allows_under(&sbpl, &physical, &fixture.root),
             "a reviewer-profile lane that writes tasks must index them: {} stays \
@@ -376,7 +376,7 @@ fn macos_reviewer_profile_grants_only_the_lexical_index_in_workspace_state() {
     let source = fixture.worktree.join("src/lib.rs");
     let other_state = state.join("auto-tasks.json");
     for path in fixture.protected.iter().chain([&source, &other_state]) {
-        let physical = orbit_exec::physical_with_missing_tail(path);
+        let physical = orbit_common::fs::physical::physical_with_missing_tail(path);
         assert!(
             !last_compiled_file_write_allows_under(&sbpl, &physical, &fixture.root),
             "the lexical-index grant must not widen to {}:\n{sbpl}",

@@ -137,7 +137,7 @@ impl PluginSandboxProfile {
                 .map(|path| {
                     format!(
                         "{}/**",
-                        orbit_exec::physical_with_missing_tail(path).display()
+                        orbit_common::fs::physical::physical_with_missing_tail(path).display()
                     )
                 })
                 .chain(negated(&self.caller_read_exclusions))
@@ -148,11 +148,11 @@ impl PluginSandboxProfile {
                 .map(|path| {
                     format!(
                         "{}/**",
-                        orbit_exec::physical_with_missing_tail(path).display()
+                        orbit_common::fs::physical::physical_with_missing_tail(path).display()
                     )
                 })
                 .chain(self.write_files.iter().map(|path| {
-                    orbit_exec::physical_with_missing_tail(path)
+                    orbit_common::fs::physical::physical_with_missing_tail(path)
                         .display()
                         .to_string()
                 }))
@@ -240,10 +240,10 @@ fn negated(patterns: &[String]) -> impl Iterator<Item = String> + '_ {
 /// Existing prefixes are inspected with `symlink_metadata`, so directory
 /// creation never walks through a link into an unrelated host tree.
 fn materialize_write_directory(root: &Path, allowed_roots: &[PathBuf]) -> Result<(), OrbitError> {
-    let root = orbit_exec::lexical_normalize(root);
+    let root = orbit_common::fs::physical::lexical_normalize(root);
     let Some(allowed) = allowed_roots
         .iter()
-        .map(|allowed| orbit_exec::lexical_normalize(allowed))
+        .map(|allowed| orbit_common::fs::physical::lexical_normalize(allowed))
         .find(|allowed| root == *allowed || root.starts_with(allowed))
     else {
         return match std::fs::metadata(&root) {
