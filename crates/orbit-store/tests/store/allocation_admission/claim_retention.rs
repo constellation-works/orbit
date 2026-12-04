@@ -390,7 +390,7 @@ fn pre_migration_friction_dedupe_rows_remain_readable_and_coexist_with_typed_key
         conn.execute_batch(
             "DROP INDEX idx_friction_records_automatic_dedupe_key;
              ALTER TABLE friction_records DROP COLUMN automatic_dedupe_key;
-             DELETE FROM schema_meta WHERE key = 'migration.v0100';",
+             DELETE FROM schema_meta WHERE key IN ('migration.v0100', 'migration.v0101');",
         )
         .unwrap();
         let insert_legacy = |ws: &str, id: &str, seq: i64, at: &str, body: &str| {
