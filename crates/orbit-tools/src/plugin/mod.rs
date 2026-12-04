@@ -60,7 +60,8 @@ pub use loader::{
     plugin_symlink_refusal, refuse_covering_fs_write_roots, refuse_plugin_tree_symlinks,
     resolve_plugin_definitions, validate_loaded_plugin,
 };
-pub use mcp::{McpBackend, McpExpectedTool};
+pub use mcp::McpBackend;
+pub use mcp_result::McpExpectedTool;
 pub use migrate::{SidecarManifest, load_sidecar_manifest, migrate_sidecars};
 pub use schema::{CompiledSchema, input_schema_from_params, params_from_input_schema};
 pub use source::{
