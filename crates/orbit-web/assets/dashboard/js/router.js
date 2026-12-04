@@ -538,6 +538,17 @@ function syncRailScrollCues() {
     strip.classList.toggle("has-overflow-start", canScroll && strip.scrollTop > 1);
     strip.classList.toggle("has-overflow-end", canScroll && strip.scrollTop + strip.clientHeight < strip.scrollHeight - 1);
   }
+  syncHorizontalTabScrollCues();
+}
+
+// Show the same edge cue on the two dashboard tab strips that scroll
+// horizontally on narrow screens.
+function syncHorizontalTabScrollCues() {
+  for (const strip of document.querySelectorAll("#agents-roles, .fc-tabs")) {
+    const canScroll = strip.scrollWidth > strip.clientWidth + 1;
+    strip.classList.toggle("has-overflow-start", canScroll && strip.scrollLeft > 1);
+    strip.classList.toggle("has-overflow-end", canScroll && strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 1);
+  }
 }
 
 function setActiveTabImpl(ctx, raw, opts = {}) {
@@ -1267,6 +1278,15 @@ function initTabsImpl(ctx) {
   for (const entry of document.querySelectorAll(".rail, .rail-foot, .rail .tabs, .rail .tab, .rail-subtabs .subtab")) {
     railLayout.observe(entry);
   }
+  const horizontalTabCueChanges = new MutationObserver(syncHorizontalTabScrollCues);
+  for (const root of document.querySelectorAll("#agents-roles, #analytics-forecast-main")) {
+    horizontalTabCueChanges.observe(root, { childList: true, characterData: true, subtree: true });
+  }
+  document.addEventListener("scroll", (event) => {
+    if (event.target?.matches?.("#agents-roles, .fc-tabs")) syncHorizontalTabScrollCues();
+  }, { capture: true, passive: true });
+  window.addEventListener("resize", syncHorizontalTabScrollCues, { passive: true });
+  syncHorizontalTabScrollCues();
   $("skip-link")?.addEventListener("click", (event) => {
     const main = activePaneMain();
     if (!main) return;
