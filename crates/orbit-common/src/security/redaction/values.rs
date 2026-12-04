@@ -1,7 +1,7 @@
 //! Explicit secret-value redaction at external data boundaries.
 
 use std::cmp::Reverse;
-use std::collections::BinaryHeap;
+use std::collections::{BinaryHeap, HashSet};
 
 use super::PatternRedactor;
 use super::env::sensitive_value_forms;
@@ -109,8 +109,12 @@ fn merge_masked_spans(
             is_literal: true,
         });
     }
+    let mut zero_width_redactions = HashSet::new();
     for segment in segments {
         if let RedactionSegment::Redacted { start, end, marker } = *segment {
+            if start == end && !zero_width_redactions.insert((start, marker)) {
+                continue;
+            }
             spans.push(MaskedSpan {
                 start,
                 end,
