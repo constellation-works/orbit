@@ -32,7 +32,7 @@ pub(super) struct EvidenceIntent {
     summary: Option<String>,
     #[serde(default)]
     plan: Option<String>,
-    comments_len: Option<u64>,
+    pub(super) comments_len: Option<u64>,
     comments: Vec<TaskCommentRowV2>,
     artifacts: Vec<orbit_types::task::TaskArtifact>,
     manifest: Option<ArtifactManifestV2>,

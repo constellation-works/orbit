@@ -423,3 +423,131 @@ fn a_commit_interrupted_during_tail_repair_replays_once_and_settles() {
         );
     }
 }
+
+#[test]
+fn damaged_committed_log_prefix_refuses_replay_without_apply_effects() {
+    use crate::TaskHistoryRepository;
+    use crate::contract::{ClaimEvidence, ClaimMutation};
+    use orbit_types::task::{TASK_COMMENTS_FILE_NAME, TASK_EVENTS_FILE_NAME};
+    use std::collections::BTreeMap;
+
+    for log in [TASK_EVENTS_FILE_NAME, TASK_COMMENTS_FILE_NAME] {
+        for short in [true, false] {
+            let owner = Owner::open(1);
+            let admitted = owner.admit("damaged");
+            admitted.bind(&owner.boundary);
+            let task_id = &admitted.claim.task_id;
+            owner
+                .boundary
+                .mutate_execution_claim(
+                    Some(&admitted.worker()),
+                    "seed-comment",
+                    &ClaimMutation::Evidence(ClaimEvidence {
+                        comment: Some("existing".into()),
+                        ..Default::default()
+                    }),
+                )
+                .expect("seed comment");
+            let before_history = history_len(&owner, task_id);
+            let bundle = owner
+                .boundary
+                .bundle_store
+                .bundle_path(task_id)
+                .expect("bundle");
+            let log_path = bundle.join(log);
+            let original = std::fs::read(&log_path).expect("read log");
+            assert!(original.len() > 1);
+            assert_eq!(original.last(), Some(&b'\n'));
+
+            apply_fault::set(Fault::BeforeApply);
+            owner
+                .boundary
+                .mutate_execution_claim(
+                    Some(&admitted.worker()),
+                    "pending-evidence",
+                    &ClaimMutation::Evidence(ClaimEvidence {
+                        summary: Some("new summary".into()),
+                        comment: Some("new comment".into()),
+                        ..Default::default()
+                    }),
+                )
+                .expect_err("interrupt committed evidence");
+            let journal_before = owner
+                .boundary
+                .store
+                .unsettled_task_commit_journal(owner.boundary.workspace_id())
+                .expect("journal");
+            assert_eq!(journal_before.len(), 1);
+            assert_eq!(journal_before[0].state, TaskCommitJournalState::Committed);
+
+            let mut damaged = original.clone();
+            if short {
+                damaged.pop();
+            } else {
+                *damaged.last_mut().expect("nonempty") = b'!';
+            }
+            std::fs::write(&log_path, damaged).expect("damage prefix");
+            let snapshot = || -> BTreeMap<_, _> {
+                std::fs::read_dir(&bundle)
+                    .expect("bundle directory")
+                    .map(|entry| entry.expect("entry").path())
+                    .filter(|path| path.is_file())
+                    .map(|path| {
+                        (
+                            path.file_name().expect("name").to_owned(),
+                            std::fs::read(&path).expect("file"),
+                        )
+                    })
+                    .collect()
+            };
+            let before = snapshot();
+            owner
+                .boundary
+                .recover_if_pending()
+                .expect_err("damaged prefix must refuse replay");
+            assert_eq!(snapshot(), before, "{log}, short={short}: bundle changed");
+            assert_eq!(
+                owner
+                    .boundary
+                    .store
+                    .unsettled_task_commit_journal(owner.boundary.workspace_id())
+                    .expect("journal"),
+                journal_before
+            );
+
+            std::fs::write(&log_path, original).expect("restore original prefix");
+            owner
+                .boundary
+                .recover_if_pending()
+                .expect("restored replay settles");
+            let events = appended(&owner, task_id, before_history);
+            assert!(!events.is_empty());
+            let comments = TaskHistoryRepository {
+                store: std::sync::Arc::clone(&owner.tasks),
+            }
+            .get_task_comments(task_id)
+            .expect("comments")
+            .expect("task");
+            assert_eq!(
+                comments
+                    .iter()
+                    .map(|c| c.message.as_str())
+                    .collect::<Vec<_>>(),
+                vec!["existing", "new comment"]
+            );
+            assert!(
+                owner
+                    .boundary
+                    .store
+                    .unsettled_task_commit_journal(owner.boundary.workspace_id())
+                    .expect("journal")
+                    .is_empty()
+            );
+            owner
+                .boundary
+                .recover_if_pending()
+                .expect("repeat recovery");
+            assert_eq!(appended(&owner, task_id, before_history), events);
+        }
+    }
+}

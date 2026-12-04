@@ -370,18 +370,23 @@ fn validate_document_inventory(path: &Path, pending: &PendingWrite) -> Result<()
 /// and one inside a record would leave a cut row. Both mean the journal does
 /// not describe these files, so nothing is restored or truncated.
 fn validate_log_bounds(bundle_dir: &Path, pending: &PendingWrite) -> Result<(), OrbitError> {
-    validate_log_bound(&bundle_dir.join(TASK_EVENTS_FILE_NAME), pending.events_len)?;
+    validate_log_bound(
+        &bundle_dir.join(TASK_EVENTS_FILE_NAME),
+        pending.events_len,
+        "pending-write record",
+    )?;
     validate_log_bound(
         &bundle_dir.join(TASK_COMMENTS_FILE_NAME),
         pending.comments_len,
+        "pending-write record",
     )
 }
 
-fn validate_log_bound(path: &Path, len: u64) -> Result<(), OrbitError> {
+pub(crate) fn validate_log_bound(path: &Path, len: u64, record: &str) -> Result<(), OrbitError> {
     let actual = existing_file_len(path)?;
     let invalid = |reason: String| {
         OrbitError::Store(format!(
-            "invalid pending-write record for {}: {reason}; the record is preserved and the \
+            "invalid {record} for {}: {reason}; the record is preserved and the \
              bundle is unchanged",
             path.display()
         ))
@@ -391,9 +396,9 @@ fn validate_log_bound(path: &Path, len: u64) -> Result<(), OrbitError> {
             "recorded length {len} is past the {actual} bytes on disk"
         )));
     }
-    // A log may end in a torn row a crash left; only a cut inside a complete
-    // row is a boundary no append could have recorded.
-    if len > 0 && len < actual {
+    // A torn tail is allowed after the recorded prefix, but the prefix itself
+    // must end at a row boundary, including when it reaches EOF.
+    if len > 0 {
         use std::io::{Read, Seek, SeekFrom};
         let mut options = OpenOptions::new();
         options.read(true);
