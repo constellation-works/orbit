@@ -971,6 +971,10 @@ impl TaskV2Store {
         })
     }
 
+    pub(super) fn bundle_writer_holds(&self, task_id: &str) -> bool {
+        self.index_selector().bundle_writer_holds(task_id)
+    }
+
     fn index_selector(&self) -> TaskIndexSelector<'_> {
         TaskIndexSelector::new(
             &self.registry,
@@ -978,10 +982,6 @@ impl TaskV2Store {
             &self.workspace_id,
             &self.envelope_cache,
         )
-    }
-
-    pub(super) fn bundle_writer_holds(&self, task_id: &str) -> bool {
-        self.index_selector().bundle_writer_holds(task_id)
     }
 }
 
