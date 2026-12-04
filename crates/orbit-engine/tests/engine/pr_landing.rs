@@ -4489,9 +4489,11 @@ fn a_network_flake_is_rerun_before_the_candidate_is_judged(sandbox: &Path) {
     host.require_commands(&[&down]);
     let message = validate_err(&fx, &host);
     assert!(!baseline_red(&message), "{message}");
+    assert!(message.contains("[transient_failure]"), "{message}");
     assert_eq!(fs::read_to_string(&offline).unwrap().lines().count(), 3);
     let log = host.run_log("0.json");
     assert_eq!(log["network_retries"], 2);
+    assert_eq!(log["failure_kind"], "transient");
     assert_eq!(log["baseline"]["decision"], "passed");
 }
 
