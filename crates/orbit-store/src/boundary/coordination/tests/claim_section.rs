@@ -495,11 +495,15 @@ fn a_listing_during_a_commit_apply_waits_for_the_writer_and_does_not_rebuild_the
 /// [ORB-16389] Criterion: a claim commit's apply runs after its admission
 /// section has released the partition. While a slow apply holds the task's
 /// bundle, another admission in the partition decides and an envelope read
-/// already sees the decided bind, but a full task read waits on the bundle
-/// lock and returns the whole bind, never a half-applied one.
+/// already sees the decided bind, `query_task_rows` serves the decided state
+/// without waiting or scanning the workspace [ORB-31415], and a full task
+/// read waits on the bundle lock and returns the whole bind, never a
+/// half-applied one.
 #[test]
 fn a_slow_claim_apply_holds_its_bundle_and_not_its_partition() {
-    let owner = Owner::open(1);
+    const TASKS: usize = 20;
+    const LIMIT: usize = 10;
+    let owner = Owner::open(TASKS);
     let admitted = owner.admit("slow");
     let task_id = admitted.claim.task_id.clone();
     let writer = owner.boundary_with(FileLockOptions {
@@ -521,6 +525,26 @@ fn a_slow_claim_apply_holds_its_bundle_and_not_its_partition() {
         PARTITION.into(),
         Arc::clone(&other),
     ));
+    let default_filter = TaskListFilter {
+        terminal_last: true,
+        ..TaskListFilter::default()
+    };
+    let in_progress_filter = TaskListFilter {
+        statuses: Some(vec![TaskStatus::InProgress]),
+        ..TaskListFilter::default()
+    };
+    let backlog_filter = TaskListFilter {
+        statuses: Some(vec![TaskStatus::Backlog]),
+        ..TaskListFilter::default()
+    };
+    reader_tasks
+        .query_task_rows(
+            &default_filter,
+            LIMIT,
+            None,
+            TaskListHydration::EnvelopeOnly,
+        )
+        .expect("warm index stamps");
     let history_before = reader_tasks
         .get_task_row_bare(&task_id, false)
         .expect("read")
@@ -556,6 +580,53 @@ fn a_slow_claim_apply_holds_its_bundle_and_not_its_partition() {
         Some("leaf-slow"),
         "an envelope read sees the decided bind before its apply finishes"
     );
+
+    // [ORB-31415] While the apply holds `task_id`'s bundle lock, `query_task_rows`
+    // serves the decided state immediately without waiting or scanning.
+    let bundle_reads = |op: &dyn Fn() -> TaskPage| {
+        let before = crate::boundary::v2_bundle::LISTING_BUNDLE_READS.with(std::cell::Cell::get);
+        let (page, events) = lock_events_observed(op, |_| {});
+        let reads =
+            crate::boundary::v2_bundle::LISTING_BUNDLE_READS.with(std::cell::Cell::get) - before;
+        (page, events, reads)
+    };
+    for (filter, limit, expected_total, expect_in_progress) in [
+        (&default_filter, LIMIT, TASKS, false),
+        (&default_filter, TASKS, TASKS, true),
+        (&in_progress_filter, LIMIT, 1, true),
+        (&backlog_filter, LIMIT, TASKS - 1, false),
+    ] {
+        let (page, events, reads) = bundle_reads(&|| {
+            reader_tasks
+                .query_task_rows(filter, limit, None, TaskListHydration::EnvelopeOnly)
+                .expect("query listing during slow apply")
+        });
+        assert!(
+            reads <= 1,
+            "query listing read {reads} bundles across {TASKS} tasks"
+        );
+        assert!(
+            !events.iter().any(|event| {
+                matches!(
+                    event.get("message").map(String::as_str),
+                    Some(WAITING_FOR_WRITER) | Some(INDEX_FALLBACK)
+                )
+            }),
+            "must neither wait for the writer nor scan the workspace: {events:?}"
+        );
+        assert_eq!(page.total, expected_total);
+        if expect_in_progress {
+            let row = page
+                .items
+                .iter()
+                .find(|row| row.task.id == task_id)
+                .expect("in-flight task appears in listing");
+            assert_eq!(row.task.status, TaskStatus::InProgress);
+            assert_eq!(row.task.job_run_id.as_deref(), Some("leaf-slow"));
+        } else if filter.statuses.is_some() {
+            assert!(page.items.iter().all(|row| row.task.id != task_id));
+        }
+    }
 
     let (waiting_tx, waiting) = mpsc::channel();
     let (read_tx, read) = mpsc::channel();

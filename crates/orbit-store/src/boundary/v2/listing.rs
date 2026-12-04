@@ -26,8 +26,8 @@ impl TaskV2Store {
     ) -> Result<TaskCandidates, OrbitError> {
         self.ensure_recovered()?;
         let filter = filter.normalized();
-        if let Some(unsettled) = self.validate_index()? {
-            return self.indexed_candidates(&filter, limit, unsettled);
+        if let Some(usable) = self.validate_index_tolerating_stale()? {
+            return self.candidates_from_usable_index(&filter, limit, &usable, true);
         }
         // The scan validates task fields on every encountered bundle
         // (envelope, bodies, events, event/envelope status) and fails on any
@@ -131,18 +131,7 @@ impl TaskV2Store {
     ) -> Result<TaskCandidates, OrbitError> {
         let filter = filter.normalized();
         if let Some(usable) = usable {
-            if usable.stale.is_empty() {
-                return self.indexed_candidates(&filter, limit, usable.unsettled.clone());
-            }
-            return self.indexed_candidates_with_stale(
-                &filter,
-                limit,
-                IndexUsable {
-                    snapshot: Arc::clone(&usable.snapshot),
-                    unsettled: usable.unsettled.clone(),
-                    stale: usable.stale.clone(),
-                },
-            );
+            return self.candidates_from_usable_index(&filter, limit, usable, false);
         }
         let envelopes = match scanned {
             Some(envelopes) => envelopes.clone(),
@@ -376,43 +365,123 @@ impl TaskV2Store {
         Ok(select_candidates(envelopes, filter, limit))
     }
 
-    /// Selection over an index that a freshness scan accepted apart from
-    /// `usable.stale` rows. The index answers every other task (in-flight
-    /// ones left out, as in [`Self::indexed_candidates`]); each stale task is
-    /// read from its bundle with the bundle scan's checks, so a stale row can
-    /// neither drop nor add a task. The merged envelopes then take the bundle
-    /// scan's in-memory filter, order, count and bound, giving the answer
-    /// that scan would give without reading every other bundle.
-    fn indexed_candidates_with_stale(
+    /// Select candidates from an index accepted by a freshness scan, merging
+    /// any stale or in-flight rows without scanning the workspace.
+    fn candidates_from_usable_index(
         &self,
         filter: &TaskListFilter,
         limit: usize,
-        usable: IndexUsable,
+        usable: &IndexUsable,
+        repair_stale: bool,
+    ) -> Result<TaskCandidates, OrbitError> {
+        if usable.stale.is_empty() && usable.in_flight.is_empty() {
+            return self.indexed_candidates(filter, limit, usable.unsettled.clone());
+        }
+        let overrides = self.resolve_override_envelopes(usable, repair_stale)?;
+        self.indexed_candidates_with_overrides(filter, limit, usable, &overrides)
+    }
+
+    /// Resolve the current envelopes for rows that disagreed with the index:
+    /// in-flight writers reuse the volatile envelope already cached during the
+    /// freshness scan (without waiting on the bundle lock), while settled stale
+    /// rows are read from their bundles with full task-field checks.
+    fn resolve_override_envelopes(
+        &self,
+        usable: &IndexUsable,
+        repair_stale: bool,
+    ) -> Result<Vec<TaskEnvelopeV2>, OrbitError> {
+        let mut envelopes = Vec::with_capacity(usable.in_flight.len() + usable.stale.len());
+        for task_id in &usable.in_flight {
+            if let Some(envelope) = self.selected_envelope(task_id)? {
+                envelopes.push(envelope);
+            }
+        }
+        let mut stale_envelopes = Vec::with_capacity(usable.stale.len());
+        for task_id in &usable.stale {
+            if let Some(bundle) = self.bundle_store.read_bundle_if_settled(task_id)? {
+                stale_envelopes.push(bundle.envelope);
+            }
+        }
+        if repair_stale {
+            self.repair_stale_index_rows(&stale_envelopes);
+        }
+        envelopes.extend(stale_envelopes);
+        Ok(envelopes)
+    }
+
+    /// Selection over an index that a freshness scan accepted apart from
+    /// `usable.stale` and `usable.in_flight` rows. The index answers every
+    /// other task (bounded by SQL `LIMIT` when the filter is fully indexed);
+    /// the disagreeing tasks' envelopes are merged in memory so a stale or
+    /// mid-commit row can neither drop nor add a task.
+    fn indexed_candidates_with_overrides(
+        &self,
+        filter: &TaskListFilter,
+        limit: usize,
+        usable: &IndexUsable,
+        override_envelopes: &[TaskEnvelopeV2],
     ) -> Result<TaskCandidates, OrbitError> {
         if filter.statuses.as_ref().is_some_and(Vec::is_empty) {
             return Ok(TaskCandidates::default());
         }
-        let unbounded = filter.without_cursor();
-        let mut excluded = usable.unsettled;
+        let mut excluded = Vec::with_capacity(
+            usable.unsettled.len() + usable.stale.len() + usable.in_flight.len(),
+        );
+        excluded.extend(usable.unsettled.iter().cloned());
         excluded.extend(usable.stale.iter().cloned());
+        excluded.extend(usable.in_flight.iter().cloned());
+
+        let bounded = filter.is_fully_indexed();
+        let unbounded = filter.without_cursor();
+        let index_source = if bounded { filter } else { &unbounded };
         let selection = self.registry.indexed_task_selection(
             &self.workspace_id,
-            &unbounded.index_filter(excluded),
+            &index_source.index_filter(excluded.clone()),
             filter.terminal_last,
-            None,
+            (bounded && limit < usize::MAX).then_some(limit),
         )?;
-        let mut envelopes = Vec::with_capacity(selection.rows.len() + usable.stale.len());
+        let mut envelopes = Vec::with_capacity(selection.rows.len() + override_envelopes.len());
         for row in &selection.rows {
-            if let Some(envelope) = self.selected_envelope(&row.task_id)? {
+            if let Some(envelope) = self.selected_envelope(&row.task_id)?
+                && index_source.matches(&envelope)
+            {
                 envelopes.push(envelope);
             }
         }
-        for task_id in &usable.stale {
-            if let Some(bundle) = self.bundle_store.read_bundle_if_settled(task_id)? {
-                envelopes.push(bundle.envelope);
+        if !bounded {
+            envelopes.extend(override_envelopes.iter().cloned());
+            return Ok(select_candidates(envelopes, filter, limit));
+        }
+        let healthy_total_without_cursor = if filter.scan_before.is_none() {
+            selection.total
+        } else {
+            self.registry
+                .indexed_task_selection(
+                    &self.workspace_id,
+                    &unbounded.index_filter(excluded),
+                    filter.terminal_last,
+                    Some(0),
+                )?
+                .total
+        };
+        let mut override_total_without_cursor = 0usize;
+        let mut override_total = 0usize;
+        for envelope in override_envelopes {
+            if unbounded.matches(envelope) {
+                override_total_without_cursor += 1;
+                if filter.matches_cursor(envelope) {
+                    override_total += 1;
+                    envelopes.push(envelope.clone());
+                }
             }
         }
-        Ok(select_candidates(envelopes, filter, limit))
+        filter.sort_snapshot(&mut envelopes);
+        envelopes.truncate(limit);
+        Ok(TaskCandidates {
+            items: envelopes,
+            total: selection.total + override_total,
+            total_without_cursor: healthy_total_without_cursor + override_total_without_cursor,
+        })
     }
 
     /// The page a fully indexed filter selects, answered by the generated
@@ -572,13 +641,18 @@ impl TaskV2Store {
             return Ok(Vec::new());
         }
         self.ensure_recovered()?;
-        let Some(unsettled) = self.validate_index()? else {
+        let Some(usable) = self.validate_index_tolerating_stale()? else {
             return pages
                 .iter()
                 .map(|(filter, limit)| {
                     self.query_task_rows_bare(filter, *limit, residual, hydration)
                 })
                 .collect();
+        };
+        let overrides = if usable.stale.is_empty() && usable.in_flight.is_empty() {
+            None
+        } else {
+            Some(self.resolve_override_envelopes(&usable, true)?)
         };
         pages
             .iter()
@@ -589,11 +663,20 @@ impl TaskV2Store {
                 } else {
                     filter.clone()
                 };
-                let candidates = self.indexed_candidates(
-                    &selection_filter,
-                    Self::selection_limit(*limit, residual),
-                    unsettled.clone(),
-                )?;
+                let selection_limit = Self::selection_limit(*limit, residual);
+                let candidates = match &overrides {
+                    Some(overrides) => self.indexed_candidates_with_overrides(
+                        &selection_filter,
+                        selection_limit,
+                        &usable,
+                        overrides,
+                    )?,
+                    None => self.indexed_candidates(
+                        &selection_filter,
+                        selection_limit,
+                        usable.unsettled.clone(),
+                    )?,
+                };
                 self.page_from_candidates(&filter, *limit, residual, hydration, candidates)
             })
             .collect()
