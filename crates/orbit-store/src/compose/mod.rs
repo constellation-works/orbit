@@ -180,9 +180,8 @@ pub fn workspace_observational_backends(
         registry.clone(),
         workspace_id.clone(),
     )?);
-    // The task store joins the same observation handle: a partition that has
-    // activated coordination refuses the legacy uncoordinated store, and every
-    // partition written since the boundary shipped has.
+    // The task store and reservation repository join the same observation
+    // boundary and use the same commit journal.
     let task =
         TaskV2Store::with_commit_boundary(registry, workspace_id, Arc::clone(&commit_boundary));
     Ok(CoordinatedWorkspaceBackends {
@@ -198,13 +197,11 @@ pub fn workspace_observational_backends(
 /// Compose one workspace's task and reservation persistence over a shared
 /// durable commit boundary (ORB-12528).
 ///
-/// The difference from legacy uncoordinated task composition is serialization and recovery, not
-/// storage layout: bundles, registry rows, and reservation rows are unchanged,
-/// and every existing API behaves as before. What is added is that ordinary
-/// task and reservation mutations run inside the boundary, reads settle an
-/// interrupted commit before exposing state, and an admission decision can
-/// read readiness and publish its transition plus reservation as one durable
-/// outcome.
+/// Bundles, registry rows, and reservation rows keep their existing storage
+/// layout. Task and reservation mutations run inside the shared boundary,
+/// reads settle an interrupted commit before exposing state, and an admission
+/// decision reads readiness and publishes its transition plus reservation as
+/// one durable outcome.
 ///
 /// `store` must be the database that holds this host's reservations.
 pub fn workspace_coordinated_backends(

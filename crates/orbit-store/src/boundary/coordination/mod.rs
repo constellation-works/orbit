@@ -45,9 +45,9 @@
 //!
 //! # One composition per partition
 //!
-//! Every runtime composition participates in the same filesystem locks. A
-//! durable required marker prevents legacy task stores from accessing a
-//! partition after coordinated composition has activated it. A host lock,
+//! Every runtime composition participates in the same filesystem locks. The
+//! durable `.task-commit-required` marker binds an activated partition to its
+//! coordination journal; compositions reject a mismatched journal binding. A host lock,
 //! always taken before the partition lock, additionally protects dependency
 //! reads across workspace partitions. Ordinary sections, claim mutations,
 //! commits and an admission whose decision reads only its own partition hold
@@ -165,9 +165,10 @@ struct TaskCommitIntent {
 /// One task-store partition's durable commit and recovery authority.
 ///
 /// Compositions for the same partition share filesystem locks and the durable
-/// journal. Legacy compositions refuse activated partitions. See the module docs for
-/// the protocol and [`TaskCommitBoundary::commit_task_transition`] for the
-/// integration entry point.
+/// journal. The required marker binds an activated partition to that journal,
+/// and a mismatched binding is rejected. See the module docs for the protocol
+/// and [`TaskCommitBoundary::commit_task_transition`] for the integration entry
+/// point.
 pub struct TaskCommitBoundary {
     store: Store,
     registry: TaskRegistryStore,
