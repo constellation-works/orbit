@@ -200,7 +200,7 @@ pub(super) async fn list_audit(WsCore(core): WsCore, Query(q): Query<AuditQuery>
             }
             response
         }
-        Ok(_) => unreachable!("audit list returned an unrelated outcome"),
+        Ok(_) => map_runtime_error(unexpected_outcome("audit list")),
         Err(response) => *response,
     }
 }
@@ -243,7 +243,7 @@ pub(super) async fn audit_summary(
                     },
                 )?
                 else {
-                    unreachable!("audit summary returned an unrelated outcome");
+                    return Err(unexpected_outcome("audit summary"));
                 };
                 let bundle = build_audit_summary_bundle(*summary);
                 Ok(summary_payload(&bundle, since, now, &window_json))
@@ -260,6 +260,11 @@ pub(super) async fn audit_summary(
         obj.insert("denial_threshold".to_string(), json!(denial_threshold));
     }
     (served.age_header(), Json(body)).into_response()
+}
+
+/// An app answered one command with another command's outcome.
+fn unexpected_outcome(action: &str) -> OrbitError {
+    OrbitError::Execution(format!("{action} answered with another command's outcome"))
 }
 
 /// Stable JSON fields for a computed bundle. `denial_threshold` is request
