@@ -5,6 +5,12 @@ use serde::{Deserialize, Serialize};
 use super::TaskDecision;
 use crate::task::TaskHistoryEntry;
 
+/// Task artifact carrying the repair executor's per-alert conclusions.
+pub const CODE_SCANNING_DISPOSITIONS_ARTIFACT: &str = "code-scanning-dispositions.json";
+
+/// Version of the Code scanning disposition report.
+pub const CODE_SCANNING_DISPOSITIONS_SCHEMA_VERSION: u32 = 1;
+
 /// Typed Code scanning alert evidence carried on a per-alert task's
 /// creation history. The task description renders the same fields for
 /// people; consolidation matches on this struct, never on that prose.
@@ -115,3 +121,34 @@ impl CodeScanningGroupEvidence {
 #[derive(Debug, thiserror::Error)]
 #[error("creation history carries a mismatched decision")]
 pub struct CodeScanningGroupEvidenceError;
+
+/// Source-side disposition of a Code scanning alert.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CodeScanningAlertDisposition {
+    Fixed,
+    AlreadyCovered,
+    NotReproducibleInSource,
+}
+
+/// Source evidence for one alert owned by the repair task.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CodeScanningDispositionEntry {
+    /// Positive alert number from the task's recorded identity.
+    pub alert_number: u64,
+    pub disposition: CodeScanningAlertDisposition,
+    /// Source location and observation supporting the disposition.
+    pub evidence: String,
+    /// Full revision of the covering fix, required for an already-covered alert.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub covering_revision: Option<String>,
+}
+
+/// Versioned evidence submitted with a Code scanning repair handoff.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CodeScanningDispositionReport {
+    pub schema_version: u32,
+    pub dispositions: Vec<CodeScanningDispositionEntry>,
+}
