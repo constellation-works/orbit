@@ -1018,6 +1018,9 @@
     <dialog id="phone-more" class="phone-more dialog-surface" aria-labelledby="phone-more-title">
       <header><h2 id="phone-more-title">More</h2><button type="button" id="phone-more-close" class="esc-close" aria-label="Close navigation" autofocus>esc</button></header>
       <nav id="phone-more-entries" aria-label="More sections"></nav>
+      <!-- On phones the theme choice lives here, so the header's width goes to
+           the host and workspace names (router.js::placeNavigation). -->
+      <footer class="phone-more-theme"><span id="phone-more-theme-label">Theme</span></footer>
     </dialog>
     <!-- ORB-10972: always-on ambient line. Present on every tab, including the
          ones where the dock is not mounted; log-tail.js mirrors each event here
