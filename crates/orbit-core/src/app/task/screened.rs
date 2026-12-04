@@ -164,8 +164,16 @@ pub(crate) fn add_task_screened_guarded(
     let dependency_warnings = unreadable_dependency_warnings(rt, &params.dependencies);
     let requested_context_files = params.context_files.clone();
 
-    let (task, mut warnings) =
-        super::add::add_task_validated(rt, params, agent, model, action_key, digest)?;
+    let (task, mut warnings) = super::add::add_task_with_options(
+        rt,
+        params,
+        super::add::TaskAddOptions {
+            agent,
+            model,
+            action_key,
+            request_digest: digest,
+        },
+    )?;
     warnings.extend(creation_warnings);
     warnings.extend(parent_warning);
     warnings.extend(dependency_warnings);

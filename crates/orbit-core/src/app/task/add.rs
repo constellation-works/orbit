@@ -33,6 +33,19 @@ const TASK_PROVENANCE_TITLE_PREFIXES: &[(&str, &str)] = &[
 /// Longest explicit `orchestrator_model` a create accepts.
 const MAX_ORCHESTRATOR_MODEL_LEN: usize = 128;
 
+/// Optional creation metadata beside a task's params. The default carries none.
+#[derive(Debug, Default)]
+pub struct TaskAddOptions<'a> {
+    /// Agent family that files the task; canonicalized with `model`.
+    pub agent: Option<String>,
+    /// Model id of the filing agent.
+    pub model: Option<String>,
+    /// Key a keyed create reserves before it writes; a retry replays its task.
+    pub action_key: Option<&'a str>,
+    /// Digest of the create's input, checked when a keyed create replays.
+    pub request_digest: Option<&'a str>,
+}
+
 /// Validate task-scoped tool requirements against the current registry
 /// and the implementing activity's disallow list.
 ///
@@ -166,47 +179,22 @@ fn ungrantable_required_tool(rt: &OrbitRuntime, message: String) -> OrbitError {
 }
 
 pub fn add_task(rt: &OrbitRuntime, params: TaskAddParams) -> Result<Task, OrbitError> {
-    add_task_with_identity(rt, params, None, None)
+    add_task_with_options(rt, params, TaskAddOptions::default()).map(|(task, _)| task)
 }
 
-pub fn add_task_with_identity(
-    rt: &OrbitRuntime,
-    params: TaskAddParams,
-    agent: Option<String>,
-    model: Option<String>,
-) -> Result<Task, OrbitError> {
-    add_task_admitted(rt, params, agent, model, None)
-}
-
-pub(crate) fn add_task_admitted(
-    rt: &OrbitRuntime,
-    params: TaskAddParams,
-    agent: Option<String>,
-    model: Option<String>,
-    action_key: Option<&str>,
-) -> Result<Task, OrbitError> {
-    add_task_admitted_guarded(rt, params, agent, model, action_key, None)
-}
-
-pub(crate) fn add_task_admitted_guarded(
-    rt: &OrbitRuntime,
-    params: TaskAddParams,
-    agent: Option<String>,
-    model: Option<String>,
-    action_key: Option<&str>,
-    digest: Option<&str>,
-) -> Result<Task, OrbitError> {
-    add_task_validated(rt, params, agent, model, action_key, digest).map(|(task, _)| task)
-}
-
-pub(super) fn add_task_validated(
+/// Create a task with its options, returning it with the warnings the create
+/// raised.
+pub fn add_task_with_options(
     rt: &OrbitRuntime,
     mut params: TaskAddParams,
-    agent: Option<String>,
-    model: Option<String>,
-    action_key: Option<&str>,
-    digest: Option<&str>,
+    options: TaskAddOptions<'_>,
 ) -> Result<(Task, Vec<String>), OrbitError> {
+    let TaskAddOptions {
+        agent,
+        model,
+        action_key,
+        request_digest: digest,
+    } = options;
     rt.ensure_coordination_task_write_permitted()?;
     // A requirement from a definition written before tool families is
     // stored as its family action, so the new task never holds an old
