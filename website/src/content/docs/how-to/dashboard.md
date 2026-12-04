@@ -749,8 +749,12 @@ finishes under).
   approved), or **With new arrivals** (at the recent filing rate).
 - **unknown** in a tile means the figure cannot be computed. It is never
   zero, and the tile's info icon gives the reason.
-- When some tasks depend on work the drain cannot start, the totals cover
-  only the schedulable tasks, and a note gives the counts.
+- A task that depends on work the drain cannot start, or is blocked with no
+  return history or an unsupported return tail, is excluded from the full
+  totals, and any exclusion withholds them. The note under the totals gives
+  how many tasks the schedulable subset covers and any drain, cost and token
+  figures the forecast has for them, labelled as a subset estimate, not a
+  full total. When the subset has no figures, the note says why instead.
 
 The **Data gaps** tab lists what reduces confidence in the forecast. The
 **Accuracy** tab checks earlier forecasts against what happened: a
