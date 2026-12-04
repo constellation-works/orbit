@@ -1005,14 +1005,22 @@ next run's `candidate_resume` authenticates. Otherwise it blocks the task
 instead of admitting a successor that would fail before implementation: the
 diagnosis names the failed predicate, and a `final_recovery_unresumable_publication`
 history entry records it as `reason` (`source_machine`, `task_machine`,
-`claimed_input`, `task_set`, `local_pull`, `execution_claim`, `job_kind` or
-`local_identity_missing`). Discard the candidate
+`claimed_input`, `task_set`, `local_pull`, `execution_claim`, `job_kind`,
+`local_identity_missing` or `pr_checkpoint_missing`). For the identity
+refusals, discard the candidate
 (`orbit task update <task-id> --status backlog --discard-candidate`) so the
 next run implements fresh, or use explicit source repair. Owner-source
-identity refusals end with the same reason code, except
+refusals end with the same reason code, except
 `local_identity_missing`, which keeps the retained `source repair refused:
 local identity missing` refusal. That block is the requeue guard and is
-unchanged. A later `candidate_resume` that still meets an operator-decision
+unchanged. `pr_checkpoint_missing` means the run pushed without an
+authenticated successful `pr_open` checkpoint, so the successor has no
+authenticated pull request to adopt. For an initial publication without
+inherited source-repair input, discard the candidate and retry fresh; explicit
+source repair cannot admit it. The failed-open exception is limited to a
+failed `pr_open` whose failed source already carries operator source-repair
+input and whose failed attempt is authenticated. It does not widen source-
+repair admission. A later `candidate_resume` that still meets an operator-decision
 refusal (no unique requeue binding, a publication that predates the current
 binding, a pushed head that is not the reviewed publication head, a retained
 local branch that moved, a source that is not an exact
