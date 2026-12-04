@@ -14,16 +14,17 @@ use orbit_types::task::{HostOs, quoted_labels};
 use orbit_types::workflow::{ExecutorDef, provider_account_label};
 use serde_json::{Value, json};
 
+use super::WorkspaceConvergencePort;
 use super::browser_kit::browser_kit_rows;
 use super::command::Probe;
 use super::git_protection::git_protection_row;
-use super::host_workspace::host_workspace_convergence_row;
 use super::permission::state_directory_permissions_row;
 use super::scan_worker::{forced_pool_size, spawn_scan_worker};
 use super::script_grant::script_grant_rows;
 use super::standing_drain::standing_drain_row;
 use super::worker_containment::worker_containment_row;
 use super::{DoctorProbe, Host, WORKSPACE_PROBES, WorkspaceDoctorResult, WorkspaceDoctorStatus};
+use crate::app::port::DoctorWorkspaceConvergence;
 
 /// The checks after the workspace ones, in report order.
 const REPORT_PROBES: &[DoctorProbe] = &[
@@ -59,7 +60,7 @@ const REPORT_PROBES: &[DoctorProbe] = &[
     }),
     DoctorProbe::many("browser-kit", browser_kit_rows).slow(),
     DoctorProbe::one("workspace-convergence", |probe| {
-        host_workspace_convergence_row(probe.runtime)
+        DoctorWorkspaceConvergence(probe.runtime).host_workspace_convergence_row()
     }),
     DoctorProbe::one("host-labels", |probe| host_labels_row(probe.runtime)),
     DoctorProbe::one("standing-drain", |probe| standing_drain_row(probe.runtime)).slow(),
