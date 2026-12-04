@@ -3,7 +3,9 @@
 use orbit_common::OrbitError;
 use orbit_types::workflow::ShipMode;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+#[cfg(any(test, feature = "test-support"))]
+use std::sync::Mutex;
 
 use super::{HostLifetime, OrbitRuntimeRoots, RuntimeConfigLoader, RuntimeKernel};
 use crate::base::Base;
@@ -233,6 +235,7 @@ impl RuntimeKernel {
         );
         Self {
             run: Run::new(host),
+            #[cfg(any(test, feature = "test-support"))]
             orphan_reconcile_hook: Arc::new(Mutex::new(None)),
             #[cfg(any(test, feature = "test-support"))]
             transition_read_hook: Arc::new(Mutex::new(None)),
@@ -255,6 +258,7 @@ impl RuntimeKernel {
 
     /// Set the observation clock for deterministic CI-failure filing.
     /// Without an override, filing uses the current UTC time.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn with_ci_failure_time(mut self, now: chrono::DateTime<chrono::Utc>) -> Self {
         self.base_mut().ci_failure_time = Some(now);
         self
@@ -307,6 +311,7 @@ impl RuntimeKernel {
     ///
     /// The pull-refill boundary test uses it to persist a graceful cancel
     /// while reconciliation is in progress. Production never installs a hook.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn install_orphan_reconcile_hook(&self, hook: impl FnOnce() + Send + 'static) {
         *self
             .orphan_reconcile_hook
@@ -314,6 +319,7 @@ impl RuntimeKernel {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Box::new(hook));
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn run_orphan_reconcile_hook(&self) {
         let hook = self
             .orphan_reconcile_hook

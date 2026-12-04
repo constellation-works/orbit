@@ -32,6 +32,7 @@ impl NativeProbe {
 }
 
 impl NativeProbe {
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn with_proc_root(
         root: PathBuf,
         now: Arc<dyn Fn() -> Instant + Send + Sync>,

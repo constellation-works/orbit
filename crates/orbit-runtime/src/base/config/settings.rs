@@ -306,6 +306,7 @@ impl OrbitRuntimeSettings {
         self.decision_channel_notice_after
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn set_machine_labels(&mut self, labels: Vec<String>) {
         self.machine_labels = labels;
     }
@@ -383,6 +384,7 @@ impl OrbitRuntimeSettings {
         &self.diff_non_reviewable_paths
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn set_host_shutdown_hold_minutes(&mut self, minutes: u32) {
         self.host_shutdown_hold_minutes = minutes;
     }
@@ -403,6 +405,7 @@ impl OrbitRuntimeSettings {
         self.worktree_parked_reclaim_after_hours
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn set_worktree_parked_reclaim_after_hours(&mut self, hours: u64) {
         self.worktree_parked_reclaim_after_hours = hours;
     }
@@ -412,6 +415,7 @@ impl OrbitRuntimeSettings {
         self.auto_concurrency_head_guard
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn set_auto_concurrency_head_guard(&mut self, guard: (u32, u32)) {
         self.auto_concurrency_head_guard = guard;
     }
