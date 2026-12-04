@@ -376,12 +376,16 @@ pub(crate) fn validate_family_action_value(
     })
 }
 
-/// Validate the `action` field when `name` is a registered tool family.
-/// Returns `Ok(())` for non-family tools or calls carrying a valid action.
+/// Validate the `action` field before task-id routing for task families.
+/// Other families are checked after workspace routing when their operation is
+/// resolved, preserving their advertised selector refusal.
 pub fn validate_family_action(name: &str, input: &Value) -> Result<(), OrbitError> {
     let Some(family) = tool_family(name) else {
         return Ok(());
     };
+    if !matches!(family.name, "orbit.task.recover" | "orbit.task.artifact") {
+        return Ok(());
+    }
     validate_family_action_value(family, input).map(|_| ())
 }
 
