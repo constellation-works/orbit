@@ -195,23 +195,7 @@ impl Owner {
     }
 }
 impl Admitted {
-    fn unbound(&self) -> ClaimInvocation {
-        ClaimInvocation::trusted_worker(
-            self.claim.task_id.clone(),
-            self.claim.claim_id.clone(),
-            MACHINE.into(),
-            None,
-        )
-    }
-
-    fn run(&self) -> ClaimRun {
-        ClaimRun {
-            machine_id: MACHINE.into(),
-            run_id: format!("leaf-{}", self.request_id),
-        }
-    }
-
-    fn worker(&self) -> ClaimInvocation {
+    pub(super) fn worker(&self) -> ClaimInvocation {
         ClaimInvocation::trusted_worker(
             self.claim.task_id.clone(),
             self.claim.claim_id.clone(),
@@ -236,6 +220,22 @@ impl Admitted {
                 ship: self.ship.clone(),
             },
         )
+    }
+
+    fn unbound(&self) -> ClaimInvocation {
+        ClaimInvocation::trusted_worker(
+            self.claim.task_id.clone(),
+            self.claim.claim_id.clone(),
+            MACHINE.into(),
+            None,
+        )
+    }
+
+    fn run(&self) -> ClaimRun {
+        ClaimRun {
+            machine_id: MACHINE.into(),
+            run_id: format!("leaf-{}", self.request_id),
+        }
     }
 }
 type Events = Arc<Mutex<Vec<BTreeMap<String, String>>>>;

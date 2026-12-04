@@ -26,6 +26,35 @@
 //! does so on `begin`, and the repository's bundle write lock does so for
 //! every writer it admits, including coordinated commits and their replay.
 
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) mod drop_fault {
+    use std::cell::RefCell;
+    use std::path::{Path, PathBuf};
+
+    thread_local! {
+        static ABANDON: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+    }
+
+    pub(crate) fn set_abandon(bundle_dir: PathBuf) {
+        let canonical = std::fs::canonicalize(&bundle_dir).unwrap_or(bundle_dir);
+        ABANDON.with(|slot| *slot.borrow_mut() = Some(canonical));
+    }
+
+    pub(super) fn take_abandon(bundle_dir: &Path) -> bool {
+        let canonical =
+            std::fs::canonicalize(bundle_dir).unwrap_or_else(|_| bundle_dir.to_path_buf());
+        ABANDON.with(|slot| {
+            let mut slot = slot.borrow_mut();
+            if slot.as_ref().is_some_and(|target| target == &canonical) {
+                *slot = None;
+                true
+            } else {
+                false
+            }
+        })
+    }
+}
+
 use orbit_common::OrbitError;
 use orbit_common::fs::io::{
     StagedTextFile, atomic_write_text, sync_parent_dir, with_exclusive_file_lock,
@@ -108,6 +137,10 @@ impl PendingWriteGuard {
 impl Drop for PendingWriteGuard {
     fn drop(&mut self) {
         if self.committed {
+            return;
+        }
+        #[cfg(any(test, feature = "test-support"))]
+        if drop_fault::take_abandon(&self.bundle_dir) {
             return;
         }
         // A failed parent sync can follow a successful rename. Never compensate
@@ -254,8 +287,10 @@ fn snapshot_pending(bundle_dir: &Path) -> Result<PendingWrite, OrbitError> {
     }
     Ok(PendingWrite {
         schema_version: PENDING_WRITE_SCHEMA_VERSION,
-        events_len: existing_file_len(&bundle_dir.join(TASK_EVENTS_FILE_NAME))?,
-        comments_len: existing_file_len(&bundle_dir.join(TASK_COMMENTS_FILE_NAME))?,
+        events_len: super::jsonl::jsonl_valid_prefix_len(&bundle_dir.join(TASK_EVENTS_FILE_NAME))?,
+        comments_len: super::jsonl::jsonl_valid_prefix_len(
+            &bundle_dir.join(TASK_COMMENTS_FILE_NAME),
+        )?,
         envelope_sha256: envelope_sha256(bundle_dir)?,
         documents,
     })

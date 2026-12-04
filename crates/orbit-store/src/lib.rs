@@ -102,6 +102,20 @@ pub mod test_support {
     pub fn job_run_rows_hydrated() -> u64 {
         crate::repository::job_run::job_run_rows_hydrated()
     }
+
+    /// Arm the next JSONL append targeting `path` to fail right after
+    /// `repair_jsonl_tail`, optionally writing `partial_bytes` of the
+    /// uncommitted replacement row first.
+    pub fn fail_next_jsonl_append_after_repair(path: std::path::PathBuf, partial_bytes: usize) {
+        crate::driver::file::task_bundle::bundle_io::jsonl_append_fault::set(path, partial_bytes);
+    }
+
+    /// Arm the next `PendingWriteGuard` drop on `bundle_dir` to skip abort
+    /// recovery, simulating a process crash that leaves `.pending-write.yaml`
+    /// on disk.
+    pub fn abandon_next_pending_write(bundle_dir: std::path::PathBuf) {
+        crate::driver::file::task_bundle::bundle_io::pending_drop_fault::set_abandon(bundle_dir);
+    }
 }
 
 use chrono::{DateTime, Utc};

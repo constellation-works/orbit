@@ -20,7 +20,7 @@ use crate::boundary::v2::{
 };
 use crate::boundary::v2_bundle::{TaskBundleV2, TaskDocumentV2};
 use crate::contract::{ClaimCommitEffects, ClaimEvidence, ClaimRun};
-use crate::driver::file::task_bundle::truncate_jsonl_file;
+use crate::driver::file::task_bundle::{jsonl_valid_prefix_len, truncate_jsonl_file};
 
 impl TaskCommitBoundary {
     /// Measure the failure's committed task, while its bundle is still locked,
@@ -129,11 +129,7 @@ impl TaskCommitBoundary {
                 .bundle_store
                 .bundle_path(&intent.task_id)?
                 .join(TASK_COMMENTS_FILE_NAME);
-            intent.evidence.comments_len = Some(match std::fs::metadata(path) {
-                Ok(m) => m.len(),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => 0,
-                Err(e) => return Err(e.into()),
-            });
+            intent.evidence.comments_len = Some(jsonl_valid_prefix_len(&path)?);
             let next = crate::boundary::v2::sequencing::next_sequence(&bundle.comments, "C-");
             for (offset, (by, message)) in comments.into_iter().enumerate() {
                 let comment = TaskCommentRowV2 {

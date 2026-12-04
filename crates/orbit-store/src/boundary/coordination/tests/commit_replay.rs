@@ -251,3 +251,175 @@ fn journal_retention_keeps_an_interrupted_decision_for_its_replay() {
         "a claim whose decisions were pruned still replays its receipt"
     );
 }
+
+#[test]
+fn a_commit_interrupted_during_tail_repair_replays_once_and_settles() {
+    use crate::TaskHistoryRepository;
+    use crate::contract::{ClaimEvidence, ClaimMutation};
+    use crate::driver::file::task_bundle::bundle_io::jsonl_append_fault;
+    use orbit_types::task::{TASK_COMMENTS_FILE_NAME, TASK_EVENTS_FILE_NAME};
+
+    let reference = Owner::open(1);
+    let ref_admitted = reference.admit("ref");
+    let before_bind = history_len(&reference, &ref_admitted.claim.task_id);
+    ref_admitted.bind(&reference.boundary);
+    let expected_bind = appended(&reference, &ref_admitted.claim.task_id, before_bind);
+    reference
+        .boundary
+        .mutate_execution_claim(
+            Some(&ref_admitted.worker()),
+            "ref-seed",
+            &ClaimMutation::Evidence(ClaimEvidence {
+                comment: Some("existing".into()),
+                ..Default::default()
+            }),
+        )
+        .expect("seed existing comment");
+    let before_evidence = history_len(&reference, &ref_admitted.claim.task_id);
+    reference
+        .boundary
+        .mutate_execution_claim(
+            Some(&ref_admitted.worker()),
+            "ref-evidence",
+            &ClaimMutation::Evidence(ClaimEvidence {
+                comment: Some("settled comment".into()),
+                ..Default::default()
+            }),
+        )
+        .expect("reference evidence");
+    let expected_evidence = appended(&reference, &ref_admitted.claim.task_id, before_evidence);
+    assert!(!expected_bind.is_empty());
+    assert!(!expected_evidence.is_empty());
+
+    let comments_of = |owner: &Owner, task_id: &str| -> Vec<String> {
+        TaskHistoryRepository {
+            store: std::sync::Arc::clone(&owner.tasks),
+        }
+        .get_task_comments(task_id)
+        .expect("read comments")
+        .expect("task exists")
+        .into_iter()
+        .map(|comment| comment.message)
+        .collect()
+    };
+
+    for partial_bytes in [0usize, 12] {
+        // 1. Bind interrupted during events.jsonl tail repair.
+        let owner = Owner::open(1);
+        let admitted = owner.admit("torn-bind");
+        let task_id = admitted.claim.task_id.clone();
+        let bundle_dir = owner
+            .boundary
+            .bundle_store
+            .bundle_path(&task_id)
+            .expect("bundle dir");
+        let events_path = bundle_dir.join(TASK_EVENTS_FILE_NAME);
+        let before = history_len(&owner, &task_id);
+        let mut raw_events = std::fs::read(&events_path).expect("read events");
+        raw_events.extend_from_slice(b"{\"event\":\"torn");
+        std::fs::write(&events_path, raw_events).expect("write torn events tail");
+
+        jsonl_append_fault::set(events_path.clone(), partial_bytes);
+        admitted
+            .try_bind(&owner.boundary)
+            .expect_err("bind interrupted during events tail repair");
+        assert_eq!(leases(&owner).len(), 1);
+        owner
+            .boundary
+            .bundle_store
+            .read_bundle_lightweight(&task_id)
+            .expect_err("bundle read refused until replay");
+
+        assert_eq!(
+            appended(&owner, &task_id, before),
+            expected_bind,
+            "partial={partial_bytes}: bind events replay once"
+        );
+        assert!(leases(&owner).is_empty());
+        assert!(
+            owner
+                .boundary
+                .store
+                .unsettled_task_commit_journal(owner.boundary.workspace_id())
+                .expect("journal")
+                .is_empty()
+        );
+        assert_eq!(
+            admitted.bind(&owner.boundary).phase,
+            ExecutionClaimPhase::Running
+        );
+        assert_eq!(appended(&owner, &task_id, before), expected_bind);
+
+        // 2. Claim evidence interrupted during comments.jsonl tail repair (with
+        //    pre-existing torn tails on both events.jsonl and comments.jsonl).
+        owner
+            .boundary
+            .mutate_execution_claim(
+                Some(&admitted.worker()),
+                "seed-existing",
+                &ClaimMutation::Evidence(ClaimEvidence {
+                    comment: Some("existing".into()),
+                    ..Default::default()
+                }),
+            )
+            .expect("seed existing comment");
+        let comments_path = bundle_dir.join(TASK_COMMENTS_FILE_NAME);
+        let mut raw_comments = std::fs::read(&comments_path).expect("read comments");
+        raw_comments.extend_from_slice(b"{\"body\":\"caf\xC3");
+        std::fs::write(&comments_path, raw_comments).expect("write torn comments tail");
+        let mut raw_events = std::fs::read(&events_path).expect("read events");
+        raw_events.extend_from_slice(b"{\"event\":\"torn");
+        std::fs::write(&events_path, raw_events).expect("write torn events tail");
+        let before_ev = history_len(&owner, &task_id);
+
+        jsonl_append_fault::set(comments_path.clone(), partial_bytes);
+        owner
+            .boundary
+            .mutate_execution_claim(
+                Some(&admitted.worker()),
+                "torn-evidence",
+                &ClaimMutation::Evidence(ClaimEvidence {
+                    comment: Some("settled comment".into()),
+                    ..Default::default()
+                }),
+            )
+            .expect_err("evidence interrupted during comments tail repair");
+        assert_eq!(leases(&owner).len(), 1);
+
+        assert_eq!(
+            appended(&owner, &task_id, before_ev),
+            expected_evidence,
+            "partial={partial_bytes}: evidence events replay once"
+        );
+        assert_eq!(
+            comments_of(&owner, &task_id),
+            vec!["existing", "settled comment"],
+            "partial={partial_bytes}: evidence comment replays once"
+        );
+        assert!(leases(&owner).is_empty());
+        assert!(
+            owner
+                .boundary
+                .store
+                .unsettled_task_commit_journal(owner.boundary.workspace_id())
+                .expect("journal")
+                .is_empty()
+        );
+        let replayed = owner
+            .boundary
+            .mutate_execution_claim(
+                Some(&admitted.worker()),
+                "torn-evidence",
+                &ClaimMutation::Evidence(ClaimEvidence {
+                    comment: Some("settled comment".into()),
+                    ..Default::default()
+                }),
+            )
+            .expect("replay receipt");
+        assert_eq!(replayed.phase, ExecutionClaimPhase::Running);
+        assert_eq!(
+            comments_of(&owner, &task_id),
+            vec!["existing", "settled comment"]
+        );
+    }
+}
