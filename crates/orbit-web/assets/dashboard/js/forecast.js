@@ -32,7 +32,7 @@ import {
   COMPLEXITY_LABELS, scheduleShowsReview,
 } from './forecast-shared.js';
 import {
-  UNREPORTED_FORECAST_REASON, SUBSET_REASON, UNSUPPORTED_RETURN_TAIL_SUBSET_REASON, forecastMetricReason, forecastBoundedGap, forecastUnavailableInfo, forecastBaselineFigures, formatForecastHours,
+  UNREPORTED_FORECAST_REASON, SUBSET_REASON, UNSUPPORTED_RETURN_TAIL_SUBSET_REASON, forecastDrainReason, forecastMetricReason, forecastBoundedGap, forecastUnavailableInfo, forecastBaselineFigures, formatForecastHours,
   formatForecastQuantileRange, formatForecastTokens, formatForecastUsd, fmtParallelism, fmtRank, fmtRate,
   fmtShare, forecastCount, hasHorizonCensoringEvidence, hasUnsupportedReturnTail, num, quantilePair, recordedPoolsContainGaps,
   regressionGapBecause, regressionHistoryIsAbsent, returnTailUnforecastableCount, forecastDrainScope,
@@ -596,20 +596,6 @@ function metricReason(scenario, quantiles, metric) {
   return forecastMetricReason(scenario, quantiles, metric, view.payload.arrivals);
 }
 
-function drainReason(scenario, quantiles) {
-  if (quantiles?.p90 != null) return null;
-  const { source, coverage } = scenario;
-  const unsupportedTail = hasUnsupportedReturnTail(source, coverage);
-  if (source?.schedulable_subset) return unsupportedTail ? UNSUPPORTED_RETURN_TAIL_SUBSET_REASON : SUBSET_REASON;
-  if (quantiles?.p50 != null) {
-    if (unsupportedTail) return "p90 unknown: a blocked task has an unsupported return tail.";
-    return hasHorizonCensoringEvidence(source, coverage) ? "p90 beyond the 90-day horizon." : `${UNREPORTED_FORECAST_REASON}.`;
-  }
-  if (coverage.no_history) return "Some tasks have no history.";
-  if (unsupportedTail) return "Unsupported return tail: recorded return waits run out before 90 days.";
-  return hasHorizonCensoringEvidence(source, coverage) ? "Beyond the 90-day horizon." : `${UNREPORTED_FORECAST_REASON}.`;
-}
-
 function costedLine(scenario) {
   const { tasks, uncosted } = scenario.coverage;
   if (![tasks, uncosted].every((count) => Number.isSafeInteger(count) && count >= 0)
@@ -694,7 +680,7 @@ function adjustedTiles(scenario) {
   const criticalPath = rangeText(source.critical_path_hours, formatForecastHours);
   return [
     totalTile("Time to drain", tileValue(source.time_to_drain_hours, formatForecastHours, "Unknown"), [
-      drainReason(scenario, source.time_to_drain_hours),
+      forecastDrainReason(scenario, source.time_to_drain_hours),
       scenario.key === "proposed" ? drainDelta(source.time_to_drain_hours, view.payload.forecast?.time_to_drain_hours) : null,
       drainOdds(source),
       parallelism ? `Effective parallelism ${parallelism} of ${inputs.concurrency ?? "?"} slots, averaged over the drain.` : null,
