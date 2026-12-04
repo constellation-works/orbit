@@ -133,7 +133,7 @@ impl OmittedAttachment {
     fn validate(&self) -> Result<(), OrbitError> {
         validate_orb_task_id(&self.task_id)?;
         validate_relative_artifact_path(&self.path)?;
-        if !is_sha256_hex(&self.sha256) {
+        if !orbit_types::identity::is_lower_sha256_hex(&self.sha256) {
             return Err(OrbitError::InvalidInput(format!(
                 "omitted attachment '{}' for task '{}' has an invalid sha256",
                 self.path, self.task_id
@@ -665,11 +665,4 @@ fn policy_error(task_id: &str, path: &str, reason: &str) -> OrbitError {
 
 fn invalid_identity(error: orbit_types::identity::IdentityError) -> OrbitError {
     OrbitError::InvalidInput(error.to_string())
-}
-
-fn is_sha256_hex(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }

@@ -115,7 +115,7 @@ pub(super) fn read_generation(file: &mut File) -> Result<String, OrbitError> {
     }
     let digest = record.strip_prefix("1:").and_then(|s| s.strip_suffix('\n'));
     match digest {
-        Some(s) if s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()) => Ok(s.into()),
+        Some(s) if orbit_types::identity::is_sha256_hex(s) => Ok(s.into()),
         _ => Err(refusal::upgrade_admission_refusal(
             UpgradeAdmissionRefusalKind::Other,
             "invalid generation record",

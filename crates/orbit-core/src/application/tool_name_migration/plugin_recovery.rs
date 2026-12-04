@@ -23,7 +23,7 @@ const MAX_LEGACY_MIXED_ITEMS: usize = 10;
 fn plugin_tool_original_path(global_root: &Path, digest: &str) -> Option<PathBuf> {
     // The database value is not a path component until it is a SHA-256 hex
     // digest. A malformed or absent digest never supplies consent evidence.
-    (digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit())).then(|| {
+    orbit_types::identity::is_sha256_hex(digest).then(|| {
         global_root
             .join("state/plugin-tool-name-originals")
             .join(format!("{digest}.yaml"))
