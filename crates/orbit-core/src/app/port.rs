@@ -47,6 +47,7 @@ pub(crate) use super::review::{
 };
 pub(crate) use super::routine::ResidentRoutineStatus;
 pub(crate) use super::run::TaskPort as TaskJob;
+pub(crate) use super::workspace::DoctorWorkspaceConvergence;
 pub(crate) use crate::unit::admission::{
     DistributedPort as DistributedAdmission, JobPort as JobAdmission,
 };
