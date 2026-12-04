@@ -1697,6 +1697,22 @@ for task_entry in "$core_src"/app/task/*; do
   task_flows+=("app/task/${task_entry##*/}")
 done
 
+# [ORB-31629] The host and doctor apps name the browser kit through `orbit-exec`.
+# `crate::bootstrap::browser_kit` is a `test-support` fixture alias, so a production
+# path through it is the reversed `application -> bootstrap` edge. Only that path is
+# checked here: their other `crate::bootstrap` and `crate::composition` imports are
+# outside this change.
+for kit_app in host doctor; do
+  if [[ ! -d "$core_src/app/$kit_app" ]]; then
+    echo "dependency scan path missing: $core_src/app/$kit_app" >&2
+    exit 1
+  fi
+  if ! super_chains_into "$core_src/app" "$kit_app" 'crate::bootstrap::browser_kit' named-path; then
+    echo "orbit-core app::${kit_app} must name the browser kit through orbit_exec, not crate::bootstrap::browser_kit"
+    fail=1
+  fi
+done
+
 # These moved application subjects still reach adapters or the joiners only
 # through application-owned ports.
 for moved_subject in app/gc app/review app/automation unit/landing unit/managed_asset unit/sweep_filing unit/backlog_forecast unit/workspace_auto unit/admission unit/distributed unit/crew_pool app/run "${task_flows[@]}"; do

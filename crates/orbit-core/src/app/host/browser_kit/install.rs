@@ -6,16 +6,15 @@
 //! unpacked libraries and the operator's own `env.sh` stay untouched, and
 //! only the verification record is added.
 
-use std::path::Path;
-use std::process::Command;
-
-use crate::bootstrap::browser_kit::{
+use orbit_common::fs::io::{atomic_write_text, create_private_dir_all};
+use orbit_common::{Env, OrbitError};
+use orbit_exec::browser_kit::{
     BROWSERS_PATH_ENV, KitInspection, KitLayout, MANAGED_ENV_SCRIPT_HEADER, MODULE_ENV,
     PIXEL_HELPER_PACKAGE, PIXEL_HELPER_VERSION, PLAYWRIGHT_VERSION,
 };
-use orbit_common::fs::io::{atomic_write_text, create_private_dir_all};
-use orbit_common::{Env, OrbitError};
 use serde::Serialize;
+use std::path::Path;
+use std::process::Command;
 
 use super::host::{require_host_operator, require_tool, run_streaming, sh_quote};
 use super::status::{KitStatus, kit_status};

@@ -74,6 +74,8 @@ SCAN_DIRECTORIES = (
     "crates/orbit-core/src/app/search",
     "crates/orbit-core/src/app/evolution",
     "crates/orbit-core/src/app/crew_memory",
+    "crates/orbit-core/src/app/host",
+    "crates/orbit-core/src/app/doctor",
     "crates/orbit-core/src/composition",
     "crates/orbit-core/src/runtime",
     "crates/orbit-core/src/adapter",
