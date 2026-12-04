@@ -15,9 +15,10 @@ pub use title::{FRICTION_TITLE_MAX_CHARS, derive_title, effective_title, normali
 
 /// Default friction tags and their human-readable glosses.
 ///
-/// This list seeds `.orbit/frictions/tags.yaml` for new workspaces, is merged
-/// into existing files when a later default is missing, and keeps tool-schema
-/// affordances aligned with the default validator vocabulary.
+/// This list seeds `.orbit/frictions/tags.yaml` when the file is missing. For a
+/// valid existing file, loads leave the file untouched and merge missing
+/// defaults into the in-memory taxonomy. It also keeps tool-schema affordances
+/// aligned with the default validator vocabulary.
 pub const DEFAULT_FRICTION_TAGS: &[(&str, &str)] = &[
     (
         "automation",
