@@ -289,14 +289,18 @@ fn exercise_child(case: &str) {
 
 fn invoke() -> Result<(), orbit_common::OrbitError> {
     if std::env::var("ORBIT_SSH_TRANSPORT").unwrap() == "proxy" {
-        serve_mcp_remote_proxy(RemoteProxyArgs {
-            ssh_host: "orbit-fixture".to_string(),
-            orchestrator: None,
-            authority: McpSessionAuthority::Agent,
-            toolsets: orbit_types::tool::McpToolsetSelection::default_only(),
-        })
+        serve_mcp_remote_proxy(
+            RemoteProxyArgs {
+                ssh_host: "orbit-fixture".to_string(),
+                orchestrator: None,
+                authority: McpSessionAuthority::Agent,
+                toolsets: orbit_types::tool::McpToolsetSelection::default_only(),
+            },
+            &orbit_common::Env::capture(),
+        )
     } else {
         let probe = SshDestinationProbe::new(
+            &orbit_common::Env::capture(),
             "fixture".to_string(),
             Duration::from_secs(5),
             Duration::from_secs(5),

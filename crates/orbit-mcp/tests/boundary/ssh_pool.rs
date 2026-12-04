@@ -136,6 +136,7 @@ fn probe_for(
     orchestrator: Option<&str>,
 ) -> SshDestinationProbe {
     SshDestinationProbe::new(
+        &orbit_common::Env::capture(),
         "hm_caller".into(),
         probe_timeout,
         delivery_timeout,

@@ -244,6 +244,7 @@ fn exercise_child() {
     let row = std::env::var(CHILD).unwrap();
     let expected = std::env::var("ORBIT_STUB_EXPECT").unwrap();
     let probe = SshDestinationProbe::new(
+        &orbit_common::Env::capture(),
         "hm_follower".to_string(),
         Duration::from_secs(10),
         Duration::from_secs(10),

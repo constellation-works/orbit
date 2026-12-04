@@ -51,7 +51,7 @@ mod unix {
             orbit_common::fs::io::create_private_dir_all(&root).expect("private fixture root");
             orbit_config::seed_default_config(&root.join("config.toml"), None)
                 .expect("fixture config");
-            orbit_registry::ensure_machine_identity(&root, || {
+            orbit_registry::ensure_machine_identity(&orbit_common::Env::capture(), &root, || {
                 Ok(orbit_registry::NewMachineIdentity {
                     name: "resume-test".into(),
                     task_prefix: "RT".into(),

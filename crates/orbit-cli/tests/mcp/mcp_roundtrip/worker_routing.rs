@@ -167,6 +167,7 @@ fn claimed_worker_reads_owner_records_and_preserves_workspace_routing() {
     let follower = FederatedMcpHost::new(
         vec![Destination::ssh("owner-ssh", &owner_machine_id)],
         std::sync::Arc::new(SshDestinationProbe::new(
+            &orbit_common::Env::capture(),
             worker_machine_id.clone(),
             RESPONSE_TIMEOUT,
             RESPONSE_TIMEOUT,

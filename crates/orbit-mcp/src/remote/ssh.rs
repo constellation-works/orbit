@@ -37,8 +37,12 @@ pub(crate) enum SshConnection {
 /// include is then a different path, the missing file is skipped, and these
 /// defaults, including the relative `%C` fallback, override an explicit
 /// opt-out. `~` has expanded from `HOME` for as long as `Include` has existed.
-pub(crate) fn ssh_command(target: &str, connection: SshConnection) -> Result<Command, OrbitError> {
-    let sockets = ssh_socket_dir(&orbit_common::Env::capture())?;
+pub(crate) fn ssh_command(
+    env: &orbit_common::Env,
+    target: &str,
+    connection: SshConnection,
+) -> Result<Command, OrbitError> {
+    let sockets = ssh_socket_dir(env)?;
     prepare_socket_dir(&sockets).map_err(|error| {
         OrbitError::Io(format!(
             "prepare SSH socket directory '{}': {error}",

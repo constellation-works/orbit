@@ -92,14 +92,11 @@ pub(crate) fn resumed_session(env: &Env) -> Option<Resumed> {
     })
 }
 
-fn lifecycle() -> Lifecycle {
+fn lifecycle(env: &Env) -> Lifecycle {
     if generation::process_participation().is_none() {
         return Lifecycle::Continue;
     }
-    if let Some(executable) = generation::handover_target(
-        &orbit_common::Env::capture(),
-        Some(generation::RESUME_MCP_STDIO),
-    ) {
+    if let Some(executable) = generation::handover_target(env, Some(generation::RESUME_MCP_STDIO)) {
         return Lifecycle::HandOver(executable);
     }
     if generation::pending_switch_for_this_process().is_some() {
@@ -114,13 +111,14 @@ pub(crate) async fn serve(
     server: OrbitToolServer,
     resumed: Option<Resumed>,
     interval: Duration,
+    env: &Env,
 ) -> Result<StdioExit, OrbitError> {
     #[cfg(unix)]
     if let Some(stdin) = unix::NonBlockingStdin::new() {
-        return serve_handing_over(server, resumed, stdin, interval).await;
+        return serve_handing_over(server, resumed, stdin, interval, env).await;
     }
     #[cfg(not(unix))]
-    let _ = interval;
+    let _ = (interval, env);
     serve_plain(server, resumed).await
 }
 
@@ -206,6 +204,7 @@ async fn serve_handing_over(
     resumed: Option<Resumed>,
     stdin: unix::NonBlockingStdin,
     check_interval: Duration,
+    env: &Env,
 ) -> Result<StdioExit, OrbitError> {
     let tracker = Arc::new(Mutex::new(tracking::Tracker::default()));
     let undelivered = Arc::new(AtomicUsize::new(0));
@@ -297,7 +296,8 @@ async fn serve_handing_over(
         if !tracking::stdio_session_is_idle(&tracker, &undelivered) {
             continue;
         }
-        let decision = tokio::task::spawn_blocking(lifecycle)
+        let lifecycle_env = env.clone();
+        let decision = tokio::task::spawn_blocking(move || lifecycle(&lifecycle_env))
             .await
             .unwrap_or(Lifecycle::Continue);
         if matches!(decision, Lifecycle::Continue)

@@ -167,6 +167,7 @@ pub async fn serve_stdio_with_context(
         server,
         stdio_session::resumed_session(env),
         stdio_session::lifecycle_interval(env),
+        env,
     )
     .await
 }
@@ -184,6 +185,7 @@ pub async fn serve_internal_drain_stdio(
         server,
         stdio_session::resumed_session(env),
         stdio_session::lifecycle_interval(env),
+        env,
     )
     .await
 }

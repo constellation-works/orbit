@@ -113,6 +113,7 @@ pub(crate) fn federated_aggregate_client(
             identity.session_context.clone(),
         )),
         Arc::new(federated::SshDestinationProbe::new(
+            env,
             identity.process_machine_id.clone(),
             federated::DEFAULT_PROBE_TIMEOUT,
             federated::DEFAULT_ROUTED_DELIVERY_TIMEOUT,
@@ -209,6 +210,7 @@ pub(in super::super) fn serve_mcp_federated_stdio(
             identity.session_context.clone(),
         )),
         Arc::new(federated::SshDestinationProbe::new(
+            env,
             identity.process_machine_id.clone(),
             federated::DEFAULT_PROBE_TIMEOUT,
             federated::DEFAULT_ROUTED_DELIVERY_TIMEOUT,

@@ -408,6 +408,7 @@ fn federated(
     FederatedMcpHost::new(
         vec![Destination::ssh("owner-ssh", owner_machine)],
         std::sync::Arc::new(SshDestinationProbe::new(
+            &orbit_common::Env::capture(),
             follower_machine.to_string(),
             Duration::from_secs(60),
             Duration::from_secs(60),

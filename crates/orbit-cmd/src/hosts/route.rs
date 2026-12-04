@@ -107,6 +107,7 @@ pub fn routed_client(
     .filter(|destination| !destination.is_local())
     .collect::<Vec<_>>();
     let probe = SshDestinationProbe::new(
+        &super::host_route_env(),
         caller_machine_id.to_string(),
         DEFAULT_PROBE_TIMEOUT,
         DEFAULT_ROUTED_DELIVERY_TIMEOUT,

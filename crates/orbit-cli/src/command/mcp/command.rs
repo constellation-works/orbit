@@ -173,17 +173,20 @@ impl ServeArgs {
                             .to_string(),
                     )
                 })?;
-                orbit_mcp::serve_mcp_remote_proxy(RemoteProxyArgs {
-                    ssh_host,
-                    orchestrator: self.orchestrator,
-                    authority: requested_authority(self.operator),
-                    toolsets: resolve_mcp_toolsets(
-                        &global_root,
-                        self.role.as_deref().or(self.operator.then_some("operator")),
-                        self.toolset.as_deref(),
-                        env,
-                    )?,
-                })?
+                orbit_mcp::serve_mcp_remote_proxy(
+                    RemoteProxyArgs {
+                        ssh_host,
+                        orchestrator: self.orchestrator,
+                        authority: requested_authority(self.operator),
+                        toolsets: resolve_mcp_toolsets(
+                            &global_root,
+                            self.role.as_deref().or(self.operator.then_some("operator")),
+                            self.toolset.as_deref(),
+                            env,
+                        )?,
+                    },
+                    env,
+                )?
             }
             Some(ServeMode::Federated) => {
                 if let Some(ssh_host) = self.ssh_host {

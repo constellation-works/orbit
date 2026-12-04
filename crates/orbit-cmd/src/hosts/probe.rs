@@ -62,6 +62,7 @@ fn probe_ssh_with_timeout(
     timeout: Duration,
 ) -> Result<LiveHost, OrbitError> {
     let probe = SshDestinationProbe::new(
+        &super::host_route_env(),
         caller_machine_id.to_string(),
         timeout,
         DEFAULT_ROUTED_DELIVERY_TIMEOUT,

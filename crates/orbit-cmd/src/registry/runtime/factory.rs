@@ -211,7 +211,8 @@ impl RegisteredRuntimeFactory {
         cwd: &Path,
         root_override: Option<&Path>,
     ) -> Result<OrbitRuntimeRoots, OrbitError> {
-        let hint = workspace_root_hint(cwd);
+        let env = orbit_core::app::host::composition_env();
+        let hint = workspace_root_hint(&env, cwd);
         Opening::resolve_roots_for_cwd(cwd, root_override, hint.as_ref())
     }
 
@@ -219,7 +220,8 @@ impl RegisteredRuntimeFactory {
         cwd: &Path,
         root_override: Option<&Path>,
     ) -> Result<OrbitRuntimeRoots, OrbitError> {
-        let hint = bootstrap_workspace_root_hint(cwd);
+        let env = orbit_core::app::host::composition_env();
+        let hint = bootstrap_workspace_root_hint(&env, cwd);
         Opening::resolve_bootstrap_roots_for_cwd(cwd, root_override, hint.as_ref())
     }
 
@@ -227,9 +229,10 @@ impl RegisteredRuntimeFactory {
         cwd: &Path,
         root_override: Option<&Path>,
     ) -> Result<Option<ResolvedOrbitRoots>, OrbitError> {
-        let hint = workspace_root_hint(cwd);
+        let env = orbit_core::app::host::composition_env();
+        let hint = workspace_root_hint(&env, cwd);
         orbit_runtime::try_resolve_initialized_roots_with_hint(
-            &orbit_core::app::host::composition_env(),
+            &env,
             cwd,
             root_override,
             hint.as_ref(),
@@ -259,12 +262,9 @@ impl RegisteredRuntimeFactory {
     pub fn try_resolve_initialized_cwd_roots(
         cwd: &Path,
     ) -> Result<Option<ResolvedOrbitRoots>, OrbitError> {
-        let hint = workspace_root_hint(cwd);
-        orbit_runtime::try_resolve_initialized_cwd_roots_with_hint(
-            &orbit_core::app::host::composition_env(),
-            cwd,
-            hint.as_ref(),
-        )
+        let env = orbit_core::app::host::composition_env();
+        let hint = workspace_root_hint(&env, cwd);
+        orbit_runtime::try_resolve_initialized_cwd_roots_with_hint(&env, cwd, hint.as_ref())
     }
 
     /// Bootstrap a CLI runtime from `--root` and/or `--workspace`.
@@ -664,6 +664,7 @@ impl RegisteredRuntimeFactory {
         host_fallback: bool,
     ) -> Result<Opening, OrbitError> {
         let read_only = access != OpenAccess::Write;
+        let env = orbit_core::app::host::composition_env();
         let explicit_selector = workspace_selector
             .map(str::trim)
             .filter(|value| !value.is_empty())
@@ -672,7 +673,7 @@ impl RegisteredRuntimeFactory {
             if root_override.is_some() {
                 None
             } else {
-                managed_workspace_selector_from_env(&orbit_core::app::host::composition_env())
+                managed_workspace_selector_from_env(&env)
             }
         });
         let Some(selector) = selector else {
@@ -683,11 +684,9 @@ impl RegisteredRuntimeFactory {
             // before; the error surfaces from the re-read once roots resolve.
             let preloaded = match root_override {
                 Some(_) => None,
-                None => {
-                    orbit_runtime::resolve_global_root(&orbit_core::app::host::composition_env())
-                        .and_then(|global_root| RuntimeOpenInputs::read(&global_root))
-                        .ok()
-                }
+                None => orbit_runtime::resolve_global_root(&env)
+                    .and_then(|global_root| RuntimeOpenInputs::read(&global_root))
+                    .ok(),
             };
             let hint = preloaded
                 .as_ref()

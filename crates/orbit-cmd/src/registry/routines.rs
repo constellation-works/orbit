@@ -371,12 +371,12 @@ pub fn run_sweep(
     options: SweepOptions,
     workspace_selector: Option<&str>,
 ) -> Result<SweepOutcome, OrbitError> {
-    let global_root =
-        workspace_registry::global_orbit_dir(&orbit_core::app::host::composition_env())?;
+    let env = orbit_core::app::host::composition_env();
+    let global_root = workspace_registry::global_orbit_dir(&env)?;
     let environment = RegistryRoutineEnvironment::load(&global_root, workspace_selector)?;
     orbit_core::app::routine::run_sweep(
         orbit_core::app::workspace::store_opener(),
-        &orbit_core::app::host::composition_env(),
+        &env,
         options,
         environment.local_machine(),
         &environment,

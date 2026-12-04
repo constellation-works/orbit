@@ -734,6 +734,7 @@ impl ServerMcpHost {
             );
             context.workspace = Some(binding.owner_destination.clone());
             let probe = federated::SshDestinationProbe::new(
+                &self.env,
                 self.process_machine_id.clone(),
                 federated::DEFAULT_PROBE_TIMEOUT,
                 federated::DEFAULT_ROUTED_DELIVERY_TIMEOUT,

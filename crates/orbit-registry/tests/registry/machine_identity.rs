@@ -25,7 +25,12 @@ fn concurrent_ensure_on_absent_root_creates_one_identity() {
             .map(|_| {
                 scope.spawn(|| {
                     barrier.wait();
-                    ensure_machine_identity(root, requested("dk-server-1", "DE")).expect("ensure")
+                    ensure_machine_identity(
+                        &orbit_common::Env::capture(),
+                        root,
+                        requested("dk-server-1", "DE"),
+                    )
+                    .expect("ensure")
                 })
             })
             .collect();
