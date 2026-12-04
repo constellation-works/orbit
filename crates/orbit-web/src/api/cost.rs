@@ -7,11 +7,11 @@ use axum::response::{IntoResponse, Json, Response};
 use orbit_core::app::run::{Command, MetricsWindow, exec};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::sync::Arc;
 
 use super::map_runtime_error;
 use crate::runtime_memo::{DASHBOARD_POLL_MEMO_TTL, Served};
-use crate::state::WsCore;
-use crate::state::{DashboardState, Ws};
+use crate::state::{CachedWs, DashboardState};
 
 /// Query-string shape for `GET /api/cost`.
 ///
@@ -25,7 +25,7 @@ pub(super) struct CostQuery {
 
 pub(super) async fn cost(
     State(state): State<DashboardState>,
-    workspace: Ws,
+    workspace: CachedWs,
     Query(query): Query<CostQuery>,
 ) -> Response {
     match served_cost(&state, workspace, &query).await {
@@ -36,7 +36,7 @@ pub(super) async fn cost(
 
 async fn served_cost(
     state: &DashboardState,
-    Ws(runtime): Ws,
+    ws: CachedWs,
     query: &CostQuery,
 ) -> Result<Served<Value>, Box<Response>> {
     let window = match query.window.as_deref() {
@@ -51,11 +51,11 @@ async fn served_cost(
             )
         })?,
     };
-    let WsCore(core) = WsCore::over(&runtime, state.session());
+    let core = Arc::clone(&ws.core);
     state
         .cost_memo()
         .get_or_compute(
-            &runtime,
+            ws.runtime(),
             window.as_str().to_string(),
             DASHBOARD_POLL_MEMO_TTL,
             move || {

@@ -53,7 +53,7 @@ use std::path::Path as FsPath;
 use super::routines::{action_capability, authorization_denied, authorized_caller};
 use super::{blocking, not_found, validate_id};
 use crate::plugin_page::{ActionBinding, CallRefused, ConfirmationRefused};
-use crate::state::{DashboardState, PluginPanelWs, WsCore};
+use crate::state::{CachedWs, DashboardState, WsCore};
 
 /// Maximum serialized tool output retained or returned for one panel.
 pub(crate) const PANEL_OUTPUT_LIMIT_BYTES: usize = 256 * 1024;
@@ -175,7 +175,7 @@ fn plugin_write_error(error: orbit_common::OrbitError) -> Response {
 
 pub(super) async fn read_panel(
     State(state): State<DashboardState>,
-    workspace: PluginPanelWs,
+    workspace: CachedWs,
     Path((namespace, panel)): Path<(String, String)>,
 ) -> Response {
     // Both are manifest-shaped identifiers; rejecting anything else keeps a
@@ -201,10 +201,14 @@ pub(super) async fn read_panel(
         Err(OrbitError::NotFound { id, .. }) => return not_found(id),
         Err(error) => return super::map_runtime_error(error),
     };
-    match workspace
-        .read_cached(&state, (namespace, panel), read.ttl(), move || {
-            read.read().map(bounded_panel_response)
-        })
+    match state
+        .plugin_panel_memo()
+        .get_or_compute(
+            workspace.runtime(),
+            (namespace, panel),
+            read.ttl(),
+            move || read.read().map(bounded_panel_response),
+        )
         .await
     {
         Ok(served) => Json((*served.body).clone()).into_response(),
@@ -215,7 +219,7 @@ pub(super) async fn read_panel(
 
 pub(super) async fn read_page(
     State(state): State<DashboardState>,
-    workspace: PluginPanelWs,
+    workspace: CachedWs,
     headers: HeaderMap,
     Path((namespace, page)): Path<(String, String)>,
 ) -> Response {
@@ -235,7 +239,7 @@ pub(super) async fn read_page(
 /// data here; only the dashboard that writes the document runs them, under
 /// its own policy.
 pub(super) async fn read_page_parts(
-    workspace: PluginPanelWs,
+    workspace: CachedWs,
     Path((namespace, page)): Path<(String, String)>,
 ) -> Response {
     let source = match active_page(&workspace, namespace, page).await {
@@ -253,7 +257,7 @@ pub(super) async fn read_page_parts(
 /// is not served: a malformed id, or a 404 for an unknown page or a plugin
 /// that is inactive or disabled in this workspace.
 async fn active_page(
-    workspace: &PluginPanelWs,
+    workspace: &CachedWs,
     namespace: String,
     page: String,
 ) -> Result<orbit_core::app::plugin::PageSource, Box<Response>> {
@@ -316,7 +320,7 @@ pub(super) fn page_document_response(document: &crate::plugin_page::PageDocument
 
 pub(super) async fn call_page(
     State(state): State<DashboardState>,
-    workspace: PluginPanelWs,
+    workspace: CachedWs,
     Path((namespace, page)): Path<(String, String)>,
     Json(body): Json<Value>,
 ) -> Response {
@@ -403,7 +407,7 @@ fn action_request(body: &Value) -> Result<(String, Value), Box<Response>> {
 
 pub(super) async fn confirm_page_action(
     State(state): State<DashboardState>,
-    workspace: PluginPanelWs,
+    workspace: CachedWs,
     Path((namespace, page)): Path<(String, String)>,
     Json(body): Json<Value>,
 ) -> Response {
@@ -481,7 +485,7 @@ pub(super) async fn confirm_page_action(
 /// is written, as for the check that issued it.
 pub(super) async fn cancel_page_action(
     State(state): State<DashboardState>,
-    workspace: PluginPanelWs,
+    workspace: CachedWs,
     Path((namespace, page)): Path<(String, String)>,
     Json(body): Json<Value>,
 ) -> Response {
@@ -519,7 +523,7 @@ pub(super) async fn cancel_page_action(
 
 pub(super) async fn run_page_action(
     State(state): State<DashboardState>,
-    workspace: PluginPanelWs,
+    workspace: CachedWs,
     Path((namespace, page)): Path<(String, String)>,
     Json(body): Json<Value>,
 ) -> Response {

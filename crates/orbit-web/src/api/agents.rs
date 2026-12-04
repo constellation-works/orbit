@@ -19,8 +19,8 @@ use orbit_core::app::agent::{AgentFacts, AgentQuery, AgentRole, CiFailureQuery, 
 use serde::Deserialize;
 
 use super::{bad_request, blocking, map_runtime_error};
-use crate::runtime_memo::{AGENT_SCAN_TTL, Served};
-use crate::state::{AgentsWs, DashboardState, WsCore};
+use crate::runtime_memo::{AGENT_SCAN_STALE_LIMIT, AGENT_SCAN_TTL, Served};
+use crate::state::{CachedWs, DashboardState, WsCore};
 
 /// Query string for the agent scorecard routes.
 #[derive(Debug, Default, Deserialize)]
@@ -97,7 +97,7 @@ pub(super) struct CiFailureSelection {
 
 pub(super) async fn agent_scorecard(
     State(state): State<DashboardState>,
-    ws: AgentsWs,
+    ws: CachedWs,
     Path(role): Path<String>,
     Query(query): Query<AgentScorecardQuery>,
 ) -> Response {
@@ -124,7 +124,7 @@ pub(super) async fn agent_scorecard(
 /// The implementer tier/type matrix, sliced from the same cached scan.
 pub(super) async fn agent_by_type(
     State(state): State<DashboardState>,
-    ws: AgentsWs,
+    ws: CachedWs,
     Query(query): Query<AgentScorecardQuery>,
 ) -> Response {
     let selection = match selection(&query) {
@@ -155,7 +155,7 @@ pub(super) async fn agent_by_type(
 /// cached scan.
 pub(super) async fn agent_size_curves(
     State(state): State<DashboardState>,
-    ws: AgentsWs,
+    ws: CachedWs,
     Query(query): Query<AgentScorecardQuery>,
 ) -> Response {
     let selection = match selection(&query) {
@@ -179,7 +179,7 @@ pub(super) async fn agent_size_curves(
 
 pub(super) async fn agent_detail(
     State(state): State<DashboardState>,
-    ws: AgentsWs,
+    ws: CachedWs,
     Path(role): Path<String>,
     Query(query): Query<AgentScorecardQuery>,
 ) -> Response {
@@ -211,7 +211,7 @@ pub(super) async fn agent_detail(
 
 pub(super) async fn agent_attribution(
     State(state): State<DashboardState>,
-    ws: AgentsWs,
+    ws: CachedWs,
     Query(query): Query<AgentScorecardQuery>,
 ) -> Response {
     let selection = match selection(&query) {
@@ -236,7 +236,7 @@ pub(super) async fn agent_attribution(
 /// the workspace's current season of noise scales.
 pub(super) async fn agent_rank(
     State(state): State<DashboardState>,
-    ws: AgentsWs,
+    ws: CachedWs,
     Query(query): Query<AgentRankQuery>,
 ) -> Response {
     let selection = match RankQuery::parse(
@@ -314,17 +314,23 @@ fn mismatched(read: &str) -> OrbitError {
     OrbitError::Execution(format!("the agent {read} read answered with another model"))
 }
 
-async fn facts(state: &DashboardState, ws: &AgentsWs) -> Result<Served<AgentFacts>, OrbitError> {
+async fn facts(state: &DashboardState, ws: &CachedWs) -> Result<Served<AgentFacts>, OrbitError> {
     let core = std::sync::Arc::clone(&ws.core);
-    ws.cached_scan(state, move || {
-        match agent_app::exec(&core, Command::Scan)? {
-            Outcome::Scan(facts) => Ok(*facts),
-            Outcome::Value(_)
-            | Outcome::VisionProbe(_)
-            | Outcome::TaskTypes(_)
-            | Outcome::RankSeasons(_)
-            | Outcome::CrewDiscovery(_) => Err(mismatched("scan")),
-        }
-    })
-    .await
+    state
+        .agent_memo()
+        .get_or_refresh(
+            ws.runtime(),
+            (),
+            AGENT_SCAN_TTL,
+            AGENT_SCAN_STALE_LIMIT,
+            move || match agent_app::exec(&core, Command::Scan)? {
+                Outcome::Scan(facts) => Ok(*facts),
+                Outcome::Value(_)
+                | Outcome::VisionProbe(_)
+                | Outcome::TaskTypes(_)
+                | Outcome::RankSeasons(_)
+                | Outcome::CrewDiscovery(_) => Err(mismatched("scan")),
+            },
+        )
+        .await
 }

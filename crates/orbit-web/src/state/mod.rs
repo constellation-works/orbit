@@ -77,8 +77,7 @@ pub(crate) use remote_access::{
     TailscaleReading,
 };
 pub(crate) use request::{
-    AgentsWs, AuditSummaryWs, CodebaseWs, ConfigFileWs, Pinned, PluginPanelWs, RefreshFailure, Ws,
-    WsCore, WsRejection, run_read,
+    CachedWs, ConfigFileWs, Pinned, RefreshFailure, Ws, WsCore, WsRejection, run_read,
 };
 pub(crate) use trusted_hosts::TrustedHosts;
 
