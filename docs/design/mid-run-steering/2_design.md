@@ -2,7 +2,7 @@
 title: Mid-Run Operator Steering — Design
 owner: codex
 created_date: 2026-10-17
-updated_date: 2026-11-27
+updated_date: 2026-12-03
 last_validated: 2026-11-06
 status: Implemented
 feature: mid-run-steering
@@ -81,9 +81,9 @@ The runtime refreshes steering settings at prompt and gate checkpoints through t
 
 The isolated runtime [replay suite](../../../crates/orbit-core/tests/runtime/mid_run_steering/replay.rs) executes the shipped local and PR pipeline heads through the real steering hooks and `git_commit`, with provider work scripted. It replays guidance at least seven minutes after dispatch without a wall-clock wait: a repair safe point carries it before commit, or the gate spends a round to deliver it. Migration cases edit config without reopening the running runtime and verify the no-watermark baseline and inert leftover state. The adjacent gate suite covers exhausted and unobservable rounds holding as `steering_unconsumed`; watermark, delivery and activity-rendering cases cover default-off prompt and record inertness. The integration and migration closeout is recorded in [ORB-16606].
 
-### Proposed delivery inside an implementation step
+### Proposed delivery on the next Orbit tool result
 
-The [implementer comment hook](./specs/implementer-comment-hook.md) proposes an additional delivery point inside an active provider session. It shares the owner comment log, watermark and promotion gate with step-boundary steering. A provider becomes eligible only after a headless integration check demonstrates that hook output reaches the next model input.
+With the proposed [Orbit hooks registry](../orbit-hook/2_design.md) and its `pending_task_comments` rule enabled alongside mid-run steering, Orbit appends pending human or operator guidance to the next tool result returned to the bound implementer. The existing Orbit invocation handles delivery directly. It shares the owner log, watermark and promotion gate with checkpoint steering. The [tool-result contract](./specs/implementer-comment-hook.md) specifies the toggle, response compatibility, idle cost and retry behavior.
 
 ## 6. Concerns & Honest Limitations
 
