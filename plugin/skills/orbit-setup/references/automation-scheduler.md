@@ -112,8 +112,8 @@ base names omit.
 commit. The host-local pause (`orbit routine pause`) and host clock
 (`orbit clock`) are separate controls ([Observe and control](#observe-and-control)).
 Registration already made the workspace a routine source; a `[routines]`
-section in an older `.orbit/config.toml` is ignored with a warning and can be
-deleted.
+section in an older `.orbit/config.toml` is an unknown table. `orbit doctor`
+lists it, and `orbit doctor --fix-retired-config-keys` removes it.
 
 <a id="the-nine-seeded-routines"></a>
 <a id="the-ten-seeded-routines"></a>
