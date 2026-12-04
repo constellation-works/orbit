@@ -1,4 +1,5 @@
 //! Explicit Linux host preparation for `orbit init` and the shell installer.
+//! The CLI passes whether stderr is a terminal; everything privileged lives here.
 //! Package/profile changes never run during dispatch or npm postinstall.
 //!
 //! The distribution's Bubblewrap is preferred. When it is missing or lacks
@@ -16,8 +17,6 @@ use std::ffi::OsStr;
 use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::process::{Command, Stdio};
-
-use crate::output::common::sink::stderr_is_terminal;
 
 const PROFILE_SOURCE: &str = "/usr/share/apparmor/extra-profiles/bwrap-userns-restrict";
 const PROFILE_TARGET: &str = "/etc/apparmor.d/bwrap-userns-restrict";
@@ -94,9 +93,9 @@ impl Distribution {
 }
 
 /// The small host boundary lets decision tests run without touching the CI host.
-// `pub(super)` widened for the sibling tests/ layout: the fixture in
+// `pub(crate)` widened for the sibling tests/ layout: the fixture in
 // `tests/linux_host.rs` implements this trait. Production callers use [`prepare`].
-pub(super) trait Host {
+pub(crate) trait Host {
     fn os_release(&self) -> Result<String, OrbitError>;
     fn probe(&mut self) -> BwrapProbeOutcome;
     fn root_file(&self, path: &str) -> Result<Option<Vec<u8>>, OrbitError>;
@@ -113,14 +112,16 @@ pub(super) trait Host {
 
 struct RealHost<'a> {
     authorized: bool,
+    /// Whether stderr is a terminal where an administrator prompt can be answered.
+    can_prompt: bool,
     probe_user: Option<(u32, u32)>,
     env: &'a Env,
     /// Kept until preparation ends so the staged file outlives `install`.
-    staged: Option<orbit_cmd::update::bundled_bwrap::StagedBwrap>,
+    staged: Option<crate::update::bundled_bwrap::StagedBwrap>,
 }
 
 impl<'a> RealHost<'a> {
-    fn new(env: &'a Env) -> Result<Self, OrbitError> {
+    fn new(env: &'a Env, can_prompt: bool) -> Result<Self, OrbitError> {
         let probe_user = intended_probe_user(
             unsafe { libc::geteuid() },
             env.sudo_uid().and_then(OsStr::to_str),
@@ -128,6 +129,7 @@ impl<'a> RealHost<'a> {
         )?;
         Ok(Self {
             authorized: false,
+            can_prompt,
             probe_user,
             env,
             staged: None,
@@ -197,7 +199,7 @@ impl Host for RealHost<'_> {
                     .to_string(),
             ));
         }
-        if !non_interactive && !stderr_is_terminal() {
+        if !non_interactive && !self.can_prompt {
             return Err(OrbitError::Execution(
                 "Linux sandbox preparation needs administrator authentication; rerun orbit init from a terminal or grant noninteractive sudo authority"
                     .to_string(),
@@ -214,7 +216,7 @@ impl Host for RealHost<'_> {
         let status = command
             .arg("-v")
             .stdin(Stdio::null())
-            .stdout(Stdio::from(crate::output::common::sink::stderr()))
+            .stdout(Stdio::from(std::io::stderr()))
             .status()
             .map_err(|error| {
                 OrbitError::Execution(format!("start sudo authentication: {error}"))
@@ -258,7 +260,7 @@ impl Host for RealHost<'_> {
             .env("DEBIAN_FRONTEND", "noninteractive")
             .stdin(Stdio::null())
             // Package-manager progress must not corrupt init's JSON stdout.
-            .stdout(Stdio::from(crate::output::common::sink::stderr()))
+            .stdout(Stdio::from(std::io::stderr()))
             .status()
             .map_err(|error| OrbitError::Execution(format!("start {path}: {error}")))?;
         if !status.success() {
@@ -271,8 +273,7 @@ impl Host for RealHost<'_> {
     }
 
     fn stage_bundled(&mut self) -> Result<(String, String), OrbitError> {
-        let staged =
-            orbit_cmd::update::bundled_bwrap::stage_bundled_bwrap_for_this_release(self.env)?;
+        let staged = crate::update::bundled_bwrap::stage_bundled_bwrap_for_this_release(self.env)?;
         let staged = self.staged.insert(staged);
         Ok((staged.path().display().to_string(), staged.sha256.clone()))
     }
@@ -669,25 +670,33 @@ fn ready_after_bundled_install(
     )))
 }
 
-pub(super) fn prepare(non_interactive: bool, env: &Env) -> Result<String, OrbitError> {
-    let mut host = RealHost::new(env)?;
+/// Prepare the Linux sandbox prerequisites and return the readiness reason.
+///
+/// `stderr_is_terminal` tells whether an interactive administrator prompt can
+/// be answered; the caller owns that terminal query.
+pub fn prepare(
+    non_interactive: bool,
+    stderr_is_terminal: bool,
+    env: &Env,
+) -> Result<String, OrbitError> {
+    let mut host = RealHost::new(env, stderr_is_terminal)?;
     prepare_with(&mut host, non_interactive)
 }
 
 // Test-only seams for the sibling tests/ directory. Production builds never
 // compile these, so the helpers above stay private.
 #[cfg(test)]
-pub(super) fn probe_profile_source() -> &'static str {
+pub(crate) fn probe_profile_source() -> &'static str {
     PROFILE_SOURCE
 }
 
 #[cfg(test)]
-pub(super) fn probe_profile_target() -> &'static str {
+pub(crate) fn probe_profile_target() -> &'static str {
     PROFILE_TARGET
 }
 
 #[cfg(test)]
-pub(super) fn probe_prepare_with(
+pub(crate) fn probe_prepare_with(
     host: &mut impl Host,
     non_interactive: bool,
 ) -> Result<String, OrbitError> {
@@ -695,7 +704,7 @@ pub(super) fn probe_prepare_with(
 }
 
 #[cfg(test)]
-pub(super) fn probe_intended_probe_user(
+pub(crate) fn probe_intended_probe_user(
     euid: u32,
     sudo_uid: Option<&str>,
     sudo_gid: Option<&str>,
@@ -704,6 +713,6 @@ pub(super) fn probe_intended_probe_user(
 }
 
 #[cfg(test)]
-pub(super) fn probe_profile_is_loaded(profiles: &str) -> bool {
+pub(crate) fn probe_profile_is_loaded(profiles: &str) -> bool {
     profile_is_loaded(profiles)
 }

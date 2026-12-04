@@ -94,11 +94,14 @@ impl InitCommand {
                 "host preparation skipped; `orbit doctor providers` reports readiness",
             ))
         } else {
-            super::linux_host::prepare(self.non_interactive, env).map(|reason| {
-                LinuxSandboxReadiness {
-                    status: LinuxSandboxStatus::Ready,
-                    reason,
-                }
+            orbit_cmd::linux_host::prepare(
+                self.non_interactive,
+                crate::output::common::sink::stderr_is_terminal(),
+                env,
+            )
+            .map(|reason| LinuxSandboxReadiness {
+                status: LinuxSandboxStatus::Ready,
+                reason,
             })
         }
     }

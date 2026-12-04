@@ -2481,7 +2481,7 @@ wiring; the Host refusal, signed-digest and custom-profile controls remain.
 Three proposed moves require private inputs that the built CLI cannot supply
 without widening production access or changing the host:
 
-- `command/init/tests/linux_host.rs::apparmor_remedy_requires_ubuntu_and_the_exact_uid_map_denial`
+- `orbit-cmd` `tests/linux_host.rs::apparmor_remedy_requires_ubuntu_and_the_exact_uid_map_denial`
   (criteria 2 and 3): `FixtureHost` injects OS identity, probe denials and
   privileged operations into private `prepare_with`. Its negative cases prove
   that derivatives and different denial signatures neither elevate nor stage
