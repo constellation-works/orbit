@@ -18,7 +18,8 @@
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use orbit_common::OrbitError;
-use orbit_common::fs::io::create_private_dir_all;
+use orbit_common::fs::io::{create_private_dir_all, with_exclusive_file_lock};
+use orbit_common::fs::physical::resolve_symlinks;
 use orbit_types::identity::{validate_machine_id, validate_registry_identifier};
 use orbit_types::workflow::{
     CommitMessage, CommitRole, CommitType, Trailer, TrailerKey, compose_subject, orbit_identity,
@@ -148,16 +149,7 @@ struct PublicationCache<'a> {
 }
 
 impl<'a> PublicationCache<'a> {
-    fn runner(&self) -> GitRunner<'a> {
-        GitRunner::new(self.process_env, PUBLISH_LABEL)
-    }
-
-    fn open(
-        env: &'a orbit_common::Env,
-        registry: &TaskRegistryStore,
-        request: &ValidatedRequest,
-    ) -> Result<Self, OrbitError> {
-        assert_outside_source_checkout(registry, request)?;
+    fn open(env: &'a orbit_common::Env, request: &ValidatedRequest) -> Result<Self, OrbitError> {
         let root = request
             .cache_dir
             .join(&request.publication_id)
@@ -199,6 +191,10 @@ impl<'a> PublicationCache<'a> {
             ])?;
         }
         Ok(cache)
+    }
+
+    fn runner(&self) -> GitRunner<'a> {
+        GitRunner::new(self.process_env, PUBLISH_LABEL)
     }
 
     fn git_dir_str(&self) -> Result<&str, OrbitError> {
@@ -662,69 +658,77 @@ pub(super) fn publish_task_snapshot_inner(
 ) -> Result<PublicationPublishOutcome, OrbitError> {
     let request = validate_request(request)?;
     assert_registered_workspace(registry, &request)?;
-    let cache = PublicationCache::open(env, registry, &request)?;
-    let observed = cache.observe_remote(&request)?;
-    let action = decide_action(&cache, &request, &observed)?;
-    let (generation, previous) = match action {
-        PublishAction::Reconcile(outcome) => return Ok(*outcome),
-        PublishAction::Initialize => (1, None),
-        PublishAction::Advance {
-            generation,
-            previous,
-        } => (generation, Some(previous)),
-    };
+    assert_outside_source_checkout(registry, &request)?;
+    let root = request
+        .cache_dir
+        .join(&request.publication_id)
+        .join("publish");
+    with_exclusive_file_lock(&root.join("cache.lock"), PUBLISH_LABEL, || {
+        let cache = PublicationCache::open(env, &request)?;
+        let observed = cache.observe_remote(&request)?;
+        let action = decide_action(&cache, &request, &observed)?;
+        let (generation, previous) = match action {
+            PublishAction::Reconcile(outcome) => return Ok(*outcome),
+            PublishAction::Initialize => (1, None),
+            PublishAction::Advance {
+                generation,
+                previous,
+            } => (generation, Some(previous)),
+        };
 
-    let staged = cache.stage_snapshot(registry, &request, generation, previous.clone(), policy)?;
-    let observed_tip = observed.tip.as_ref().map(|tip| tip.commit.clone());
-    if let Some(tip) = &observed.tip
-        && tip.tasks_tree == staged.tasks_tree
-        && same_publication_content(&tip.envelope, &staged.envelope)
-    {
-        return Ok(PublicationPublishOutcome {
-            status: PublicationPublishStatus::Unchanged,
+        let staged =
+            cache.stage_snapshot(registry, &request, generation, previous.clone(), policy)?;
+        let observed_tip = observed.tip.as_ref().map(|tip| tip.commit.clone());
+        if let Some(tip) = &observed.tip
+            && tip.tasks_tree == staged.tasks_tree
+            && same_publication_content(&tip.envelope, &staged.envelope)
+        {
+            return Ok(PublicationPublishOutcome {
+                status: PublicationPublishStatus::Unchanged,
+                branch: request.publication_branch.clone(),
+                commit_id: tip.commit.clone(),
+                generation: tip.envelope.generation,
+                previous_publication: tip.envelope.previous_publication.clone(),
+                observed_tip,
+                included_attachment_bytes: staged.included_attachment_bytes,
+                omitted_attachment_bytes: staged.omitted_attachment_bytes,
+            });
+        }
+
+        let commit = cache.commit_snapshot(&request, &staged, generation, previous.as_deref())?;
+        #[cfg(test)]
+        if let Some(hook) = pending_hook {
+            hook(PendingWriteStage::Before, &commit);
+        }
+        cache.write_pending(&PendingPublication {
+            format_version: PENDING_FORMAT_VERSION,
+            publication_id: request.publication_id.clone(),
+            workspace_id: request.workspace_id.clone(),
+            publication_branch: request.publication_branch.clone(),
+            generation,
+            commit: commit.clone(),
+            previous_publication: previous.clone(),
+        })?;
+        #[cfg(test)]
+        if let Some(hook) = pending_hook {
+            hook(PendingWriteStage::After, &commit);
+        }
+        cache.push_fast_forward(&request, &commit, observed_tip.as_deref())?;
+
+        Ok(PublicationPublishOutcome {
+            status: if previous.is_none() {
+                PublicationPublishStatus::Initialized
+            } else {
+                PublicationPublishStatus::Advanced
+            },
             branch: request.publication_branch.clone(),
-            commit_id: tip.commit.clone(),
-            generation: tip.envelope.generation,
-            previous_publication: tip.envelope.previous_publication.clone(),
+            commit_id: commit,
+            generation,
+            previous_publication: previous,
             observed_tip,
             included_attachment_bytes: staged.included_attachment_bytes,
             omitted_attachment_bytes: staged.omitted_attachment_bytes,
-        });
-    }
-
-    let commit = cache.commit_snapshot(&request, &staged, generation, previous.as_deref())?;
-    #[cfg(test)]
-    if let Some(hook) = pending_hook {
-        hook(PendingWriteStage::Before, &commit);
-    }
-    cache.write_pending(&PendingPublication {
-        format_version: PENDING_FORMAT_VERSION,
-        publication_id: request.publication_id.clone(),
-        workspace_id: request.workspace_id.clone(),
-        publication_branch: request.publication_branch.clone(),
-        generation,
-        commit: commit.clone(),
-        previous_publication: previous.clone(),
-    })?;
-    #[cfg(test)]
-    if let Some(hook) = pending_hook {
-        hook(PendingWriteStage::After, &commit);
-    }
-    cache.push_fast_forward(&request, &commit, observed_tip.as_deref())?;
-
-    Ok(PublicationPublishOutcome {
-        status: if previous.is_none() {
-            PublicationPublishStatus::Initialized
-        } else {
-            PublicationPublishStatus::Advanced
-        },
-        branch: request.publication_branch.clone(),
-        commit_id: commit,
-        generation,
-        previous_publication: previous,
-        observed_tip,
-        included_attachment_bytes: staged.included_attachment_bytes,
-        omitted_attachment_bytes: staged.omitted_attachment_bytes,
+        })
     })
 }
 
@@ -969,11 +973,9 @@ fn assert_outside_source_checkout(
     let Some(checkout) = registry.find_workspace_checkout(&request.task_workspace_id)? else {
         return Ok(());
     };
-    let cache = std::path::absolute(&request.cache_dir)
-        .map_err(|error| OrbitError::from_write_io(&request.cache_dir, error))?;
+    let cache = resolve_symlinks(&request.cache_dir)?;
     for source in [&checkout.repo_root, &checkout.workspace_path] {
-        let source = std::path::absolute(source)
-            .map_err(|error| OrbitError::from_write_io(source, error))?;
+        let source = resolve_symlinks(source)?;
         if cache.starts_with(&source) {
             return Err(publish_error(
                 "publication cache directory must live outside the source repository and its worktree",
