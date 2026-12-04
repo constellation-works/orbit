@@ -67,6 +67,29 @@ class RelativeImportTests(unittest.TestCase):
         # The mandatory scan roots are shared with test-ci-fast-guards.py.
         dependency_guard_fixture.create_scan_layout(self.root)
 
+    def test_runtime_layer_accessors_and_builder_are_directional(self):
+        runtime = self.root / "crates/orbit-runtime/src"
+        self.check_rejected_exact_rows(runtime, [
+            (f"{layer}/probe_{index}.rs", source, 1)
+            for index, (layer, source) in enumerate((
+                ("base", "fn f(runtime: RuntimeKernel) { runtime.stored(); }\n"),
+                ("base", "fn f(runtime: RuntimeKernel) { runtime.host_mut(); }\n"),
+                ("base", "fn f(runtime: RuntimeKernel) { runtime.run(); }\n"),
+                ("stored", "fn f(runtime: RuntimeKernel) { runtime.host(); }\n"),
+                ("stored", "fn f(runtime: RuntimeKernel) { runtime.task_pr_forge(); }\n"),
+                ("stored", "fn f(runtime: RuntimeKernel) { runtime.run_mut(); }\n"),
+                ("host", "fn f(runtime: RuntimeKernel) { runtime.run(); }\n"),
+                ("host", "fn f(other: RuntimeKernel) { other.run(); }\n"),
+                ("base", "use crate::builder::Thing;\n"),
+                ("stored", "use crate::{builder::Thing};\n"),
+                ("host", "use crate::builder::Thing;\n"),
+            ))
+        ])
+        self.check_files({
+            "base/allowed.rs": '// runtime.stored()\nconst X: &str = "runtime.host()";\n',
+            "host/allowed.rs": "fn f(worker: Worker) { Worker::run(worker); }\n",
+        }, rejected=False, base=runtime)
+
     def test_engine_context_dispatch_contract_direction(self):
         # RuntimeHost owns the contracts below dispatch, including its null
         # host and test fixtures. Shared orbit-types paths remain legal.

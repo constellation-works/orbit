@@ -1,6 +1,4 @@
-//! Run-layer execution identity on [`RuntimeKernel`].
-
-use std::sync::Arc;
+//! Stored-layer execution identity on [`RuntimeKernel`].
 
 use crate::RuntimeKernel;
 
@@ -20,8 +18,7 @@ impl RuntimeKernel {
         mut self,
         location: Option<orbit_types::task::ExecutionLocation>,
     ) -> Self {
-        self.stored_mut().set_execution_location(location.clone());
-        self.run_mut().automation_execution_location = location.map(Arc::new);
+        self.stored_mut().set_execution_location(location);
         self
     }
 
@@ -31,6 +28,6 @@ impl RuntimeKernel {
     }
 
     pub fn automation_execution_location(&self) -> Option<&orbit_types::task::ExecutionLocation> {
-        self.run().automation_execution_location.as_deref()
+        self.stored().automation_execution_location.as_deref()
     }
 }

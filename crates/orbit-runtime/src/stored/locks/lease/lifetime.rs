@@ -13,12 +13,20 @@ use super::super::audit::{emit_expired_lease_events, record_lease_audit_event};
 use super::super::command::{workspace_orbit_dir, workspace_task_reservation_id};
 use crate::RuntimeKernel;
 
+/// Looks up the merged state, base branch and number of a bound pull request.
+pub type LandingProbe<'a> =
+    dyn Fn(&std::path::Path, &str) -> Result<Option<(bool, String, u64)>, OrbitError> + 'a;
+
 /// Expire leases and warn at 80% of the current TTL, release bound work
 /// proven landed, then grant queued leases whose paths are free. Called only
 /// by the owner's clock; dry runs do not call it.
 /// Errors checking one landing leave that lease to its TTL and do not stop
 /// checks for other leases. The shared tick deadline bounds new forge work.
-pub fn sweep_lease_lifetimes(runtime: &RuntimeKernel, deadline: Instant) -> Result<(), OrbitError> {
+pub fn sweep_lease_lifetimes(
+    runtime: &RuntimeKernel,
+    deadline: Instant,
+    landing_probe: &LandingProbe<'_>,
+) -> Result<(), OrbitError> {
     if runtime.role().is_replica() {
         return Ok(());
     }
@@ -31,7 +39,7 @@ pub fn sweep_lease_lifetimes(runtime: &RuntimeKernel, deadline: Instant) -> Resu
         if Instant::now() >= deadline {
             break;
         }
-        let landing = match lease_landing(runtime, &lease) {
+        let landing = match lease_landing(runtime, &lease, landing_probe) {
             Ok(Some(landing)) => landing,
             Ok(None) => continue,
             Err(error) => {
@@ -65,14 +73,16 @@ pub fn sweep_lease_lifetimes(runtime: &RuntimeKernel, deadline: Instant) -> Resu
 fn lease_landing(
     runtime: &RuntimeKernel,
     lease: &LeaseRecord,
+    landing_probe: &LandingProbe<'_>,
 ) -> Result<Option<serde_json::Value>, OrbitError> {
     let (Some(binding), Some(base)) = (&lease.bound_branch, &lease.base_branch) else {
         return Ok(None);
     };
     let repo = &runtime.paths().repo_root;
-    if let Some(pull) = runtime.task_pr_forge().lease_pull_request(repo, binding)? {
-        return Ok((pull.merged && pull.base_branch == *base)
-            .then(|| json!({"pull_request": pull.number, "base": base})));
+    if let Some((merged, base_branch, number)) = landing_probe(repo, binding)? {
+        return Ok(
+            (merged && base_branch == *base).then(|| json!({"pull_request": number, "base": base}))
+        );
     }
     // An explicit PR is never interpreted as a ref, even on a forge without
     // PR support. Fully qualified refs avoid ambiguous refs and option input.
