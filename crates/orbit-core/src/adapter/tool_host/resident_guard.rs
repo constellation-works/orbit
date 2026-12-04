@@ -25,36 +25,6 @@ use serde_json::Value;
 
 use crate::app::resident::ResidentCallClass;
 
-/// The tool's canonical name, as the action ledger records it.
-pub(super) fn resident_guard_tool_name(action: OrbitBuiltinAction) -> &'static str {
-    match action {
-        OrbitBuiltinAction::CommandExec => "orbit.command.exec",
-        OrbitBuiltinAction::DesktopRead => "orbit.desktop.read",
-        OrbitBuiltinAction::DesktopAutomation => "orbit.desktop.automation",
-        OrbitBuiltinAction::DesktopTaskSnapshot => "orbit.desktop.task.snapshot",
-        OrbitBuiltinAction::DesktopTaskWrite => "orbit.desktop.task.write",
-        OrbitBuiltinAction::PipelineInvoke => "orbit.pipeline.invoke",
-        OrbitBuiltinAction::PipelineWait => "orbit.pipeline.wait",
-        OrbitBuiltinAction::AutoTask(verb) => verb.tool_name(),
-        OrbitBuiltinAction::Agents(verb) => verb.tool_name(),
-        OrbitBuiltinAction::Automation(verb) => verb.tool_name(),
-        OrbitBuiltinAction::Attention(verb) => verb.tool_name(),
-        OrbitBuiltinAction::Codebase(verb) => verb.tool_name(),
-        OrbitBuiltinAction::Decision(verb) => verb.tool_name(),
-        OrbitBuiltinAction::Drain(verb) => verb.tool_name(),
-        OrbitBuiltinAction::Evolution(verb) => verb.tool_name(),
-        OrbitBuiltinAction::Memory(verb) => verb.tool_name(),
-        OrbitBuiltinAction::Experiment(verb) => verb.tool_name(),
-        OrbitBuiltinAction::Friction(verb) => verb.tool_name(),
-        OrbitBuiltinAction::Search(verb) => verb.tool_name(),
-        OrbitBuiltinAction::Task(verb) => verb.tool_name(),
-        OrbitBuiltinAction::Workflow(verb) => verb.tool_name(),
-        OrbitBuiltinAction::WorkspaceClaim(verb) => verb.tool_name(),
-        OrbitBuiltinAction::Notice(verb) => verb.tool_name(),
-        OrbitBuiltinAction::Resident(verb) => verb.tool_name(),
-    }
-}
-
 /// Reads pass; a noun with no resident write passes reads and refuses writes.
 fn read_only<V: OperationVerb>(verb: V) -> ResidentCallClass {
     match verb.spec().effect {

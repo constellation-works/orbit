@@ -64,36 +64,6 @@ pub(in super::super) fn sanitize_tool_input(
             }
         }
     }
-    for field in policy.free_text_fields {
-        sanitize::sanitize_string_field(&mut object, field, field, TextMode::Free, &mut report)?;
-    }
-    for field in policy.free_text_arrays {
-        sanitize::sanitize_string_array_field(
-            &mut object,
-            field,
-            field,
-            TextMode::Free,
-            &mut report,
-        )?;
-    }
-    for field in policy.path_fields {
-        sanitize::sanitize_string_field(
-            &mut object,
-            field,
-            field,
-            TextMode::PathOnly,
-            &mut report,
-        )?;
-    }
-    for field in policy.path_arrays {
-        sanitize::sanitize_string_array_field(
-            &mut object,
-            field,
-            field,
-            TextMode::PathOnly,
-            &mut report,
-        )?;
-    }
     for nested in policy.nested_arrays {
         sanitize::sanitize_nested_string_array_field(&mut object, nested, &mut report)?;
     }
@@ -112,9 +82,9 @@ pub(in super::super) fn finish_tool_response(
     agent: Option<&str>,
     model: Option<&str>,
 ) -> Result<(), OrbitError> {
-    if !policy::is_covered_mutating_action(action) {
+    let Some(target) = audit::classify_action(action) else {
         return Ok(());
-    }
+    };
     if action == OrbitBuiltinAction::Task(TaskVerb::ReconcileReview) {
         sanitize::sanitize_response_value(response, "response", report);
     }
@@ -128,7 +98,7 @@ pub(in super::super) fn finish_tool_response(
     if report.redactions_applied() {
         audit::emit_audit_events(
             runtime,
-            action,
+            (action, target),
             response,
             report,
             persisted_task_id,

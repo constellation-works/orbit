@@ -1,6 +1,6 @@
 use orbit_common::OrbitError;
 use orbit_common::security::redaction::{
-    is_high_confidence_single_token_credential, redact_all, redact_home_dir,
+    PatternRedactor, is_high_confidence_single_token_credential, redact_home_dir,
     redact_sensitive_env_text,
 };
 use serde_json::{Map, Value, json};
@@ -134,19 +134,6 @@ pub(super) fn sanitize_nested_string_array_field(
     policy: &NestedArrayPolicy,
     report: &mut ArtifactRedactionReport,
 ) -> Result<(), OrbitError> {
-    if policy.array_key == "scope" {
-        let Some(Value::Object(scope)) = object.get_mut("scope") else {
-            return Ok(());
-        };
-        return sanitize_string_array_field(
-            scope,
-            policy.field_key,
-            &format!("scope.{}", policy.field_key),
-            policy.mode,
-            report,
-        );
-    }
-
     let Some(Value::Array(items)) = object.get_mut(policy.array_key) else {
         return Ok(());
     };
@@ -154,22 +141,12 @@ pub(super) fn sanitize_nested_string_array_field(
         let Value::Object(entry) = item else {
             continue;
         };
-        let Some(key) = entry
-            .contains_key(policy.field_key)
-            .then_some(policy.field_key)
-            .or_else(|| {
-                policy
-                    .field_alias
-                    .filter(|alias| entry.contains_key(*alias))
-            })
-        else {
-            continue;
-        };
+        let key = policy.field_key;
         let Some(Value::String(raw)) = entry.get(key) else {
             continue;
         };
         let field_path = format!("{}[{index}].{key}", policy.array_key);
-        let (sanitized, kinds, classes) = sanitize_string(raw, &field_path, policy.mode)?;
+        let (sanitized, kinds, classes) = sanitize_string(raw, &field_path, TextMode::Free)?;
         if sanitized != *raw {
             entry.insert(key.to_string(), Value::String(sanitized));
             report.push(field_path, kinds, classes);
@@ -209,14 +186,24 @@ fn sanitize_string(
                         .to_string(),
                 });
             }
-            let env_scrubbed = redact_sensitive_env_text(raw);
-            let pattern_scrubbed = redact_all(raw);
-            let sanitized = redact_home_dir(&pattern_scrubbed);
-            let (kinds, classes) =
-                classify_redaction_evidence(raw, &env_scrubbed, &pattern_scrubbed, &sanitized);
-            Ok((sanitized, kinds, classes))
+            Ok(scrub_and_classify(raw))
         }
     }
+}
+
+fn scrub_and_classify(
+    raw: &str,
+) -> (
+    String,
+    BTreeSet<ArtifactRedactionKind>,
+    BTreeSet<&'static str>,
+) {
+    let env_scrubbed = redact_sensitive_env_text(raw);
+    let pattern_scrubbed = PatternRedactor::http_default().apply_str(&env_scrubbed);
+    let sanitized = redact_home_dir(&pattern_scrubbed);
+    let (kinds, classes) =
+        classify_redaction_evidence(raw, &env_scrubbed, &pattern_scrubbed, &sanitized);
+    (sanitized, kinds, classes)
 }
 
 fn classify_redaction_evidence(
@@ -265,15 +252,7 @@ pub(super) fn sanitize_response_value(
 ) {
     match value {
         Value::String(raw) => {
-            let env_scrubbed = redact_sensitive_env_text(raw);
-            let pattern_scrubbed = redact_all(&env_scrubbed);
-            let sanitized = redact_home_dir(&pattern_scrubbed);
-            let (kinds, classes) = classify_redaction_evidence(
-                raw.as_str(),
-                &env_scrubbed,
-                &pattern_scrubbed,
-                &sanitized,
-            );
+            let (sanitized, kinds, classes) = scrub_and_classify(raw);
             if sanitized != *raw {
                 *raw = sanitized;
                 report.push(path.to_string(), kinds, classes);
