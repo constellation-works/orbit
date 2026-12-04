@@ -11,8 +11,17 @@ and entry points live in [`docs/architecture/`](docs/architecture/README.md), on
 crate; design intent lives in `docs/design/`. Add crate detail there, not here.
 
 Orbit is a Rust workspace of layered crates. **Lower layers never depend on higher ones.**
-[`scripts/check-dependency-direction.sh`](scripts/check-dependency-direction.sh) enforces every
-crate edge, so a new edge means updating that script and the table below in the same PR.
+[`scripts/check-dependency-direction.sh`](scripts/check-dependency-direction.sh) reads Cargo
+metadata and enforces manifest-declared `orbit-*` dependency rows from workspace crates. A new
+Cargo dependency means updating that script and the table below in the same PR. The guard does
+not inspect Rust compile-time asset reads: `orbit-runtime` embeds Core-owned tag instructions,
+activity definitions and job workflows from `crates/orbit-core/assets/` in
+[`crates/orbit-runtime/src/host/exec/assets.rs`](crates/orbit-runtime/src/host/exec/assets.rs)
+(the catalog's canonical location is documented in
+[`crates/orbit-runtime/AGENTS.md`](crates/orbit-runtime/AGENTS.md)); `orbit-mcp` inlines Web-owned
+`marked.umd.js` and `purify.min.js` from `crates/orbit-web/assets/dashboard/vendor/` in
+[`crates/orbit-mcp/src/adapter/presentation.rs`](crates/orbit-mcp/src/adapter/presentation.rs),
+which Web also embeds in [`crates/orbit-web/src/assets.rs`](crates/orbit-web/src/assets.rs).
 [`scripts/check-architecture-map.py`](scripts/check-architecture-map.py) enforces STD-02 §R43:
 every workspace crate appears in the table below, every top-level module appears in its crate
 page's `## Ownership by module` section, every code-formatted repository path exists, and every
