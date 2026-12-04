@@ -812,6 +812,12 @@ fn a_github_rate_limit_is_requeued_without_an_agent() {
             graphql_limited,
             json!({ "task_ids": ["T-1"], "claimed": true }),
         ),
+        (
+            "quoted local refusal",
+            "reserve_locks",
+            "validation quoted: gh pr list refused locally without calling GitHub: GitHub's `graphql` API quota is exhausted",
+            json!({ "task_ids": ["T-1"] }),
+        ),
     ] {
         let host = RecoveryHost::new([
             (action, vec![Reply::Diagnostic(message.into())]),

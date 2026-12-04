@@ -169,6 +169,13 @@ pub enum DispatchError {
         message: String,
     },
 
+    /// A local GraphQL quota refusal of the delivery PR lookup.
+    #[error("deterministic action `pr_open` failed: execution failed: {message}")]
+    PrOpenGraphqlQuota {
+        reset_epoch_seconds: u64,
+        message: String,
+    },
+
     /// A deterministic action failed because it could not reach the
     /// claimed task's owner. Displays exactly as
     /// [`DispatchError::DeterministicActionFailed`]; the variant carries
@@ -462,6 +469,7 @@ impl DispatchError {
                 | DispatchError::GitObjectLinkEscape(_)
                 | DispatchError::FootprintUnavailable(_)
                 | DispatchError::CompletionCoreQuota { .. }
+                | DispatchError::PrOpenGraphqlQuota { .. }
                 | DispatchError::InspectionToolsUnavailable { .. }
                 | DispatchError::ImageInputUnavailable { .. }
                 | DispatchError::GitTimeout { .. }

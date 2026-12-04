@@ -9,6 +9,93 @@ use orbit_types::workflow::{
 use super::*;
 
 #[test]
+fn local_graphql_pr_list_refusal_reaches_owner_recovery() {
+    isolated(
+        "merge_quota::local_graphql_pr_list_refusal_reaches_owner_recovery",
+        |sandbox| {
+            for claimed in [false, true] {
+                let (fx, host) = fx_host(sandbox);
+                let now = u64::try_from(Utc::now().timestamp()).unwrap();
+                let reset = now + 300;
+                let store = GithubQuotaStore::new(fx.forge.join("graphql-quota"));
+                let account = github_quota::inherited_account_key(&orbit_common::Env::capture());
+                store.record_throttle(
+                    &GithubQuotaPolicy::default(),
+                    &account,
+                    github_quota::RESOURCE_GRAPHQL,
+                    &orbit_common::ProviderReadThrottle {
+                        reset_epoch_seconds: Some(reset),
+                        ..Default::default()
+                    },
+                    now,
+                );
+                host.script("setup", json!({"workspace_path": fx.repo}));
+                host.script(
+                    "test_final_decision",
+                    json!({
+                        "decision": "escalate", "fault": "implementer", "fault_evidence": "fixture",
+                        "diagnosis": "agent was called", "human_action": "inspect"
+                    }),
+                );
+                let input = fx.open_input(&fx.candidate, &fx.base_sha);
+                let asset = json!({
+                "schemaVersion":2,"kind":"Job","metadata":{"name":"quota_fixture"},
+                "spec":{"state":"enabled","kind":"workflow","steps":[
+                    {"id":"setup","spec":{"type":"deterministic","action":"setup","config":{}}},
+                    {"id":"pr_open", "default_input":input,
+                     "spec":{"type":"deterministic","action":"pr_open","config":{}}}
+                ]}});
+                let mut job = load_job_asset(&asset.to_string()).unwrap().spec;
+                job.final_recovery_activity = Some("test_final_decision".into());
+                job.resolved_final_recovery_activity = Some(load_activity_asset(&json!({
+                    "schemaVersion":2,"kind":"Activity","metadata":{"name":"test_final_decision"},
+                    "spec":{"type":"deterministic","description":"fixture",
+                        "action":"test_final_decision","config":{}}
+                }).to_string()).unwrap().spec);
+                let audit = tempfile::tempdir().unwrap();
+                let (writer, _, _) = build_writer_and_sinks(audit.path(), RUN_ID);
+                let result =
+                    github_quota::with_scoped_guard(store, GithubQuotaPolicy::default(), || {
+                        execute_job_with_resume(
+                            &job,
+                            json!({"task_ids":[TASK_ID],"claimed":claimed}),
+                            RUN_ID,
+                            writer,
+                            &host,
+                            None,
+                        )
+                    });
+                assert!(result.is_err() || result.as_ref().is_ok_and(|outcome| !outcome.success));
+                let Err(DispatchError::PrOpenGraphqlQuota {
+                    reset_epoch_seconds,
+                    ..
+                }) = &result
+                else {
+                    panic!("expected typed quota refusal: {result:?}");
+                };
+                assert_eq!(*reset_epoch_seconds, reset);
+                assert!(
+                    !fx.forge_calls()
+                        .iter()
+                        .any(|call| call == "pr list" || call == "pr create")
+                );
+                let applied = host.scripted_input("applied_final_recovery");
+                if claimed {
+                    assert_eq!(
+                        applied["decision"], "escalate",
+                        "claimed leaf is judged by its owner"
+                    );
+                    assert!(host.scripted_input("test_final_decision").is_object());
+                } else {
+                    assert_eq!(applied["decision"], "requeue", "{applied}");
+                    assert!(!locked(&host.scripted_inputs).contains_key("test_final_decision"));
+                }
+            }
+        },
+    );
+}
+
+#[test]
 fn local_merge_quota_holds_and_reobserves_before_resending() {
     isolated(
         "merge_quota::local_merge_quota_holds_and_reobserves_before_resending",
