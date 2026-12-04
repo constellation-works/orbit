@@ -130,6 +130,16 @@ main.tasks-layout > .controls {
 
 #tasks-body > .group-header { margin-top: var(--space-16); }
 #tasks-body > :first-child { margin-top: 0; }
+/* A cold load leaves the list empty and writes its loading note only to the
+   live region (common.js), so the list says it is loading until rows or an
+   error replace it. A refresh keeps its rows, so the body is never empty then. */
+#tasks-body[aria-busy="true"]:empty::before {
+  content: "Loading…";
+  display: block;
+  padding: var(--space-12) var(--space-16);
+  color: var(--fg-dim);
+  font-size: var(--text-sm);
+}
 
 /* The card head: status dot, title and count, the hint on the right. */
 .group-header {
