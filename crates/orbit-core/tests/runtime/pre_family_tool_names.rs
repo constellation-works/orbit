@@ -21,7 +21,12 @@ const RENAMES: &[(&str, &str)] = &[
 ];
 
 const MIGRATION_MARKER: &str = "tool-family-names-v1.migrated";
-const PLUGIN_MIGRATION_MARKER: &str = "plugin-tool-family-names-v2.migrated";
+
+const PLUGIN_MIGRATION_MARKER: &str = "plugin-tool-family-names-v3.migrated";
+
+// The intermediate scanner published this marker without recognizing a
+// historical rewrite.
+const PLUGIN_V2_MIGRATION_MARKER: &str = "plugin-tool-family-names-v2.migrated";
 
 const AUTO_TASK_MIGRATION_MARKER: &str = "auto-task-tool-family-names-v2.migrated";
 const MIGRATION_LEDGER: &str = "tool-name-migrations.jsonl";
@@ -103,6 +108,7 @@ impl Fixture {
     fn forget_migration(&self) {
         for (root, name) in [
             (&self.global, PLUGIN_MIGRATION_MARKER),
+            (&self.global, PLUGIN_V2_MIGRATION_MARKER),
             (&self.global, MIGRATION_MARKER),
             (&self.workspace, MIGRATION_MARKER),
             (&self.workspace, AUTO_TASK_MIGRATION_MARKER),
@@ -777,6 +783,73 @@ fn historical_plugin_comment_rewrite_recovers_only_with_consent() {
             std::fs::read_to_string(install.join("plugin.yaml")).unwrap(),
             on_disk
         );
+    }
+}
+
+#[test]
+fn historical_plugin_rewrite_retries_after_the_intermediate_scanner_marked_it_complete() {
+    if !super::dispatch_admission::isolated(
+        "pre_family_tool_names::historical_plugin_rewrite_retries_after_the_intermediate_scanner_marked_it_complete",
+    ) {
+        return;
+    }
+    let original = CALLBACK_MANIFEST.replace(
+        "orbit_tools: [orbit.task.show, orbit.task.artifact.get, orbit.workflow.run.list, orbit.decision.raise]",
+        "orbit_tools: [orbit.task.show, orbit.task.artifact.get]  # [orbit.decision.raise]",
+    );
+    let historical = original
+        .replace("orbit.task.artifact.get", "orbit.task.artifact:get")
+        .replace("# [orbit.decision.raise]", "# [orbit.decision:raise]");
+    for case in ["authentic", "edited", "wrong original"] {
+        let fixture = Fixture::new();
+        std::fs::create_dir_all(fixture.global.join("state")).unwrap();
+        drop(fixture.open());
+        let install = fixture.global.join("plugins/callback/1.0.0");
+        install_callback_tree(&install);
+        let runtime = fixture.open();
+        record_callback(&runtime, &install, &original);
+        drop(runtime);
+        let digest = orbit_tools::plugin::manifest_digest(original.as_bytes());
+        let originals = fixture.global.join("state/plugin-tool-name-originals");
+        std::fs::create_dir_all(&originals).unwrap();
+        let retained = if case == "wrong original" {
+            original.replace("Callback fixture.", "Different original.")
+        } else {
+            original.clone()
+        };
+        std::fs::write(originals.join(format!("{digest}.yaml")), retained).unwrap();
+        let on_disk = if case == "edited" {
+            historical.replace("Callback fixture.", "Unconsented edit.")
+        } else {
+            historical.clone()
+        };
+        std::fs::write(install.join("plugin.yaml"), &on_disk).unwrap();
+        // The intermediate scanner skipped this file and still published its
+        // completion marker; no other marker exists.
+        fixture.forget_migration();
+        let state = fixture.global.join("state");
+        std::fs::write(
+            state.join(PLUGIN_V2_MIGRATION_MARKER),
+            "2026-01-01T00:00:00Z\n",
+        )
+        .unwrap();
+
+        // Ordinary writable opens reconcile the digest without removing a marker.
+        drop(fixture.open());
+        for _ in 0..2 {
+            let runtime = fixture.open();
+            if case == "authentic" {
+                assert_callback_loads(&runtime, &historical);
+            } else {
+                let plugin = callback_plugin(&runtime);
+                assert_eq!(plugin.status, orbit_types::plugin::PluginStatus::Inactive);
+                assert_eq!(plugin.manifest_digest, digest);
+            }
+            assert_eq!(
+                std::fs::read_to_string(install.join("plugin.yaml")).unwrap(),
+                on_disk
+            );
+        }
     }
 }
 
