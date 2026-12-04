@@ -243,7 +243,6 @@
 .config-editor-head { display: flex; gap: var(--space-10); align-items: baseline; flex-wrap: wrap; }
 .config-editor-foot { display: flex; gap: var(--space-10); align-items: center; justify-content: space-between; flex-wrap: wrap; }
 .config-editor-actions { display: inline-flex; gap: var(--space-6); }
-.config-toggle { display: inline-flex; gap: var(--space-8); align-items: center; color: var(--fg-dim); font-size: var(--text-sm); }
 .config-chiplist { display: flex; flex-wrap: wrap; gap: var(--space-6); align-items: center; }
 .config-entry-remove { flex: none; background: none; border: none; color: var(--fg-mute); cursor: pointer; padding: 0; }
 .config-entry-remove:hover { color: var(--state-failed); }
