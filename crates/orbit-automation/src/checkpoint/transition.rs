@@ -181,84 +181,10 @@ fn validate_excluded_prefix_retirement(
     }
 
     let end = previous.pending_commits.len() - next.pending_commits.len();
-    let prefix = &previous.pending_commits[..end];
-    if prefix.last() != Some(&next.covered.commit) {
-        return Err(invalid());
-    }
-
-    let pending: std::collections::HashSet<&str> = previous
-        .pending
-        .iter()
-        .flat_map(|delivery| delivery.commits.iter().map(String::as_str))
-        .collect();
-    if prefix
-        .iter()
-        .any(|sha| previous.unresolved.contains_key(sha) || pending.contains(sha.as_str()))
-    {
-        return Err(invalid());
-    }
-
-    let closed = previous.excluded.iter().any(|excluded| {
-        excluded.delivery.after == next.covered
-            && excluded
-                .delivery
-                .commits
-                .iter()
-                .all(|sha| prefix.contains(sha))
-    });
-    if !closed {
-        return Err(invalid());
-    }
-
-    if previous.excluded.iter().any(|excluded| {
-        let hits = excluded
-            .delivery
-            .commits
-            .iter()
-            .any(|sha| prefix.contains(sha));
-        let whole = excluded
-            .delivery
-            .commits
-            .iter()
-            .all(|sha| prefix.contains(sha));
-        hits && !whole
-    }) || prefix.iter().any(|sha| {
-        !previous
-            .excluded
-            .iter()
-            .any(|excluded| excluded.delivery.commits.iter().any(|commit| commit == sha))
-    }) {
-        return Err(invalid());
-    }
-
-    let retained = previous
-        .excluded
-        .iter()
-        .filter(|excluded| {
-            !excluded
-                .delivery
-                .commits
-                .iter()
-                .all(|sha| prefix.contains(sha))
-        })
-        .cloned()
-        .collect::<Vec<_>>();
-    if next.excluded != retained {
-        return Err(invalid());
-    }
-
-    let mut unresolved = previous.unresolved.clone();
-    let mut associations = previous.associations.clone();
-    let mut lookup_retries = previous.lookup_retries.clone();
-    for sha in prefix {
-        unresolved.remove(sha);
-        associations.remove(sha);
-        lookup_retries.remove(sha);
-    }
-    if next.unresolved != unresolved
-        || next.associations != associations
-        || next.lookup_retries != lookup_retries
-    {
+    let mut expected = crate::excluded_prefix::retire_proposed(previous, end, &next.covered)
+        .ok_or_else(invalid)?;
+    expected.generation = next.generation;
+    if &expected != next {
         return Err(invalid());
     }
 
