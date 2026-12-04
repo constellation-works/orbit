@@ -1,12 +1,12 @@
 //! What the kit commands need from the host: tools on PATH, the guard that
 //! keeps them out of workers, and the child processes they run.
 
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::time::Duration;
-
+use orbit_common::fs::path::{find_in_colon_path, is_executable_file};
 use orbit_common::process::{CapturedOutput, run_bounded_capped};
 use orbit_common::{Env, OrbitError};
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::time::Duration;
 
 /// The fix for a host without Node; Orbit never installs it.
 pub const NODE_FIX: &str = "Install Node.js 18 or newer (https://nodejs.org or the system \
@@ -21,27 +21,12 @@ pub(super) fn find_on_path(env: &Env, program: &str) -> Option<PathBuf> {
     let path = env.path()?;
     std::env::split_paths(path)
         .map(|dir| dir.join(program))
-        .find(|candidate| is_executable(candidate))
+        .find(|candidate| is_executable_file(candidate))
 }
 
 /// The first executable `program` in a colon-separated PATH value.
 pub fn find_in_path_value(program: &str, path: &str) -> Option<PathBuf> {
-    path.split(':')
-        .filter(|entry| !entry.is_empty())
-        .map(|entry| Path::new(entry).join(program))
-        .find(|candidate| is_executable(candidate))
-}
-
-#[cfg(unix)]
-fn is_executable(path: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    path.metadata()
-        .is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
-}
-
-#[cfg(not(unix))]
-fn is_executable(path: &Path) -> bool {
-    path.is_file()
+    find_in_colon_path(program, path)
 }
 
 /// Refuse to change the kit from inside a worker or as root.

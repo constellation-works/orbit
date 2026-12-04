@@ -1,3 +1,4 @@
+use orbit_common::fs::path::is_executable_file;
 use orbit_common::process::{BoundedRunError, CapturedOutput, run_bounded_capped_typed};
 #[cfg(target_os = "linux")]
 use std::os::unix::process::CommandExt;
@@ -52,7 +53,7 @@ pub fn bwrap_path() -> Option<PathBuf> {
     }
     verified_bwrap_path(bwrap_program_for_audit())
         .ok()
-        .filter(|path| is_executable(path))
+        .filter(|path| is_executable_file(path))
 }
 
 /// Probe the namespaces and mounts Orbit relies on rather than treating a
@@ -209,15 +210,16 @@ fn select_wrapper(identity: Option<(u32, u32)>) -> Result<BwrapSource, BwrapProb
         source: None,
         version: None,
     };
-    let host_problem = if cfg!(target_os = "linux") && is_executable(Path::new(HOST_BWRAP_PATH)) {
-        match advertises_bind_fd(BwrapSource::Host, identity) {
-            Ok(true) => return Ok(BwrapSource::Host),
-            Ok(false) => format!("Bubblewrap at {HOST_BWRAP_PATH} {MISSING_BIND_FD}"),
-            Err(outcome) => return Err(outcome),
-        }
-    } else {
-        format!("trusted Bubblewrap not available at {HOST_BWRAP_PATH}")
-    };
+    let host_problem =
+        if cfg!(target_os = "linux") && is_executable_file(Path::new(HOST_BWRAP_PATH)) {
+            match advertises_bind_fd(BwrapSource::Host, identity) {
+                Ok(true) => return Ok(BwrapSource::Host),
+                Ok(false) => format!("Bubblewrap at {HOST_BWRAP_PATH} {MISSING_BIND_FD}"),
+                Err(outcome) => return Err(outcome),
+            }
+        } else {
+            format!("trusted Bubblewrap not available at {HOST_BWRAP_PATH}")
+        };
     let bundled = Path::new(BUNDLED_BWRAP_PATH);
     if !cfg!(target_os = "linux") || std::fs::symlink_metadata(bundled).is_err() {
         return Err(unavailable(
@@ -302,17 +304,4 @@ fn could_not_execute(source: BwrapSource, error: std::io::Error) -> BwrapProbeOu
         source: Some(source),
         version: None,
     }
-}
-
-#[cfg(unix)]
-fn is_executable(path: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::metadata(path)
-        .map(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
-        .unwrap_or(false)
-}
-
-#[cfg(not(unix))]
-fn is_executable(path: &Path) -> bool {
-    path.is_file()
 }
