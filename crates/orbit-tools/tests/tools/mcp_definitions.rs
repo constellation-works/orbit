@@ -711,7 +711,7 @@ fn decision_list_gate_schema_accepts_one_gate_and_a_list() {
             &definition.schema,
         ))
     });
-    let validator = jsonschema::JSONSchema::compile(&input_schema).expect("schema compiles");
+    let validator = jsonschema::draft7::new(&input_schema).expect("schema compiles");
     let accepts = |arguments: Value| validator.is_valid(&arguments);
 
     assert!(accepts(
