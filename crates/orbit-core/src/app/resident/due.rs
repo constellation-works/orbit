@@ -25,6 +25,7 @@ use std::collections::BTreeSet;
 
 use chrono::{DateTime, Duration, Utc};
 use orbit_common::{NotFoundKind, OrbitError};
+use orbit_runtime::Stored;
 use orbit_types::record::{EffectiveStatus, Notice, NoticeKind, NoticeScope};
 use orbit_types::task::{Task, TaskComment, TaskHistoryEntry};
 use orbit_types::workflow::{
@@ -162,14 +163,9 @@ pub(super) fn resident_watched_tasks(
     if let Some(last) = last {
         ids.extend(last.actions.iter().map(|action| action.subject.clone()));
     }
-    let mut tasks = Vec::new();
-    if !mandate.watch.tags.is_empty() {
-        for task in task::list_task_metadata(rt)? {
-            if task.tags.iter().any(|tag| mandate.watch.tags.contains(tag)) {
-                ids.remove(task.id.as_str());
-                tasks.push(task);
-            }
-        }
+    let mut tasks = resident_watch_tag_tasks(rt.stored(), &mandate.watch.tags)?;
+    for task in &tasks {
+        ids.remove(task.id.as_str());
     }
     for id in ids {
         // A subject may name a run or a missing task; it simply does not count.
@@ -193,15 +189,10 @@ fn resident_wake_tasks(
     last: Option<&ResidentCheckpoint>,
     baseline: Option<&ResidentWakeObservation>,
 ) -> Result<Vec<(Task, bool)>, OrbitError> {
-    let mut explicit = Vec::new();
     let mut ids: BTreeSet<String> = mandate.watch.tasks.iter().cloned().collect();
-    if !mandate.watch.tags.is_empty() {
-        for task in task::list_task_metadata(rt)?.iter() {
-            if task.tags.iter().any(|tag| mandate.watch.tags.contains(tag)) {
-                ids.remove(task.id.as_str());
-                explicit.push(task.clone());
-            }
-        }
+    let mut explicit = resident_watch_tag_tasks(rt.stored(), &mandate.watch.tags)?;
+    for task in &explicit {
+        ids.remove(task.id.as_str());
     }
     for id in ids {
         // A subject may name a run or a missing task; it simply does not count.
@@ -240,6 +231,23 @@ fn resident_wake_tasks(
     }
     tasks.truncate(MAX_WATCHED_TASKS);
     Ok(tasks)
+}
+
+/// Workspace tasks carrying at least one exact tag in `tags`, skipping the
+/// metadata scan when `tags` is empty.
+pub(super) fn resident_watch_tag_tasks(
+    stored: &Stored,
+    tags: &[String],
+) -> Result<Vec<Task>, OrbitError> {
+    if tags.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(stored
+        .task()
+        .metadata()?
+        .into_iter()
+        .filter(|task| task.tags.iter().any(|tag| tags.contains(tag)))
+        .collect())
 }
 
 /// One watched task's wake item: its state class, review decision and
