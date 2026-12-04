@@ -252,7 +252,7 @@ pub(super) fn live_cycle_home_grant_local(
     // fail closed when non-repairing inspection cannot verify that the home
     // partition is settled before reading the grant.
     task::inspect_live_execution_claims(rt).ok()?;
-    let task_id = super::step::resident_cycle_mandate_of_run(rt, run_id).ok()?;
+    let task_id = crate::app::notice::resident_cycle_mandate_of_run(rt, run_id).ok()?;
     let history = task::get_task_history(rt, &task_id).ok()?;
     let grant = live_cycle_from_history(&history)
         .ok()?
@@ -463,7 +463,7 @@ fn check_resident_cycle_grant_for(
     input: &Value,
     cross_workspace: bool,
 ) -> Result<ResidentCallAdmission, OrbitError> {
-    let task_id = super::step::resident_cycle_mandate_of_run(rt, run_id)?;
+    let task_id = crate::app::notice::resident_cycle_mandate_of_run(rt, run_id)?;
     let history = task::get_task_history(rt, &task_id)?;
     let grant = live_cycle_from_history(&history)?
         .filter(|live| live.run_id == run_id && live.expires_at > Utc::now())

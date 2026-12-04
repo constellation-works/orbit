@@ -12,7 +12,7 @@ use orbit_types::task::{TaskComment, TaskHistoryEntry};
 use orbit_types::telemetry::AuditEventStatus;
 use orbit_types::workflow::{
     RESIDENT_BRIEF_CHECKPOINTS, RESIDENT_CHECKPOINT_NOTES_MAX_CHARS, RESIDENT_CYCLE_GRANTED_EVENT,
-    RESIDENT_CYCLE_JOB, ResidentCheckpoint, ResidentCheckpointAction, ResidentCheckpointAuthority,
+    ResidentCheckpoint, ResidentCheckpointAction, ResidentCheckpointAuthority,
     ResidentCheckpointWake, ResidentComment, ResidentCycleGrant, ResidentLiveCycle,
     ResidentMandate, ResidentNextWake,
 };
@@ -26,41 +26,12 @@ use super::due::{checkpoints, cycle_grant, started_cycles};
 use super::guard::action_rows;
 use super::{ResidentDue, ResidentEffectiveAuthority, ResidentMandateState};
 use crate::OrbitRuntime;
+use crate::app::notice::resident_cycle_mandate_of_run;
 use crate::app::task;
 use crate::app::task::{TaskRecordUpdateParams, TaskRecords};
 
 /// How long a cycle's lease lasts: the agent step's budget plus margin.
 pub const RESIDENT_CYCLE_LEASE_MINUTES: i64 = 40;
-
-/// The mandate a resident cycle run serves: the single task id the
-/// scheduler put in its input. Only a `resident_cycle_pipeline` run has one.
-pub(crate) fn resident_cycle_mandate_of_run(
-    rt: &OrbitRuntime,
-    run_id: &str,
-) -> Result<String, OrbitError> {
-    let run = crate::app::run::show_job_run_observed(rt, run_id)?;
-    if run.job_id != RESIDENT_CYCLE_JOB {
-        return Err(OrbitError::PolicyDenied(format!(
-            "run {run_id} is not a {RESIDENT_CYCLE_JOB} run"
-        )));
-    }
-    let ids: Vec<String> = run
-        .input
-        .as_ref()
-        .and_then(|input| input.get("task_ids"))
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .map(str::to_string)
-        .collect();
-    match ids.as_slice() {
-        [id] => Ok(id.clone()),
-        _ => Err(OrbitError::InvalidInput(
-            "a resident cycle run names exactly one mandate in task_ids".into(),
-        )),
-    }
-}
 
 /// The cycle agent runs the mandate's crew, an explicit activity crew, while
 /// the run was admitted with the assignment task's own `crew` field. Record

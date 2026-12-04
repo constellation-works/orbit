@@ -51,7 +51,7 @@ Names lists, in declared order, every app an app or frame module names today in 
 | `unit::backlog_forecast` | unit | chain rules |
 | `unit::sweep_filing` | unit | chain rules |
 | `unit::landing` | unit | chain rules |
-| `notice` | composing | `task`, `resident` |
+| `notice` | composing | `task` |
 | `evolution` | composing | `task` |
 | `codebase` | composing | `task`, `run`, `review` |
 | `resident` | composing | `task`, `run`, `notice`, `evolution` |
