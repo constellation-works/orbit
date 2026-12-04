@@ -89,33 +89,47 @@ function pilotDisabledReason(task, mutable, running) {
   return "";
 }
 
-// Run pilot on a proposed or backlog task: one explicit task-pilot run for this
-// task. It refreshes the task's selectors and complexity; it never approves or
-// ships it.
-export function appendPilotControls(actions, task, detail, context, mutable) {
-  const running = pilotRunsByTask.get(taskShared.taskDispatchIdentity(task));
-  const reason = pilotDisabledReason(task, mutable, running);
-  const preparing = Boolean(taskReadiness.readinessOf(task)?.preparing);
-  const help = task.status === "backlog"
-    ? "Re-check this task's selectors and complexity with a task-pilot run; it never dispatches the task"
-    : "Assess this task with a task-pilot run: it re-checks selectors and complexity and never approves or dispatches the task";
+// The two agent-run actions this panel submits for a task share one control,
+// submit and watch implementation; a spec names what differs. `runs` holds the
+// live run per task, `refusals` the remembered refusal message.
+const PILOT_SPEC = {
+  noun: "pilot",
+  path: "/pilot",
+  failure: "run pilot failed",
+  runs: pilotRunsByTask,
+  refusals: pilotRefusals,
+  refusalMs: PILOT_REFUSAL_MS,
+};
+const TRIAGE_SPEC = {
+  noun: "triage",
+  path: "/triage",
+  failure: "triage failed",
+  runs: triageRunsByTask,
+  refusals: triageRefusals,
+  refusalMs: TRIAGE_REFUSAL_MS,
+};
+
+// The action button, the live run's link and the remembered refusal, appended
+// to `actions`. `view` carries the per-kind words: `running`, `reason`, `text`
+// and `help`.
+function appendAgentRunControls(spec, actions, task, detail, context, view) {
   const btn = el("button", {
-    class: "action pilot",
-    text: running ? "piloting…" : preparing ? "pilot running…" : "run pilot",
-    "aria-description": reason || help,
+    class: `action ${spec.noun}`,
+    text: view.text,
+    "aria-description": view.reason || view.help,
   });
-  btn.disabled = Boolean(reason);
+  btn.disabled = Boolean(view.reason);
   btn.addEventListener("click", (e) => {
     e.stopPropagation();
-    runPilot(task, detail, btn, context);
+    runAgentAction(spec, task, detail, btn, context);
   });
   actions.appendChild(btn);
-  if (running) {
-    const link = el("a", { class: "task-quick-link pilot-run-link mono", text: running.runId, title: `Open pilot run ${running.runId}` });
-    link.href = taskShared.taskRunHref(task, running.runId);
+  if (view.running) {
+    const link = el("a", { class: `task-quick-link ${spec.noun}-run-link mono`, text: view.running.runId, title: `Open ${spec.noun} run ${view.running.runId}` });
+    link.href = taskShared.taskRunHref(task, view.running.runId);
     actions.appendChild(link);
   }
-  const refusal = pilotRefusals.get(taskShared.taskDispatchIdentity(task));
+  const refusal = spec.refusals.get(taskShared.taskDispatchIdentity(task));
   if (refusal) {
     const note = actionErrorNode(refusal);
     note.style.flexBasis = "100%";
@@ -123,10 +137,30 @@ export function appendPilotControls(actions, task, detail, context, mutable) {
   }
 }
 
-export function pilotSignature(task) {
+function agentRunSignature(spec, task) {
   const key = taskShared.taskDispatchIdentity(task);
-  const running = pilotRunsByTask.get(key);
-  return `${running ? running.runId : ""}|${pilotRefusals.get(key) || ""}`;
+  const running = spec.runs.get(key);
+  return `${running ? running.runId : ""}|${spec.refusals.get(key) || ""}`;
+}
+
+// Run pilot on a proposed or backlog task: one explicit task-pilot run for this
+// task. It refreshes the task's selectors and complexity; it never approves or
+// ships it.
+export function appendPilotControls(actions, task, detail, context, mutable) {
+  const running = pilotRunsByTask.get(taskShared.taskDispatchIdentity(task));
+  const preparing = Boolean(taskReadiness.readinessOf(task)?.preparing);
+  appendAgentRunControls(PILOT_SPEC, actions, task, detail, context, {
+    running,
+    reason: pilotDisabledReason(task, mutable, running),
+    text: running ? "piloting…" : preparing ? "pilot running…" : "run pilot",
+    help: task.status === "backlog"
+      ? "Re-check this task's selectors and complexity with a task-pilot run; it never dispatches the task"
+      : "Assess this task with a task-pilot run: it re-checks selectors and complexity and never approves or dispatches the task",
+  });
+}
+
+export function pilotSignature(task) {
+  return agentRunSignature(PILOT_SPEC, task);
 }
 
 async function submitTaskAgentAction(detail, button, path, body) {
@@ -147,29 +181,29 @@ async function submitTaskAgentAction(detail, button, path, body) {
   }
 }
 
-async function runPilot(task, detail, btnNode, context) {
+async function runAgentAction(spec, task, detail, btnNode, context) {
   const visit = captureWorkspaceVisit();
   const key = taskShared.taskDispatchIdentity(task);
-  if (!canMutateTask(task) || pilotRunsByTask.has(key)) return;
-  const requestPath = visit.path(taskMutationPath(task, "/pilot"));
-  pilotRefusals.delete(key);
+  if (!canMutateTask(task) || spec.runs.has(key)) return;
+  const requestPath = visit.path(taskMutationPath(task, spec.path));
+  spec.refusals.delete(key);
   let result;
   try {
     result = await submitTaskAgentAction(detail, btnNode, requestPath, {});
   } catch (error) {
     if (!visit.isCurrent()) return;
-    const message = `run pilot failed: ${error.message || String(error)}`;
-    pilotRefusals.set(key, message);
+    const message = `${spec.failure}: ${error.message || String(error)}`;
+    spec.refusals.set(key, message);
     rerender(context);
-    expireRemembered(pilotRefusals, key, message, PILOT_REFUSAL_MS, visit, context);
+    expireRemembered(spec.refusals, key, message, spec.refusalMs, visit, context);
     return;
   }
   const runId = result && result.run_id ? String(result.run_id) : "";
   if (!visit.isCurrent()) return;
-  if (runId) pilotRunsByTask.set(key, { runId });
-  taskState.taskActionNotice = `${task.id}: pilot run ${runId || "(no run id)"} ${result && result.state ? result.state : "submitted"}`;
+  if (runId) spec.runs.set(key, { runId });
+  taskState.taskActionNotice = `${task.id}: ${spec.noun} run ${runId || "(no run id)"} ${result && result.state ? result.state : "submitted"}`;
   rerender(context);
-  if (runId) watchPilotRun(task, key, runId, visit, context);
+  if (runId) watchAgentRun(spec, task, key, runId, visit, context);
 }
 
 // Drop this run's own local guard. A retired visit or a settled run releases
@@ -180,14 +214,15 @@ function releaseRunGuard(runs, key, runId) {
 }
 
 // Follow the submitted run until it settles, then refresh: the task then shows
-// the new `task_pilot_applied` entry or the pilot's warnings. A run that cannot
-// be read any more is dropped; `readiness.preparing` takes over for a live one.
-async function watchPilotRun(task, key, runId, visit, context) {
+// the new `task_pilot_applied` entry, the pilot's warnings or the triage
+// comment. A run that cannot be read any more is dropped; the task's own
+// readiness or triage readout takes over for a live one.
+async function watchAgentRun(spec, task, key, runId, visit, context) {
   const path = visit.path(taskWorkspacePath(task, `/api/runs/${encodeURIComponent(runId)}`));
   let state = "";
   for (let polls = 0; polls < PILOT_POLL_LIMIT; polls += 1) {
     await new Promise((resolve) => setTimeout(resolve, PILOT_POLL_MS));
-    if (!visit.isCurrent()) return releaseRunGuard(pilotRunsByTask, key, runId);
+    if (!visit.isCurrent()) return releaseRunGuard(spec.runs, key, runId);
     try {
       // The run detail is `{ run, steps }`.
       const detail = await fetchJson(path);
@@ -198,9 +233,9 @@ async function watchPilotRun(task, key, runId, visit, context) {
     }
     if (PILOT_TERMINAL_STATES.has(state)) break;
   }
-  releaseRunGuard(pilotRunsByTask, key, runId);
+  releaseRunGuard(spec.runs, key, runId);
   if (!visit.isCurrent()) return;
-  if (state) taskState.taskActionNotice = `${task.id}: pilot run ${runId} ${state}`;
+  if (state) taskState.taskActionNotice = `${task.id}: ${spec.noun} run ${runId} ${state}`;
   await refreshTasks(context);
 }
 
@@ -234,86 +269,16 @@ export function appendTriageControls(actions, task, detail, context, mutable) {
   const triage = escalationTriage(task);
   const running = triageRunsByTask.get(taskShared.taskDispatchIdentity(task))
     || (triage && triage.run_id ? { runId: String(triage.run_id) } : null);
-  const reason = triageDisabledReason(task, mutable, running);
-  const subjectWords = "Triage this held pilot assessment: a hard-tier triager opens a decision card or names the human action that settles the hold. It never approves, promotes or edits the task";
-  const btn = el("button", {
-    class: "action triage",
+  appendAgentRunControls(TRIAGE_SPEC, actions, task, detail, context, {
+    running,
+    reason: triageDisabledReason(task, mutable, running),
     text: running ? "triaging…" : "triage",
-    "aria-description": reason || subjectWords,
+    help: "Triage this held pilot assessment: a hard-tier triager opens a decision card or names the human action that settles the hold. It never approves, promotes or edits the task",
   });
-  btn.disabled = Boolean(reason);
-  btn.addEventListener("click", (e) => {
-    e.stopPropagation();
-    runTriage(task, detail, btn, context);
-  });
-  actions.appendChild(btn);
-  if (running) {
-    const link = el("a", { class: "task-quick-link triage-run-link mono", text: running.runId, title: `Open triage run ${running.runId}` });
-    link.href = taskShared.taskRunHref(task, running.runId);
-    actions.appendChild(link);
-  }
-  const refusal = triageRefusals.get(taskShared.taskDispatchIdentity(task));
-  if (refusal) {
-    const note = actionErrorNode(refusal);
-    note.style.flexBasis = "100%";
-    actions.appendChild(note);
-  }
 }
 
 export function triageSignature(task) {
-  const key = taskShared.taskDispatchIdentity(task);
-  const running = triageRunsByTask.get(key);
-  return `${running ? running.runId : ""}|${triageRefusals.get(key) || ""}`;
-}
-
-async function runTriage(task, detail, btnNode, context) {
-  const visit = captureWorkspaceVisit();
-  const key = taskShared.taskDispatchIdentity(task);
-  if (!canMutateTask(task) || triageRunsByTask.has(key)) return;
-  const requestPath = visit.path(taskMutationPath(task, "/triage"));
-  triageRefusals.delete(key);
-  let result;
-  try {
-    result = await submitTaskAgentAction(detail, btnNode, requestPath, {});
-  } catch (error) {
-    if (!visit.isCurrent()) return;
-    const message = `triage failed: ${error.message || String(error)}`;
-    triageRefusals.set(key, message);
-    rerender(context);
-    expireRemembered(triageRefusals, key, message, TRIAGE_REFUSAL_MS, visit, context);
-    return;
-  }
-  const runId = result && result.run_id ? String(result.run_id) : "";
-  if (!visit.isCurrent()) return;
-  if (runId) triageRunsByTask.set(key, { runId });
-  taskState.taskActionNotice = `${task.id}: triage run ${runId || "(no run id)"} ${result && result.state ? result.state : "submitted"}`;
-  rerender(context);
-  if (runId) watchTriageRun(task, key, runId, visit, context);
-}
-
-// Follow the submitted run until it settles, then refresh: the task then
-// shows the triage comment the run recorded. A run that cannot be read any
-// more is dropped; the readout's own run link takes over for a live one.
-async function watchTriageRun(task, key, runId, visit, context) {
-  const path = visit.path(taskWorkspacePath(task, `/api/runs/${encodeURIComponent(runId)}`));
-  let state = "";
-  for (let polls = 0; polls < PILOT_POLL_LIMIT; polls += 1) {
-    await new Promise((resolve) => setTimeout(resolve, PILOT_POLL_MS));
-    if (!visit.isCurrent()) return releaseRunGuard(triageRunsByTask, key, runId);
-    try {
-      // The run detail is `{ run, steps }`.
-      const detail = await fetchJson(path);
-      const run = detail && detail.run ? detail.run : detail;
-      state = run && run.state ? String(run.state) : "";
-    } catch (_) {
-      break;
-    }
-    if (PILOT_TERMINAL_STATES.has(state)) break;
-  }
-  releaseRunGuard(triageRunsByTask, key, runId);
-  if (!visit.isCurrent()) return;
-  if (state) taskState.taskActionNotice = `${task.id}: triage run ${runId} ${state}`;
-  await refreshTasks(context);
+  return agentRunSignature(TRIAGE_SPEC, task);
 }
 
 // Recovery actions on a blocked task or a held delivery (a task carrying
@@ -635,18 +600,14 @@ async function runFixPr(task, detail, btnNode, context, readiness) {
   if (!window.confirm(`Hand pull request #${number} back to its delivery for an auto-fix? A repair agent pushes to the same branch; the pull request is merged only if its delivery was started to complete it.`)) return;
   const requestPath = visit.path(taskMutationPath(task, "/auto-fix"));
   fixPrFeedback.delete(key);
-  const prior = detail.querySelector(".action-error");
-  if (prior) prior.remove();
   const controls = Array.from(detail.querySelectorAll(".action"), button => ({ button, disabled: button.disabled }));
-  for (const { button } of controls) button.disabled = true;
-  btnNode.innerHTML = `<span class="spinner"></span>wait`;
   const restoreControls = () => {
     for (const { button, disabled } of controls) button.disabled = disabled;
     btnNode.textContent = "fix PR";
   };
   let result;
   try {
-    result = await postJson(requestPath, {});
+    result = await submitTaskAgentAction(detail, btnNode, requestPath, {});
   } catch (error) {
     if (!visit.isCurrent()) return;
     restoreControls();
