@@ -187,7 +187,15 @@ fn bounded_run_list(ctx: &ToolContext, input: Value) -> Result<Value, OrbitError
         ctx,
         run_input,
         "runs",
-        &["workspace", "view", "offset", "limit", "status", "model"],
+        &[
+            "workspace",
+            "view",
+            "offset",
+            "limit",
+            "status",
+            "task_id",
+            "model",
+        ],
         "omit `view` to use the default run listing",
     )?;
     if !include_catalog {
@@ -200,6 +208,7 @@ fn bounded_run_list(ctx: &ToolContext, input: Value) -> Result<Value, OrbitError
             "view",
             "offset",
             "limit",
+            "task_id",
             "include_catalog",
             "model",
         ],
@@ -207,6 +216,7 @@ fn bounded_run_list(ctx: &ToolContext, input: Value) -> Result<Value, OrbitError
     let mut catalog_input = input;
     if let Some(object) = catalog_input.as_object_mut() {
         object.remove("include_catalog");
+        object.remove("task_id");
     }
     let catalog = bounded_read(
         ctx,

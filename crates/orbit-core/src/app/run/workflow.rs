@@ -260,9 +260,9 @@ fn list(runtime: &OrbitRuntime, input: Value) -> Result<Value, OrbitError> {
         RunListProfile::Workflow.params(RunListFilter {
             states,
             job_id: optional_string(&input, "job_id")?,
+            task_id: optional_string(&input, "task_id")?,
             since,
             limit: Some(parse_limit(&input)?),
-            ..Default::default()
         }),
     )?;
     // Default list stays the enriched projection. A summary mode, if added,
