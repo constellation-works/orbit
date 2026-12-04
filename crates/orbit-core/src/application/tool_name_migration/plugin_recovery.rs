@@ -1,11 +1,11 @@
-//! Exact-consent recovery for interrupted plugin tool-name rewrites.
+//! Exact-consent recovery for interrupted YAML tool-name rewrites.
 //!
 //! New writes retain the original before publishing. Older writes have no
 //! receipt: try the all-legacy form and at most 1,024 mixed forms, always
 //! requiring both the recorded digest and an exact forward rewrite.
 
 use orbit_common::OrbitError;
-use orbit_common::fs::io::{atomic_write_text, sync_parent_dir};
+use orbit_common::fs::io::{atomic_write_text, create_private_dir_all, sync_parent_dir};
 use orbit_types::tool::pre_family_tool_name;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -20,62 +20,83 @@ use super::plugin_manifest::plugin_manifest_tool_rewrite;
 /// New writes recover from retained bytes regardless of the list's length.
 const MAX_LEGACY_MIXED_ITEMS: usize = 10;
 
-fn plugin_tool_original_path(global_root: &Path, digest: &str) -> Option<PathBuf> {
-    // The database value is not a path component until it is a SHA-256 hex
+const PLUGIN_ORIGINALS_SUBDIR: &str = "plugin-tool-name-originals";
+
+fn retained_original_path(state_dir: &Path, subdir: &str, digest: &str) -> Option<PathBuf> {
+    // The stored digest is not a path component until it is a SHA-256 hex
     // digest. A malformed or absent digest never supplies consent evidence.
-    orbit_types::identity::is_sha256_hex(digest).then(|| {
-        global_root
-            .join("state/plugin-tool-name-originals")
-            .join(format!("{digest}.yaml"))
-    })
+    orbit_types::identity::is_sha256_hex(digest)
+        .then(|| state_dir.join(subdir).join(format!("{digest}.yaml")))
 }
 
-/// Persist the exact, already digest-verified original before publishing its
-/// rewrite. These content-addressed receipts stay available for retries.
-pub(super) fn retain_plugin_tool_original(global_root: &Path, raw: &str) -> Result<(), OrbitError> {
-    let digest = orbit_tools::plugin::manifest_digest(raw.as_bytes());
-    let path = plugin_tool_original_path(global_root, &digest)
-        .ok_or_else(|| OrbitError::Store("invalid plugin manifest digest".to_string()))?;
+/// Persist the exact, already digest-verified original under
+/// `<state_dir>/<subdir>/<digest>.yaml` before publishing its rewrite.
+pub(super) fn retain_tool_name_original(
+    state_dir: &Path,
+    subdir: &str,
+    raw: &str,
+    digest: &str,
+    kind: &str,
+) -> Result<(), OrbitError> {
+    let path = retained_original_path(state_dir, subdir, digest)
+        .ok_or_else(|| OrbitError::Store(format!("invalid {kind} digest")))?;
     let retained = (|| -> std::io::Result<()> {
+        let originals_dir = state_dir.join(subdir);
+        create_private_dir_all(&originals_dir)?;
         atomic_write_text(&path, raw)?;
-        // The atomic write syncs the receipt's directory. Also persist that
-        // directory's entry, and the state directory if this is its first
-        // durable write, before publishing a manifest in another directory.
-        sync_parent_dir(&fs::File::open(global_root.join("state"))?)?;
-        sync_parent_dir(&fs::File::open(global_root)?)
+        sync_parent_dir(&fs::File::open(&originals_dir)?)?;
+        sync_parent_dir(&fs::File::open(state_dir)?)?;
+        if let Some(root) = state_dir.parent()
+            && root.exists()
+        {
+            sync_parent_dir(&fs::File::open(root)?)?;
+        }
+        Ok(())
     })();
     retained.map_err(|error| {
         OrbitError::io_with_context(
             &error,
-            format!(
-                "retain plugin manifest original {}: {error}",
-                path.display()
-            ),
+            format!("retain {kind} original {}: {error}", path.display()),
         )
     })
+}
+
+/// Persist the exact, already digest-verified plugin manifest original before
+/// publishing its rewrite. These content-addressed receipts stay available for
+/// retries.
+pub(super) fn retain_plugin_tool_original(global_root: &Path, raw: &str) -> Result<(), OrbitError> {
+    let digest = orbit_tools::plugin::manifest_digest(raw.as_bytes());
+    retain_tool_name_original(
+        &global_root.join("state"),
+        PLUGIN_ORIGINALS_SUBDIR,
+        raw,
+        &digest,
+        "plugin manifest",
+    )
 }
 
 /// Recognize only an exact forward rewrite of digest-verified consented
 /// bytes. Prefer retained originals, which preserve mixed formats, duplicates
 /// and layout without guessing. For pre-receipt writes, check the all-legacy
 /// form and bounded mixed preimages; a larger ambiguous list needs re-consent.
-pub(super) fn consented_plugin_tool_rewrite(
-    global_root: &Path,
-    path: &Path,
-    name: &str,
+pub(super) fn consented_yaml_tool_rewrite(
+    state_dir: Option<&Path>,
+    subdir: &str,
+    key: &str,
     raw: &str,
     stored_digest: &str,
+    digest_fn: impl Fn(&[u8]) -> String,
+    mut forward_rewrite: impl FnMut(&str) -> Option<(String, ToolNameRewrite)>,
 ) -> Option<ToolNameRewrite> {
-    let recognize = |original: &str| {
-        if original == raw
-            || orbit_tools::plugin::manifest_digest(original.as_bytes()) != stored_digest
-        {
+    let mut recognize = |original: &str| {
+        if original == raw || digest_fn(original.as_bytes()) != stored_digest {
             return None;
         }
-        let (healed, rewrite) = plugin_manifest_tool_rewrite(path, name, original)?;
+        let (healed, rewrite) = forward_rewrite(original)?;
         (healed == raw).then_some(rewrite)
     };
-    if let Some(original) = plugin_tool_original_path(global_root, stored_digest)
+    if let Some(original) = state_dir
+        .and_then(|dir| retained_original_path(dir, subdir, stored_digest))
         .and_then(|path| fs::read_to_string(path).ok())
         && let Some(rewrite) = recognize(&original)
     {
@@ -83,7 +104,7 @@ pub(super) fn consented_plugin_tool_rewrite(
     }
 
     let mut count = 0;
-    let reversed = reverse_yaml_list_tool_names(raw, "orbit_tools", &mut || {
+    let reversed = reverse_yaml_list_tool_names(raw, key, &mut || {
         count += 1;
         true
     });
@@ -97,7 +118,7 @@ pub(super) fn consented_plugin_tool_rewrite(
     // over item occurrences, so duplicates need not share their old spelling.
     for mask in 1..(1_usize << count).saturating_sub(1) {
         let mut index = 0;
-        let candidate = reverse_yaml_list_tool_names(raw, "orbit_tools", &mut || {
+        let candidate = reverse_yaml_list_tool_names(raw, key, &mut || {
             let reverse = mask & (1 << index) != 0;
             index += 1;
             reverse
@@ -107,6 +128,26 @@ pub(super) fn consented_plugin_tool_rewrite(
         }
     }
     None
+}
+
+/// Plugin-manifest wrapper over [`consented_yaml_tool_rewrite`].
+pub(super) fn consented_plugin_tool_rewrite(
+    global_root: &Path,
+    path: &Path,
+    name: &str,
+    raw: &str,
+    stored_digest: &str,
+) -> Option<ToolNameRewrite> {
+    let state_dir = global_root.join("state");
+    consented_yaml_tool_rewrite(
+        Some(&state_dir),
+        PLUGIN_ORIGINALS_SUBDIR,
+        "orbit_tools",
+        raw,
+        stored_digest,
+        orbit_tools::plugin::manifest_digest,
+        |original| plugin_manifest_tool_rewrite(path, name, original),
+    )
 }
 
 /// Construct a possible old spelling, not an inverse: forward rewriting

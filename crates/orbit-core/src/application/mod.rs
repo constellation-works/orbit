@@ -4,15 +4,16 @@
 //! them; CLI, web, and command adapters call that surface. Process entry
 //! and root bootstrap live outside this module.
 //!
-//! - Tasks and delivery: `task`, `task_bundle`, `workflow`,
-//!   `operator_input`.
+//! - Tasks and delivery: `task_bundle`, `workflow`, `operator_input` (task
+//!   operations live in `crate::app::task`).
 //! - Automation: `seeding_policy`.
 //! - Agents and runs: `executor`, `vision_probe`, `statistics`.
 //! - Tool names: `tool_name_migration`.
-//! - Workspace and host: `host_labels`, `change_watch`.
+//! - Workspace, host, and stores: `host_labels`, `change_watch`,
+//!   `store_opener`.
 //! - Policy: `application_authority`, `contracts`,
 //!   `pilot_note`, `tag_instructions`.
-//! - `test_support` is compiled only for tests.
+//! - `test_support` and `tests` are compiled only for tests.
 
 mod application_authority;
 pub mod change_watch;

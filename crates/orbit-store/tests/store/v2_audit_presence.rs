@@ -193,3 +193,66 @@ fn audit_event_with_url_query_key_stays_valid_json_and_hides_the_key() {
         );
     }
 }
+
+#[test]
+fn list_for_body_kind_crew_is_not_crowded_out_by_other_crews() {
+    let store = Store::open_in_memory().unwrap();
+    let base = chrono::Utc::now();
+    store
+        .write(|tx| {
+            for offset in 0..2 {
+                tx.v2_audit().insert(&V2AuditEventInsertParams {
+                    workspace_id: "ws".into(),
+                    event_id: format!("target-miss-{offset}"),
+                    source: "v2_envelope".into(),
+                    schema_version: 1,
+                    event_type: "activity.image_canary_checked".into(),
+                    ts: base + chrono::Duration::seconds(offset),
+                    run_id: format!("run-target-{offset}"),
+                    agent_identity: "fixture".into(),
+                    parent_event_id: None,
+                    workspace_path: None,
+                    payload_json: serde_json::json!({
+                        "event_id": format!("target-miss-{offset}"),
+                        "body_kind": "image_canary_checked",
+                        "crew": "target_crew",
+                        "seen": false,
+                    })
+                    .to_string(),
+                })?;
+            }
+            for offset in 0..550 {
+                tx.v2_audit().insert(&V2AuditEventInsertParams {
+                    workspace_id: "ws".into(),
+                    event_id: format!("other-{offset}"),
+                    source: "v2_envelope".into(),
+                    schema_version: 1,
+                    event_type: "activity.image_canary_checked".into(),
+                    ts: base + chrono::Duration::seconds(10 + offset),
+                    run_id: format!("run-other-{offset}"),
+                    agent_identity: "fixture".into(),
+                    parent_event_id: None,
+                    workspace_path: None,
+                    payload_json: serde_json::json!({
+                        "event_id": format!("other-{offset}"),
+                        "body_kind": "image_canary_checked",
+                        "crew": "other_crew",
+                        "seen": true,
+                    })
+                    .to_string(),
+                })?;
+            }
+            Ok(())
+        })
+        .unwrap();
+
+    let rows = store
+        .read()
+        .unwrap()
+        .v2_audit()
+        .list_for_body_kind_crew("ws", "image_canary_checked", "target_crew", Some(500))
+        .unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].event_id, "target-miss-1");
+    assert_eq!(rows[1].event_id, "target-miss-0");
+}

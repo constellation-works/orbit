@@ -11,10 +11,10 @@ use orbit_common::OrbitError;
 use orbit_config::TagInstructionSetting;
 use orbit_store::contract::AdmissionShipContract;
 use orbit_types::workflow::{
-    CapturedTagInstructions, ExperimentActivityOverlay, MAX_TAG_INSTRUCTION_PROMPT_BYTES,
-    PilotNoteAuditRecord, PilotNotesResolution, TAG_INSTRUCTIONS_SCHEMA_VERSION,
-    TASK_PILOT_ACTIVITY, TagInstruction, TagInstructionError, TagInstructionRefusal,
-    TagInstructionRole, TagInstructionSource, select_tag_instructions,
+    CapturedTagInstructions, ExperimentActivityOverlay, PilotNoteAuditRecord, PilotNotesResolution,
+    TAG_INSTRUCTIONS_SCHEMA_VERSION, TASK_PILOT_ACTIVITY, TagInstruction, TagInstructionError,
+    TagInstructionRefusal, TagInstructionRole, TagInstructionSource,
+    check_tag_instruction_prompt_budget, select_tag_instructions_uncapped,
 };
 use serde_json::Value;
 
@@ -206,10 +206,10 @@ impl OrbitRuntime {
             .map_err(TagInstructionFailure::Store)?
             .tags;
         let selected = match self.claimed_tag_instructions() {
-            Some(captured) => captured.select(&tags, role),
+            Some(captured) => captured.select_uncapped(&tags, role),
             None => {
                 let mut revision = LazyRevision::new(|| task::run_base_revision(self, run_id));
-                select_tag_instructions(&tags, role, |tag| {
+                select_tag_instructions_uncapped(&tags, |tag| {
                     self.resolve_tag_instruction(tag, role, &mut revision)
                 })
             }
@@ -423,18 +423,6 @@ fn with_experiment_instructions(
             .iter()
             .filter_map(|overlay| overlay.instruction.clone()),
     );
-    let bytes = selected
-        .iter()
-        .map(|instruction| instruction.text.len())
-        .sum::<usize>();
-    if bytes > MAX_TAG_INSTRUCTION_PROMPT_BYTES {
-        return Err(TagInstructionFailure::Refused(
-            TagInstructionError::PromptTooLarge {
-                role: role.as_str(),
-                bytes,
-                limit: MAX_TAG_INSTRUCTION_PROMPT_BYTES,
-            },
-        ));
-    }
+    check_tag_instruction_prompt_budget(role, &selected).map_err(TagInstructionFailure::Refused)?;
     Ok(selected)
 }

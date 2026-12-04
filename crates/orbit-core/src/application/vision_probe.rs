@@ -18,7 +18,7 @@
 
 use chrono::{DateTime, Duration, Utc};
 use orbit_common::OrbitError;
-use orbit_store::V2AuditEventFilter;
+use orbit_store::V2AuditEventRow;
 use orbit_types::identity::Crew;
 use orbit_types::workflow::{
     ImageInputMode, Provider, V2AuditEvent, V2AuditEventKind, VISUAL_HOLD_CONSECUTIVE_MISSES,
@@ -34,7 +34,14 @@ use crate::app::run::PipelineWaitStatus;
 
 /// The catalog job one probe run submits.
 const PROBE_JOB: &str = "image_input_probe_pipeline";
-/// The newest canary checks read per probe or hold lookup.
+
+/// The v2 audit `body_kind` recorded for each canary check.
+const IMAGE_CANARY_BODY_KIND: &str = "image_canary_checked";
+
+/// Per-run limit when reading a probe run's own canary check.
+const PROBE_RUN_CANARY_LIMIT: usize = 8;
+
+/// The newest canary checks read per crew when computing visual holds.
 const CANARY_EVENT_WINDOW: usize = 500;
 /// The first visual hold's length; each further miss doubles it.
 const VISUAL_HOLD_BASE_MINUTES: i64 = 30;
@@ -205,18 +212,17 @@ impl OrbitRuntime {
             let run_ids: Vec<String> = launched.keys().cloned().collect();
             let waited =
                 crate::app::run::wait_pipeline_runs(self, &run_ids, timeout_seconds, 2, None)?;
-            let checks = self.canary_checks(Some(started_at))?;
+            let checks = self.canary_checks_for_runs(&run_ids)?;
             for entry in waited.results {
                 let Some(&index) = launched.get(&entry.run_id) else {
                     continue;
                 };
                 let row = &mut rows[index];
-                let history = checks.get(&row.crew);
                 // This run's check only. A probe must not inherit a
                 // newer miss or pass from another run of the same crew.
-                let own = history
-                    .and_then(|history| history.iter().find(|check| check.run_id == entry.run_id));
-                let seen = own.map(|check| check.seen);
+                let seen = checks
+                    .get(&(entry.run_id.clone(), row.crew.clone()))
+                    .map(|check| check.seen);
                 (row.result, row.detail) = classify(&entry.status, entry.error.as_deref(), seen);
             }
         }
@@ -230,9 +236,8 @@ impl OrbitRuntime {
     /// [`VISUAL_HOLD_CONSECUTIVE_MISSES`] or more misses and the backoff
     /// since the last of them has not elapsed.
     pub fn visual_hold(&self, crew: &str) -> Result<Option<VisualHold>, OrbitError> {
-        let checks = self.canary_checks(None)?;
-        let history = checks.get(crew).map(Vec::as_slice).unwrap_or_default();
-        Ok(visual_hold_from(history, Utc::now()))
+        let history = self.canary_checks_for_crew(crew)?;
+        Ok(visual_hold_from(&history, Utc::now()))
     }
 
     fn vision_capability(&self, crew: &Crew) -> Result<VisionCapability, OrbitError> {
@@ -266,41 +271,64 @@ impl OrbitRuntime {
         Ok(VisionCapability::Able(declared.mode))
     }
 
-    /// Canary checks per crew since `since`, newest first.
-    fn canary_checks(
+    /// Newest canary check per `(run_id, crew)` for the listed probe runs.
+    fn canary_checks_for_runs(
         &self,
-        since: Option<DateTime<Utc>>,
-    ) -> Result<BTreeMap<String, Vec<CanaryCheck>>, OrbitError> {
-        let rows = self.list_v2_audit_events(V2AuditEventFilter {
-            workspace_id: self.workspace_id()?,
-            since,
-            limit: Some(CANARY_EVENT_WINDOW),
-            body_kinds: vec!["image_canary_checked".to_string()],
-            ..V2AuditEventFilter::default()
-        })?;
-        let mut checks: BTreeMap<String, Vec<CanaryCheck>> = BTreeMap::new();
+        run_ids: &[String],
+    ) -> Result<BTreeMap<(String, String), CanaryCheck>, OrbitError> {
+        let workspace_id = self.workspace_id()?;
+        let rows = self
+            .sqlite_store()?
+            .read()?
+            .v2_audit()
+            .list_for_runs_partitioned(
+                &workspace_id,
+                run_ids,
+                None,
+                Some(IMAGE_CANARY_BODY_KIND),
+                PROBE_RUN_CANARY_LIMIT,
+            )?;
+        let mut checks: BTreeMap<(String, String), CanaryCheck> = BTreeMap::new();
         for row in rows {
-            let Ok(event) = serde_json::from_str::<V2AuditEvent>(&row.payload_json) else {
+            let Some((crew, check)) = parse_canary_check(&row) else {
                 continue;
             };
-            let V2AuditEventKind::ImageCanaryChecked {
-                crew: Some(crew),
-                seen,
-                ..
-            } = event.kind
-            else {
-                continue;
-            };
-            checks.entry(crew).or_default().push(CanaryCheck {
-                at: event.envelope.ts,
-                seen,
-                run_id: event.envelope.run_id,
-            });
-        }
-        for history in checks.values_mut() {
-            history.sort_by_key(|check| std::cmp::Reverse(check.at));
+            let key = (check.run_id.clone(), crew);
+            match checks.get_mut(&key) {
+                Some(existing) if existing.at >= check.at => {}
+                Some(existing) => *existing = check,
+                None => {
+                    checks.insert(key, check);
+                }
+            }
         }
         Ok(checks)
+    }
+
+    /// Canary checks for `crew`, newest first.
+    fn canary_checks_for_crew(&self, crew: &str) -> Result<Vec<CanaryCheck>, OrbitError> {
+        let workspace_id = self.workspace_id()?;
+        let rows = self
+            .sqlite_store()?
+            .read()?
+            .v2_audit()
+            .list_for_body_kind_crew(
+                &workspace_id,
+                IMAGE_CANARY_BODY_KIND,
+                crew,
+                Some(CANARY_EVENT_WINDOW),
+            )?;
+        let mut history = Vec::with_capacity(rows.len());
+        for row in rows {
+            let Some((event_crew, check)) = parse_canary_check(&row) else {
+                continue;
+            };
+            if event_crew == crew {
+                history.push(check);
+            }
+        }
+        history.sort_by_key(|check| std::cmp::Reverse(check.at));
+        Ok(history)
     }
 }
 
@@ -309,6 +337,26 @@ struct CanaryCheck {
     at: DateTime<Utc>,
     seen: bool,
     run_id: String,
+}
+
+fn parse_canary_check(row: &V2AuditEventRow) -> Option<(String, CanaryCheck)> {
+    let event = serde_json::from_str::<V2AuditEvent>(&row.payload_json).ok()?;
+    let V2AuditEventKind::ImageCanaryChecked {
+        crew: Some(crew),
+        seen,
+        ..
+    } = event.kind
+    else {
+        return None;
+    };
+    Some((
+        crew,
+        CanaryCheck {
+            at: event.envelope.ts,
+            seen,
+            run_id: event.envelope.run_id,
+        },
+    ))
 }
 
 /// A probe run's result from its wait entry and that run's canary check.

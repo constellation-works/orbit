@@ -6,16 +6,19 @@
 //! record lists what each dispatch received.
 
 use chrono::Utc;
+use orbit_core::app::experiment::{
+    self, AssignmentMode, ExperimentActor, ExperimentChange, ExperimentDefinitionInput,
+};
 use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::JobRuns;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::Dispatch;
 use orbit_engine::DispatchError;
-use orbit_store::contract::V2AuditEventInsertParams;
+use orbit_store::contract::{ExperimentAssignment, V2AuditEventInsertParams};
 use orbit_types::workflow::{
-    MAX_TAG_INSTRUCTION_FILE_BYTES, PipelineState, TagInstruction, TagInstructionSource,
-    V2AuditEnvelope, V2AuditEvent, V2AuditEventKind,
+    MAX_TAG_INSTRUCTION_FILE_BYTES, MAX_TAG_INSTRUCTION_PROMPT_BYTES, PipelineState,
+    TagInstruction, TagInstructionSource, V2AuditEnvelope, V2AuditEvent, V2AuditEventKind,
 };
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -409,10 +412,141 @@ fn the_run_record_lists_the_instructions_each_dispatch_received() {
     );
 }
 
+fn experiment_suppression_applies_before_prompt_budget_on_owner() {
+    let fx = Fixture::new(
+        "[experiments]\nenabled = true\n\
+         [workflow.tag_instructions.alpha]\nimplement = \"alpha.md\"\n\
+         [workflow.tag_instructions.beta]\nimplement = \"beta.md\"\n\
+         [workflow.tag_instructions.extra]\nimplement = \"extra.md\"\n\
+         [workflow.tag_instructions.oversized]\nimplement = \"oversized.md\"\n",
+    );
+    fx.commit("alpha.md", &"a".repeat(MAX_TAG_INSTRUCTION_FILE_BYTES));
+    fx.commit("beta.md", &"b".repeat(MAX_TAG_INSTRUCTION_FILE_BYTES));
+    fx.commit("extra.md", "x");
+    let base = fx.commit(
+        "oversized.md",
+        &"z".repeat(MAX_TAG_INSTRUCTION_FILE_BYTES + 1),
+    );
+    let actor = ExperimentActor {
+        actor: "fixture operator".into(),
+        reason: None,
+    };
+    let created = experiment::create_experiment(
+        &fx.runtime,
+        "suppress-ui-default",
+        ExperimentDefinitionInput {
+            mode: Some("live".into()),
+            primary_metric: Some("total_tokens".into()),
+            arms: Some(json!([
+                {"name": "control", "control": true},
+                {"name": "suppress", "overlay": {"instructions": {"implement": false}}}
+            ])),
+            ..Default::default()
+        },
+        actor.clone(),
+    )
+    .unwrap();
+    experiment::change_experiment(&fx.runtime, &created.id, ExperimentChange::Start, actor)
+        .unwrap();
+
+    let assign = |task_id: &str, arm_name: &str| {
+        fx.runtime
+            .sqlite_store()
+            .unwrap()
+            .write(|tx| {
+                experiment::assign_experiments(
+                    tx,
+                    &fx.runtime.workspace_id().unwrap(),
+                    task_id,
+                    AssignmentMode::AdmitEnabled,
+                    &|records, _, _| {
+                        let record = records
+                            .iter()
+                            .find(|record| record.experiment.id == created.id)
+                            .unwrap();
+                        let arm = record.arms.iter().find(|arm| arm.name == arm_name).unwrap();
+                        Ok(vec![ExperimentAssignment {
+                            experiment: created.id.clone(),
+                            task_id: task_id.to_string(),
+                            arm: Some(arm.name.clone()),
+                            segment: Some(record.experiment.segment),
+                            digest: Some(arm.overlay_digest.clone()),
+                            assigned_at: Utc::now(),
+                            forced: false,
+                            exclusion_reason: None,
+                        }])
+                    },
+                )
+            })
+            .unwrap();
+    };
+
+    // Two 8 KiB workspace files + shipped `ui` default exceed 16 KiB before
+    // suppression, but fit exactly 16 KiB once the live arm suppresses `ui`.
+    let suppressed_at_limit = fx.task(&["alpha", "beta", "ui"]);
+    assign(&suppressed_at_limit, "suppress");
+    let run = fx.run(&suppressed_at_limit, Some(&base));
+    let instructions = fx
+        .instructions(&run, "agent_implement", &suppressed_at_limit)
+        .expect("suppression must run before the 16 KiB prompt budget");
+    let tags: Vec<&str> = instructions.iter().map(|i| i.tag.as_str()).collect();
+    assert_eq!(tags, vec!["alpha", "beta"]);
+    assert_eq!(
+        instructions.iter().map(|i| i.text.len()).sum::<usize>(),
+        MAX_TAG_INSTRUCTION_PROMPT_BYTES
+    );
+
+    // Without suppression, the shipped `ui` default pushes the total over 16 KiB.
+    let unsuppressed = fx.task(&["alpha", "beta", "ui"]);
+    assign(&unsuppressed, "control");
+    let run = fx.run(&unsuppressed, Some(&base));
+    let err = fx
+        .instructions(&run, "agent_implement", &unsuppressed)
+        .expect_err("unsuppressed shipped default exceeds 16 KiB");
+    assert!(
+        matches!(
+            &err,
+            DispatchError::CliInvocationPermanent(msg)
+                if msg.starts_with("tag_instructions_too_large:")
+        ),
+        "{err}"
+    );
+
+    // Even with suppression, adding one extra workspace byte exceeds 16 KiB.
+    let suppressed_oversized = fx.task(&["alpha", "beta", "extra", "ui"]);
+    assign(&suppressed_oversized, "suppress");
+    let run = fx.run(&suppressed_oversized, Some(&base));
+    let err = fx
+        .instructions(&run, "agent_implement", &suppressed_oversized)
+        .expect_err("final prompt over 16 KiB is still refused");
+    assert!(
+        matches!(
+            &err,
+            DispatchError::CliInvocationPermanent(msg)
+                if msg.starts_with("tag_instructions_too_large:")
+        ),
+        "{err}"
+    );
+
+    // An invalid selected file is still refused with its per-file error.
+    let suppressed_invalid = fx.task(&["alpha", "oversized", "ui"]);
+    assign(&suppressed_invalid, "suppress");
+    let run = fx.run(&suppressed_invalid, Some(&base));
+    let err = fx
+        .instructions(&run, "agent_implement", &suppressed_invalid)
+        .expect_err("invalid selected file is still refused");
+    assert!(
+        matches!(&err, DispatchError::CliInvocationPermanent(msg)
+            if msg.starts_with("tag_instruction_too_large:") && msg.contains("oversized.md")),
+        "{err}"
+    );
+}
+
 crate::scenario_table!(
     tag_instructions,
     configured_mappings_normalize_dedupe_order_and_skip_untagged_tasks,
     workspace_files_replace_defaults_and_are_read_at_the_base_revision,
     an_oversized_instruction_file_is_refused_by_name,
     the_run_record_lists_the_instructions_each_dispatch_received,
+    experiment_suppression_applies_before_prompt_budget_on_owner,
 );
