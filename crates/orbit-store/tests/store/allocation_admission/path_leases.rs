@@ -292,7 +292,10 @@ fn pre_lease_reservations_read_back_as_exclusive_task_reservations() {
         .unwrap();
     drop(connection);
 
-    let store = Store::open(&database).expect("the lease migration applies");
+    let store = reservation_repository(
+        root.path(),
+        Store::open(&database).expect("the lease migration applies"),
+    );
     let active = store
         .inspect_active_task_reservations("fixture", None)
         .unwrap();
@@ -300,7 +303,7 @@ fn pre_lease_reservations_read_back_as_exclusive_task_reservations() {
     assert_eq!(active[0].reservation_id, "reservation-legacy");
     assert_eq!(active[0].kind, TaskReservationKind::TaskReservation);
     let check = store
-        .check_task_reservation_conflicts(&TaskReservationCheckParams {
+        .check_task_reservation_conflicts(TaskReservationCheckParams {
             workspace_orbit_dir: "fixture".into(),
             workspace_id: None,
             requested_files: vec!["file:shared.txt".into()],

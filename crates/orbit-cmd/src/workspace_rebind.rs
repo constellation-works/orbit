@@ -396,10 +396,13 @@ fn reject_checkout_activity(
             "workspace has an unsettled pulled claim; settle it before rebinding",
         ));
     }
+    let backends =
+        workspace_observational_backends(registry, decision.partition_id.clone(), store)?;
     for root in [&decision.old.orbit_dir, &decision.new.orbit_dir] {
         let root = root.to_string_lossy();
-        if store.has_active_workspace_claim(&root, Some(&decision.partition_id))?
-            || !store
+        let reservations = &backends.reservation;
+        if reservations.has_active_workspace_claim(&root, Some(&decision.partition_id))?
+            || !reservations
                 .inspect_active_task_reservations(&root, Some(&decision.partition_id))?
                 .is_empty()
         {
@@ -408,8 +411,6 @@ fn reject_checkout_activity(
             ));
         }
     }
-    let backends =
-        workspace_observational_backends(registry, decision.partition_id.clone(), store)?;
     if !backends
         .task
         .task

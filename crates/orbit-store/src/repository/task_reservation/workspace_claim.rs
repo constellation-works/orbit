@@ -17,9 +17,10 @@ use chrono::{Duration, Utc};
 use orbit_common::OrbitError;
 use orbit_common::security::token;
 use orbit_common::storage::sqlite::sqlite_store_error;
-use rusqlite::{OptionalExtension, TransactionBehavior, params};
+use rusqlite::{OptionalExtension, params};
 
 use super::{expire_reservations_in_scope, reservation_scope_clause};
+use crate::store::Tx;
 use crate::{
     Store, TaskReservationReleaseReason, TaskReservationScope, WorkspaceClaimAcquireParams,
     WorkspaceClaimAcquireResult, WorkspaceClaimCheckParams, WorkspaceClaimCheckResult,
@@ -35,11 +36,11 @@ impl Store {
     /// The whole decision runs inside one `Immediate` transaction — expire,
     /// re-read, then insert — so two operators racing for a free workspace
     /// cannot both observe it as free. Contention never queues and never steals.
-    pub fn acquire_workspace_claim(
+    pub(crate) fn acquire_workspace_claim(
         &self,
         params: &WorkspaceClaimAcquireParams,
     ) -> Result<WorkspaceClaimAcquireResult, OrbitError> {
-        self.with_transaction_behavior(TransactionBehavior::Immediate, |tx| {
+        self.write(|tx| {
             let now = crate::now_string();
             let expired_claims = expire_reservations_in_scope(
                 tx,
@@ -73,7 +74,7 @@ impl Store {
                 params.session_id.as_deref(),
             )?;
 
-            tx.tx
+            tx.connection()
                 .execute(
                     "INSERT INTO task_reservations(
                         reservation_id,
@@ -130,11 +131,11 @@ impl Store {
     /// A token release that does not match the incumbent returns
     /// `released: false` with the incumbent in `claim`, so the caller can tell
     /// "your token is stale" apart from "there was nothing to release".
-    pub fn release_workspace_claim(
+    pub(crate) fn release_workspace_claim(
         &self,
         params: &WorkspaceClaimReleaseParams,
     ) -> Result<WorkspaceClaimReleaseResult, OrbitError> {
-        self.with_transaction_behavior(TransactionBehavior::Immediate, |tx| {
+        self.write(|tx| {
             let now = crate::now_string();
             let expired_claims = expire_reservations_in_scope(
                 tx,
@@ -209,7 +210,7 @@ impl Store {
                 ),
             );
             let affected = tx
-                .tx
+                .connection()
                 .execute(
                     &sql,
                     params![
@@ -234,12 +235,12 @@ impl Store {
     }
 
     /// Whether an unexpired workspace claim exists, without releasing expired rows.
-    pub fn has_active_workspace_claim(
+    pub(crate) fn has_active_workspace_claim(
         &self,
         workspace_orbit_dir: &str,
         workspace_id: Option<&str>,
     ) -> Result<bool, OrbitError> {
-        self.with_read_connection(|conn| {
+        self.read_snapshot(|conn| {
             let sql = format!(
                 "SELECT EXISTS(SELECT 1 FROM task_reservations WHERE {}
                  AND released_at IS NULL AND expires_at > ?3)",
@@ -255,12 +256,12 @@ impl Store {
     }
 
     /// The active claim after lazy expiry, or `None` when unclaimed.
-    pub fn show_workspace_claim(
+    pub(crate) fn show_workspace_claim(
         &self,
         workspace_orbit_dir: &str,
         workspace_id: Option<&str>,
     ) -> Result<WorkspaceClaimStatusResult, OrbitError> {
-        self.with_transaction_behavior(TransactionBehavior::Immediate, |tx| {
+        self.write(|tx| {
             let now = crate::now_string();
             let expired_claims = expire_reservations_in_scope(
                 tx,
@@ -283,11 +284,11 @@ impl Store {
     /// The comparison happens here rather than in the caller so the stored token
     /// never has to leave the store: a refusal carries the holder and the expiry
     /// instant, never the incumbent's token.
-    pub fn check_workspace_claim(
+    pub(crate) fn check_workspace_claim(
         &self,
         params: &WorkspaceClaimCheckParams,
     ) -> Result<WorkspaceClaimCheckResult, OrbitError> {
-        self.with_transaction_behavior(TransactionBehavior::Immediate, |tx| {
+        self.write(|tx| {
             let now = crate::now_string();
             let expired_claims = expire_reservations_in_scope(
                 tx,
@@ -326,7 +327,7 @@ struct ActiveClaim {
 }
 
 fn load_active_claim(
-    tx: &mut crate::StoreTx<'_>,
+    tx: &Tx<'_>,
     workspace_orbit_dir: &str,
     workspace_id: Option<&str>,
     now: &str,
@@ -343,7 +344,7 @@ fn load_active_claim(
         reservation_scope_clause(TaskReservationScope::WorkspaceClaim, workspace_id),
     );
     let row = tx
-        .tx
+        .connection()
         .query_row(
             &sql,
             params![workspace_id, workspace_orbit_dir, now],

@@ -45,14 +45,6 @@ pub struct TaskReservationRepository {
 }
 
 impl TaskReservationRepository {
-    #[track_caller]
-    fn in_boundary<T, F>(&self, op: F) -> Result<T, OrbitError>
-    where
-        F: FnOnce() -> Result<T, OrbitError>,
-    {
-        self.coordination.enter_ordinary(op)
-    }
-
     /// Read every task reservation, active or released, oldest first; leases
     /// are not task reservations.
     /// Read-only: it neither expires nor releases rows.
@@ -293,6 +285,17 @@ impl TaskReservationRepository {
         self.in_boundary(|| self.store.release_workspace_claim(&params))
     }
 
+    /// Whether an unexpired workspace claim exists, without releasing
+    /// expired rows.
+    pub fn has_active_workspace_claim(
+        &self,
+        workspace_orbit_dir: &str,
+        workspace_id: Option<&str>,
+    ) -> Result<bool, OrbitError> {
+        self.store
+            .has_active_workspace_claim(workspace_orbit_dir, workspace_id)
+    }
+
     /// The active claim after lazy expiry, or `None` when unclaimed.
     pub fn show_workspace_claim(
         &self,
@@ -314,5 +317,13 @@ impl TaskReservationRepository {
         params: WorkspaceClaimCheckParams,
     ) -> Result<WorkspaceClaimCheckResult, OrbitError> {
         self.in_boundary(|| self.store.check_workspace_claim(&params))
+    }
+
+    #[track_caller]
+    fn in_boundary<T, F>(&self, op: F) -> Result<T, OrbitError>
+    where
+        F: FnOnce() -> Result<T, OrbitError>,
+    {
+        self.coordination.enter_ordinary(op)
     }
 }

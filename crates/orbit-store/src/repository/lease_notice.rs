@@ -45,7 +45,7 @@ impl<'a, 'tx> LeaseNoticeRepository<'a, Tx<'tx>> {
     /// twice.
     pub fn put_landed(&self, landing: &LeaseLandedNoticeParams) -> Result<(), OrbitError> {
         append_lease_overlaps(
-            self.access.legacy(),
+            self.access,
             &LeaseOverlapNotice {
                 orbit_dir: &landing.workspace_orbit_dir,
                 workspace_id: Some(&landing.workspace_id),

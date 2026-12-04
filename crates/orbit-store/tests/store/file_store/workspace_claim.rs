@@ -31,9 +31,12 @@ fn persisted_workspace_claim_is_not_group_or_world_readable() {
 
     let root = tempfile::tempdir().expect("tempdir");
     let path = root.path().join("state/orbit.db");
-    let store = Store::open(&path).expect("open file-backed store");
+    let store = reservation_repository(
+        root.path(),
+        Store::open(&path).expect("open file-backed store"),
+    );
     let granted = store
-        .acquire_workspace_claim(&acquire_params("operator-a"))
+        .acquire_workspace_claim(acquire_params("operator-a"))
         .expect("persist workspace claim");
     assert!(
         granted.claim_token.is_some(),
@@ -66,9 +69,12 @@ fn workspace_claim_tokens_keep_legacy_format_and_validate_existing_claims() {
 
     let root = tempfile::tempdir().expect("tempdir");
     let path = root.path().join("state/orbit.db");
-    let store = Store::open(&path).expect("open file-backed store");
+    let store = reservation_repository(
+        root.path(),
+        Store::open(&path).expect("open file-backed store"),
+    );
     let acquired = store
-        .acquire_workspace_claim(&acquire_params("operator-a"))
+        .acquire_workspace_claim(acquire_params("operator-a"))
         .expect("acquire workspace claim");
     let token = acquired.claim_token.expect("claim token");
     let encoded = token.strip_prefix("wsclaim-").expect("claim token prefix");
@@ -82,7 +88,7 @@ fn workspace_claim_tokens_keep_legacy_format_and_validate_existing_claims() {
 
     let check = |claim_token: &str| {
         store
-            .check_workspace_claim(&WorkspaceClaimCheckParams {
+            .check_workspace_claim(WorkspaceClaimCheckParams {
                 workspace_orbit_dir: "/workspace/.orbit".to_string(),
                 workspace_id: Some("repo-abcdef".to_string()),
                 claim_token: Some(claim_token.to_string()),
@@ -120,7 +126,7 @@ fn workspace_claim_tokens_keep_legacy_format_and_validate_existing_claims() {
         "a pre-change claim token must validate"
     );
     let released = store
-        .release_workspace_claim(&WorkspaceClaimReleaseParams {
+        .release_workspace_claim(WorkspaceClaimReleaseParams {
             workspace_orbit_dir: "/workspace/.orbit".to_string(),
             workspace_id: Some("repo-abcdef".to_string()),
             claim_token: Some(legacy_token),
