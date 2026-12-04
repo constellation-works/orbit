@@ -1274,8 +1274,10 @@ main.tasks-layout.task-page-mode > .task-detail-pane { grid-column: 1; grid-row:
 /* Task creation is a modal <dialog>: the top layer takes it out of the board's
    and dock's layout, so opening, validating and dismissing it moves neither.
    Like the other dialogs it has no padding of its own: the header and the action
-   footer span its width, and only the fields between them scroll when the
-   viewport is short. Closed it stays display:none. */
+   footer span its width. The dialog itself scrolls when the viewport is short,
+   with the sticky header and footer held in view, so a classic scrollbar
+   narrows the header, fields and footer alike and their right edges stay
+   aligned (STD-07 §P3). Closed it stays display:none. */
 .task-create {
   box-sizing: border-box;
   width: min(560px, calc(100vw - 32px));
@@ -1288,13 +1290,13 @@ main.tasks-layout.task-page-mode > .task-detail-pane { grid-column: 1; grid-row:
   border-radius: var(--radius);
   background: var(--bg-elev);
   color: var(--fg);
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
   overscroll-behavior: contain;
 }
-.task-create[open] { display: flex; flex-direction: column; }
-.task-create form { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
+
 /* gap is 0 so an empty status line adds no row; the intro and a message set their own 12px. */
-.task-create .dialog-body { flex: 1 1 auto; min-height: 0; align-content: start; gap: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
+.task-create .dialog-body { gap: 0; }
 .task-create .dialog-body > p { margin: 0; }
 .task-create::backdrop { background: var(--scrim); }
 .task-create h3 { margin: 0; }
