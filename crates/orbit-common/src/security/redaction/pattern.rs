@@ -6,6 +6,9 @@ use std::{borrow::Cow, sync::OnceLock};
 
 use super::env::redact_sensitive_env_text;
 
+/// Marker that replaces an explicit secret value in literal-masked text.
+pub(super) const LITERAL_MARKER: &str = "[REDACTED]";
+
 static DEFAULT_PATTERN_REDACTOR: OnceLock<PatternRedactor> = OnceLock::new();
 static ARGV_PATTERN_REDACTOR: OnceLock<PatternRedactor> = OnceLock::new();
 static HIGH_CONFIDENCE_SINGLE_TOKEN_PATTERNS: OnceLock<Vec<Regex>> = OnceLock::new();
@@ -190,7 +193,8 @@ impl PatternRedactor {
                 .expect("valid regex"),
                 "${1}${2}[REDACTED_AUTH]",
                 OP_KEEP12_REDACT_AUTH,
-            ),
+            )
+            .with_bridge_chars(is_api_key_value_char),
             PatternRule::new(
                 Regex::new(
                     r#"(^|[^\p{L}\p{N}_-])((?:[A-Za-z0-9_-]*?(?:[a-z0-9](?:Api|API)|[A-Z]Api|API)(?i:key))["'\)\]]?[ \t]*[:=][ \t]*)(?:\[REDACTED[A-Z_]*\]|\[|[^\s"',;\[\]\)}]+)+"#,
@@ -198,7 +202,8 @@ impl PatternRedactor {
                 .expect("valid regex"),
                 "${1}${2}[REDACTED_AUTH]",
                 OP_KEEP12_REDACT_AUTH,
-            ),
+            )
+            .with_bridge_chars(is_api_key_value_char),
             PatternRule::new(
                 Regex::new(r#"(?i)(bearer\s+)([A-Za-z0-9._\-+/=]+)"#).expect("valid regex"),
                 "Bearer [REDACTED_AUTH]",
@@ -233,7 +238,8 @@ impl PatternRedactor {
                     .expect("valid regex"),
                 "${1}[REDACTED_AUTH]",
                 OP_KEEP1_REDACT_AUTH,
-            ),
+            )
+            .with_bridge_chars(is_query_key_value_char),
             // `ssh-keygen -l` output: redact the fingerprint and the key comment,
             // while retaining key size and algorithm for diagnostic value.
             PatternRule::new(
@@ -326,13 +332,15 @@ impl PatternRedactor {
                 OP_KEEP1_REDACT_SECRET,
             )
             // When an inner literal secret is masked to `[REDACTED]`, match
-            // across it while enforcing the 20-char tail floor (`sk-` + 20)
-            // against the original span so short non-secret strings are not
-            // expanded into matches.
+            // across it only if its original bytes are token characters, and
+            // enforce the 20-char tail floor (`sk-` + 20) against the
+            // original span so short non-secret strings are not expanded into
+            // matches. A `[REDACTED]` in the original text never bridges.
             .with_literal_regex(
                 Regex::new(r"(^|[^\p{L}\p{N}_-])sk-(?:\[REDACTED\]|[A-Za-z0-9_\-])+")
                     .expect("valid regex"),
                 Some(23),
+                is_sk_token_char,
             ),
             PatternRule::new(
                 Regex::new(r"AIza[0-9A-Za-z_\-]{35}").expect("valid regex"),
@@ -420,6 +428,7 @@ impl PatternRedactor {
                 Regex::new(r"(^|[^\p{L}\p{N}_-])sk-(?:\[REDACTED\]|[A-Za-z0-9_\-])+")
                     .expect("valid regex"),
                 None,
+                is_sk_token_char,
             ),
         );
         me
@@ -468,7 +477,7 @@ impl PatternRedactor {
             segments.push(RedactionSegment::Redacted {
                 start,
                 end,
-                marker: "[REDACTED]",
+                marker: LITERAL_MARKER,
             });
             cursor = end;
         }
@@ -498,7 +507,16 @@ impl PatternRedactor {
                     rule.literal_regex.as_ref().unwrap_or(&rule.regex)
                 }
             };
-            let mut matches = regex.captures_iter(&cur).peekable();
+            let haystack = match (mode, rule.bridge_chars) {
+                (SegmentPassMode::LiteralMasked, Some(allows)) => Cow::Owned(bridge_text(
+                    input,
+                    &segments,
+                    allows,
+                    rule.literal_regex.is_some(),
+                )),
+                _ => Cow::Borrowed(cur.as_str()),
+            };
+            let mut matches = regex.captures_iter(&haystack).peekable();
             if matches.peek().is_none() {
                 continue;
             }
@@ -566,6 +584,9 @@ struct PatternRule {
     regex: Regex,
     literal_regex: Option<Regex>,
     min_tail_origin_bytes: Option<usize>,
+    /// Characters a literal-masked span's original bytes may contain for the
+    /// rule to match across its `[REDACTED]` marker.
+    bridge_chars: Option<fn(char) -> bool>,
     replacement: &'static str,
     ops: &'static [MatchOp],
 }
@@ -576,6 +597,7 @@ impl PatternRule {
             regex,
             literal_regex: None,
             min_tail_origin_bytes: None,
+            bridge_chars: None,
             replacement,
             ops,
         }
@@ -585,9 +607,18 @@ impl PatternRule {
         mut self,
         literal_regex: Regex,
         min_tail_origin_bytes: Option<usize>,
+        bridge_chars: fn(char) -> bool,
     ) -> Self {
         self.literal_regex = Some(literal_regex);
         self.min_tail_origin_bytes = min_tail_origin_bytes;
+        self.bridge_chars = Some(bridge_chars);
+        self
+    }
+
+    /// Restrict literal-masked bridging of the rule's own regex to spans whose
+    /// original bytes are all `bridge_chars`.
+    fn with_bridge_chars(mut self, bridge_chars: fn(char) -> bool) -> Self {
+        self.bridge_chars = Some(bridge_chars);
         self
     }
 }
@@ -822,6 +853,51 @@ fn high_confidence_single_token_patterns() -> &'static [Regex] {
             ]
         })
         .as_slice()
+}
+
+fn is_sk_token_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, '_' | '-')
+}
+
+fn is_api_key_value_char(c: char) -> bool {
+    !c.is_whitespace() && !matches!(c, '"' | '\'' | ',' | ';' | '[' | ']' | ')' | '}')
+}
+
+fn is_query_key_value_char(c: char) -> bool {
+    is_api_key_value_char(c) && c != '&'
+}
+
+/// The text a bridging rule matches in a literal-masked pass: same byte
+/// length as the current text, so match offsets stay valid. A literal-masked
+/// `[REDACTED]` whose original bytes are not all `allows` becomes line breaks,
+/// which stop every bridging rule. With `hide_text_markers`, a `[REDACTED]`
+/// that sits in unmasked text is blanked too so it cannot bridge.
+fn bridge_text(
+    input: &str,
+    segments: &[RedactionSegment],
+    allows: fn(char) -> bool,
+    hide_text_markers: bool,
+) -> String {
+    let stop = "\n".repeat(LITERAL_MARKER.len());
+    let mut out = String::new();
+    for segment in segments {
+        match segment {
+            RedactionSegment::Redacted { start, end, marker } if *marker == LITERAL_MARKER => {
+                if input[*start..*end].chars().all(allows) {
+                    out.push_str(marker);
+                } else {
+                    out.push_str(&stop);
+                }
+            }
+            _ if hide_text_markers => {
+                let mut text = String::new();
+                segment.push_text(input, &mut text);
+                out.push_str(&text.replace(LITERAL_MARKER, &stop));
+            }
+            _ => segment.push_text(input, &mut out),
+        }
+    }
+    out
 }
 
 fn segment_offsets(segments: &[RedactionSegment]) -> Vec<usize> {

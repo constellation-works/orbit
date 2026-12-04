@@ -527,6 +527,68 @@ fn explicit_value_masking_masks_boundary_exposed_credentials_containing_inner_li
 }
 
 #[test]
+fn explicit_value_masking_ignores_literal_marker_text_in_original_input() {
+    let secrets = ["other".to_owned()];
+    let short_sk = "[REDACTED]sk-[REDACTED]_[REDACTED]_c_12345";
+    assert_eq!(
+        redact_secret_values_text(&format!("other {short_sk}"), &secrets),
+        format!("[REDACTED] {short_sk}")
+    );
+    assert_eq!(
+        redact_secret_values_with_redactor("other sk-[REDACTED]", &secrets, argv_redactor()),
+        "[REDACTED] sk-[REDACTED]"
+    );
+}
+
+#[test]
+fn explicit_value_masking_does_not_bridge_inner_literals_with_delimiters() {
+    let argv = argv_redactor();
+    let http = |text: &str, secret: &str| redact_secret_values_text(text, &[secret.to_owned()]);
+    let via_argv = |text: &str, secret: &str| {
+        redact_secret_values_with_redactor(text, &[secret.to_owned()], argv)
+    };
+
+    assert_eq!(
+        http("prefix sk-foo\npublic_next_line_1234567890", "foo\n"),
+        "prefix sk-[REDACTED]public_next_line_1234567890"
+    );
+    assert_eq!(
+        via_argv("prefix sk-foo\npublic_next_line_1234567890", "foo\n"),
+        "prefix [REDACTED]public_next_line_1234567890"
+    );
+    assert_eq!(via_argv("sk-foo bar", "foo "), "[REDACTED]bar");
+    assert_eq!(http("sk-foo bar", "foo "), "sk-[REDACTED]bar");
+    assert_eq!(via_argv("sk-foo&bar", "foo&"), "[REDACTED]bar");
+    assert_eq!(via_argv("(sk-foo)bar", "foo)"), "([REDACTED]bar");
+    assert_eq!(
+        http("api_key=foo\nnext_line_token", "foo\n"),
+        "api_key=[REDACTED]next_line_token"
+    );
+    assert_eq!(http("apiKey=foo bar", "foo "), "apiKey=[REDACTED]bar");
+    assert_eq!(
+        http("https://example.test/?key=foo&alt=sse", "foo&"),
+        "https://example.test/?key=[REDACTED]alt=sse"
+    );
+    assert_eq!(
+        http("https://example.test/?key=foo]alt=sse", "foo]"),
+        "https://example.test/?key=[REDACTED]alt=sse"
+    );
+}
+
+#[test]
+fn explicit_value_masking_does_not_count_non_ascii_inner_literals_toward_sk_floor() {
+    let secrets = ["prefix".to_owned(), "ééééééé".to_owned()];
+    let text = "prefixsk-ééééééé_123456";
+    let expected = "[REDACTED]sk-[REDACTED]_123456";
+    assert_eq!(redact_secret_values_text(text, &secrets), expected);
+    // The argv redactor has no tail floor; the non-ASCII span still must not bridge.
+    assert_eq!(
+        redact_secret_values_with_redactor(text, &secrets, argv_redactor()),
+        expected
+    );
+}
+
+#[test]
 fn explicit_values_do_not_duplicate_empty_json_credential_markers() {
     let cases = [
         (

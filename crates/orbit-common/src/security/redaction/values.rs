@@ -5,9 +5,7 @@ use std::collections::{BinaryHeap, HashSet};
 
 use super::PatternRedactor;
 use super::env::sensitive_value_forms;
-use super::pattern::RedactionSegment;
-
-const LITERAL_MARKER: &str = "[REDACTED]";
+use super::pattern::{LITERAL_MARKER, RedactionSegment};
 
 #[derive(Clone, Copy)]
 struct MaskedSpan {
