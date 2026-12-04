@@ -15,7 +15,7 @@
 //! The flows beside those commands are the Core composition of source facts,
 //! existing lifecycle actions and evidence.
 //!
-//! Tier: core. Names: task, run, notice, resident.
+//! Tier: core. Names: task, run.
 
 mod after_landing;
 
@@ -43,6 +43,8 @@ mod job_port;
 
 pub(crate) mod members;
 
+mod notice_port;
+
 mod operation;
 
 mod ownership;
@@ -64,6 +66,8 @@ mod read;
 mod recovery;
 
 mod reset;
+
+mod resident_port;
 
 mod review_port;
 
@@ -106,6 +110,7 @@ pub(crate) use inspect::{
     wedged_delivery_consumers,
 };
 pub(crate) use job_port::JobPort;
+pub(crate) use notice_port::AutomationNoticePort;
 pub(crate) use ownership::resolve as resolve_delivery_ownership;
 pub(crate) use pilot_presence::task_pilot_warning;
 pub(crate) use pilot_reservation::reserve as reserve_pilot_run_tasks;
@@ -118,6 +123,7 @@ pub(crate) use recovery::recover_auto_task;
 pub(crate) use reset::{
     ConsumerTeardown, consumer_teardown_refusals, tear_down_auto_task_consumer,
 };
+pub(crate) use resident_port::{AutomationResidentPort, DueMandate, MandateDue};
 pub(crate) use review_port::AutomationReviewPort;
 pub(crate) use source_cache::SourceCache;
 pub(crate) use stall::stalled_minutes;

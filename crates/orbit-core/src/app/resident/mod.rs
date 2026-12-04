@@ -19,9 +19,11 @@
 //! Residents view's models; each of its writes is decided against the
 //! dashboard's resident operation and leaves one `dashboard.operations` row.
 //!
-//! Tier: composing. Names: task, run, notice, evolution.
+//! Tier: composing. Names: task, run, automation, notice, evolution.
 
 mod assignment;
+
+mod automation_port;
 
 mod comment;
 
@@ -75,6 +77,8 @@ use super::exec::{self, App, DashboardOrigin, DashboardRow, Operation};
 use super::tool_call;
 pub use super::tool_call::Input;
 use crate::Core;
+
+pub(crate) use automation_port::AutomationPort;
 pub(crate) use comment::{
     clear_resident_checkpoint_refusal_on_accept, ensure_resident_comment_redaction_safe,
     is_checkpoint_comment_json, record_resident_checkpoint_refusal_if_live,
