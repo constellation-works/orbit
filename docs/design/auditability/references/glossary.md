@@ -2,7 +2,7 @@
 type: design
 summary: "Glossary: Auditability"
 tags: ["auditability"]
-last_validated: 2026-11-19
+last_validated: 2026-12-04
 ---
 
 # Glossary: Auditability
