@@ -100,6 +100,17 @@ struct FireMeta<'a> {
     detail: Option<String>,
 }
 
+enum Baseline {
+    Continue(ConditionState),
+    Complete(PassOutcome),
+}
+
+struct ObservedEdges {
+    edges: Vec<String>,
+    holding: usize,
+    backpressure: bool,
+}
+
 /// The longest observation gap a hold survives.
 pub fn continuity_limit(cadence_seconds: u64) -> Duration {
     let three =
@@ -190,19 +201,9 @@ pub fn advance_pass(
     observation: &ConditionObservation,
     settings: PassSettings<'_>,
 ) -> Result<PassOutcome, AutomationError> {
-    let PassSettings {
-        trigger,
-        epoch,
-        now,
-        cadence_seconds,
-    } = settings;
+    let PassSettings { now, .. } = settings;
     let mut next = state.clone();
     prune(&mut next, now);
-    let observed: BTreeMap<&str, &SubjectObservation> = observation
-        .subjects
-        .iter()
-        .map(|subject| (subject.key.as_str(), subject))
-        .collect();
     let matched = observation
         .subjects
         .iter()
@@ -220,6 +221,27 @@ pub fn advance_pass(
     next.last_pass.lap_complete = observation.lap_complete;
     next.lap_after = observation.lap_after.clone();
 
+    let mut next = match baseline(state, next, observation, settings, &matched) {
+        Baseline::Continue(next) => next,
+        Baseline::Complete(outcome) => return Ok(outcome),
+    };
+    let observed_edges = observe_subjects(state, &mut next, observation, settings);
+    admit_edges(next, observation, settings, observed_edges)
+}
+
+fn baseline(
+    state: &ConditionState,
+    mut next: ConditionState,
+    observation: &ConditionObservation,
+    settings: PassSettings<'_>,
+    matched: &[&SubjectObservation],
+) -> Baseline {
+    let PassSettings {
+        trigger,
+        epoch,
+        now,
+        ..
+    } = settings;
     let enabling = !state.enabled;
     let epoch_changed = state.epoch != epoch;
     if enabling || epoch_changed {
@@ -250,7 +272,7 @@ pub fn advance_pass(
                 now,
             }
             .record("too_many_matches", None, None);
-            return Ok(PassOutcome {
+            return Baseline::Complete(PassOutcome {
                 next,
                 fired: Vec::new(),
                 reason: "too_many_matches",
@@ -279,26 +301,13 @@ pub fn advance_pass(
                     now,
                 }
                 .record("backpressure", Some(&subject.key), None);
-                return Ok(PassOutcome {
+                return Baseline::Complete(PassOutcome {
                     next: retry,
                     fired: Vec::new(),
                     reason: "backpressure",
                 });
             }
-            let sequence = next
-                .fires
-                .iter()
-                .filter(|fire| fire.subject == subject.key)
-                .map(|fire| fire.arm_sequence)
-                .max()
-                .map_or(0, |n| n.saturating_add(1));
-            let record =
-                next.subjects
-                    .entry(subject.key.clone())
-                    .or_insert_with(|| ConditionSubject {
-                        arm_sequence: sequence,
-                        ..Default::default()
-                    });
+            let record = subject_record(&mut next, &subject.key);
             // Each baseline starts a new arm generation, so a later fire of
             // the same subject never reuses an earlier identity.
             record.arm_sequence = record.arm_sequence.saturating_add(1);
@@ -316,7 +325,7 @@ pub fn advance_pass(
         }
         if !fire_existing {
             compact(&mut next, observation, now);
-            return Ok(PassOutcome {
+            return Baseline::Complete(PassOutcome {
                 next,
                 fired: Vec::new(),
                 reason: "baselined",
@@ -324,6 +333,21 @@ pub fn advance_pass(
         }
     }
 
+    Baseline::Continue(next)
+}
+
+fn observe_subjects(
+    state: &ConditionState,
+    next: &mut ConditionState,
+    observation: &ConditionObservation,
+    settings: PassSettings<'_>,
+) -> ObservedEdges {
+    let PassSettings {
+        trigger,
+        now,
+        cadence_seconds,
+        ..
+    } = settings;
     let gap = continuity_limit(cadence_seconds);
     let hold = Duration::minutes(i64::try_from(trigger.for_minutes).unwrap_or(i64::MAX / 60_000));
     let cooldown =
@@ -349,20 +373,7 @@ pub fn advance_pass(
             backpressure = true;
             continue;
         }
-        let sequence = next
-            .fires
-            .iter()
-            .filter(|fire| fire.subject == subject.key)
-            .map(|fire| fire.arm_sequence)
-            .max()
-            .map_or(0, |n| n.saturating_add(1));
-        let record = next
-            .subjects
-            .entry(subject.key.clone())
-            .or_insert_with(|| ConditionSubject {
-                arm_sequence: sequence,
-                ..Default::default()
-            });
+        let record = subject_record(next, &subject.key);
         let continuous = record
             .observed_at
             .is_some_and(|at| now.signed_duration_since(at) <= gap);
@@ -428,15 +439,41 @@ pub fn advance_pass(
         next.last_pass.lap_complete = false;
     }
     {
-        let mut recorder = Skips {
-            state: &mut next,
-            now,
-        };
+        let mut recorder = Skips { state: next, now };
         for (reason, subject, detail) in skips {
             recorder.record(reason, Some(&subject), detail);
         }
     }
 
+    ObservedEdges {
+        edges,
+        holding,
+        backpressure,
+    }
+}
+
+fn admit_edges(
+    mut next: ConditionState,
+    observation: &ConditionObservation,
+    settings: PassSettings<'_>,
+    observed_edges: ObservedEdges,
+) -> Result<PassOutcome, AutomationError> {
+    let PassSettings {
+        trigger,
+        epoch,
+        now,
+        ..
+    } = settings;
+    let ObservedEdges {
+        mut edges,
+        holding,
+        backpressure,
+    } = observed_edges;
+    let observed: BTreeMap<&str, &SubjectObservation> = observation
+        .subjects
+        .iter()
+        .map(|subject| (subject.key.as_str(), subject))
+        .collect();
     // More new edges in one pass than `max_matches` is a storm: nothing
     // fires until an operator clears it (§8).
     if edges.len() > trigger.max_matches as usize {
@@ -633,6 +670,23 @@ pub fn advance_pass(
         fired,
         reason,
     })
+}
+
+fn subject_record<'a>(state: &'a mut ConditionState, key: &str) -> &'a mut ConditionSubject {
+    let sequence = state
+        .fires
+        .iter()
+        .filter(|fire| fire.subject == key)
+        .map(|fire| fire.arm_sequence)
+        .max()
+        .map_or(0, |n| n.saturating_add(1));
+    state
+        .subjects
+        .entry(key.to_owned())
+        .or_insert_with(|| ConditionSubject {
+            arm_sequence: sequence,
+            ..Default::default()
+        })
 }
 
 fn new_fire(
