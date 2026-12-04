@@ -16,7 +16,7 @@ import {
   syncNodes, fetchJson, requestPanel, panelCanRender, getWorkspaceRevision, onWorkspaceChange,
   renderPanelPlaceholder, isAggregateView, formatDate, formatDateTime, relativeTime,
 } from './common.js';
-import { el, forecastCard, forecastTable } from './forecast-shared.js';
+import { el, forecastTable } from './forecast-shared.js';
 import { autoDrainForecast } from './operations-forecast.js';
 import { runLink } from './operations-shared.js';
 
@@ -252,9 +252,7 @@ function settingsCards() {
 function liveBaseline() {
   const readiness = view.payload.readiness;
   if (!readiness) return el("p", { class: "rf-setting-note", text: "Drain readiness is unavailable on this host." });
-  const section = autoDrainForecast(readiness, { link: false });
-  section.querySelector(":scope > .drain-backlog-forecast")?.remove();
-  return section;
+  return autoDrainForecast(readiness, { link: false });
 }
 
 // ---- Profiles -----------------------------------------------------------------

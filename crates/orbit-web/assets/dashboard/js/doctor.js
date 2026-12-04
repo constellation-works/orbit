@@ -27,12 +27,12 @@ import {
   formatDateTime,
   isAggregateView,
   onWorkspaceChange,
+  pinnedInfoHint,
   renderPanelPlaceholder,
   syncNodes,
   setBadgeDescription,
   setRailCountText,
 } from './common.js';
-import { pinnedInfoHint } from './forecast-shared.js';
 
 const $ = (id) => document.getElementById(id);
 
