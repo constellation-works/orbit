@@ -780,6 +780,11 @@ impl TaskV2Store {
             .iter()
             .map(|relation| relation.target.clone())
             .collect::<BTreeSet<_>>();
+        let blocking_targets = relations
+            .iter()
+            .filter(|relation| relation.relation_type == TaskRelationType::BlockedBy)
+            .map(|relation| relation.target.clone())
+            .collect::<BTreeSet<_>>();
         let mut status_by_id = self
             .registry
             .task_status_index_for(&self.workspace_id, &targets)?;
@@ -791,12 +796,19 @@ impl TaskV2Store {
         // row itself is archived, the history on disk is already complete, so
         // resolve it from an unsynchronized event-log read instead of waiting.
         let mut in_flight_archives = BTreeSet::new();
+        let mut unlocked_archives = BTreeSet::new();
         for envelope in override_envelopes {
             if whole_workspace
                 || targets.contains(&envelope.id)
                 || status_by_id.contains_key(&envelope.id)
             {
-                if envelope.status == TaskStatus::Archived && self.bundle_writer_holds(&envelope.id)
+                if blocking_targets.contains(&envelope.id)
+                    && envelope.status == TaskStatus::Archived
+                    && {
+                        #[cfg(test)]
+                        listing_status_checkpoint::record(&envelope.id, "override_probe");
+                        self.bundle_writer_holds(&envelope.id)
+                    }
                 {
                     if status_by_id.get(&envelope.id) == Some(&TaskStatus::Archived) {
                         if self.archived_completed_unsynchronized(&envelope.id) {
@@ -808,27 +820,29 @@ impl TaskV2Store {
                     in_flight_archives.insert(envelope.id.clone());
                     continue;
                 }
+                if blocking_targets.contains(&envelope.id)
+                    && envelope.status == TaskStatus::Archived
+                {
+                    unlocked_archives.insert(envelope.id.clone());
+                }
                 status_by_id.insert(envelope.id.clone(), envelope.status);
             }
         }
         let mut blocking = Vec::new();
-        for relation in relations
-            .iter()
-            .filter(|relation| relation.relation_type == TaskRelationType::BlockedBy)
-        {
-            if in_flight_archives.contains(&relation.target) {
+        for target in blocking_targets {
+            if in_flight_archives.contains(&target) {
                 continue;
             }
-            if status_by_id.get(&relation.target) != Some(&TaskStatus::Archived) {
+            if status_by_id.get(&target) != Some(&TaskStatus::Archived) {
                 continue;
             }
-            if self.dependency_writer_holds(&relation.target) {
-                if self.archived_completed_unsynchronized(&relation.target) {
-                    status_by_id.insert(relation.target.clone(), TaskStatus::Done);
+            if !unlocked_archives.contains(&target) && self.dependency_writer_holds(&target) {
+                if self.archived_completed_unsynchronized(&target) {
+                    status_by_id.insert(target, TaskStatus::Done);
                 }
                 continue;
             }
-            blocking.push(relation.target.clone());
+            blocking.push(target);
         }
         // A listing must not fail on one unreadable dependency owner; that
         // edge keeps its archived dead end, as it did before this rule.
@@ -836,6 +850,8 @@ impl TaskV2Store {
             &mut status_by_id,
             blocking,
             |id| {
+                #[cfg(test)]
+                listing_status_checkpoint::record(id, "history");
                 Ok(self
                     .registered_task_history_bare(id)
                     .unwrap_or_else(|error| {
@@ -859,6 +875,8 @@ impl TaskV2Store {
     /// keeps the dead end. Any unreadable log also keeps the dead end, never
     /// failing the listing.
     fn archived_completed_unsynchronized(&self, id: &str) -> bool {
+        #[cfg(test)]
+        listing_status_checkpoint::record(id, "events");
         let binding = match self.registry.find_task_binding(id) {
             Ok(Some(binding)) => binding,
             _ => return false,
@@ -878,6 +896,8 @@ impl TaskV2Store {
     /// probes this workspace's bundle path, this follows the task's registered
     /// binding so cross-partition dependencies probe their owner's lock.
     fn dependency_writer_holds(&self, id: &str) -> bool {
+        #[cfg(test)]
+        listing_status_checkpoint::record(id, "probe");
         let binding = match self.registry.find_task_binding(id) {
             Ok(Some(binding)) => binding,
             _ => return false,
@@ -1010,9 +1030,35 @@ fn select_candidates(
 #[cfg(test)]
 pub(crate) mod listing_status_checkpoint {
     use std::cell::RefCell;
+    use std::collections::BTreeMap;
+
+    type Counts = BTreeMap<(String, &'static str), usize>;
 
     thread_local! {
         static HOOK: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
+        static COUNTS: RefCell<Counts> = const { RefCell::new(BTreeMap::new()) };
+    }
+
+    pub(crate) fn clear_counts() {
+        COUNTS.with(|counts| counts.borrow_mut().clear());
+    }
+
+    pub(crate) fn count(id: &str, operation: &'static str) -> usize {
+        COUNTS.with(|counts| {
+            *counts
+                .borrow()
+                .get(&(id.to_string(), operation))
+                .unwrap_or(&0)
+        })
+    }
+
+    pub(super) fn record(id: &str, operation: &'static str) {
+        COUNTS.with(|counts| {
+            *counts
+                .borrow_mut()
+                .entry((id.to_string(), operation))
+                .or_default() += 1
+        });
     }
 
     /// Run `hook` once, in the next listing status lookup on this thread.
