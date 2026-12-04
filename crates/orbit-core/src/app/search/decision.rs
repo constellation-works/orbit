@@ -41,6 +41,7 @@ fn decision_hit(projection: &DecisionHistoryProjection, query: &str) -> GlobalSe
         kind: "decision".to_string(),
         source: "lexical".to_string(),
         id: Some(row.id.clone()),
+        canonical_id: None,
         path: None,
         title: Some(
             row.summary

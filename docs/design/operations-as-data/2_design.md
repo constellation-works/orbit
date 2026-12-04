@@ -121,7 +121,8 @@ redaction class, an **optional** MCP description, and an **optional** CLI
 binding. Both sides are optional independently, so a parameter can be MCP-only,
 CLI-only, or both. The CLI binding carries its own help text because MCP and CLI
 wording legitimately differ: `show`'s `id` is `friction ID` over MCP and
-`Friction record ID, e.g. FYYYY-MM-NNN` on the command line.
+`Friction ID: FR-NNNN, <workspace>:FYYYY-MM-NNN, or FYYYY-MM-NNN in this
+workspace` on the command line.
 
 `Description` is either `Static(&'static str)` or `Computed(fn() -> String)`.
 The computed form exists because some descriptions interpolate live

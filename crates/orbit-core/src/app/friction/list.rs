@@ -9,6 +9,7 @@ use orbit_types::record::FrictionStatus;
 use serde_json::{Value, json};
 
 use super::record::{parse_status, record_to_json};
+use super::reference::identify;
 use crate::OrbitRuntime;
 use crate::app::search::whitespace_query_note;
 
@@ -74,11 +75,23 @@ pub(super) fn list_in(
         offset: input.optional_count("offset")?.unwrap_or(0),
         newest_first,
     };
-    let records = store
-        .list(&filter)?
+    let stored = store.list(&filter)?;
+    let ids = stored
+        .iter()
+        .map(|stored| stored.record.id.as_str())
+        .collect::<Vec<_>>();
+    let mut canonical = store.canonical_ids(&ids)?;
+    let records = stored
         .into_iter()
-        .map(record_to_json)
-        .collect::<Result<Vec<_>, _>>()?;
+        .map(|stored| {
+            let canonical_id = canonical.remove(&stored.record.id);
+            Ok(identify(
+                record_to_json(stored)?,
+                store.workspace_id(),
+                canonical_id.as_deref(),
+            ))
+        })
+        .collect::<Result<Vec<_>, OrbitError>>()?;
     Ok(list_payload(records, filter.q.as_deref(), with_notes))
 }
 

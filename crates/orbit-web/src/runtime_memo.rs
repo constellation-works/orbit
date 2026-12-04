@@ -296,14 +296,14 @@ impl<K: Eq + Hash, V: Send + Sync + 'static> RuntimeMemo<K, V> {
             .await
     }
 
-    /// Drop every entry computed for `runtime`, so its next read recomputes.
-    /// A compute already running finishes into a slot no later read finds.
-    pub(crate) fn invalidate(&self, runtime: &Arc<Core>) {
-        let identity = Arc::as_ptr(runtime) as usize;
+    /// Drop every entry, for a write that can reach more than one runtime's
+    /// data. A compute already running finishes into a slot no later read
+    /// finds.
+    pub(crate) fn clear(&self) {
         self.slots
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .retain(|(owner, _), _| *owner != identity);
+            .clear();
     }
 
     async fn compute<F>(

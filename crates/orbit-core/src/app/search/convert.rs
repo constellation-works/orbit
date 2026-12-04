@@ -22,6 +22,7 @@ pub(super) fn lexical_task_hit(task: &orbit_types::task::Task) -> GlobalSearchHi
         kind: "task".to_string(),
         source: "lexical".to_string(),
         id: Some(task.id.clone()),
+        canonical_id: None,
         path: None,
         title: Some(task.title.clone()),
         summary: Some(task_search_summary(&task.description)),

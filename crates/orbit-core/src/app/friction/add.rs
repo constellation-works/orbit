@@ -8,6 +8,7 @@ use orbit_store::contract::FrictionAddParams;
 use serde_json::Value;
 
 use super::record::record_to_json_with_tag_normalizations;
+use super::reference::identify;
 use crate::OrbitRuntime;
 
 pub(super) fn add(
@@ -23,8 +24,16 @@ pub(super) fn add(
     if let Some(task_id) = params.during_task.as_deref() {
         runtime.ensure_friction_task_exists(task_id)?;
     }
-    let stored = crate::runtime::stored::friction::store_for(runtime)?.add(params)?;
-    record_to_json_with_tag_normalizations(stored, substitutions)
+    let frictions = crate::runtime::stored::friction::store_for(runtime)?;
+    let stored = frictions.add(params)?;
+    let canonical_id = frictions
+        .canonical_ids(&[stored.record.id.as_str()])?
+        .remove(&stored.record.id);
+    Ok(identify(
+        record_to_json_with_tag_normalizations(stored, substitutions)?,
+        frictions.workspace_id(),
+        canonical_id.as_deref(),
+    ))
 }
 
 pub(crate) fn add_params(

@@ -1,5 +1,6 @@
 //! Workspace-partitioned friction records and their legacy import codec.
 
+mod identity;
 pub(crate) mod legacy;
 mod queries;
 mod sql_write;
@@ -122,6 +123,45 @@ impl<Access> FrictionRepository<'_, Access> {
             )
             .optional()
             .map_err(sqlite_store_error)
+    }
+
+    /// The legacy key a canonical sequence number names, in any partition.
+    /// The caller filters the result by the requester's reach.
+    pub fn legacy_key_of_canonical(
+        &self,
+        sequence: u64,
+    ) -> Result<Option<(String, String)>, OrbitError> {
+        identity::legacy_key(self.conn, sequence)
+    }
+
+    /// Every partition holding a monthly ID, with its canonical ID when one
+    /// is assigned. The caller filters the result by the requester's reach.
+    pub fn aliases_of(
+        &self,
+        friction_id: &str,
+    ) -> Result<Vec<(String, Option<String>)>, OrbitError> {
+        identity::aliases_of(self.conn, friction_id)
+    }
+
+    /// Whether any report is stored under `workspace_id`, including a
+    /// workspace since renamed or retired.
+    pub fn holds_workspace(&self, workspace_id: &str) -> Result<bool, OrbitError> {
+        self.conn
+            .query_row(
+                "SELECT EXISTS (SELECT 1 FROM friction_records WHERE workspace_id = ?1)",
+                [workspace_id],
+                |row| row.get(0),
+            )
+            .map_err(sqlite_store_error)
+    }
+
+    /// Canonical IDs of monthly IDs in one already-authorized partition.
+    pub fn canonical_ids(
+        &self,
+        workspace_id: &str,
+        friction_ids: &[&str],
+    ) -> Result<BTreeMap<String, String>, OrbitError> {
+        identity::canonical_ids(self.conn, workspace_id, friction_ids)
     }
 
     /// Whether a workspace already holds the ID, without decoding its row.

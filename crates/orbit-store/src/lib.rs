@@ -143,6 +143,7 @@ pub use repository::drain_intent::DrainIntentRepository;
 pub use repository::evolution::EvolutionRepository;
 pub use repository::executor_def::{ExecutorDefDirStamp, ExecutorDefRepository};
 pub use repository::experiment::{ExperimentAssignmentRepository, ExperimentRepository};
+pub use repository::friction::FrictionRepository;
 pub use repository::incident::IncidentRepository;
 pub use repository::invocation::InvocationRepository;
 pub use repository::job_run::JobRunRepository;

@@ -613,9 +613,16 @@ function stepFrictionPage(delta) {
 }
 
 // Friction ids in an address are untrusted input: keep only id-shaped values.
+// A canonical id (`FR-0001`) and a monthly id (`F2026-12-001`) both qualify.
 function parseFrictionId(value) {
   const id = String(value || "").trim();
   return /^[\w.-]{1,64}$/.test(id) ? id : null;
+}
+
+// Whether `item` is the friction an address names: by its canonical id, which
+// new links carry, or by the monthly id older bookmarks carry.
+function frictionNamedBy(item, id) {
+  return Boolean(item) && (item.id === id || (item.canonical_id && item.canonical_id === id));
 }
 
 /// Select the friction an address names. An unusable id selects nothing.
@@ -628,7 +635,9 @@ function setFrictionSelection(value) {
 
 /// The hash route of the Frictions view on screen, without the leading `#`.
 function frictionRoute() {
-  const id = pendingFrictionId || activeFrictionId;
+  const active = activeFrictionId
+    && (lastFrictionPayload?.items || []).find((item) => item.id === activeFrictionId);
+  const id = pendingFrictionId || active?.canonical_id || activeFrictionId;
   return id ? `knowledge/frictions/${encodeURIComponent(id)}` : "knowledge/frictions";
 }
 
@@ -647,10 +656,10 @@ function syncFrictionAddress() {
 // the card itself. A friction that is not in the list leaves nothing selected.
 function settlePendingFriction(items) {
   if (!pendingFrictionId) return;
-  const index = items.findIndex((item) => item.id === pendingFrictionId);
+  const index = items.findIndex((item) => frictionNamedBy(item, pendingFrictionId));
   if (index >= 0) {
     frictionPage = Math.floor(index / FRICTION_PAGE_SIZE);
-    activeFrictionId = pendingFrictionId;
+    activeFrictionId = items[index].id;
     frictionNoDefault = false;
   } else {
     activeFrictionId = null;
@@ -663,7 +672,7 @@ function settlePendingFriction(items) {
 // up among every status, and the filter widens to its status. Not found, or
 // unreadable, leaves the id for settlePendingFriction to drop.
 async function widenFrictionFilterTo(id) {
-  if (lastFrictionPayload.items.some((item) => item.id === id)) return;
+  if (lastFrictionPayload.items.some((item) => frictionNamedBy(item, id))) return;
   let payload = null;
   try {
     payload = await fetchJson(`/api/frictions?limit=${FRICTION_LIMIT}`);
@@ -672,7 +681,7 @@ async function widenFrictionFilterTo(id) {
   }
   if (pendingFrictionId !== id) return;
   const items = Array.isArray(payload && payload.items) ? payload.items : [];
-  const status = items.find((item) => item.id === id)?.status;
+  const status = items.find((item) => frictionNamedBy(item, id))?.status;
   if (!FRICTION_STATUSES.includes(status)) return;
   const shown = frictionStatusFilter === "all" || frictionStatusFilter === status
     || (frictionStatusFilter === "active" && status !== "resolved");
