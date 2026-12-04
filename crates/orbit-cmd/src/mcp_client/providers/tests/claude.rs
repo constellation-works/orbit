@@ -7,9 +7,10 @@ use std::path::PathBuf;
 use std::time::Duration;
 use tempfile::tempdir;
 
-use super::super::super::args::{McpAction, McpProvider, ProviderSelectionMode, ScopeArg};
-use super::super::common::ServerLaunch;
-use crate::command::mcp::setup::dispatch::{McpActionContext, run_action};
+use crate::mcp_client::{
+    McpAction, McpActionContext, McpClient, McpClientScope, ProviderSelection, ServerLaunch,
+    run_action,
+};
 
 #[test]
 fn claude_home_scope_waits_for_concurrent_state_update_before_reading() {
@@ -63,12 +64,12 @@ fn check_concurrent_update(action: McpAction<'static>) {
     let worker = std::thread::spawn(move || {
         run_action(
             action,
-            ProviderSelectionMode::Explicit(vec![McpProvider::Claude]),
+            ProviderSelection::Explicit(vec![McpClient::Claude]),
             &McpActionContext {
                 repo_root: Some(&worker_repo),
                 orbit_root: &worker_orbit_root,
                 home_dir: Some(&worker_home),
-                scope: ScopeArg::Home,
+                scope: McpClientScope::Home,
                 global_orbit_dir: None,
             },
             &orbit_common::Env::default(),

@@ -2100,6 +2100,7 @@ dependencies = [
  "tar",
  "tempfile",
  "toml",
+ "toml_edit",
  "tracing",
 ]
 

@@ -22,7 +22,6 @@
         "command/clock/tests/tick.rs::settled_tasks_list_with_pr_number_in_both_views",
         "command/log/tests/tail.rs::append_during_initial_history_read_is_emitted_once_at_handoff",
         "command/log/tests/tail.rs::rotation_during_initial_read_keeps_the_old_reader_and_restarts_the_new_file",
-        "command/mcp/setup/providers/tests/claude.rs::claude_home_scope_waits_for_concurrent_state_update_before_reading",
         "command/task/tests/flow.rs::rejection_then_reopen_preserves_dropped_event_and_historical_boundaries",
         "entry/tests/discover.rs::decision_submit_cli_preserves_signed_raw_message",
         "entry/tests/output_args.rs::every_assembled_leaf_accepts_json_and_lists_domain_input_exclusions",
@@ -57,6 +56,7 @@
     },
     "orbit-cmd": {
       "test_function_paths": [
+        "mcp_client/providers/tests/claude.rs::claude_home_scope_waits_for_concurrent_state_update_before_reading",
         "tests/linux_host.rs::an_installed_binary_that_differs_from_the_signed_digest_is_removed",
         "tests/linux_host.rs::an_old_host_bwrap_gets_the_bundled_one_and_its_failures_stop_before_sudo",
         "tests/linux_host.rs::apparmor_package_install_rechecks_the_signature_before_loading_policy",

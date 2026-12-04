@@ -1,20 +1,20 @@
 use orbit_common::Env;
 use orbit_common::OrbitError;
 use orbit_common::fs::directory_lock::with_directory_lock;
+use orbit_mcp::safe_mcp_tool_names;
 use orbit_types::tool::mcp_advertised_tool_name;
-use serde_json::{Map as JsonMap, Value as JsonValue};
+use serde_json::Value as JsonValue;
 use std::fs;
 use std::path::Path;
 
-use super::super::args::ScopeArg;
-use super::super::dispatch::ConfigTarget;
-use super::super::format::*;
 use super::common::{
-    ServerLaunch, preserve_json_operator, server_args, server_id, supply_json_root,
+    ServerLaunch, mcp_server_json_value, preserve_json_operator, server_id, supply_json_root,
 };
-use crate::command::mcp::{ORBIT_MCP_SERVER_ID, safe_mcp_tool_names};
+use crate::mcp_client::dispatch::ConfigTarget;
+use crate::mcp_client::format::*;
+use crate::mcp_client::{McpClientScope, ORBIT_MCP_SERVER_ID};
 
-pub(in crate::command::mcp::setup) fn apply_claude_init(
+pub(in crate::mcp_client) fn apply_claude_init(
     target: &ConfigTarget,
     launch: ServerLaunch<'_>,
     env: &Env,
@@ -22,7 +22,7 @@ pub(in crate::command::mcp::setup) fn apply_claude_init(
     apply_claude_init_with_legacy(target, launch, None, env)
 }
 
-pub(in crate::command::mcp::setup) fn apply_claude_init_with_legacy(
+pub(in crate::mcp_client) fn apply_claude_init_with_legacy(
     target: &ConfigTarget,
     launch: ServerLaunch<'_>,
     inherited: Option<&JsonValue>,
@@ -34,7 +34,7 @@ pub(in crate::command::mcp::setup) fn apply_claude_init_with_legacy(
         let mcp_servers = ensure_json_object(&mut root, "mcpServers")?;
         let preserved = mcp_servers
             .get(server_id)
-            .is_some_and(|entry| preserve_json_operator(launch, entry));
+            .is_some_and(preserve_json_operator);
         if preserved {
             let changed = mcp_servers
                 .get_mut(server_id)
@@ -44,7 +44,7 @@ pub(in crate::command::mcp::setup) fn apply_claude_init_with_legacy(
             }
             return Ok(());
         }
-        if let Some(entry) = inherited.filter(|entry| preserve_json_operator(launch, entry)) {
+        if let Some(entry) = inherited.filter(|entry| preserve_json_operator(entry)) {
             let mut entry = entry.clone();
             supply_json_root(&mut entry, launch);
             mcp_servers.insert(server_id.to_string(), entry);
@@ -56,7 +56,7 @@ pub(in crate::command::mcp::setup) fn apply_claude_init_with_legacy(
             if let Some(entry) = legacy
                 .get("mcpServers")
                 .and_then(|servers| servers.get(server_id))
-                .filter(|entry| preserve_json_operator(launch, entry))
+                .filter(|entry| preserve_json_operator(entry))
             {
                 let mut entry = entry.clone();
                 supply_json_root(&mut entry, launch);
@@ -64,10 +64,10 @@ pub(in crate::command::mcp::setup) fn apply_claude_init_with_legacy(
                 return write_json_object(&target.mcp_path, &root, env);
             }
         }
-        mcp_servers.insert(server_id.to_string(), claude_mcp_server_value(launch));
+        mcp_servers.insert(server_id.to_string(), mcp_server_json_value(launch));
         write_json_object(&target.mcp_path, &root, env)
     };
-    if target.scope == ScopeArg::Home {
+    if target.scope == McpClientScope::Home {
         // Claude Code's proper-lockfile uses mkdir at `<mcp_path>.lock`,
         // refreshes its mtime, and removes the directory on release. A flock
         // on a regular file at that same path does not exclude Claude.
@@ -87,7 +87,7 @@ pub(in crate::command::mcp::setup) fn apply_claude_init_with_legacy(
     Ok(())
 }
 
-pub(in crate::command::mcp::setup) fn apply_claude_remove(
+pub(in crate::mcp_client) fn apply_claude_remove(
     target: &ConfigTarget,
     server_id: &str,
     env: &Env,
@@ -103,7 +103,7 @@ pub(in crate::command::mcp::setup) fn apply_claude_remove(
                 root.remove("mcpServers");
             }
         }
-        if target.scope == ScopeArg::Home {
+        if target.scope == McpClientScope::Home {
             if target.mcp_path.exists() {
                 write_json_object(&target.mcp_path, &root, env)?;
             }
@@ -112,7 +112,7 @@ pub(in crate::command::mcp::setup) fn apply_claude_remove(
             write_or_remove_json_object(&target.mcp_path, &root, env)
         }
     };
-    if target.scope == ScopeArg::Home {
+    if target.scope == McpClientScope::Home {
         with_directory_lock(&target.mcp_path, "Claude Code main settings", remove_mcp)?;
     } else {
         remove_mcp()?;
@@ -202,24 +202,6 @@ fn remove_dir_if_empty(dir: &Path) -> Result<(), OrbitError> {
     }
     fs::remove_dir(dir)
         .map_err(|err| OrbitError::Io(format!("failed to remove '{}': {err}", dir.display())))
-}
-
-fn claude_mcp_server_value(launch: ServerLaunch<'_>) -> JsonValue {
-    JsonValue::Object(JsonMap::from_iter([
-        (
-            "command".to_string(),
-            JsonValue::String("orbit".to_string()),
-        ),
-        (
-            "args".to_string(),
-            JsonValue::Array(
-                server_args(launch)
-                    .into_iter()
-                    .map(JsonValue::String)
-                    .collect(),
-            ),
-        ),
-    ]))
 }
 
 fn claude_safe_permissions(server_id: &str) -> Vec<String> {

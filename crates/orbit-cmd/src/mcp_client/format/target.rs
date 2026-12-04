@@ -14,9 +14,7 @@ const MAX_LINK_HOPS: usize = 40;
 /// with a regular file, so the write targets the file the link resolves to
 /// instead. A dangling link resolves to the file it points at, which the write
 /// then creates. A path that is not a symlink is returned unchanged.
-pub(in crate::command::mcp::setup) fn resolve_config_target(
-    path: &Path,
-) -> Result<PathBuf, OrbitError> {
+pub(in crate::mcp_client) fn resolve_config_target(path: &Path) -> Result<PathBuf, OrbitError> {
     let mut current = path.to_path_buf();
     for _ in 0..MAX_LINK_HOPS {
         let is_link = match fs::symlink_metadata(&current) {
@@ -50,6 +48,6 @@ pub(in crate::command::mcp::setup) fn resolve_config_target(
 }
 
 /// Whether `path` is itself a symlink, rather than the file it resolves to.
-pub(in crate::command::mcp::setup) fn is_config_symlink(path: &Path) -> bool {
+pub(in crate::mcp_client) fn is_config_symlink(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_symlink())
 }

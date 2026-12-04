@@ -1,14 +1,14 @@
 use orbit_common::Env;
 use orbit_common::OrbitError;
-use serde_json::{Map as JsonMap, Value as JsonValue};
+use serde_json::Value as JsonValue;
 
-use super::super::dispatch::ConfigTarget;
-use super::super::format::*;
 use super::common::{
-    ServerLaunch, preserve_json_operator, server_args, server_id, supply_json_root,
+    ServerLaunch, mcp_server_json_value, preserve_json_operator, server_id, supply_json_root,
 };
+use crate::mcp_client::dispatch::ConfigTarget;
+use crate::mcp_client::format::*;
 
-pub(in crate::command::mcp::setup) fn apply_simple_json_init(
+pub(in crate::mcp_client) fn apply_simple_json_init(
     target: &ConfigTarget,
     top_level_key: &str,
     launch: ServerLaunch<'_>,
@@ -18,7 +18,7 @@ pub(in crate::command::mcp::setup) fn apply_simple_json_init(
     let servers = ensure_json_object(&mut root, top_level_key)?;
     let preserved = servers
         .get(server_id(launch))
-        .is_some_and(|entry| preserve_json_operator(launch, entry));
+        .is_some_and(preserve_json_operator);
     if preserved {
         let changed = servers
             .get_mut(server_id(launch))
@@ -28,14 +28,11 @@ pub(in crate::command::mcp::setup) fn apply_simple_json_init(
         }
         return Ok(());
     }
-    servers.insert(
-        server_id(launch).to_string(),
-        simple_mcp_server_value(launch),
-    );
+    servers.insert(server_id(launch).to_string(), mcp_server_json_value(launch));
     write_json_object(&target.mcp_path, &root, env)
 }
 
-pub(in crate::command::mcp::setup) fn apply_simple_json_remove(
+pub(in crate::mcp_client) fn apply_simple_json_remove(
     target: &ConfigTarget,
     top_level_key: &str,
     server_id: &str,
@@ -52,22 +49,4 @@ pub(in crate::command::mcp::setup) fn apply_simple_json_remove(
         }
     }
     write_or_remove_json_object(&target.mcp_path, &root, env)
-}
-
-fn simple_mcp_server_value(launch: ServerLaunch<'_>) -> JsonValue {
-    JsonValue::Object(JsonMap::from_iter([
-        (
-            "command".to_string(),
-            JsonValue::String("orbit".to_string()),
-        ),
-        (
-            "args".to_string(),
-            JsonValue::Array(
-                server_args(launch)
-                    .into_iter()
-                    .map(JsonValue::String)
-                    .collect(),
-            ),
-        ),
-    ]))
 }

@@ -1,4 +1,3 @@
-use orbit_cmd::registry_runtime::{RegisteredRuntimeFactory, global_root_for};
 use orbit_common::Env;
 use orbit_common::OrbitError;
 use orbit_registry::workspace_registry;
@@ -8,18 +7,20 @@ use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::registry_runtime::{RegisteredRuntimeFactory, global_root_for};
+
 /// Where an `orbit mcp init` / `orbit mcp remove` run writes, and what the
 /// generated server entry binds to.
 #[derive(Debug, Clone)]
-pub(super) struct WorkspaceLayout {
-    pub(super) repo_root: PathBuf,
-    pub(super) orbit_root: PathBuf,
+pub struct WorkspaceLayout {
+    pub repo_root: PathBuf,
+    pub orbit_root: PathBuf,
     /// Logical workspace ID (`ws_*`) this checkout is registered under, or
     /// `None` when no registry on this machine knows it.
-    pub(super) workspace_id: Option<String>,
+    pub workspace_id: Option<String>,
 }
 
-pub(super) fn resolve_workspace_layout(
+pub fn resolve_workspace_layout(
     root_override: Option<&Path>,
     global_orbit_dir: Option<&Path>,
     env: &Env,
@@ -310,7 +311,7 @@ fn canonical_or_original(path: &Path) -> PathBuf {
     fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
-pub(super) fn env_home_dir(env: &Env) -> Option<PathBuf> {
+pub fn env_home_dir(env: &Env) -> Option<PathBuf> {
     env.home()
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)

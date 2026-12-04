@@ -33,7 +33,7 @@ impl Host for DoctorHost {
         home_dir: Option<&Path>,
         env: &Env,
     ) -> Vec<String> {
-        crate::mcp_clients::registered_clients_for_workspace(repo_root, workspace_id, home_dir, env)
+        crate::mcp_client::registered_clients_for_workspace(repo_root, workspace_id, home_dir, env)
     }
 
     fn routine_statuses(&self, global_root: &Path) -> Result<RoutineStatusReport, OrbitError> {
