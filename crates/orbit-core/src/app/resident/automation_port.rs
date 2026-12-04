@@ -10,7 +10,9 @@ use super::{
     resident_view,
 };
 use crate::OrbitRuntime;
-use crate::app::automation::{AutomationResidentPort, DueMandate, MandateDue};
+use crate::app::automation::{
+    AutomationResidentPort, DueMandate, MandateDue, MandateEvaluationMode,
+};
 use crate::app::task;
 
 /// Binds the `resident_due` consumer's mandate reads to the current
@@ -22,7 +24,7 @@ impl AutomationResidentPort for AutomationPort<'_> {
         &self,
         task: Task,
         now: DateTime<Utc>,
-        dry_run: bool,
+        mode: MandateEvaluationMode,
     ) -> Result<MandateDue, OrbitError> {
         let history = task::get_task_history(self.0, &task.id)?;
         let view = resident_view(self.0, task.clone(), &history)?;
@@ -32,7 +34,7 @@ impl AutomationResidentPort for AutomationPort<'_> {
             // (non-preview) tick recover its handoff when its live cycle
             // died before finalizing, so it reaches review without
             // waiting for a cycle that will never be admitted.
-            if state == ResidentMandateState::Ended && !dry_run {
+            if state == ResidentMandateState::Ended && mode == MandateEvaluationMode::Live {
                 hand_off_stopped_resident_at(self.0, &task.id, now)?;
             }
             return Ok(MandateDue::NotMember(reason.unwrap_or_else(|| {

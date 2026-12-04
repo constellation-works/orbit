@@ -35,18 +35,27 @@ pub(crate) struct DueMandate {
     pub(crate) crew: Option<String>,
 }
 
+/// Whether a mandate read is a read-only preview or part of a live tick.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum MandateEvaluationMode {
+    /// Report mandate state without recovering a stopped handoff.
+    Preview,
+    /// Evaluate a live tick, recovering a stopped handoff when needed.
+    Live,
+}
+
 /// Mandate reads the `resident_due` consumer calls, implemented by
 /// `resident`.
 pub(crate) trait AutomationResidentPort {
     /// Whether `task`'s mandate is a cycle member at `now`, and when it is,
-    /// its due state. A stopped mandate is never a member, but outside a
-    /// `dry_run` this recovers its handoff when its live cycle died before
-    /// finalizing.
+    /// its due state. A stopped mandate is never a member. A live evaluation
+    /// also recovers its handoff when its live cycle died before finalizing;
+    /// a preview leaves that state unchanged.
     fn mandate_due(
         &self,
         task: Task,
         now: DateTime<Utc>,
-        dry_run: bool,
+        mode: MandateEvaluationMode,
     ) -> Result<MandateDue, OrbitError>;
 
     /// The id of the cycle that automation run `action_id` starts.

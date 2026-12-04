@@ -14,12 +14,17 @@ use orbit_types::workflow::automation::members::{
 use serde_json::json;
 
 use super::super::Host;
-use crate::app::automation::{AutomationResidentPort, MandateDue};
+use crate::app::automation::{AutomationResidentPort, MandateDue, MandateEvaluationMode};
 use crate::app::task;
 
 impl Host<'_> {
     fn mandate_due(&self, task: Task, now: DateTime<Utc>) -> Result<MandateDue, OrbitError> {
-        crate::app::port::AutomationResident(self.runtime).mandate_due(task, now, self.dry_run)
+        let mode = if self.dry_run {
+            MandateEvaluationMode::Preview
+        } else {
+            MandateEvaluationMode::Live
+        };
+        crate::app::port::AutomationResident(self.runtime).mandate_due(task, now, mode)
     }
 
     /// Every active mandate that is due, or due and held by its floor or a
