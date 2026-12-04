@@ -15,11 +15,16 @@ pub struct CachedHostResourceProbe {
 
 impl CachedHostResourceProbe {
     pub fn new(source: Arc<dyn HostResourceProbe>) -> Self {
-        Self::with_clock(source, Arc::new(Instant::now))
+        Self {
+            source,
+            cached: Mutex::new(None),
+            now: Arc::new(Instant::now),
+        }
     }
 
     /// `now` is the monotonic clock the TTL is measured with.
     /// [`Self::new`] reads [`Instant::now`].
+    #[cfg(any(test, feature = "test-support"))]
     pub fn with_clock(
         source: Arc<dyn HostResourceProbe>,
         now: Arc<dyn Fn() -> Instant + Send + Sync>,
@@ -59,6 +64,7 @@ impl HostResourceProbe for CachedHostResourceProbe {
 ///
 /// Production callers use [`default_host_resource_probe`]. Tests advance `now`
 /// to expire a sample without sleeping out [`RESOURCE_CACHE_TTL`].
+#[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 pub fn host_resource_probe_with_clock(
     now: Arc<dyn Fn() -> Instant + Send + Sync>,
@@ -76,6 +82,7 @@ pub fn default_host_resource_probe() -> Arc<dyn HostResourceProbe> {
 
 /// Native probe with an injected procfs root and cache clock for fixture observations.
 /// Linux reads `loadavg`, `stat`, `meminfo`, and `pressure/io` beneath this root.
+#[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 pub fn host_resource_probe_with_proc_root(
     root: PathBuf,

@@ -5,6 +5,7 @@ mod build;
 mod validation_warning;
 
 use std::path::PathBuf;
+#[cfg(any(test, feature = "test-support"))]
 use std::sync::{Arc, Mutex};
 
 use crate::base::Base;
@@ -17,7 +18,10 @@ pub use crate::base::RuntimeConfigLoader;
 pub use crate::host::admission::AdmissionCrewSettings;
 
 /// One-shot callback for the next orphaned-leaf reconciliation on a runtime.
+#[cfg(any(test, feature = "test-support"))]
 type OrphanReconcileCallback = Box<dyn FnOnce() + Send>;
+
+#[cfg(any(test, feature = "test-support"))]
 type OrphanReconcileHook = Arc<Mutex<Option<OrphanReconcileCallback>>>;
 
 /// The whole runtime of one process: the four layers, reached through
@@ -30,6 +34,7 @@ pub struct RuntimeKernel {
     /// One-shot hook run at the start of the next orphaned-leaf reconciliation.
     /// The pull-refill boundary test persists a graceful cancel there. Empty
     /// in production. Instance-scoped so concurrent tests cannot collide.
+    #[cfg(any(test, feature = "test-support"))]
     orphan_reconcile_hook: OrphanReconcileHook,
     /// Test-only seam for approve/start/reject: after the locked `get_task`,
     /// mutate the named task so compare-and-set can observe a lost race.
