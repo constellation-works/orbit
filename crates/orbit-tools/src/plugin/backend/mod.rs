@@ -9,6 +9,7 @@
 
 mod brokered;
 mod execution;
+mod launch;
 mod model;
 mod programs;
 mod sandbox;

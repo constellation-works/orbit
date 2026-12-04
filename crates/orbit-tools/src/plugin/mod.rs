@@ -16,6 +16,7 @@ mod lifecycle;
 mod line_queue;
 mod loader;
 mod mcp;
+mod mcp_result;
 mod migrate;
 mod schema;
 mod source;
