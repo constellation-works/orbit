@@ -337,13 +337,13 @@ happen in a later deterministic step that reads the script's output.
 
 **Secrets.** They reach a script only through the grant's `env_pass` list, read from
 the environment of the process that runs the job. The captured log, the stdout that
-becomes `steps.<id>.output` and the recorded argv go through the shared redaction
-(`redact_secret_values_text`), with each passed value, and its JSON and Debug
-encodings, registered as a literal to redact, before they leave the host boundary.
-Overlapping literal matches are redacted across their combined original spans. The
-recorded argv merges literal passed-value spans and argv credential-pattern spans
-on each original argument, so neither a pattern matching part of a passed value nor
-a passed value matching part of a credential pattern can split the other's span. So
+becomes `steps.<id>.output` use `redact_secret_values_text`; recorded argv uses
+`redact_secret_values_with_redactor` with `argv_redactor`. Each passed value and
+its JSON and Debug encodings are registered as literals before data leaves the
+host boundary. Both paths merge overlapping literal and credential-pattern spans
+on the original text and also match credential patterns against literal-masked
+text to catch newly exposed boundaries. All discovered spans are merged before
+rendering. So
 the audit entry, `orbit run show` and `orbit script history` never hold a passed value.
 Declared output files are kept byte for byte and are not redacted (§4). A secret file, such as a backup tool's credentials, is reachable only when
 it is listed in `read_roots` and isn't under a credential-deny path. A dedicated
