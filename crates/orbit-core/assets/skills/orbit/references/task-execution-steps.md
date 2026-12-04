@@ -135,6 +135,16 @@ committed-candidate validation. Respect the workspace guide's applicable
 no-diff, light-delivery and platform exceptions. A clean no-op or already-landed
 handoff skips that validation, so it still runs every required check.
 
+For recovery repairs, apply this same validation protocol before handing off a
+diff: run the workspace guide's required pre-handoff checks, including commands
+also in `task.final_validation_commands`, and fix their findings. Respect its
+applicable no-diff, light-delivery and platform exceptions. Record actual
+pre-handoff commands and outcomes separately from each listed command as
+`not_run` for pipeline final validation, even when a command appears in both
+phases. The later pipeline run validates the exact committed candidate; neither
+the local result nor existing review or pipeline evidence substitutes for it.
+The recovery activity specifies the output field for these records.
+
 For a task tagged `no-diff-expected`, in owner or claimed mode,
 run no workspace gates or required validation commands and attach no
 `no-diff.json`, `already-landed.json`, or workspace validation logs. Run only
