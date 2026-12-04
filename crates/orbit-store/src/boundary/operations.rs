@@ -13,31 +13,28 @@ impl TaskV2Store {
         &self,
         claim_id: &str,
     ) -> Result<Option<orbit_types::workflow::handoff::AcceptedHandoff>, OrbitError> {
-        self.claim_boundary()?.find_accepted_handoff(claim_id)
+        self.coordination.find_accepted_handoff(claim_id)
     }
 
     /// Landing start requests for this owner.
     pub fn landing_start_requests(
         &self,
     ) -> Result<Vec<orbit_types::workflow::handoff::LandingStartRequest>, OrbitError> {
-        self.claim_boundary()?.landing_start_requests()
+        self.coordination.landing_start_requests()
     }
 
     /// Every handoff this owner accepted.
     pub fn accepted_handoffs(
         &self,
     ) -> Result<Vec<orbit_types::workflow::handoff::AcceptedHandoff>, OrbitError> {
-        match self.coordination_boundary() {
-            Some(boundary) => boundary.accepted_handoffs(),
-            None => Ok(Vec::new()),
-        }
+        self.coordination.accepted_handoffs()
     }
 
     /// Owner landing attempts, one per handoff.
     pub fn landing_attempts(
         &self,
     ) -> Result<Vec<orbit_types::workflow::handoff::LandingAttempt>, OrbitError> {
-        self.claim_boundary()?.landing_attempts()
+        self.coordination.landing_attempts()
     }
 
     /// Owner landing attempt for one handoff.
@@ -45,7 +42,7 @@ impl TaskV2Store {
         &self,
         handoff_id: &str,
     ) -> Result<Option<orbit_types::workflow::handoff::LandingAttempt>, OrbitError> {
-        self.claim_boundary()?.landing_attempt(handoff_id)
+        self.coordination.landing_attempt(handoff_id)
     }
 
     /// Durable operator retry receipt for one handoff.
@@ -54,7 +51,7 @@ impl TaskV2Store {
         handoff_id: &str,
         request_key: &str,
     ) -> Result<Option<orbit_types::workflow::handoff::LandingRetryReceipt>, OrbitError> {
-        self.claim_boundary()?
+        self.coordination
             .landing_retry_receipt(handoff_id, request_key)
     }
 
@@ -64,7 +61,7 @@ impl TaskV2Store {
         handoff_id: &str,
         attempt: u32,
     ) -> Result<Option<orbit_types::workflow::handoff::LandingAttempt>, OrbitError> {
-        self.claim_boundary()?
+        self.coordination
             .landing_attempt_record(handoff_id, attempt)
     }
 
@@ -74,10 +71,7 @@ impl TaskV2Store {
         task_id: &str,
         machine_id: &str,
     ) -> Result<Option<crate::contract::KeptClaimCandidate>, OrbitError> {
-        match self.coordination_boundary() {
-            Some(boundary) => boundary.kept_claim_candidate(task_id, machine_id),
-            None => Ok(None),
-        }
+        self.coordination.kept_claim_candidate(task_id, machine_id)
     }
 
     /// Observational counterpart of [`Self::kept_claim_candidate`] using the
@@ -88,10 +82,8 @@ impl TaskV2Store {
         history: &[orbit_types::task::TaskHistoryEntry],
         machine_id: &str,
     ) -> Result<Option<crate::contract::KeptClaimCandidate>, OrbitError> {
-        match self.coordination_boundary() {
-            Some(boundary) => boundary.observe_kept_claim_candidate(task, history, machine_id),
-            None => Ok(None),
-        }
+        self.coordination
+            .observe_kept_claim_candidate(task, history, machine_id)
     }
 
     /// Apply a claim mutation and report whether it committed or replayed.
@@ -101,7 +93,7 @@ impl TaskV2Store {
         mutation_id: &str,
         mutation: &crate::contract::ClaimMutation,
     ) -> Result<crate::contract::ClaimMutationOutcome, OrbitError> {
-        self.claim_boundary()?
+        self.coordination
             .mutate_execution_claim_outcome(context, mutation_id, mutation)
     }
 
@@ -113,7 +105,7 @@ impl TaskV2Store {
         mutation: &crate::contract::ClaimMutation,
         guard: impl Fn() -> Result<(), OrbitError>,
     ) -> Result<crate::contract::ClaimMutationOutcome, OrbitError> {
-        self.claim_boundary()?
+        self.coordination
             .mutate_execution_claim_guarded(context, mutation_id, mutation, guard)
     }
 
@@ -122,7 +114,7 @@ impl TaskV2Store {
         &self,
         context: &crate::contract::ClaimInvocation,
     ) -> Result<crate::contract::ClaimSteeringReading, OrbitError> {
-        self.claim_boundary()?.worker_claim_steering(context)
+        self.coordination.worker_claim_steering(context)
     }
 
     /// Steering watermark the task's most recent claim recorded.
@@ -130,10 +122,7 @@ impl TaskV2Store {
         &self,
         task_id: &str,
     ) -> Result<Option<orbit_types::workflow::SteeringWatermark>, OrbitError> {
-        match self.coordination_boundary() {
-            Some(boundary) => boundary.task_claim_steering(task_id),
-            None => Ok(None),
-        }
+        self.coordination.task_claim_steering(task_id)
     }
 
     /// Upsert one executor's census row.
@@ -141,10 +130,7 @@ impl TaskV2Store {
         &self,
         entry: &crate::contract::ExecutorCensusEntry,
     ) -> Result<(), OrbitError> {
-        match self.coordination_boundary() {
-            Some(boundary) => boundary.record_executor_census(entry),
-            None => Ok(()),
-        }
+        self.coordination.record_executor_census(entry)
     }
 
     /// Census rows live at the given time.
@@ -152,34 +138,28 @@ impl TaskV2Store {
         &self,
         now: chrono::DateTime<chrono::Utc>,
     ) -> Result<Vec<crate::contract::ExecutorCensusEntry>, OrbitError> {
-        match self.coordination_boundary() {
-            Some(boundary) => boundary.live_executor_census(now),
-            None => Ok(Vec::new()),
-        }
+        self.coordination.live_executor_census(now)
     }
 
     /// Every recorded census row, live or not.
     pub fn recorded_executor_census(
         &self,
     ) -> Result<Vec<crate::contract::ExecutorCensusEntry>, OrbitError> {
-        match self.coordination_boundary() {
-            Some(boundary) => boundary.recorded_executor_census(),
-            None => Ok(Vec::new()),
-        }
+        self.coordination.recorded_executor_census()
     }
 
     /// Inspect execution claims.
     pub fn inspect_execution_claims(
         &self,
     ) -> Result<Vec<crate::contract::ClaimInspection>, OrbitError> {
-        self.claim_boundary()?.inspect_execution_claims()
+        self.coordination.inspect_execution_claims()
     }
 
     /// Inspect claims whose phase protects a footprint.
     pub fn inspect_live_execution_claims(
         &self,
     ) -> Result<Vec<crate::contract::ClaimInspection>, OrbitError> {
-        self.claim_boundary()?.inspect_live_execution_claims()
+        self.coordination.inspect_live_execution_claims()
     }
 
     /// Inspect one task's claims.
@@ -187,8 +167,7 @@ impl TaskV2Store {
         &self,
         task_id: &str,
     ) -> Result<Vec<crate::contract::ClaimInspection>, OrbitError> {
-        self.claim_boundary()?
-            .inspect_task_execution_claims(task_id)
+        self.coordination.inspect_task_execution_claims(task_id)
     }
 
     /// Observe one task's claims without entering or waiting on the commit
@@ -197,24 +176,21 @@ impl TaskV2Store {
         &self,
         task_id: &str,
     ) -> Result<Vec<crate::contract::ClaimInspection>, OrbitError> {
-        match self.coordination_boundary() {
-            Some(boundary) => boundary.observe_task_execution_claims(task_id),
-            None => Ok(Vec::new()),
-        }
+        self.coordination.observe_task_execution_claims(task_id)
     }
 
     /// Logical storage diagnostic for admission and mutation receipts.
     pub fn inspect_admission_receipt_storage(
         &self,
     ) -> Result<crate::contract::AdmissionReceiptStorage, OrbitError> {
-        self.claim_boundary()?.inspect_admission_receipt_storage()
+        self.coordination.inspect_admission_receipt_storage()
     }
 
     /// Settle an interrupted commit, then read footprint-protecting claims.
     pub fn resolve_live_execution_claims(
         &self,
     ) -> Result<Vec<crate::contract::ClaimInspection>, OrbitError> {
-        self.claim_boundary()?.resolve_live_execution_claims()
+        self.coordination.resolve_live_execution_claims()
     }
 
     /// Settle an interrupted commit, then read one task's claims.
@@ -222,8 +198,7 @@ impl TaskV2Store {
         &self,
         task_id: &str,
     ) -> Result<Vec<crate::contract::ClaimInspection>, OrbitError> {
-        self.claim_boundary()?
-            .resolve_task_execution_claims(task_id)
+        self.coordination.resolve_task_execution_claims(task_id)
     }
 
     /// One claim and its lifecycle state, whatever its phase.
@@ -231,9 +206,7 @@ impl TaskV2Store {
         &self,
         claim_id: &str,
     ) -> Result<Option<crate::contract::ClaimInspection>, OrbitError> {
-        self.coordination_boundary().map_or(Ok(None), |boundary| {
-            boundary.execution_claim_state(claim_id)
-        })
+        self.coordination.execution_claim_state(claim_id)
     }
 
     /// Record operator-observed leaf-run evidence for a settled claim.
@@ -242,7 +215,7 @@ impl TaskV2Store {
         claim_id: &str,
         report: crate::contract::LeafRunReport,
     ) -> Result<crate::contract::LeafEvidenceWrite, OrbitError> {
-        self.claim_boundary()?
+        self.coordination
             .record_hydrated_leaf_evidence(claim_id, report)
     }
 
@@ -256,7 +229,7 @@ impl TaskV2Store {
         crew: Option<String>,
         model: Option<String>,
     ) -> Result<crate::contract::LateLeafReportWrite, OrbitError> {
-        self.claim_boundary()?
+        self.coordination
             .record_late_leaf_report(claim_id, machine_id, run_id, effort, crew, model)
     }
 
@@ -265,12 +238,8 @@ impl TaskV2Store {
         &self,
         observation: &crate::contract::DeferredBranchObservation,
     ) -> Result<crate::contract::BranchObservationOutcome, OrbitError> {
-        match self.coordination_boundary() {
-            Some(boundary) => boundary.record_deferred_branch_observation(observation),
-            None => Err(OrbitError::Store(
-                "deferred branch observations require coordination".into(),
-            )),
-        }
+        self.coordination
+            .record_deferred_branch_observation(observation)
     }
 
     /// Repairs still waiting for a repair leaf, with take eligibility.
@@ -278,10 +247,7 @@ impl TaskV2Store {
         &self,
         owner: &crate::contract::AdmissionIdentity,
     ) -> Result<Vec<crate::contract::PendingRepair>, OrbitError> {
-        match self.coordination_boundary() {
-            Some(boundary) => boundary.pending_repairs(owner),
-            None => Ok(Vec::new()),
-        }
+        self.coordination.pending_repairs(owner)
     }
 
     /// Reconcile one admission receipt without creating or binding anything.
@@ -290,8 +256,7 @@ impl TaskV2Store {
         identity: &crate::contract::AdmissionIdentity,
         request_id: &str,
     ) -> Result<crate::contract::AdmissionLookup, OrbitError> {
-        self.claim_boundary()?
-            .lookup_admission(identity, request_id)
+        self.coordination.lookup_admission(identity, request_id)
     }
 
     /// Create a task under a durable key, reporting whether it replayed.

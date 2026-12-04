@@ -6,7 +6,8 @@
 
 use chrono::{TimeZone, Utc};
 use orbit_common::OrbitError;
-use orbit_store::compose::workspace_task_backends;
+use orbit_store::Store;
+use orbit_store::compose::workspace_coordinated_backends;
 use orbit_store::maintenance::task_registry::{
     BindWorkspaceParams, TaskRegistryStore, task_registry_path,
 };
@@ -115,7 +116,10 @@ impl Fixture {
             .find_workspace_checkout(WORKSPACE_ID)
             .expect("checkout lookup")
             .expect("bound checkout");
-        workspace_task_backends(self.registry.clone(), binding.partition_id)
+        let store = Store::open(&self._root.path().join("orbit.db")).expect("open store");
+        workspace_coordinated_backends(self.registry.clone(), binding.partition_id, store)
+            .expect("compose coordinated backends")
+            .task
             .task
             .create_task(support::create_params(
                 "task added after the parent snapshot",
@@ -175,7 +179,10 @@ fn failed_push_whose_parent_is_still_the_tip_publishes_from_that_tip() {
         .find_workspace_checkout(WORKSPACE_ID)
         .expect("checkout lookup")
         .expect("bound checkout");
-    workspace_task_backends(fixture.registry.clone(), binding.partition_id)
+    let store = Store::open(&fixture._root.path().join("orbit.db")).expect("open store");
+    workspace_coordinated_backends(fixture.registry.clone(), binding.partition_id, store)
+        .expect("compose coordinated backends")
+        .task
         .task
         .create_task(support::create_params(
             "task added after the failed push",

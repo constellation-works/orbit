@@ -19,7 +19,7 @@ use std::path::Path;
 use super::TaskCommitBoundary;
 use super::admission::canonical_footprint;
 use super::lifecycle::DrainReleases;
-use crate::boundary::v2::{TaskV2Store, task_history_from_events};
+use crate::boundary::v2::{TaskIndexSelector, task_history_from_events};
 use crate::contract::*;
 
 /// Which workspace partitions a dependency read may reach.
@@ -329,7 +329,6 @@ impl TaskCommitBoundary {
         ordering: &AdmissionOrdering,
     ) -> Result<AdmissionSnapshot, OrbitError> {
         self.enter_ordinary(|| {
-            let translator = TaskV2Store::new(self.registry.clone(), self.workspace_id.clone());
             let filter = TaskIndexFilter {
                 statuses: vec![
                     TaskStatus::Backlog,
@@ -338,10 +337,12 @@ impl TaskCommitBoundary {
                 ],
                 ..TaskIndexFilter::default()
             };
-            let (tasks, indexed) = match translator.indexed_tasks(&filter)? {
-                Some(tasks) => (tasks, true),
-                None => (translator.tasks_for_index_filter(filter)?, false),
-            };
+            let (tasks, indexed) = TaskIndexSelector::select_for_admission(
+                &self.registry,
+                &self.bundle_store,
+                &self.workspace_id,
+                filter,
+            )?;
             let known = tasks
                 .iter()
                 .map(|task| (task.id.clone(), task.status))
