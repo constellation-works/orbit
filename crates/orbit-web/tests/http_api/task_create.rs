@@ -201,7 +201,7 @@ fn receipt_recovery_requires_committed_matching_identity_and_reuses_reservation(
                 serde_json::from_value(body.clone()).unwrap();
             input.task_type = Some(orbit_types::task::TaskType::Chore);
             let digest =
-                orbit_common::security::release::sha256_hex(&serde_json::to_vec(&input).unwrap());
+                orbit_common::security::release::sha256_hex(serde_json::to_vec(&input).unwrap());
             let id = registry.allocate_task_id("ws_http_fixture").unwrap();
             let connection = rusqlite::Connection::open(
                 fixture_store::maintenance::task_registry::task_registry_path(&fixture.global),
