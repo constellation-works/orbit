@@ -41,6 +41,16 @@ impl fmt::Display for ToolNameCollision {
     }
 }
 
+/// What the caller sent in one tool call, so a refusal that quotes it back
+/// keeps the caller's own text.
+#[derive(Debug, Default, Clone, Copy)]
+pub(crate) struct CallLiterals<'a> {
+    /// Canonical name of the tool being called.
+    pub(crate) tool: &'a str,
+    /// Every string value in the call's arguments.
+    pub(crate) strings: &'a [String],
+}
+
 /// Sanitize an Orbit tool name into the character set MCP clients accept.
 ///
 /// Cursor enforces `[a-zA-Z0-9_]` and VS Code enforces `[a-z0-9_-]`. Replacing
@@ -88,6 +98,55 @@ pub(super) fn build_name_map(
 /// the exact canonical names in `canonical_names` are rewritten, and only as
 /// whole names: `_meta.orbit.workspace` and a longer dotted path are left alone.
 pub(crate) fn advertise_tool_names(text: &str, canonical_names: &[&str]) -> String {
+    rewrite_tool_names(text, canonical_names, |_| true)
+}
+
+/// Every string value nested anywhere in `value`.
+pub(crate) fn string_values(value: &serde_json::Value) -> Vec<String> {
+    use serde_json::Value;
+    match value {
+        Value::String(text) => vec![text.trim().to_owned()],
+        Value::Array(items) => items.iter().flat_map(string_values).collect(),
+        Value::Object(object) => object.values().flat_map(string_values).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// [`advertise_tool_names`] for a refusal to one call. A canonical name the
+/// caller sent (a rejected `action`, an artifact `path`) is echoed verbatim:
+/// rewriting it would report input the caller never made. The one name a
+/// refusal also uses as its own subject is the called tool, so when the
+/// caller sent that name and the message holds it more than once, its first
+/// occurrence is the subject and is rewritten.
+pub(crate) fn advertise_tool_names_for_call(
+    text: &str,
+    canonical_names: &[&str],
+    call: CallLiterals<'_>,
+) -> String {
+    let sent = |name: &str| call.strings.iter().any(|value| value == name);
+    let mut occurrences = std::collections::HashMap::<String, usize>::new();
+    rewrite_tool_names(text, canonical_names, |name| {
+        *occurrences.entry(name.to_owned()).or_default() += 1;
+        true
+    });
+    let mut seen = std::collections::HashMap::<String, usize>::new();
+    rewrite_tool_names(text, canonical_names, |name| {
+        let index = seen.entry(name.to_owned()).or_default();
+        *index += 1;
+        if !sent(name) {
+            return true;
+        }
+        name == call.tool && *index == 1 && occurrences.get(name).is_some_and(|n| *n > 1)
+    })
+}
+
+/// Walk `text`, asking `rewrite` about each canonical name found whole; a
+/// `false` answer copies that occurrence unchanged.
+fn rewrite_tool_names(
+    text: &str,
+    canonical_names: &[&str],
+    mut rewrite: impl FnMut(&str) -> bool,
+) -> String {
     const CLI_TOOL_RUN_PREFIX: &str = "orbit tool run ";
     let is_path_char = |c: char| c.is_alphanumeric() || c == '_' || c == '.';
     let mut out = String::with_capacity(text.len());
@@ -98,9 +157,9 @@ pub(crate) fn advertise_tool_names(text: &str, canonical_names: &[&str]) -> Stri
         // or `_meta.orbit.workspace`.
         for name in canonical_names {
             if rest.starts_with(name) && name_ends_here(&rest[name.len()..]) {
-                if out.ends_with(CLI_TOOL_RUN_PREFIX) {
-                    // The CLI resolves canonical names, while MCP prose calls
-                    // the advertised name through `tools/call`.
+                // The CLI resolves canonical names, while MCP prose calls
+                // the advertised name through `tools/call`.
+                if !rewrite(name) || out.ends_with(CLI_TOOL_RUN_PREFIX) {
                     out.push_str(name);
                 } else {
                     out.push_str(&sanitize_tool_name(name));
