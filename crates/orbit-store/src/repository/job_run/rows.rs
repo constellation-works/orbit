@@ -7,7 +7,7 @@ use orbit_types::workflow::{JobRun, JobRunState, JobRunStep, JobTargetType};
 use std::collections::HashMap;
 use std::str::FromStr;
 
-use super::STEP_RUN_ID_CHUNK;
+use super::for_each_run_id_chunk;
 use super::input_keys::parse_input_keys;
 use super::list_sql::JOB_RUN_COLUMNS;
 use crate::parse_timestamp;
@@ -108,11 +108,7 @@ pub(super) fn read_steps_for_runs(
     }
     #[cfg(any(test, feature = "test-support"))]
     JOB_RUN_FULL_STEP_READS.with(|count| count.set(count.get() + 1));
-    for chunk in run_ids.chunks(STEP_RUN_ID_CHUNK) {
-        let placeholders = (0..chunk.len())
-            .map(|index| format!("?{}", index + 2))
-            .collect::<Vec<_>>()
-            .join(", ");
+    for_each_run_id_chunk(workspace_id, run_ids, |_chunk, placeholders, param_refs| {
         let mut stmt = conn
             .prepare(&format!(
                 "SELECT run_id, step_index, target_type, target_id, state, started_at, \
@@ -122,17 +118,8 @@ pub(super) fn read_steps_for_runs(
                  ORDER BY run_id ASC, step_index ASC"
             ))
             .map_err(sqlite_store_error)?;
-        let mut params: Vec<Box<dyn rusqlite::types::ToSql>> =
-            vec![Box::new(workspace_id.to_string())];
-        params.extend(
-            chunk
-                .iter()
-                .map(|run_id| Box::new(run_id.clone()) as Box<dyn rusqlite::types::ToSql>),
-        );
-        let param_refs: Vec<&dyn rusqlite::types::ToSql> =
-            params.iter().map(|b| b.as_ref()).collect();
         let rows = stmt
-            .query_map(param_refs.as_slice(), |row| {
+            .query_map(param_refs, |row| {
                 let run_id: String = row.get(0)?;
                 Ok((run_id, row_to_job_run_step_at(row, 1)?))
             })
@@ -141,7 +128,8 @@ pub(super) fn read_steps_for_runs(
             let (run_id, step) = row.map_err(sqlite_store_error)?;
             grouped.entry(run_id).or_default().push(step);
         }
-    }
+        Ok(())
+    })?;
     Ok(grouped)
 }
 
