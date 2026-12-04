@@ -100,6 +100,7 @@ impl SshDestinationProbe {
         &self,
         destination: &Destination,
         child: Child,
+        connection: SshConnection,
     ) -> Result<DestinationSession, OrbitError> {
         #[cfg(feature = "test-support")]
         if let Some(cap) = self.fixture_line_cap {
@@ -108,9 +109,15 @@ impl SshDestinationProbe {
                 child,
                 self.probe_timeout,
                 cap,
+                connection,
             );
         }
-        DestinationSession::start(destination.clone(), child, self.probe_timeout)
+        DestinationSession::start_for_connection(
+            destination.clone(),
+            child,
+            self.probe_timeout,
+            connection,
+        )
     }
 }
 
@@ -269,21 +276,22 @@ impl SshDestinationProbe {
                 "the owner probe deadline expired before connecting".into(),
             ));
         }
+        let connection = if deadline.is_some() {
+            SshConnection::Dedicated
+        } else {
+            SshConnection::Shared
+        };
         let child = spawn_destination_session(
             &self.env,
             destination,
             &self.caller_machine_id,
             self.orchestrator.as_deref(),
             shape,
-            if deadline.is_some() {
-                SshConnection::Dedicated
-            } else {
-                SshConnection::Shared
-            },
+            connection,
         )?;
-        // The session is one process; the guard ends it on every path,
-        // including the timeout path where the child is still mid-answer.
-        let mut session = self.session_from_child(destination, child)?;
+        // Dedicated connections spawn in their own process group; shared ones
+        // may attach to a multiplexed ControlMaster and own only this child.
+        let mut session = self.session_from_child(destination, child, connection)?;
         if let Some(deadline) = deadline {
             session.bound_owner_probe(deadline);
         }

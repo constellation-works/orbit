@@ -4,8 +4,8 @@ use orbit_common::process::OwnedChild;
 use orbit_common::{LOCK_BUSY_ERROR_CODE, OrbitError, RemoteToolCode};
 use orbit_types::tool::mcp_advertised_tool_name;
 use serde_json::{Value, json};
-use std::io::{BufRead, BufReader, Read, Write};
-use std::process::{Child, ChildStderr};
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::process::{Child, ChildStderr, ExitStatus};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TryRecvError, sync_channel};
@@ -15,6 +15,7 @@ use super::super::config::Destination;
 use super::contracts::DestinationSnapshot;
 use super::diagnostics::{OversizedContext, known_version};
 use super::discovery::{remote_tool_error, snapshot_from_discovery_content, unreachable};
+use crate::remote::SshConnection;
 
 /// Lines the probe reader may queue ahead of the consumer before it blocks.
 const PROBE_LINE_QUEUE: usize = 64;
@@ -113,6 +114,128 @@ impl LostAnswer<'_> {
     }
 }
 
+/// What a session's cleanup path may signal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CleanupTarget {
+    /// The child has already been reaped; send no signals and do not wait.
+    NoneAlreadyReaped,
+    /// Shared SSH (or test fixture): kill and reap only the direct child.
+    DirectChildOnly,
+    /// Dedicated owner readiness session (`process_group(0)`): terminate and
+    /// drain the owned process group.
+    OwnedProcessGroup,
+}
+
+enum SessionChildKind {
+    Direct { child: Child, reaped: bool },
+    Group(OwnedChild),
+}
+
+/// Child process ownership guard matching how the SSH transport spawned it.
+struct SessionChild {
+    machine_id: String,
+    kind: SessionChildKind,
+}
+
+impl SessionChild {
+    fn from_connection(child: Child, connection: SshConnection, machine_id: String) -> Self {
+        let kind = match connection {
+            SshConnection::Shared => SessionChildKind::Direct {
+                child,
+                reaped: false,
+            },
+            SshConnection::Dedicated => SessionChildKind::Group(OwnedChild::from_spawned(child)),
+        };
+        Self { machine_id, kind }
+    }
+
+    fn cleanup_target(&self) -> CleanupTarget {
+        match &self.kind {
+            SessionChildKind::Direct { reaped: true, .. } => CleanupTarget::NoneAlreadyReaped,
+            SessionChildKind::Direct { reaped: false, .. } => CleanupTarget::DirectChildOnly,
+            SessionChildKind::Group(owned) if owned.is_reaped() => CleanupTarget::NoneAlreadyReaped,
+            SessionChildKind::Group(_) => CleanupTarget::OwnedProcessGroup,
+        }
+    }
+
+    fn child_mut(&mut self) -> &mut Child {
+        match &mut self.kind {
+            SessionChildKind::Direct { child, .. } => child,
+            SessionChildKind::Group(owned) => owned.child_mut(),
+        }
+    }
+
+    fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
+        match &mut self.kind {
+            SessionChildKind::Direct { child, reaped } => {
+                let status = child.try_wait()?;
+                if status.is_some() {
+                    *reaped = true;
+                }
+                Ok(status)
+            }
+            SessionChildKind::Group(owned) => owned.try_wait(),
+        }
+    }
+
+    fn kill_on_write_timeout(&mut self) {
+        match self.cleanup_target() {
+            CleanupTarget::NoneAlreadyReaped => {}
+            CleanupTarget::DirectChildOnly => {
+                if let SessionChildKind::Direct { child, .. } = &mut self.kind
+                    && let Err(error) = child.kill()
+                {
+                    tracing::debug!(
+                        machine_id = %self.machine_id,
+                        %error,
+                        "federated probe session was already gone"
+                    );
+                }
+            }
+            CleanupTarget::OwnedProcessGroup => self.close_group(),
+        }
+    }
+
+    fn close_group(&mut self) {
+        if let SessionChildKind::Group(owned) = &mut self.kind
+            && let Err(error) =
+                owned.terminate_with_signal(15, OWNER_PROBE_TERM_GRACE, Duration::from_millis(10))
+        {
+            tracing::debug!(%error, "could not wait for the readiness SSH session");
+            owned.kill_and_reap();
+        }
+    }
+
+    fn close(&mut self) {
+        match self.cleanup_target() {
+            CleanupTarget::NoneAlreadyReaped => {}
+            CleanupTarget::DirectChildOnly => {
+                if let SessionChildKind::Direct { child, reaped } = &mut self.kind {
+                    if let Err(error) = child.kill() {
+                        tracing::debug!(
+                            machine_id = %self.machine_id,
+                            %error,
+                            "federated probe session was already gone"
+                        );
+                    }
+                    // Reap it: an unwaited SSH child would linger as a zombie for
+                    // the life of this long-running server process, once per
+                    // destination per call.
+                    let _ = child.wait();
+                    *reaped = true;
+                }
+            }
+            CleanupTarget::OwnedProcessGroup => self.close_group(),
+        }
+    }
+}
+
+impl Drop for SessionChild {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
 /// One MCP client session against a destination, bounded by one deadline at a
 /// time.
 ///
@@ -122,7 +245,7 @@ impl LostAnswer<'_> {
 /// answer.
 pub(in crate::federated) struct DestinationSession {
     destination: Destination,
-    child: OwnedChild,
+    child: SessionChild,
     /// `None` once a write failed or outlived its budget: the destination may
     /// hold a partial line, so nothing more can be framed after it.
     writer: Option<RequestWriter>,
@@ -148,10 +271,20 @@ pub(in crate::federated) struct DestinationSession {
 }
 
 impl DestinationSession {
+    #[cfg(test)]
     pub(in crate::federated) fn start(
         destination: Destination,
         child: Child,
         timeout: Duration,
+    ) -> Result<Self, OrbitError> {
+        Self::start_for_connection(destination, child, timeout, SshConnection::Shared)
+    }
+
+    pub(in crate::federated) fn start_for_connection(
+        destination: Destination,
+        child: Child,
+        timeout: Duration,
+        connection: SshConnection,
     ) -> Result<Self, OrbitError> {
         Self::start_bounded(
             destination,
@@ -159,6 +292,7 @@ impl DestinationSession {
             timeout,
             MAX_PROBE_LINE_BYTES,
             MAX_TOOL_RESULT_LINE_BYTES,
+            connection,
         )
     }
 
@@ -168,9 +302,10 @@ impl DestinationSession {
         child: Child,
         timeout: Duration,
         cap: u64,
+        connection: SshConnection,
     ) -> Result<Self, OrbitError> {
         let cap = cap.clamp(1, MAX_PROBE_LINE_BYTES);
-        Self::start_bounded(destination, child, timeout, cap, cap)
+        Self::start_bounded(destination, child, timeout, cap, cap, connection)
     }
 
     fn start_bounded(
@@ -179,10 +314,12 @@ impl DestinationSession {
         timeout: Duration,
         probe_line_cap: u64,
         tool_result_line_cap: u64,
+        connection: SshConnection,
     ) -> Result<Self, OrbitError> {
         // Own the child before anything can fail, so an early return tears it
         // down instead of leaking the process.
-        let mut child = OwnedChild::from_spawned(child);
+        let mut child =
+            SessionChild::from_connection(child, connection, destination.machine_id.clone());
         let stdin = child
             .child_mut()
             .stdin
@@ -307,7 +444,7 @@ impl DestinationSession {
 
     /// Whether the session's process has ended. Never waits.
     pub(super) fn has_exited(&mut self) -> bool {
-        !matches!(self.child.child_mut().try_wait(), Ok(None))
+        !matches!(self.child.try_wait(), Ok(None))
     }
 
     #[cfg(test)]
@@ -583,15 +720,7 @@ impl DestinationSession {
             Err(RecvTimeoutError::Timeout) => {
                 // Killing the child closes its end of the pipe, which is the
                 // only way to end a write the destination is not draining.
-                if self.owner_probe_deadline.is_some() {
-                    self.close_owner_probe();
-                } else if let Err(error) = self.child.child_mut().kill() {
-                    tracing::debug!(
-                        machine_id = %self.destination.machine_id,
-                        %error,
-                        "federated probe session was already gone"
-                    );
-                }
+                self.child.kill_on_write_timeout();
                 let reason = format!("timed out writing '{method}'");
                 match writer.acks.recv_timeout(WRITE_SETTLE_GRACE) {
                     // The line never fully left, so nothing ran.
@@ -778,7 +907,7 @@ impl DestinationSession {
     fn exit_code(&mut self) -> Option<i32> {
         let deadline = Instant::now() + STDERR_SETTLE_GRACE;
         loop {
-            match self.child.child_mut().try_wait() {
+            match self.child.try_wait() {
                 Ok(Some(status)) => return status.code(),
                 Ok(None) if Instant::now() < deadline => {
                     std::thread::sleep(Duration::from_millis(10));
@@ -805,29 +934,11 @@ impl DestinationSession {
         };
         self.send("peer response", &response, unreachable)
     }
-
-    fn close_owner_probe(&mut self) {
-        self.owner_probe_deadline = None;
-        if let Err(error) =
-            self.child
-                .terminate_with_signal(15, OWNER_PROBE_TERM_GRACE, Duration::from_millis(10))
-        {
-            tracing::debug!(%error, "could not wait for the readiness SSH session");
-            self.child.kill_and_reap();
-        }
-    }
 }
 
 impl Drop for DestinationSession {
     fn drop(&mut self) {
-        if self.owner_probe_deadline.is_some() {
-            self.close_owner_probe();
-            return;
-        }
-        // Kill and reap it: an unwaited SSH child would linger as a zombie for
-        // the life of this long-running server process, once per destination
-        // per call. The owned handle also tears down its process group.
-        self.child.kill_and_reap();
+        self.child.close();
     }
 }
 

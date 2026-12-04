@@ -20,6 +20,7 @@ use std::process::Command;
 const SSH_CONNECT_TIMEOUT_SECS: u64 = 5;
 
 /// Whether this SSH call shares a control connection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SshConnection {
     Shared,
     Dedicated,
