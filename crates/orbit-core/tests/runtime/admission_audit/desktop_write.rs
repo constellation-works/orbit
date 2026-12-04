@@ -147,7 +147,7 @@ fn desktop_typed_receipts_control_runtime_and_store_replay() {
         actor: "codex".into(),
         request_id: request.request_id.clone(),
         payload_digest: orbit_common::security::release::sha256_hex(
-            &serde_json::to_vec(&request).unwrap(),
+            serde_json::to_vec(&request).unwrap(),
         ),
         expected_revision: snapshot.revision,
         fields: match &request.operation {
@@ -356,7 +356,7 @@ fn desktop_replays_pre_upgrade_redacted_resident_comment() {
                 actor: "codex".into(),
                 request_id: request.request_id.clone(),
                 payload_digest: orbit_common::security::release::sha256_hex(
-                    &serde_json::to_vec(&old_request).unwrap(),
+                    serde_json::to_vec(&old_request).unwrap(),
                 ),
                 expected_revision: snapshot.revision.clone(),
                 fields: DesktopTaskFields::default(),

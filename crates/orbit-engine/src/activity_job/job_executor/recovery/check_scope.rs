@@ -1,6 +1,5 @@
 //! Bounded CI-repair explanations supplement, never replace, host admission.
 
-use orbit_types::identity::lower_hex;
 use orbit_types::task::ContextWideningStep;
 use orbit_types::workflow::STEP_FAILURE_RECOVERY_ACTIVITY;
 use orbit_types::workflow::{
@@ -8,7 +7,6 @@ use orbit_types::workflow::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::io::Read;
 use std::path::Path;
@@ -64,7 +62,7 @@ struct NoEditRerunTarget<'a> {
 
 fn report_path(run: &str, step: &str, failure: &str) -> String {
     let key = format!("{run}\0{step}\0{failure}");
-    let digest = lower_hex(Sha256::digest(key.as_bytes()));
+    let digest = orbit_types::identity::sha256_hex(key.as_bytes());
     format!(".orbit/tmp/ci-repair-{digest}.json")
 }
 

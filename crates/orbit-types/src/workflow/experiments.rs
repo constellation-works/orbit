@@ -137,7 +137,7 @@ impl CrewMemoryDelivery {
         });
         format!(
             "sha256:{}",
-            lower_hex(Sha256::digest(rendered.to_string().as_bytes()))
+            crate::identity::sha256_hex(rendered.to_string().as_bytes())
         )
     }
 
@@ -417,7 +417,7 @@ impl ExperimentOverlayRecord {
             memory,
             digest: format!(
                 "sha256:{}",
-                lower_hex(Sha256::digest(received.to_string().as_bytes()))
+                crate::identity::sha256_hex(received.to_string().as_bytes())
             ),
         }
     }

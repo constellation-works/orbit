@@ -14,9 +14,9 @@
 //! and pruned. It is best effort: an unreadable or unwritable cache reads
 //! the provider exactly as before.
 
+use orbit_types::identity::sha256_hex;
 use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -81,14 +81,13 @@ impl JobLogKey {
     }
 
     fn file(&self, data_root: &Path) -> Option<PathBuf> {
-        let digest = Sha256::digest(
+        let name = sha256_hex(
             format!(
                 "{}\n{}\n{}\n{}",
                 self.repository, self.run_id, self.job_id, self.run_attempt
             )
             .as_bytes(),
         );
-        let name: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
         cache_dir(data_root).map(|dir| dir.join(format!("{name}.json")))
     }
 

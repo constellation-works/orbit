@@ -30,7 +30,7 @@ pub use auto_effort::{
     auto_effort_reference,
 };
 pub use crew_env::{CrewEnvSource, CrewEnvVar, is_env_var_name};
-pub use digest::{is_lower_sha256_hex, is_sha256_hex, lower_hex};
+pub use digest::{is_lower_sha256_hex, is_sha256_hex, lower_hex, sha256_hex};
 pub use error::{IdentityError, ProviderModelError};
 pub use human_crew::{
     AGENT_CREW_KIND, HUMAN_CREW_KIND, HumanCrew, find_human_crew, human_crew_refusal,

@@ -6,9 +6,6 @@
 //! for that run and is recorded in audit rather than refusing the pilot.
 
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
-
-use crate::identity::lower_hex;
 
 /// The dotted config path of the pilot-notes table.
 pub const PILOT_NOTES_KEY: &str = "workflow.pilot_notes";
@@ -58,7 +55,7 @@ impl PilotNoteInstruction {
             label: label.to_string(),
             path: path.to_string(),
             revision: revision.to_string(),
-            sha256: lower_hex(Sha256::digest(bytes)),
+            sha256: crate::identity::sha256_hex(bytes),
             bytes: bytes.len(),
             text: text.to_string(),
         })
