@@ -83,7 +83,7 @@ agent can submit `orbit run task-pilot` from its checkout. The submitted run's w
 register in the protected authority store, and the leaf's sandbox denies that write
 (`crates/orbit-core/src/adapter/engine_host/actions/sandbox/resolve.rs`, `append_terminal_denies`).
 So no leaf prepares a prompt. Prepare's explicit branch reads no execution claim, while its
-automatic branch does (`crates/orbit-core/src/app/task/pilot/prepare/run.rs`). The apply
+automatic branch does (`crates/orbit-core/src/app/task/pilot/prepare/select.rs`). The apply
 fence covers only in-progress and review tasks
 (`crates/orbit-core/src/app/task/pilot/persist/reports.rs`, `superseded_with_current`).
 
