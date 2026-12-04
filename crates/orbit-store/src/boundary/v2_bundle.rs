@@ -114,6 +114,16 @@ impl TaskBundleStoreV2 {
         Ok(self.bundle_path(task_id)?.join(TASK_ENVELOPE_FILE_NAME))
     }
 
+    /// Canonical single-envelope read under this task's shared bundle lock.
+    ///
+    /// Waits for any active bundle writer to release the lock before reading
+    /// `task.yaml`, refuses an interrupted commit or unresolved pending write,
+    /// and returns [`OrbitError::NotFound`] when no bundle exists.
+    pub(crate) fn read_envelope(&self, task_id: &str) -> Result<TaskEnvelopeV2, OrbitError> {
+        let bundle_dir = self.bundle_path(task_id)?;
+        read_envelope_consistently(&bundle_dir)
+    }
+
     /// Run `op` while holding this task's exclusive bundle lock.
     ///
     /// A lifecycle write spans more than one file — a transition appends to
@@ -829,6 +839,48 @@ fn read_bundle_consistently(bundle_dir: &Path) -> Result<TaskBundleV2, OrbitErro
             read_bundle_at(bundle_dir)
         })
     })
+}
+
+/// Same shared bundle lock as [`read_bundle_consistently`], reading only the
+/// envelope instead of assembling the whole bundle.
+fn read_envelope_consistently(bundle_dir: &Path) -> Result<TaskEnvelopeV2, OrbitError> {
+    let _span = orbit_common::tracing::trace_span!(
+        target: "orbit.store.task_query",
+        "task_envelope_canonical_read",
+    )
+    .entered();
+    // A missing bundle cannot be in a lifecycle transition. Avoid asking the
+    // shared-lock helper to create a stable lock target for a filtered miss.
+    if !bundle_dir.try_exists()? {
+        return read_envelope_at(bundle_dir);
+    }
+
+    hold_step(ENVELOPE_READ_STEP, || {
+        with_shared_file_lock_options(
+            &bundle_lock_target(bundle_dir),
+            "task artifact v2",
+            bundle_read_lock_options(),
+            || {
+                refuse_interrupted_commit(bundle_dir)?;
+                let envelope = read_envelope_at(bundle_dir)?;
+                match check_envelope_pending_write(bundle_dir)? {
+                    EnvelopeSettlement::Settled => Ok(envelope),
+                    EnvelopeSettlement::RecoveryRequired(err) => Err(err),
+                }
+            },
+        )
+    })
+}
+
+fn bundle_read_lock_options() -> FileLockOptions {
+    #[cfg(feature = "test-support")]
+    {
+        crate::boundary::coordination::lock_timeout_hook::applied(FileLockOptions::default())
+    }
+    #[cfg(not(feature = "test-support"))]
+    {
+        FileLockOptions::default()
+    }
 }
 
 /// Same lock as [`read_bundle_consistently`], without hashing artifact blobs.
