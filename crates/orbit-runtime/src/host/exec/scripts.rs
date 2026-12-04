@@ -48,7 +48,7 @@ const SCRIPT_GRANT_TIMEOUT_HARD_MAX_SECONDS: u64 = u32::MAX as u64;
 
 /// What the granting command authorized, as the loader checks it back.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct ScriptGrantWitness {
+pub struct ScriptGrantWitness {
     schema_version: u32,
     version: String,
     grant: ScriptGrant,
@@ -58,6 +58,16 @@ struct ScriptGrantWitness {
     manifest_hex: String,
     /// The granted entry bytes, hex.
     entry_hex: String,
+}
+
+impl ScriptGrantWitness {
+    /// Decode the granted manifest and entry bytes this witness recorded.
+    pub fn granted_bytes(&self) -> Result<GrantedScriptBytes, OrbitError> {
+        Ok(GrantedScriptBytes {
+            manifest: decode_hex(&self.manifest_hex)?,
+            entry: decode_hex(&self.entry_hex)?,
+        })
+    }
 }
 
 /// One script's grant standing, as `orbit script list`, `orbit script
@@ -293,45 +303,22 @@ impl RuntimeKernel {
     /// witness or with an invalid timeout ceiling is refused, never
     /// returned as authority, including grants stored by older versions.
     pub fn verified_script_grant(&self, name: &str) -> Result<Option<ScriptGrant>, OrbitError> {
-        let workspace_id = self.workspace_id()?;
-        let Some(grant) = self
-            .sqlite_store()?
-            .read()
-            .and_then(|snapshot| snapshot.script_grant().get(&workspace_id, name))?
-        else {
-            return Ok(None);
-        };
-        verify_script_grant_witness(&self.global_root(), &grant).map_err(OrbitError::Execution)?;
-        let seconds = grant.limits.timeout_max_seconds;
-        if !(1..=SCRIPT_GRANT_TIMEOUT_HARD_MAX_SECONDS).contains(&seconds) {
-            return Err(OrbitError::Execution(script_grant_timeout_refusal(
-                name,
-                &grant.grant_id,
-                seconds,
-            )));
-        }
-        Ok(Some(grant))
+        Ok(self
+            .verified_script_grant_snapshot(name)?
+            .map(|(grant, _)| grant))
     }
 
     /// The manifest and entry bytes the current grant's witness recorded,
     /// for the diff a re-grant shows. `None` when the script has no
-    /// verified grant.
+    /// verified grant. The bytes come from the same no-follow witness read
+    /// that verified the grant.
     pub fn granted_script_bytes(
         &self,
         name: &str,
     ) -> Result<Option<GrantedScriptBytes>, OrbitError> {
-        let Some(grant) = self.verified_script_grant(name)? else {
-            return Ok(None);
-        };
-        let path = script_grant_witness_path(&self.global_root(), &grant.workspace_id, name);
-        let raw = std::fs::read_to_string(&path)
-            .map_err(|error| OrbitError::Io(format!("read {}: {error}", path.display())))?;
-        let witness: ScriptGrantWitness = serde_json::from_str(&raw)
-            .map_err(|error| OrbitError::Execution(format!("parse {}: {error}", path.display())))?;
-        Ok(Some(GrantedScriptBytes {
-            manifest: decode_hex(&witness.manifest_hex)?,
-            entry: decode_hex(&witness.entry_hex)?,
-        }))
+        self.verified_script_grant_snapshot(name)?
+            .map(|(_, witness)| witness.granted_bytes())
+            .transpose()
     }
 
     /// Grant one script at its current digest. The row is written first
@@ -463,6 +450,34 @@ impl RuntimeKernel {
         forget_script_grant_witness(&self.global_root(), &workspace_id, name);
         Ok(deleted)
     }
+
+    /// The verified grant together with the witness snapshot that matched
+    /// it, so a caller needing the witness's bytes reads them from the
+    /// verified read and never from a second open.
+    fn verified_script_grant_snapshot(
+        &self,
+        name: &str,
+    ) -> Result<Option<(ScriptGrant, ScriptGrantWitness)>, OrbitError> {
+        let workspace_id = self.workspace_id()?;
+        let Some(grant) = self
+            .sqlite_store()?
+            .read()
+            .and_then(|snapshot| snapshot.script_grant().get(&workspace_id, name))?
+        else {
+            return Ok(None);
+        };
+        let witness = read_verified_script_grant_witness(&self.global_root(), &grant)
+            .map_err(OrbitError::Execution)?;
+        let seconds = grant.limits.timeout_max_seconds;
+        if !(1..=SCRIPT_GRANT_TIMEOUT_HARD_MAX_SECONDS).contains(&seconds) {
+            return Err(OrbitError::Execution(script_grant_timeout_refusal(
+                name,
+                &grant.grant_id,
+                seconds,
+            )));
+        }
+        Ok(Some((grant, witness)))
+    }
 }
 
 /// The manifest and entry bytes a verified grant's witness recorded.
@@ -577,6 +592,17 @@ fn read_witness_text(path: &Path) -> std::io::Result<String> {
 /// Check one grant row against its witness. `Err` is the operator-facing
 /// refusal; the caller treats the grant as no authority at all.
 pub fn verify_script_grant_witness(global_root: &Path, grant: &ScriptGrant) -> Result<(), String> {
+    read_verified_script_grant_witness(global_root, grant).map(|_| ())
+}
+
+/// Check one grant row against its witness and return the witness read that
+/// matched it. Callers needing the recorded bytes decode them from this
+/// snapshot: a second open could see a witness a concurrent re-grant
+/// replaced after verification.
+pub fn read_verified_script_grant_witness(
+    global_root: &Path,
+    grant: &ScriptGrant,
+) -> Result<ScriptGrantWitness, String> {
     let refused = |reason: String| {
         format!(
             "script '{}' grant {} is refused: {reason}. A grant row is authority only with \
@@ -630,7 +656,7 @@ pub fn verify_script_grant_witness(global_root: &Path, grant: &ScriptGrant) -> R
             "the stored grant row does not match the grant its witness authorized".to_string(),
         ));
     }
-    Ok(())
+    Ok(witness)
 }
 
 fn script_grant_timeout_refusal(name: &str, grant_id: &str, seconds: u64) -> String {
