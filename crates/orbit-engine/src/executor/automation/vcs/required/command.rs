@@ -392,6 +392,20 @@ impl RequiredCommandRun {
         }
     }
 
+    /// Bounded diagnostic explaining that retries still could not reach the
+    /// network, neutralizing control-plane markers in the command's own output.
+    pub(in crate::executor::automation::vcs) fn network_inconclusive_clause(
+        &self,
+    ) -> Option<String> {
+        let network = self.network_evidence.as_deref()?;
+        let network = orbit_types::workflow::neutralize_control_plane_markers(network);
+        Some(format!(
+            "Could not reach the network after {} retries ({}); the candidate was not judged.",
+            self.network_retries,
+            bounded_validation_text(&network, 1024)
+        ))
+    }
+
     pub(in crate::executor::automation::vcs) fn missing_tool_name(&self) -> Option<&str> {
         self.missing_tool
             .as_ref()

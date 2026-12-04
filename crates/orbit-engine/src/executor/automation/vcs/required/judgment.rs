@@ -16,7 +16,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::time::Instant;
 
-use super::command::{RequiredCommandRun, bounded_validation_text};
+use super::command::RequiredCommandRun;
 use crate::context::{HostEnvironment, RuntimeHostProcessEnvironment};
 use crate::executor::automation::vcs::baseline::{
     BaselineCheck, baseline_red_failure, candidate_failure, compare_candidate_with_base,
@@ -191,7 +191,8 @@ impl Evaluation {
 
     /// The typed failure of a command that [`Self::failed`]: coverage first,
     /// then a missing tool or infrastructure failure, a failure the base
-    /// shares (`baseline_red`), one that could not reach the network after its
+    /// shares (`baseline_red`), a base stopped by the supervisor
+    /// (`environment`), one that could not reach the network after its
     /// retries (`transient`, [ORB-14257]) and last the candidate's own.
     /// `base_ref` names the base for a `baseline_red` hold; its error, which
     /// only a claimed leaf can raise, replaces the failure.
@@ -224,16 +225,19 @@ impl Evaluation {
             };
             return baseline_red_failure(&hold, run, commit, &self.evidence);
         }
+        if self
+            .baseline
+            .as_ref()
+            .is_some_and(|check| check.infrastructure_failure().is_some())
+        {
+            return candidate_failure(run, commit, self.baseline.as_ref(), &self.evidence);
+        }
         // Still unable to reach the network after its retries, the command said
         // nothing about the candidate [ORB-14257].
-        if let Some(network) = &run.network_evidence {
-            let network = orbit_types::workflow::neutralize_control_plane_markers(network);
+        if let Some(clause) = run.network_inconclusive_clause() {
             return OrbitError::Execution(format!(
-                "{TRANSIENT_FAILURE_MARKER} {} Could not reach the network after {} retries \
-                 ({}); the candidate was not judged.",
+                "{TRANSIENT_FAILURE_MARKER} {} {clause}",
                 run.failure_summary(commit, verdict, &self.evidence),
-                run.network_retries,
-                bounded_validation_text(&network, 1024)
             ));
         }
         candidate_failure(run, commit, self.baseline.as_ref(), &self.evidence)
