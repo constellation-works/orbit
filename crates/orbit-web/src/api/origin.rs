@@ -10,7 +10,9 @@ use std::str::FromStr;
 use std::sync::Arc;
 use url::Url;
 
-use crate::state::{AlreadyRecorded, RefusalReason, RemoteAccess, TrustedHosts};
+use crate::state::{
+    AlreadyRecorded, RefusalReason, RemoteAccess, TrustedHosts, retain_response_allowance,
+};
 
 /// The identity header Tailscale Serve sets for a tailnet user. Serve strips
 /// any client-supplied copy; Funnel and tagged-device requests carry none.
@@ -89,7 +91,7 @@ impl<'a> Gate<'a> {
             return response;
         }
         if let Some(guard) = self.access.open_stream(device, login) {
-            crate::lease::listener::retain_response_allowance(response, guard)
+            retain_response_allowance(response, guard)
         } else {
             response
         }
