@@ -3,6 +3,7 @@
 use orbit_common::governance::authorization::{
     self, CallerCapabilities, CallerEnvelope, OperationSurface,
 };
+use orbit_common::protocol::tool_input::TOOL_INPUT_TRANSPORT_WRAPPER_KEYS;
 use orbit_common::{HostRegistryCode, OrbitError};
 use orbit_registry::hosts::{HostEntry, TaskPrefixRoute, TaskPrefixTable, unknown_task_prefix};
 use orbit_types::tool::{
@@ -26,7 +27,10 @@ use super::task_route::id_only_task_target;
 pub const FEDERATED_WORKSPACE_LIST_TOOL: &str = "orbit.workspace.list";
 
 /// Arguments the mux rewrites or every destination accepts, so the
-/// destination's advertised schema is not consulted for them.
+/// destination's advertised schema is not consulted for them. The transport
+/// wrapper keys in `TOOL_INPUT_TRANSPORT_WRAPPER_KEYS` (among them
+/// `task_list_compact`, which the mux stamps into a routed task-list call) are
+/// exempt as well.
 const MUX_OWNED_ARGUMENTS: [&str; 3] = ["workspace", "model", "action"];
 
 /// Names the local workspace holding a mirror of a task id, if one exists.
@@ -647,7 +651,10 @@ fn ensure_on_public_surface(
             .filter(|_| !internal_projection)
             .into_iter()
             .flat_map(|object| object.keys().map(String::as_str))
-            .filter(|argument| !MUX_OWNED_ARGUMENTS.contains(argument))
+            .filter(|argument| {
+                !MUX_OWNED_ARGUMENTS.contains(argument)
+                    && !TOOL_INPUT_TRANSPORT_WRAPPER_KEYS.contains(argument)
+            })
             // A spoke broker's path-free payload is undeclared by design; the
             // destination's handler authenticates it.
             .filter(|argument| {
