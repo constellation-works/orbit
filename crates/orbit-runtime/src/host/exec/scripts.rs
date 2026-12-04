@@ -735,7 +735,9 @@ fn grant_output_limits(
 }
 
 fn decode_hex(hex: &str) -> Result<Vec<u8>, OrbitError> {
-    if !hex.len().is_multiple_of(2) {
+    // Byte-offset slicing is only char-boundary safe on ASCII; anything else
+    // is malformed hex, not a panic.
+    if !hex.is_ascii() || !hex.len().is_multiple_of(2) {
         return Err(OrbitError::Execution(
             "script grant witness bytes are not hex".to_string(),
         ));
