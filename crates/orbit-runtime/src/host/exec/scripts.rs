@@ -18,7 +18,7 @@
 //! agent sessions and plugin callbacks before this code is reached.
 
 use orbit_common::OrbitError;
-use orbit_common::fs::io::atomic_write_text;
+use orbit_common::fs::io::{atomic_write_text, open_read_only_no_follow};
 use orbit_engine::activity_job::{ScriptAsset, V2ScriptCatalog};
 use orbit_types::identity::lower_hex;
 use orbit_types::workflow::activity_job::{
@@ -565,6 +565,15 @@ pub fn forget_script_grant_witness(global_root: &Path, workspace_id: &str, name:
     }
 }
 
+/// Read a host-owned witness without following a final symlink, so a planted
+/// link is refused as unreadable instead of read.
+fn read_witness_text(path: &Path) -> std::io::Result<String> {
+    use std::io::Read;
+    let mut raw = String::new();
+    open_read_only_no_follow(path)?.read_to_string(&mut raw)?;
+    Ok(raw)
+}
+
 /// Check one grant row against its witness. `Err` is the operator-facing
 /// refusal; the caller treats the grant as no authority at all.
 pub fn verify_script_grant_witness(global_root: &Path, grant: &ScriptGrant) -> Result<(), String> {
@@ -580,7 +589,7 @@ pub fn verify_script_grant_witness(global_root: &Path, grant: &ScriptGrant) -> R
         return Err(refused("its script name is invalid".to_string()));
     }
     let path = script_grant_witness_path(global_root, &grant.workspace_id, &grant.name);
-    let raw = match std::fs::read_to_string(&path) {
+    let raw = match read_witness_text(&path) {
         Ok(raw) => raw,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             return Err(refused(format!(
