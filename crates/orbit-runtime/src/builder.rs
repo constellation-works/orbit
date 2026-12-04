@@ -261,18 +261,15 @@ pub(crate) fn build_context_from_roots(
         .snapshot
         .workflow_distributed_completion
         .clone();
-    // Config admitted the PATH entries and output variables; the probe,
-    // PATH mode and CARGO_INCREMENTAL handling are fixed [ORB-22808].
+    // Config admits the PATH entries and output variables; validation always
+    // probes the login shell, prepends PATH entries, and disables incremental
+    // compilation for host-bound output [ORB-22808].
     let validation_env = orbit_exec::ValidationEnvPolicy {
-        login_shell: orbit_exec::VALIDATION_LOGIN_SHELL,
-        interactive: orbit_exec::VALIDATION_INTERACTIVE_PROBE,
         path: runtime_config.snapshot.workflow_validation_env_path.clone(),
         build_output_env: runtime_config
             .snapshot
             .workflow_validation_env_build_output_env
             .clone(),
-        cargo_incremental: orbit_exec::VALIDATION_CARGO_INCREMENTAL,
-        path_mode: orbit_exec::VALIDATION_PATH_MODE,
     };
     let crews = runtime_config.crews.clone();
     let default_crew = runtime_config.default_crew.clone();

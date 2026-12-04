@@ -65,8 +65,6 @@ use orbit_exec::ValidationEnvSource;
 #[cfg(unix)]
 use orbit_exec::ValidationEnvironment;
 #[cfg(unix)]
-use orbit_exec::ValidationPathMode;
-#[cfg(unix)]
 use orbit_exec::run_process;
 #[cfg(unix)]
 use orbit_exec::run_process_streaming_stdout;

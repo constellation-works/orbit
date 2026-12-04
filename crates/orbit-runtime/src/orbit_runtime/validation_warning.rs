@@ -23,9 +23,6 @@ impl RuntimeKernel {
             return None;
         }
         let policy = self.validation_env_policy();
-        if !policy.login_shell {
-            return self.validation_env_preflight_warning();
-        }
         let base = self.execution_env_policy().agent_subprocess_env(&[]);
         let shell = orbit_exec::LoginShell::for_current_user(&base);
         // Hash environment values rather than persisting the allowlist, which

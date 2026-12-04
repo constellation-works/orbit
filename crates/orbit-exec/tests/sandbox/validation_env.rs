@@ -2,8 +2,8 @@
 
 //  The environment owner-side required validation runs in [ORB-13987]: PATH
 //  and toolchain locators come from the user's login shell rather than from
-//  whatever launched the worker, an operator can prepend or replace PATH and
-//  disable the probe, and every resolution says which source decided PATH.
+//  whatever launched the worker, an operator can prepend PATH entries, and
+//  every resolution says which source decided PATH.
 //
 //  Each case probes a real process: a substitute login shell script that
 //  behaves like a profile-reading shell (prints a banner, exports PATH and a
@@ -139,12 +139,11 @@ fn real_login_shells_report_the_profile_path() {
     assert!(probed > 0, "no bash or zsh on this host to probe");
 }
 
-/// `workflow.validation_env.path` prepends to (or replaces) the resolved
-/// PATH, expands `~/` against the environment's HOME, and is recorded as the
-/// `config` source. Replacing drops login-shell entries, which the preflight
-/// names.
+/// `workflow.validation_env.path` prepends to the resolved PATH, expands
+/// `~/` against the environment's HOME, and is recorded as the `config`
+/// source.
 #[test]
-fn configured_path_prepends_or_replaces_and_is_the_recorded_source() {
+fn configured_path_is_prepended_and_is_the_recorded_source() {
     let host = Host::new();
     let login = host.fake_login_shell("fake-login-sh", "");
     let configured = vec!["~/.extra/bin".to_string(), "/opt/orbit/bin".to_string()];
@@ -154,7 +153,7 @@ fn configured_path_prepends_or_replaces_and_is_the_recorded_source() {
         &orbit_common::Env::capture(),
         host.launcher_env(),
         &ValidationEnvPolicy {
-            path: configured.clone(),
+            path: configured,
             ..ValidationEnvPolicy::default()
         },
         &shell(&login),
@@ -165,31 +164,6 @@ fn configured_path_prepends_or_replaces_and_is_the_recorded_source() {
         Some(format!("{expanded}:{}", host.login_path()).as_str())
     );
     assert_eq!(prepended.preflight_warning(), None);
-
-    let replaced = ValidationEnvironment::resolve(
-        &orbit_common::Env::capture(),
-        host.launcher_env(),
-        &ValidationEnvPolicy {
-            path: configured,
-            path_mode: ValidationPathMode::Replace,
-            ..ValidationEnvPolicy::default()
-        },
-        &shell(&login),
-    );
-    assert_eq!(replaced.source, ValidationEnvSource::Config);
-    assert_eq!(replaced.path(), Some(expanded.as_str()));
-    let tools = host.tools.display().to_string();
-    assert_eq!(
-        replaced.missing_login_path_entries(),
-        vec![tools.clone(), "/usr/bin".to_string(), "/bin".to_string()]
-    );
-    let warning = replaced
-        .preflight_warning()
-        .expect("replace drops login entries");
-    assert!(
-        warning.contains("lacks login-shell PATH entries") && warning.contains(&tools),
-        "{warning}"
-    );
 }
 
 /// A login shell that fails or hangs leaves the launcher PATH in place as
@@ -264,41 +238,6 @@ fn a_login_shell_ignoring_sigterm_is_still_bounded_by_the_probe_timeout() {
     );
 }
 
-/// With resolution disabled the login shell is never started; the launcher
-/// PATH is used and the preflight says so.
-#[test]
-fn disabled_resolution_never_starts_the_login_shell() {
-    let host = Host::new();
-    let marker = host.home.join("login-shell-ran");
-    let login = host.fake_login_shell(
-        "recording-login-sh",
-        &format!("touch '{}'", marker.display()),
-    );
-
-    let resolved = ValidationEnvironment::resolve(
-        &orbit_common::Env::capture(),
-        host.launcher_env(),
-        &ValidationEnvPolicy {
-            login_shell: false,
-            ..ValidationEnvPolicy::default()
-        },
-        &shell(&login),
-    );
-
-    assert!(!marker.exists(), "the login shell must not run");
-    assert_eq!(resolved.source, ValidationEnvSource::LauncherFallback);
-    assert_eq!(resolved.path(), Some(MINIMAL_PATH));
-    // The launcher-fallback warning names its source and PATH; configured
-    // runtimes always probe, so this policy is its only route [ORB-22808].
-    let warning = resolved.preflight_warning().unwrap();
-    assert!(
-        warning.contains("login-shell resolution is disabled")
-            && warning.contains("source: launcher_fallback")
-            && warning.contains(&format!("PATH={MINIMAL_PATH}")),
-        "{warning}"
-    );
-}
-
 /// A resolution is reused within the cache window rather than re-running
 /// every profile per command.
 #[test]
@@ -323,10 +262,9 @@ fn a_resolution_is_reused_within_the_cache_window() {
     assert_eq!(fs::read_to_string(&count).unwrap().lines().count(), 1);
 }
 
-/// Toolchain setup behind bash's interactive guard is found by default;
-/// opting out uses the old login-only environment with a separate cache entry.
+/// Toolchain setup behind bash's interactive guard is found by default.
 #[test]
-fn interactive_rc_toolchains_are_found_and_can_be_disabled() {
+fn interactive_rc_toolchains_are_found() {
     let host = Host::new();
     host.bash_rc(
         "",
@@ -356,28 +294,6 @@ fn interactive_rc_toolchains_are_found_and_can_be_disabled() {
     assert_eq!(var(&interactive, "ORBIT_TEST_LOGIN_SECRET"), None);
     let (passed, output) = run_with(&interactive, "orbit-fake-tool-13987");
     assert!(passed, "interactive rc supplies the tool: {output}");
-
-    let login = ValidationEnvironment::resolve(
-        &orbit_common::Env::capture(),
-        host.launcher_env(),
-        &ValidationEnvPolicy {
-            interactive: false,
-            ..ValidationEnvPolicy::default()
-        },
-        &bash,
-    );
-    assert_eq!(login.probe_mode, Some(LoginShellMode::Login));
-    assert_eq!(login.fallback_reason, None);
-    assert_eq!(login.path(), Some(MINIMAL_PATH));
-    assert_eq!(var(&login, "CARGO_HOME"), None);
-    assert!(!run_with(&login, "orbit-fake-tool-13987").0);
-    assert_eq!(
-        fs::read_to_string(host.home.join("probes"))
-            .unwrap()
-            .lines()
-            .count(),
-        2
-    );
 }
 
 /// A broken interactive rc cannot prevent the login profile from providing
