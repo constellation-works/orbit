@@ -15,6 +15,23 @@ use crate::contract::{
 /// Run ids per `IN (...)` list, under SQLite's bound-parameter cap.
 const AUDIT_RUN_ID_CHUNK: usize = 500;
 
+/// [`list_for_body_kind_crew`]'s statement. The `json_extract` expressions and
+/// the `json_valid` guard must match the partial expression index
+/// `idx_v2_audit_events_ws_body_kind_crew_ts` term for term, or the planner
+/// falls back to visiting the workspace's whole history.
+const BODY_KIND_CREW_SQL: &str = "\
+    SELECT id, workspace_id, event_id, source, schema_version, event_type, ts, \
+           run_id, agent_identity, parent_event_id, workspace_path, payload_json \
+    FROM v2_audit_events \
+    WHERE workspace_id = ?1 \
+      AND json_valid(payload_json) \
+      AND json_extract(payload_json, '$.crew') IS NOT NULL \
+      AND json_extract(payload_json, '$.body_kind') = ?2 \
+      AND json_extract(payload_json, '$.crew') = ?3 \
+      AND json_type(payload_json, '$.event_id') = 'text' \
+    ORDER BY ts DESC, id DESC \
+    LIMIT ?4";
+
 /// Slim v2 audit row used by the dispatch-effort backfill workflow.
 pub(crate) struct V2AuditRunEventRow {
     pub(crate) event_id: String,
@@ -137,7 +154,8 @@ pub(super) fn list_for_runs_partitioned(
 }
 
 /// Newest matching envelope rows for one `body_kind` and payload `crew`,
-/// independently of other crews' records.
+/// independently of other crews' records. Work is bounded by that crew's own
+/// rows, not by the workspace's audit history.
 pub(super) fn list_for_body_kind_crew(
     conn: &Connection,
     workspace_id: &str,
@@ -145,16 +163,7 @@ pub(super) fn list_for_body_kind_crew(
     crew: &str,
     limit: Option<usize>,
 ) -> Result<Vec<V2AuditEventRow>, OrbitError> {
-    let sql = "SELECT id, workspace_id, event_id, source, schema_version, event_type, ts, \
-               run_id, agent_identity, parent_event_id, workspace_path, payload_json \
-               FROM v2_audit_events \
-               WHERE workspace_id = ?1 \
-                 AND json_valid(payload_json) \
-                 AND json_type(payload_json, '$.event_id') = 'text' \
-                 AND json_extract(payload_json, '$.body_kind') = ?2 \
-                 AND json_extract(payload_json, '$.crew') = ?3 \
-               ORDER BY ts DESC, id DESC \
-               LIMIT ?4";
+    let sql = BODY_KIND_CREW_SQL;
     // Saturate: a wrapped negative LIMIT means "no bound" to SQLite.
     let limit = i64::try_from(limit.unwrap_or(usize::MAX)).unwrap_or(i64::MAX);
     let mut stmt = conn.prepare(sql).map_err(sqlite_store_error)?;

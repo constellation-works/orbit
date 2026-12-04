@@ -939,12 +939,21 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         compat: MigrationCompatibility::Additive,
         apply: friction_records::apply_friction_automatic_dedupe_key,
     },
+    // One crew's newest audit envelopes of a body kind (the vision probe's
+    // visual hold) read the whole workspace history to find a sparse crew.
+    // An expression index only, which an older binary neither names nor needs.
+    Migration {
+        version: 101,
+        name: "v2_audit_body_kind_crew_index",
+        compat: MigrationCompatibility::Additive,
+        apply: v2_audit_events::apply_v2_audit_body_kind_crew_index,
+    },
 ];
 
 /// Highest schema version this binary knows how to produce. Public for
 /// the future `orbit migrate` surface (P3.4), alongside
 /// [`AppliedMigration`] and the `Store` version accessors.
-pub const SUPPORTED_SCHEMA_VERSION: u32 = 100;
+pub const SUPPORTED_SCHEMA_VERSION: u32 = 101;
 
 /// Registry metadata for one schema migration not yet recorded as applied,
 /// as surfaced by `orbit migrate --dry-run` (ORB-10012).

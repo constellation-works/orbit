@@ -831,6 +831,10 @@ fn legacy_db_adopts_versioned_ledger() {
                 "migration.v0100".to_string(),
                 "friction_automatic_dedupe_key".to_string()
             ),
+            (
+                "migration.v0101".to_string(),
+                "v2_audit_body_kind_crew_index".to_string()
+            ),
         ]
     );
 }

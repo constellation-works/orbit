@@ -256,3 +256,166 @@ fn list_for_body_kind_crew_is_not_crowded_out_by_other_crews() {
     assert_eq!(rows[0].event_id, "target-miss-1");
     assert_eq!(rows[1].event_id, "target-miss-0");
 }
+
+fn seed_crew_canaries(store: &Store, crew: &str, first_second: i64, count: i64) {
+    let base = chrono::Utc.with_ymd_and_hms(2026, 12, 1, 0, 0, 0).unwrap();
+    store
+        .write(|tx| {
+            for offset in 0..count {
+                let event_id = format!("{crew}-{offset}");
+                tx.v2_audit().insert(&V2AuditEventInsertParams {
+                    workspace_id: "ws".into(),
+                    event_id: event_id.clone(),
+                    source: "v2_envelope".into(),
+                    schema_version: 1,
+                    event_type: "activity.image_canary_checked".into(),
+                    ts: base + chrono::Duration::seconds(first_second + offset),
+                    run_id: format!("run-{event_id}"),
+                    agent_identity: "fixture".into(),
+                    parent_event_id: None,
+                    workspace_path: None,
+                    payload_json: serde_json::json!({
+                        "event_id": event_id,
+                        "body_kind": "image_canary_checked",
+                        "crew": crew,
+                        "seen": true,
+                    })
+                    .to_string(),
+                })?;
+            }
+            Ok(())
+        })
+        .unwrap();
+}
+
+/// Runs the crew lookup through the public repository and returns its rows,
+/// the VDBE steps SQLite spent on the statement and that statement's plan.
+fn crew_lookup_work(store: &Store, crew: &str) -> (Vec<String>, i32, String) {
+    use std::sync::{Arc, Mutex};
+
+    let steps = Arc::new(Mutex::new(Vec::<(String, i32)>::new()));
+    {
+        let sink = Arc::clone(&steps);
+        let conn = store.connection();
+        let mut conn = conn.lock().unwrap();
+        conn.trace_v2(
+            rusqlite::trace::TraceEventCodes::SQLITE_TRACE_PROFILE,
+            Some(move |event: rusqlite::trace::TraceEvent<'_>| {
+                if let rusqlite::trace::TraceEvent::Profile(stmt, _) = event {
+                    sink.lock().unwrap().push((
+                        stmt.sql().into_owned(),
+                        stmt.get_status(rusqlite::StatementStatus::VmStep),
+                    ));
+                }
+            }),
+        )
+        .unwrap();
+    }
+    let rows = store
+        .read()
+        .unwrap()
+        .v2_audit()
+        .list_for_body_kind_crew("ws", "image_canary_checked", crew, Some(500))
+        .unwrap();
+    let measured = {
+        let conn = store.connection();
+        let mut conn = conn.lock().unwrap();
+        conn.trace_v2(
+            rusqlite::trace::TraceEventCodes::empty(),
+            None::<fn(rusqlite::trace::TraceEvent<'_>)>,
+        )
+        .unwrap();
+        steps
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|(sql, _)| sql.contains("json_extract"))
+            .cloned()
+            .expect("crew lookup statement profiled")
+    };
+    let conn = store.connection();
+    let conn = conn.lock().unwrap();
+    let mut stmt = conn
+        .prepare(&format!("EXPLAIN QUERY PLAN {}", measured.0))
+        .unwrap();
+    let plan = stmt
+        .query_map(
+            rusqlite::params!["ws", "image_canary_checked", crew, 500_i64],
+            |row| row.get::<_, String>(3),
+        )
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap()
+        .join(" | ");
+    (
+        rows.into_iter().map(|row| row.event_id).collect(),
+        measured.1,
+        plan,
+    )
+}
+
+/// One crew's lookup reads that crew's own index range: its plan names the
+/// body-kind/crew index and its VDBE work stays put as other crews' history in
+/// the workspace grows, while newest-first results and isolation hold past 500
+/// unrelated checks.
+#[test]
+fn crew_canary_lookup_work_does_not_grow_with_unrelated_history() {
+    let store = Store::open_in_memory().unwrap();
+    seed_crew_canaries(&store, "sparse", 0, 3);
+    seed_crew_canaries(&store, "busy", 10, 510);
+
+    let (missing, missing_small, plan) = crew_lookup_work(&store, "missing");
+    assert!(missing.is_empty());
+    assert!(
+        plan.contains("idx_v2_audit_events_ws_body_kind_crew_ts"),
+        "crew lookup must use the body-kind/crew index: {plan}"
+    );
+    assert!(
+        !plan.contains("SCAN "),
+        "crew lookup must not scan the workspace's audit history: {plan}"
+    );
+    let (sparse, sparse_small, _) = crew_lookup_work(&store, "sparse");
+    assert_eq!(sparse, ["sparse-2", "sparse-1", "sparse-0"]);
+
+    seed_crew_canaries(&store, "busier", 1_000, 1_020);
+
+    let (missing, missing_large, _) = crew_lookup_work(&store, "missing");
+    assert!(missing.is_empty());
+    let (sparse, sparse_large, _) = crew_lookup_work(&store, "sparse");
+    assert_eq!(sparse, ["sparse-2", "sparse-1", "sparse-0"]);
+    assert_eq!(
+        missing_small, missing_large,
+        "missing-crew lookup work grew with unrelated history"
+    );
+    assert_eq!(
+        sparse_small, sparse_large,
+        "sparse-crew lookup work grew with unrelated history"
+    );
+}
+
+/// A payload that is not JSON never reaches the crew index or its lookup.
+#[test]
+fn crew_canary_lookup_ignores_malformed_payloads() {
+    let store = Store::open_in_memory().unwrap();
+    store
+        .write(|tx| {
+            tx.v2_audit().insert(&V2AuditEventInsertParams {
+                workspace_id: "ws".into(),
+                event_id: "garbled".into(),
+                source: "v2_envelope".into(),
+                schema_version: 1,
+                event_type: "activity.image_canary_checked".into(),
+                ts: chrono::Utc.with_ymd_and_hms(2026, 12, 1, 0, 0, 0).unwrap(),
+                run_id: "run-garbled".into(),
+                agent_identity: "fixture".into(),
+                parent_event_id: None,
+                workspace_path: None,
+                payload_json: "{not json".into(),
+            })
+        })
+        .unwrap();
+    seed_crew_canaries(&store, "target", 1, 2);
+
+    let (rows, _, _) = crew_lookup_work(&store, "target");
+    assert_eq!(rows, ["target-1", "target-0"]);
+}
