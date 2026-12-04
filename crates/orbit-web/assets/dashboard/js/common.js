@@ -1911,6 +1911,14 @@ export function truncate(text, max) {
   return text.slice(0, max) + "\u2026";
 }
 
+/// A count for a narrow badge: plain below 10,000, then thousands to one
+/// decimal (`12.3k`). A missing value is `-`.
+export function formatBigInt(n) {
+  if (n == null) return "-";
+  if (n >= 10000) return `${(n / 1000).toFixed(1)}k`;
+  return String(n);
+}
+
 // ---------------------------------------------------------------------------
 // Durations use one compact format across dashboard views.
 
