@@ -209,8 +209,16 @@ mod workspace_route {
 
         for (tool, input) in [
             (
+                "orbit.task.show",
+                json!({"workspace": "hm_owner/ws_orbit", "id": "OWN-7", "_worker_read": "tasks"}),
+            ),
+            (
                 "orbit.task.update",
                 json!({"workspace": "hm_owner/ws_orbit", "id": "OWN-7", "_worker_update": {}}),
+            ),
+            (
+                "orbit.task.update",
+                json!({"workspace": "hm_owner/ws_orbit", "id": "OWN-7", "_worker_steering": {}}),
             ),
             (
                 "orbit.task.artifact.put",
@@ -220,7 +228,87 @@ mod workspace_route {
             host.call_tool(tool, input, ToolSessionContext::default())
                 .unwrap_or_else(|error| panic!("{tool} is delivered: {error}"));
         }
-        assert_eq!(log.calls().len(), 2);
+        assert_eq!(log.calls().len(), 4);
+    }
+
+    /// `_meta` is a transport wrapper, not a worker projection: it stays
+    /// exempt itself, but an undeclared sibling is still refused before
+    /// delivery.
+    #[test]
+    fn meta_does_not_bypass_the_argument_gate() {
+        let probe = three_destination_probe().without_argument(
+            OWNER_MACHINE,
+            "orbit.routine.control",
+            "trigger",
+        );
+        let log = probe.call_log();
+        let host = FederatedMcpHost::new(destinations(), Arc::new(probe));
+
+        let mut input = set_trigger_input();
+        input["_meta"] = json!({});
+        let error = host
+            .call_tool(
+                "orbit.routine.control",
+                input,
+                ToolSessionContext::default(),
+            )
+            .expect_err("an undeclared argument beside _meta is refused");
+
+        match error {
+            OrbitError::ToolNotOnThisHost(message) => {
+                assert!(message.contains("'trigger'"), "{message}");
+                assert!(message.contains(OWNER_MACHINE), "{message}");
+            }
+            other => panic!("expected tool_not_on_this_host, got {other}"),
+        }
+        assert!(log.calls().is_empty(), "nothing is delivered");
+    }
+
+    /// Only `_worker_read`, `_worker_update` and `_worker_steering` are
+    /// host-owned projections. Any other `_`-prefixed key is checked like
+    /// any other argument, and a projection key exempts only itself: an
+    /// undeclared sibling is still refused.
+    #[test]
+    fn arbitrary_underscore_keys_do_not_bypass_the_argument_gate() {
+        let probe = three_destination_probe().without_argument(
+            OWNER_MACHINE,
+            "orbit.task.update",
+            "comment",
+        );
+        let log = probe.call_log();
+        let host = FederatedMcpHost::new(destinations(), Arc::new(probe));
+
+        for (input, refused) in [
+            (
+                json!({
+                    "workspace": "hm_owner/ws_orbit",
+                    "id": "OWN-7",
+                    "_not_a_projection": {},
+                }),
+                "_not_a_projection",
+            ),
+            (
+                json!({
+                    "workspace": "hm_owner/ws_orbit",
+                    "id": "OWN-7",
+                    "comment": "hi",
+                    "_worker_update": {},
+                }),
+                "comment",
+            ),
+        ] {
+            let error = host
+                .call_tool("orbit.task.update", input, ToolSessionContext::default())
+                .expect_err("undeclared underscore input is refused");
+            match error {
+                OrbitError::ToolNotOnThisHost(message) => {
+                    assert!(message.contains(refused), "{message}");
+                    assert!(message.contains(OWNER_MACHINE), "{message}");
+                }
+                other => panic!("expected tool_not_on_this_host, got {other}"),
+            }
+        }
+        assert!(log.calls().is_empty(), "nothing is delivered");
     }
 
     /// A destination reached whose store stayed locked decided nothing; it
