@@ -93,10 +93,11 @@ namespace or an unavailable platform probe; it is not evidence of either life
 or death. The cause and recovery advice remain unchanged.
 
 `detail.current_step_id` and `detail.current_step_status` name the latest
-recorded step and its state. `current_step_source` is `step_row` for that
-finished step, `run_state` when no step row exists but the run state records an
-id (with null status), or `none` when no id is recorded (both fields null).
-No step is inferred, and no step output or log text is included.
+recorded step and its state. `current_step_source` is `step_row` for a persisted
+step row, `audit` when no step row exists but the run's step-lifecycle audit
+trail records a step (with null status while still in flight), or `none` when no
+step is recorded (both fields null). No step is inferred, and no step output or
+log text is included.
 
 Linux uses
 `/proc` start identity with PID-namespace fencing; macOS uses libproc with a bounded `ps`
