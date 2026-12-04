@@ -9,6 +9,7 @@ mod completion;
 mod delivery_refresh;
 mod failure_handoff;
 mod infrastructure;
+mod pull_request_association;
 
 pub use auto_fix::{
     PR_AUTO_FIX_ADMITTED_EVENT, PR_AUTO_FIX_BASE_RED_EVENT, PR_AUTO_FIX_BUDGET,
@@ -60,3 +61,4 @@ pub use infrastructure::{
     PrInfrastructureEvidence, PrInfrastructureFailure, PrInfrastructureReservation, RequiredGate,
     decide_pr_infrastructure, pr_infrastructure_reservations,
 };
+pub use pull_request_association::PullRequestAssociation;
