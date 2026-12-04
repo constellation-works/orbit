@@ -104,11 +104,10 @@ impl TaskV2Store {
     }
 
     /// Informational read: never enter coordination, settle pending writes,
-    /// repair the index or persist freshness proofs. Index rows that disagree
-    /// with an envelope no writer holds are read from their bundles and merged
-    /// with the rest of the index (`Self::indexed_candidates_with_stale`);
-    /// an incomplete index falls back to the same strict bundle scan, without
-    /// publishing a repair.
+    /// repair the index or persist freshness proofs. When an index row
+    /// disagrees with its envelope, selection merges metadata from the
+    /// settled bundle or the in-flight commit's decided envelope. An unusable
+    /// index falls back to a strict bundle scan without publishing a repair.
     pub fn observe_task_candidates(
         &self,
         filter: &TaskListFilter,
@@ -157,9 +156,10 @@ impl TaskV2Store {
         hydration: TaskListHydration,
         candidates: TaskCandidates,
     ) -> Result<TaskPage, OrbitError> {
-        let status_by_id = self.listing_status_index(&candidates.items)?;
         let mut selected = candidates.items;
+        let mut status_by_id = BTreeMap::new();
         if let Some(matches) = residual {
+            status_by_id = self.listing_status_index(&selected)?;
             // The residual is decidable from envelope metadata (see
             // [`TaskResidualFilter`]), so selection applies it to every
             // candidate here and only the survivors that fit the page pay for
@@ -173,7 +173,7 @@ impl TaskV2Store {
         }
         let selected_total = selected.len();
         let mut items = Vec::with_capacity(selected_total.min(limit));
-        for candidate in selected {
+        for candidate in &selected {
             if items.len() >= limit {
                 break;
             }
@@ -182,7 +182,7 @@ impl TaskV2Store {
                 // No bundle read, so no body documents or sidecars, and a
                 // task a concurrent writer holds still lists from the
                 // envelope selection already validated.
-                let task = Self::metadata_task(&candidate);
+                let task = Self::metadata_task(candidate);
                 if residual.is_none_or(|matches| matches(&task, &status_by_id)) {
                     items.push(TaskRow {
                         task,
@@ -206,7 +206,7 @@ impl TaskV2Store {
             if let Some(stamp) = &stamp
                 && let Some((envelope, row)) = self.row_cache.cached_row(&candidate.id, stamp)
             {
-                if envelope != candidate {
+                if &envelope != candidate {
                     // An update raced selection. One strict scan re-evaluates
                     // filters before the limit; no stale row escapes.
                     return self.scan_task_page(filter, limit, residual);
@@ -220,7 +220,7 @@ impl TaskV2Store {
                 self.row_cache.forget(&candidate.id);
                 continue;
             };
-            if bundle.envelope != candidate {
+            if &bundle.envelope != candidate {
                 // An update raced selection. One strict scan re-evaluates filters
                 // before the limit; no retry loop or stale selected row escapes.
                 return self.scan_task_page(filter, limit, residual);
@@ -234,6 +234,12 @@ impl TaskV2Store {
             if residual.is_none_or(|matches| matches(&row.task, &status_by_id)) {
                 items.push(row);
             }
+        }
+        if residual.is_none() {
+            // Full hydration can wait for a commit selected by its decided
+            // envelope. Read dependency statuses after that wait so the
+            // projection reflects the index after apply.
+            status_by_id = self.listing_status_index(&selected)?;
         }
         let total = if residual.is_some() {
             selected_total
@@ -728,7 +734,7 @@ impl TaskV2Store {
     /// wherever it is registered (see `TaskRegistryStore::task_status_index_for`).
     /// Archived `blocked_by` targets that reached `done` first project as
     /// `done` (see `satisfy_completed_archived_dependencies`).
-    /// Taken before hydration so the residual predicate can run row by row.
+    /// A residual predicate needs this before hydration so it can run row by row.
     fn listing_status_index<'a>(
         &self,
         selected: impl IntoIterator<Item = &'a TaskEnvelopeV2>,

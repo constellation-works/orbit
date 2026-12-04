@@ -6,14 +6,14 @@
 //! and reads outside it. These tests count the in-lock freshness scans and
 //! keep the answers equal to the coordinated reads on a healthy and an
 //! interrupted partition, and on a partition with a task bundle genuinely in
-//! flight: the commit's apply is held mid-flight while the diagnostic runs.
-//! The diagnostic's row hydration waits for that bundle outside the commit
-//! boundary, where it holds nothing another admission needs, and answers what
-//! a coordinated read answers once the commit lands. The diagnostic route here
-//! is the store entry the doctor's checks reach through `TaskAccess`.
+//! flight. Candidate selection uses the decided envelope for status and tag
+//! filters before the index catches up. Full row hydration waits for the
+//! bundle outside the commit boundary, where it holds nothing another
+//! admission needs. Both reads match the coordinated answer once apply lands.
+//! These are the store entries the doctor's checks reach through `TaskAccess`.
 
 use orbit_common::fs::io::FileLockOptions;
-use orbit_types::task::{TaskComment, TaskStatus};
+use orbit_types::task::{TaskComment, TaskStatus, UI_TAG};
 use std::collections::BTreeMap;
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
@@ -30,10 +30,6 @@ const PARTITION: &str = "orbit-test-123456";
 
 /// Only a hang guard for the channel handshakes.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(60);
-
-/// How soon a reader blocked on a held lock reports it, so a test can see
-/// the reader has reached the lock.
-const WAIT_REPORT: Duration = Duration::from_millis(100);
 
 const WAITING_FOR_LOCK: &str = "still waiting for advisory file lock; a holder may be hung";
 
@@ -57,7 +53,7 @@ fn blocked() -> TaskListFilter {
     }
 }
 
-/// Every task, the in-flight claim's included.
+/// Every task regardless of status or tag.
 fn everything() -> TaskListFilter {
     TaskListFilter::default()
 }
@@ -92,13 +88,6 @@ fn freshness_scans(events: &[BTreeMap<String, String>]) -> usize {
 /// blocked id.
 fn fixture() -> (Owner, Vec<String>, String) {
     let owner = Owner::open(3);
-    let (backlog, blocked_id) = shape_partition(&owner, None);
-    (owner, backlog, blocked_id)
-}
-
-/// Block one task other than `claimed`, a task already admitted, which stays
-/// in the backlog.
-fn shape_partition(owner: &Owner, claimed: Option<&str>) -> (Vec<String>, String) {
     let mut ids = owner
         .tasks
         .list_tasks()
@@ -106,12 +95,7 @@ fn shape_partition(owner: &Owner, claimed: Option<&str>) -> (Vec<String>, String
         .into_iter()
         .map(|task| task.id)
         .collect::<Vec<_>>();
-    let blocked_id = ids
-        .iter()
-        .position(|id| Some(id.as_str()) != claimed)
-        .map(|index| ids.remove(index))
-        .expect("a task to block");
-    let backlog = ids;
+    let blocked_id = ids.pop().expect("a task to block");
     owner
         .tasks
         .update_task_history(
@@ -124,7 +108,7 @@ fn shape_partition(owner: &Owner, claimed: Option<&str>) -> (Vec<String>, String
             },
         )
         .expect("block a task");
-    (backlog, blocked_id)
+    (owner, ids, blocked_id)
 }
 
 fn comment(message: &str) -> TaskComment {
@@ -272,122 +256,182 @@ fn a_diagnostic_read_settles_an_interrupted_commit_like_a_coordinated_read() {
 /// and its lease live, until `during` releases it through the sender it is
 /// given (or returns); then let it land. Returns what `during` read.
 fn while_in_flight<T>(
-    commit: impl FnOnce() + Send + 'static,
+    commit: impl FnOnce() + Send,
     during: impl FnOnce(mpsc::SyncSender<()>) -> T,
 ) -> T {
-    let (applying_tx, applying) = mpsc::sync_channel(1);
-    let (release_tx, release) = mpsc::sync_channel(1);
-    let committer = std::thread::spawn(move || {
-        slow_apply::set(move || {
-            applying_tx.send(()).expect("signal the held apply");
-            release
-                .recv_timeout(HANDSHAKE_TIMEOUT)
-                .expect("release the apply after the diagnostic read");
+    std::thread::scope(|scope| {
+        let (applying_tx, applying) = mpsc::sync_channel(1);
+        let (release_tx, release) = mpsc::sync_channel(1);
+        let committer = scope.spawn(move || {
+            slow_apply::set(move || {
+                applying_tx.send(()).expect("signal the held apply");
+                release
+                    .recv_timeout(HANDSHAKE_TIMEOUT)
+                    .expect("release the apply after the diagnostic read");
+            });
+            commit();
         });
-        commit();
-    });
-    applying
-        .recv_timeout(HANDSHAKE_TIMEOUT)
-        .expect("the commit reaches its apply");
-    let read = during(release_tx.clone());
-    // A no-op once `during` has released it.
-    let _ = release_tx.send(());
-    committer.join().expect("committer thread");
-    read
+        applying
+            .recv_timeout(HANDSHAKE_TIMEOUT)
+            .expect("the commit reaches its apply");
+        let read = during(release_tx.clone());
+        // A no-op once `during` has released it.
+        let _ = release_tx.try_send(());
+        committer.join().expect("committer thread");
+        read
+    })
 }
 
-/// A diagnostic read while a bind holds its bundle mid-apply. The apply has
-/// released the partition, so the diagnostic neither scans under the boundary
-/// nor holds anything another admission needs; its row hydration reads the
-/// task's bundle, so it waits for the writer outside the boundary, and then
-/// answers what a coordinated read answers once the commit has landed, the
-/// bind included, never a half-applied one.
+/// Hold status transitions into the filters used by the blocked-task and
+/// browser-kit checks. The old index row is outside each filter, but the
+/// decided envelope matches it before apply.
 #[test]
 fn a_diagnostic_read_waits_for_an_in_flight_bundle_outside_the_boundary() {
-    let owner = Owner::open(3);
-    let admitted = owner.admit("inflight");
-    let (_, blocked_id) = shape_partition(&owner, Some(&admitted.claim.task_id));
-    let bound_task = admitted.claim.task_id.clone();
-    let reader = TaskV2Store::with_commit_boundary(
-        TaskRegistryStore::open(&task_registry_path(owner.root.path())).expect("open registry"),
-        PARTITION.into(),
-        Arc::new(owner.boundary_with(FileLockOptions {
-            timeout: HANDSHAKE_TIMEOUT,
-            warn_after: WAIT_REPORT,
-            warn_held_after: Some(Duration::ZERO),
-            ..FileLockOptions::default()
-        })),
-    );
-    let other = owner.boundary_with(FileLockOptions {
-        timeout: HANDSHAKE_TIMEOUT,
-        ..FileLockOptions::default()
-    });
-    let writer = owner.boundary_with(FileLockOptions {
-        timeout: HANDSHAKE_TIMEOUT,
-        warn_after: HANDSHAKE_TIMEOUT,
-        ..FileLockOptions::default()
-    });
-    let settled = coordinated(&reader);
-    assert_eq!(settled.rows[0].0, blocked_id);
-    let bundle_lock = format!("/.{bound_task}.bundle.lock");
+    let (owner, backlog, _) = fixture();
+    let task_id = &backlog[0];
+    let reader = reporting_store(&owner);
+    for (from, to, tags) in [
+        (TaskStatus::Backlog, TaskStatus::Blocked, Vec::new()),
+        (
+            TaskStatus::Blocked,
+            TaskStatus::Backlog,
+            vec![UI_TAG.into()],
+        ),
+    ] {
+        let filter = TaskListFilter {
+            statuses: Some(vec![to]),
+            any_tags: tags.clone(),
+            ..TaskListFilter::default()
+        };
+        let writer = Arc::clone(&owner.boundary);
+        let params = TaskCoordinationCommitParams {
+            task_id: task_id.clone(),
+            actor: "human:fixture".into(),
+            expected_status: vec![from],
+            status: Some(to),
+            tags: Some(tags),
+            ..TaskCoordinationCommitParams::default()
+        };
+        let (candidates, page, held, waited) = while_in_flight(
+            move || {
+                let outcome = writer
+                    .commit_task_transition(&params)
+                    .expect("commit transition");
+                assert!(matches!(
+                    outcome,
+                    TaskCoordinationCommitOutcome::Committed(_)
+                ));
+            },
+            |release| {
+                owner
+                    .boundary
+                    .with_admission(|| Ok(()))
+                    .expect("an admission passes the held apply");
+                let index = reader.observe_task_status_index().expect("read index");
+                assert_eq!(
+                    index.get(task_id),
+                    Some(&from),
+                    "the index still has the old status"
+                );
+                let decided = reader
+                    .observe_task_envelopes_for_ids(&[task_id.clone()].into())
+                    .expect("read decided envelope");
+                assert_eq!(decided[0].status, to);
 
-    let (answer, held) = while_in_flight(
-        move || {
-            admitted.bind(&writer);
-        },
-        |release| {
-            // The apply no longer holds the partition: another admission passes.
-            other
-                .with_admission(|| Ok(()))
-                .expect("an admission passes the held apply");
-            let (waiting_tx, waiting) = mpsc::sync_channel(1);
-            std::thread::scope(|scope| {
-                let diagnostic_read = scope.spawn(|| {
-                    lock_events_observed(
-                        || diagnostic(&reader),
-                        move |event| {
-                            if event.get("message").map(String::as_str) == Some(WAITING_FOR_LOCK)
-                                && event
-                                    .get("lock_path")
-                                    .is_some_and(|path| path.ends_with(&bundle_lock))
-                            {
-                                let _ = waiting_tx.send(());
-                            }
-                        },
+                let (candidates, mut held) = lock_events_observed(
+                    || reader.diagnostic_task_candidates(&filter, usize::MAX),
+                    |_| {},
+                );
+                // The first signal releases apply. Later signals can be dropped.
+                let (progress_tx, progress) = mpsc::sync_channel(1);
+                let bundle_lock = format!("/.{task_id}.bundle.lock");
+                let (reader, filter) = (&reader, &filter);
+                let (page, row_holds, waited) = std::thread::scope(|scope| {
+                    let read = scope.spawn(move || {
+                        let waiting = progress_tx.clone();
+                        let result = lock_events_observed(
+                            || reader.diagnostic_task_rows(filter, TaskListHydration::Full),
+                            move |event| {
+                                if event.get("message").map(String::as_str)
+                                    == Some(WAITING_FOR_LOCK)
+                                    && event
+                                        .get("lock_path")
+                                        .is_some_and(|path| path.ends_with(&bundle_lock))
+                                {
+                                    let _ = waiting.try_send(true);
+                                }
+                            },
+                        );
+                        // A read that omits the in-flight row can finish
+                        // early. Release apply and compare its result too.
+                        let _ = progress_tx.try_send(false);
+                        result
+                    });
+                    let waited = progress.recv_timeout(HANDSHAKE_TIMEOUT);
+                    release.send(()).expect("release the apply");
+                    let (page, held) = read.join().expect("diagnostic reader");
+                    (
+                        page,
+                        held,
+                        waited.expect("read reaches the bundle lock or returns"),
                     )
                 });
-                waiting
-                    .recv_timeout(HANDSHAKE_TIMEOUT)
-                    .expect("the diagnostic reaches the held bundle");
-                assert!(
-                    !diagnostic_read.is_finished(),
-                    "the diagnostic cannot answer a half-applied bind"
-                );
-                release.send(()).expect("release the apply");
-                diagnostic_read.join().expect("diagnostic thread")
-            })
-        },
-    );
-
-    assert_eq!(
-        freshness_scans(&held),
-        0,
-        "the diagnostic holds the boundary for no freshness scan: {held:?}"
-    );
-    assert_eq!(
-        answer,
-        coordinated(&reader),
-        "the diagnostic answers what a coordinated read answers once the commit lands"
-    );
-    assert!(
-        answer
-            .candidates
-            .iter()
-            .any(|(id, run)| id == &bound_task && run.as_deref() == Some("leaf-inflight")),
-        "the landed bind is read: {answer:?}"
-    );
-    assert_eq!(
-        answer.rows[0].0, blocked_id,
-        "the blocked page is unchanged"
-    );
+                held.extend(row_holds);
+                (
+                    candidates.expect("diagnostic candidates"),
+                    page.expect("diagnostic rows"),
+                    held,
+                    waited,
+                )
+            },
+        );
+        let expected_candidates = reader
+            .task_candidates(&filter, usize::MAX)
+            .expect("coordinated candidates");
+        let expected_page = reader
+            .query_task_rows(&filter, usize::MAX, None, TaskListHydration::Full)
+            .expect("coordinated rows");
+        assert!(
+            expected_candidates
+                .items
+                .iter()
+                .any(|item| &item.id == task_id)
+        );
+        assert!(
+            expected_page
+                .items
+                .iter()
+                .any(|row| &row.task.id == task_id)
+        );
+        assert_eq!(
+            (
+                candidates.total,
+                candidates.total_without_cursor,
+                page.total,
+                page.total_without_cursor
+            ),
+            (
+                expected_candidates.total,
+                expected_candidates.total_without_cursor,
+                expected_page.total,
+                expected_page.total_without_cursor
+            ),
+            "{to:?} candidate and row counts match after apply"
+        );
+        assert_eq!(
+            candidates.items, expected_candidates.items,
+            "{to:?} candidates"
+        );
+        assert_eq!(
+            page.status_by_id, expected_page.status_by_id,
+            "{to:?} dependency statuses reflect the applied commit"
+        );
+        assert_eq!(shape(page), shape(expected_page), "{to:?} hydrated rows");
+        assert!(waited, "{to:?} hydration waits for the held bundle");
+        assert_eq!(
+            freshness_scans(&held),
+            0,
+            "diagnostics scan outside the boundary: {held:?}"
+        );
+    }
 }
