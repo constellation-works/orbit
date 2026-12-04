@@ -175,12 +175,7 @@ fn reconcile_task(runtime: &OrbitRuntime, metadata: &Task) -> Result<Option<Task
             if state.run_id != run.run_id || state.job_id != run.job_id {
                 return Ok(None);
             }
-            publication_recorded |= ["push", "pr_open"].iter().any(|key| {
-                state
-                    .pipeline
-                    .get(*key)
-                    .is_some_and(|value| !value.is_null())
-            });
+            publication_recorded |= state.published_through_pipeline();
             for output in state
                 .pipeline
                 .as_object()

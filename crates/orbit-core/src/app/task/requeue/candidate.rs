@@ -5,7 +5,7 @@ use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_store::contract::{CandidateFreshReason, JobRunQuery, KeptClaimCandidate};
 use orbit_types::task::Task;
-use orbit_types::workflow::HeldCandidate;
+use orbit_types::workflow::{FailureHandoffDecision, HeldCandidate};
 use serde_json::Value;
 
 use super::authentication::authenticate_published_backlog_return_with;
@@ -88,10 +88,8 @@ pub(crate) fn handoff_receipt(
     let output = &checkpoint.output;
     let text = |key: &str| output.get(key).and_then(Value::as_str).map(str::to_string);
     if checkpoint.activity_name != "pr_failure_handoff"
-        || !matches!(
-            output.get("decision").and_then(Value::as_str),
-            Some("blocked_failure_pr" | "blocked_conflict_pr")
-        )
+        || !FailureHandoffDecision::from_output(output)
+            .is_some_and(FailureHandoffDecision::is_blocked_pull_request)
     {
         return Ok(None);
     }
@@ -131,14 +129,7 @@ pub(crate) fn run_published_through_pipeline(
     };
     Ok(crate::app::port::TaskJob(rt)
         .stored_run_state(run_id)?
-        .is_some_and(|state| {
-            ["push", "pr_open"].iter().any(|key| {
-                state
-                    .pipeline
-                    .get(*key)
-                    .is_some_and(|value| !value.is_null())
-            })
-        }))
+        .is_some_and(|state| state.published_through_pipeline()))
 }
 
 /// The candidate the next admission offers `task`: the latest claim
@@ -281,21 +272,14 @@ pub fn task_has_discardable_candidate(rt: &OrbitRuntime, task: &Task) -> Result<
             continue;
         }
         if let Some(state) = crate::app::port::TaskJob(rt).stored_run_state(&run.run_id)? {
-            let published = ["push", "pr_open"].iter().any(|key| {
-                state
-                    .pipeline
-                    .get(*key)
-                    .is_some_and(|value| !value.is_null())
-            });
+            let published = state.published_through_pipeline();
             let handoff = state
                 .failure_activity_checkpoint
                 .as_ref()
                 .is_some_and(|checkpoint| {
                     checkpoint.activity_name == "pr_failure_handoff"
-                        && matches!(
-                            checkpoint.output.get("decision").and_then(Value::as_str),
-                            Some("blocked_failure_pr" | "blocked_conflict_pr")
-                        )
+                        && FailureHandoffDecision::from_output(&checkpoint.output)
+                            .is_some_and(FailureHandoffDecision::is_blocked_pull_request)
                 });
             if published || handoff {
                 return Ok(true);
@@ -479,9 +463,7 @@ fn pipeline_publication_kept(rt: &OrbitRuntime, task: &Task) -> Result<bool, Orb
     };
     let output = &checkpoint.output;
     Ok(checkpoint.activity_name == "pr_failure_handoff"
-        && matches!(
-            output.get("decision").and_then(Value::as_str),
-            Some("review_completion_failure" | "landing_review_failure")
-        )
+        && FailureHandoffDecision::from_output(output)
+            .is_some_and(FailureHandoffDecision::keeps_pipeline_publication)
         && output.get("candidate_preserved").and_then(Value::as_bool) == Some(true))
 }

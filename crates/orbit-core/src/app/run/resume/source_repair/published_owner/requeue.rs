@@ -604,9 +604,7 @@ fn published_owner_requeue_source(
     };
     if source.job_id != workflow::TASK_PR_PIPELINE_JOB
         || source.input.as_ref().is_some_and(|i| i["claimed"] == true)
-        || !["push", "pr_open"]
-            .iter()
-            .any(|key| state.pipeline.get(key).is_some_and(|v| !v.is_null()))
+        || !state.published_through_pipeline()
     {
         return Ok(None);
     }

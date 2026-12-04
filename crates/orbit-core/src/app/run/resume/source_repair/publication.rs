@@ -2,7 +2,7 @@
 
 mod validation_repair;
 
-use orbit_types::workflow::FailureActivityCheckpoint;
+use orbit_types::workflow::{FailureActivityCheckpoint, FailureHandoffDecision};
 
 use super::*;
 
@@ -319,19 +319,15 @@ fn failure_handoff_envelope(
     failed_step_ok: bool,
     receipt_refusal: &'static str,
 ) -> Result<(), &'static str> {
-    if job.failure_activity.as_deref() != Some("pr_failure_handoff")
-        || !job.resolved_failure_activity.as_ref().is_some_and(|a| {
-            matches!(&a.spec, ActivityV2Spec::Deterministic(s) if s.action == "pr_failure_handoff")
-        })
-        || receipt.activity_name != "pr_failure_handoff"
-    {
+    if !super::handoff::routes_failure_handoff(job, receipt) {
         return Err("not the host failure handoff");
     }
     let output = &receipt.output;
     if !failed_step_ok
         || output["failed_step_id"] != receipt.failed_step_id
         || output["phase"] != "failure_handoff"
-        || output["decision"] != "landing_review_failure"
+        || FailureHandoffDecision::from_output(output)
+            != Some(FailureHandoffDecision::LandingReviewFailure)
         || output["candidate_preserved"] != true
         || output["handoff_run_id"] != source_id
         || output["task_id"] != task.id.as_str()

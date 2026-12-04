@@ -1,9 +1,27 @@
 //! A terminal hook publishes preserved work without certifying that candidate.
 
+use orbit_types::workflow::{FailureActivityCheckpoint, FailureHandoffDecision};
+
 use super::identity::PublicationIdentity;
 use super::observation::authenticated_checkpoint;
 use super::resumed_recovery::authenticated_repair_parent;
 use super::*;
+
+/// Whether `job`'s failure activity routes to the deterministic
+/// `pr_failure_handoff` action and `receipt` names that same activity.
+pub(super) fn routes_failure_handoff(job: &JobV2, receipt: &FailureActivityCheckpoint) -> bool {
+    job.failure_activity.as_deref() == Some("pr_failure_handoff")
+        && job
+            .resolved_failure_activity
+            .as_ref()
+            .is_some_and(|activity| {
+                matches!(
+                    &activity.spec,
+                    ActivityV2Spec::Deterministic(spec) if spec.action == "pr_failure_handoff"
+                )
+            })
+        && receipt.activity_name == "pr_failure_handoff"
+}
 
 pub(super) fn observe_handoff_publication(
     rt: &OrbitRuntime,
@@ -32,10 +50,9 @@ pub(super) fn observe_handoff_publication_with(
     // A completion failure kept the PR the run published through its own
     // pipeline steps; no `[BLOCKED]` PR exists to repair through this
     // provenance path. Explicit repair authenticates the inline chain.
-    if matches!(
-        output.get("decision").and_then(Value::as_str),
-        Some("review_completion_failure" | "landing_review_failure")
-    ) {
+    if FailureHandoffDecision::from_output(output)
+        .is_some_and(FailureHandoffDecision::keeps_pipeline_publication)
+    {
         return Err(refuse(
             "the run published its pull request through its own pipeline steps and its \
                  failure handoff kept that pull request, so there is no failure-handoff \
@@ -63,17 +80,7 @@ pub(super) fn observe_handoff_publication_with(
         .iter()
         .position(|s| s.id == checkpoint.failed_step_id)
         .ok_or_else(|| refuse("failure-handoff failed step is absent from source definition"))?;
-    if definition.failure_activity.as_deref() != Some("pr_failure_handoff")
-        || !definition
-            .resolved_failure_activity
-            .as_ref()
-            .is_some_and(|a| {
-                matches!(
-                    &a.spec,
-                    ActivityV2Spec::Deterministic(s) if s.action == "pr_failure_handoff")
-            })
-        || checkpoint.activity_name != "pr_failure_handoff"
-    {
+    if !routes_failure_handoff(&definition, checkpoint) {
         return Err(refuse(
             "failure-handoff activity disagrees: the source definition and checkpoint do not \
                  both name the pr_failure_handoff action; retain the original host receipt",
@@ -95,10 +102,8 @@ pub(super) fn observe_handoff_publication_with(
         )));
     }
     if field(output, "phase")? != "failure_handoff"
-        || !matches!(
-            field(output, "decision")?,
-            "blocked_failure_pr" | "blocked_conflict_pr"
-        )
+        || !FailureHandoffDecision::from_output(output)
+            .is_some_and(FailureHandoffDecision::is_blocked_pull_request)
     {
         return Err(refuse(
             "failure-handoff receipt disagrees: it is not a published blocked-pull-request \

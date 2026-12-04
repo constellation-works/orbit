@@ -231,11 +231,9 @@ fn resolve_owner_published_candidate(
         return Ok(None);
     }
     let state = crate::app::run::read_run_state(rt, source_id)?;
-    let published = state.as_ref().is_some_and(|s| {
-        ["push", "pr_open"]
-            .iter()
-            .any(|k| s.pipeline.get(k).is_some_and(|v| !v.is_null()))
-    });
+    let published = state
+        .as_ref()
+        .is_some_and(PipelineState::published_through_pipeline);
     let matching = records
         .iter()
         .filter(|(_, r)| r.source_run_id == source_id)
@@ -401,10 +399,7 @@ fn discard_survives_unpublished_successors(
         };
         let published =
             crate::app::run::read_run_state(rt, &publisher.run_id)?.is_some_and(|state| {
-                state.run_id == publisher.run_id
-                    && ["push", "pr_open"]
-                        .iter()
-                        .any(|k| state.pipeline.get(k).is_some_and(|v| !v.is_null()))
+                state.run_id == publisher.run_id && state.published_through_pipeline()
             });
         return Ok((names_discarded || found_none)
             && published

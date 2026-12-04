@@ -519,12 +519,8 @@ fn backstop_unpreservable_publisher(
     };
     let state = crate::app::port::TaskJob(rt).stored_run_state(&publisher)?;
     let published = state.as_ref().is_some_and(|state| {
-        ["push", "pr_open"].iter().any(|key| {
-            state
-                .pipeline
-                .get(key)
-                .is_some_and(|value| !value.is_null())
-        }) || failure_handoff_published(state.failure_activity_checkpoint.as_ref())
+        state.published_through_pipeline()
+            || failure_handoff_published(state.failure_activity_checkpoint.as_ref())
     }) || (run.job_id == TASK_PR_PIPELINE_JOB && task.github_pr_number().is_some());
     if !published {
         return Ok(None);
