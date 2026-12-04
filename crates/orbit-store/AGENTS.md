@@ -1,6 +1,8 @@
 # orbit-store
 
-All durable Orbit state that is not a search index. Depends only on `orbit-types` and `orbit-common`; knows nothing of runtimes, commands, or transports. Policy and authorization are `orbit-core`'s; the vector schema is `orbit-search`'s.
+All durable Orbit state other than the search index belongs here. Depends only on
+`orbit-types` and `orbit-common`; knows nothing of runtimes, commands, or transports. Policy and
+authorization are `orbit-core`'s; `orbit-search` owns the lexical FTS5 index.
 
 ## Rules
 
