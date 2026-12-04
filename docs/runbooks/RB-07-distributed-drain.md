@@ -1571,11 +1571,14 @@ reason text [ORB-21840].
 `review_decision_hold` (a failed `candidate` settlement awaiting a recorded
 landing decision), `evidence_hold`, `operator_cancel`, `upgrade_paused` (a
 `transient` settlement whose leaf recorded `upgrade_quiesce`), `delivery_hold` (an
-`environment` settlement whose leaf recorded `delivery_stale_branch`) and `provider_limit_hold`
+`environment` settlement whose leaf recorded `delivery_stale_branch`), `provider_limit_hold`
 (a `provider` release with `provider_unavailable` evidence and a recorded `provider_limit`
-root code) are held, not failed;
-`failure`, `baseline_red` and legacy `unrecorded` count. The flag on any other
-settlement stays a `failure` with reason
+root code), and `baseline_red` (a `release` with `failure_class: baseline_red` and
+`evidence: baseline_red`; the base is red and the owner holds the task until it passes)
+are held, not failed;
+`failure` and legacy `unrecorded` count. Baseline-red evidence on any other settlement,
+such as a failed one or one with a missing or mismatched kind or class, is malformed and
+counts as a `failure`. The pending flag on any other settlement stays a `failure` with reason
 `review_decision_pending_without_candidate_failure`. Accounting is read-only:
 the claim stays failed and the task blocked.
 
