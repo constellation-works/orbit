@@ -22,7 +22,9 @@
 //! every writer it admits, including coordinated commits and their replay.
 
 use orbit_common::OrbitError;
-use orbit_common::fs::io::{StagedTextFile, atomic_write_text, with_exclusive_file_lock};
+use orbit_common::fs::io::{
+    StagedTextFile, atomic_write_text, sync_parent_dir, with_exclusive_file_lock,
+};
 use orbit_common::security::release::sha256_hex;
 use orbit_types::task::{
     TASK_ACCEPTANCE_FILE_NAME, TASK_COMMENTS_FILE_NAME, TASK_DESCRIPTION_FILE_NAME,
@@ -31,7 +33,7 @@ use orbit_types::task::{
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::path::{Path, PathBuf};
 
 use super::{
@@ -103,12 +105,21 @@ impl Drop for PendingWriteGuard {
         if self.committed {
             return;
         }
-        if let Err(error) = abort_pending(&self.bundle_dir, &self.pending) {
+        // A failed parent sync can follow a successful rename. Never compensate
+        // an envelope that has already changed; leave the journal for recovery.
+        let result = match envelope_sha256(&self.bundle_dir) {
+            Ok(current) if current == self.pending.envelope_sha256 => {
+                abort_pending(&self.bundle_dir, &self.pending)
+            }
+            Ok(_) => return,
+            Err(error) => Err(error),
+        };
+        if let Err(error) = result {
             orbit_common::tracing::warn!(
                 target: "orbit.store.task_bundle_v2",
                 bundle_dir = %self.bundle_dir.display(),
                 error = %error,
-                "failed to abort an uncommitted bundle write; pending-write record retained",
+                "failed to settle bundle write; pending-write record retained",
             );
         }
     }
@@ -134,6 +145,11 @@ pub(crate) fn recover_pending_write(bundle_dir: &Path) -> Result<(), OrbitError>
     if current == pending.envelope_sha256 {
         abort_pending(bundle_dir, &pending)?;
     } else {
+        // The original rename may have returned a sync error. Make the new
+        // envelope durable before discarding its recovery record.
+        let dir =
+            File::open(bundle_dir).map_err(|err| OrbitError::from_write_io(bundle_dir, err))?;
+        sync_parent_dir(&dir).map_err(|err| OrbitError::from_write_io(bundle_dir, err))?;
         remove_pending_file(bundle_dir)?;
     }
     Ok(())

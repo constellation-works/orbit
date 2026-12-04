@@ -1,4 +1,5 @@
 use chrono::Utc;
+use orbit_store::contract::TaskDocumentUpdateParams;
 use orbit_types::task::{TASK_ARTIFACT_SCHEMA_VERSION, TaskCommentRowV2};
 use std::fs;
 use tempfile::tempdir;
@@ -273,4 +274,94 @@ fn symlinked_store_ancestor_keeps_bundle_reads_and_writes_working() {
         comments.last().unwrap().message,
         "comment through symlinked ancestor"
     );
+}
+
+#[test]
+fn envelope_sync_failure_preserves_committed_status_and_retry() {
+    if !support::isolated("jsonl::envelope_sync_failure_preserves_committed_status_and_retry") {
+        return;
+    }
+    let temp = tempdir().unwrap();
+    let store = store(&temp);
+    for after_rename in [false, true] {
+        let id = store
+            .task
+            .create_task(create_params("sync failure", TaskStatus::Proposed))
+            .unwrap()
+            .id;
+        let dir = bundle_path(&id);
+        let before = store.history.get_task_history(&id).unwrap().unwrap();
+        orbit_common::fs::io::fail_next_staged_commit(
+            dir.join(orbit_types::task::TASK_ENVELOPE_FILE_NAME),
+            after_rename,
+        );
+        let update = || TaskHistoryUpdateParams {
+            actor: "operator".into(),
+            status: Some(TaskStatus::Backlog),
+            ..Default::default()
+        };
+        assert!(store.history.update_task_history(&id, update()).is_err());
+        let task = store.task.get_task(&id).unwrap().unwrap();
+        let history = store.history.get_task_history(&id).unwrap().unwrap();
+        assert_eq!(
+            task.status,
+            if after_rename {
+                TaskStatus::Backlog
+            } else {
+                TaskStatus::Proposed
+            }
+        );
+        assert_eq!(history.len(), before.len() + usize::from(after_rename));
+        if !after_rename {
+            store.history.update_task_history(&id, update()).unwrap();
+        }
+        // The next write recovers the pending record, and retrying an observed
+        // transition must not append a second status event.
+        store.history.update_task_history(&id, update()).unwrap();
+        let task = store.task.get_task(&id).unwrap().unwrap();
+        let history = store.history.get_task_history(&id).unwrap().unwrap();
+        assert_eq!(task.status, TaskStatus::Backlog);
+        assert_eq!(
+            history
+                .iter()
+                .filter(|event| event.to_status == Some(TaskStatus::Backlog))
+                .count(),
+            1
+        );
+        assert!(!dir.join(".pending-write.yaml").exists());
+
+        let original = store.task.get_task(&id).unwrap().unwrap().description;
+        let update_document = || TaskDocumentUpdateParams {
+            actor: "operator".into(),
+            description: Some("changed document".into()),
+            ..Default::default()
+        };
+        orbit_common::fs::io::fail_next_staged_commit(
+            dir.join(orbit_types::task::TASK_ENVELOPE_FILE_NAME),
+            after_rename,
+        );
+        assert!(
+            store
+                .document
+                .update_task_document(&id, update_document())
+                .is_err()
+        );
+        let visible = store.task.get_task(&id).unwrap().unwrap();
+        assert_eq!(
+            visible.description,
+            if after_rename {
+                "changed document"
+            } else {
+                &original
+            }
+        );
+        store
+            .document
+            .update_task_document(&id, update_document())
+            .unwrap();
+        assert_eq!(
+            store.task.get_task(&id).unwrap().unwrap().description,
+            "changed document"
+        );
+    }
 }
