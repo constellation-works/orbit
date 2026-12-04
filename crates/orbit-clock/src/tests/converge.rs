@@ -3,14 +3,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
-use super::super::converge::{
-    ClockUnitConvergence, ClockUnitDrift, clock_reload_pending_path, converge_clock_unit_with,
-};
-use super::super::install::{write_launchd_unit, write_systemd_units};
-use super::super::manager::{ClockPlatform, ManagerCommandOutput};
-use super::super::program::discover_clock_unit_program;
-use super::super::settings::ClockSettings;
 use super::support::MockRunner;
+use crate::converge::{ClockUnitConvergence, ClockUnitDrift, converge_clock_unit_with};
+use crate::install::{write_launchd_unit, write_systemd_units};
+use crate::manager::{ClockPlatform, ManagerCommandOutput};
+use crate::path::clock_reload_pending_path;
+use crate::program::discover_clock_unit_program;
+use crate::settings::ClockSettings;
 
 struct Case {
     platform: ClockPlatform,
@@ -169,7 +168,7 @@ fn path_text(path: &Path) -> &str {
 
 #[test]
 fn same_binary_with_unsafe_recovery_settings_is_rewritten_and_stays_paused() {
-    use super::super::inspect::{ClockUnitVerdict, RunningBinary, inspect_clock_unit_at};
+    use crate::inspect::{ClockUnitVerdict, RunningBinary, inspect_clock_unit_at};
     let fixture = DriftFixture::new(ClockPlatform::Systemd);
     let dir = fixture.home.path().join(".config/systemd/user");
     fs::write(

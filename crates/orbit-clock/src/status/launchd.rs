@@ -4,12 +4,12 @@ use orbit_common::OrbitError;
 use orbit_common::fs::path::home_dir;
 use std::path::{Path, PathBuf};
 
-use super::{manager_error, query};
+use super::{command, manager_error};
 use crate::inspect::{
     ClockUnitVerdict, RunningBinary, inspect_clock_unit_at, probe_program_version,
 };
 use crate::manager::{ClockCommandRunner, ClockPlatform, ManagerCommand, ManagerCommandOutput};
-use crate::settings::LAUNCHD_LABEL;
+use crate::path::LAUNCHD_LABEL;
 
 /// Host facts the launchd health checks need, injected so tests can drive a
 /// missing program or a penalty-boxed agent without a real macOS host.
@@ -122,7 +122,7 @@ pub(super) fn launchd_loaded_without_list(
     status_command: &ManagerCommand,
     status_output: &ManagerCommandOutput,
 ) -> Result<(bool, Option<String>), OrbitError> {
-    let print_attempt = launchd.map(|probe| query::launchd_print_command(probe.uid));
+    let print_attempt = launchd.map(|probe| command::launchd_print_command(probe.uid));
     let print_output = match &print_attempt {
         Some(command) => Some(runner.probe(command).map_err(|error| {
             manager_error::clock_manager_probe_error(ClockPlatform::Launchd, command, &error)
@@ -138,7 +138,7 @@ pub(super) fn launchd_loaded_without_list(
         }
     }
 
-    let manager_command = query::launchd_manager_probe_command();
+    let manager_command = command::launchd_manager_probe_command();
     let manager_output = runner.probe(&manager_command).map_err(|error| {
         manager_error::clock_manager_probe_error(ClockPlatform::Launchd, &manager_command, &error)
     })?;
@@ -219,14 +219,14 @@ pub(crate) fn launchd_health_issue(
 /// Run `launchctl print gui/<uid>/<label>` and return its dump, or the
 /// diagnostic explaining why the agent's state could not be read.
 fn launchd_print_dump(uid: u32, runner: &dyn ClockCommandRunner) -> Result<String, String> {
-    let command = query::launchd_print_command(uid);
+    let command = command::launchd_print_command(uid);
     match runner.probe(&command) {
         Ok(output) if output.success => Ok(output.stdout),
-        Ok(output) => Err(manager_error::manager_probe_diagnostic(&command, &output)),
+        Ok(output) => Err(crate::manager::manager_probe_diagnostic(&command, &output)),
         Err(error) => Err(format!(
             "`{}` could not run: {}",
             command.display(),
-            manager_error::bounded_manager_text(&error.to_string())
+            crate::manager::bounded_manager_text(&error.to_string())
         )),
     }
 }

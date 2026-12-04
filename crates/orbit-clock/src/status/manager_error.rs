@@ -2,8 +2,11 @@
 
 use orbit_common::OrbitError;
 
-use crate::manager::{ClockPlatform, ManagerCommand, ManagerCommandOutput};
-use crate::settings::SYSTEMD_UNIT;
+use crate::manager::{
+    ClockPlatform, ManagerCommand, ManagerCommandOutput, bounded_manager_text,
+    manager_probe_diagnostic,
+};
+use crate::path::SYSTEMD_UNIT;
 
 pub(crate) fn clock_manager_unavailable_error<'a>(
     platform: ClockPlatform,
@@ -25,13 +28,6 @@ pub(crate) fn clock_manager_unavailable_error<'a>(
     ))
 }
 
-pub(crate) fn manager_probe_failure(
-    command: &ManagerCommand,
-    output: &ManagerCommandOutput,
-) -> OrbitError {
-    OrbitError::Execution(manager_probe_diagnostic(command, output))
-}
-
 pub(crate) fn clock_manager_probe_error(
     platform: ClockPlatform,
     command: &ManagerCommand,
@@ -44,50 +40,6 @@ pub(crate) fn clock_manager_probe_error(
         bounded_manager_text(&error.to_string()),
         platform.name(),
     ))
-}
-
-pub(super) fn manager_probe_diagnostic(
-    command: &ManagerCommand,
-    output: &ManagerCommandOutput,
-) -> String {
-    let exit = output.exit_code.map_or_else(
-        || "by signal".to_string(),
-        |code| format!("with exit code {code}"),
-    );
-    let stdout = bounded_manager_text(&output.stdout);
-    let stderr = bounded_manager_text(&output.stderr);
-    let mut detail = Vec::new();
-    if !stdout.is_empty() {
-        detail.push(format!("stdout: {stdout}"));
-    }
-    if !stderr.is_empty() {
-        detail.push(format!("stderr: {stderr}"));
-    }
-    if detail.is_empty() {
-        format!("`{}` failed {exit} without output", command.display())
-    } else {
-        format!(
-            "`{}` failed {exit} ({})",
-            command.display(),
-            detail.join(", ")
-        )
-    }
-}
-
-pub(super) fn bounded_manager_text(value: &str) -> String {
-    const MAX_DIAGNOSTIC_CHARS: usize = 512;
-
-    let collapsed = value.split_whitespace().collect::<Vec<_>>().join(" ");
-    let mut chars = collapsed.chars();
-    let bounded = chars
-        .by_ref()
-        .take(MAX_DIAGNOSTIC_CHARS)
-        .collect::<String>();
-    if chars.next().is_some() {
-        format!("{bounded}…")
-    } else {
-        bounded
-    }
 }
 
 pub(crate) fn manager_command_error(command: &ManagerCommand) -> OrbitError {
