@@ -4,7 +4,6 @@
 
 use orbit_common::OrbitError;
 use orbit_types::task::TaskHistoryEntry;
-use orbit_types::workflow::{CiBaseSuspectLegacy, CiBaseSuspectRecord};
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::ControlFlow;
@@ -17,11 +16,16 @@ use super::super::jobs::{
 use super::super::log::job_log;
 use super::super::read_wait::ThrottledRead;
 use super::dependency::{DependencyAuthScope, fold_dependency_waiters};
-use super::{CheckFailureClass, CheckRecovery, CheckRecoveryStep, FailedJob, unreadable_job_text};
+use super::state::{CheckRecovery, CheckRecoveryStep};
 use crate::context::{
     HandoffLandingContext, HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
 };
-use crate::executor::automation::vcs::checks::head::{BaseComparison, classify_logged_job};
+use crate::executor::automation::vcs::checks::classify::{
+    BaseComparison, LoggedJobClassification, classify_logged_job,
+};
+use crate::executor::automation::vcs::checks::failure::{
+    CheckFailureClass, FailedJob, unreadable_job_text,
+};
 
 /// The failed jobs the first phase classified, for the second phase to act on.
 pub(super) struct ClassifiedFailures<'a> {
@@ -104,7 +108,15 @@ pub(super) fn classify_failed_checks<
     let aggregates = if unanswered.is_empty() {
         Vec::new()
     } else {
-        unanswered_required(host, context, &pr.to_string(), head, &unanswered, recovery)
+        unanswered_required(
+            host,
+            context,
+            &pr.to_string(),
+            head,
+            &unanswered,
+            (recovery.deadline_ms > 0).then_some(recovery.deadline_ms),
+            &mut recovery.required_observation,
+        )
     };
     if failed_jobs.is_empty() && aggregates.is_empty() {
         if recovery.rerun || recovery.updated {
@@ -155,7 +167,7 @@ pub(super) fn classify_failed_checks<
     let history = || task_history(history_cell, host, &context.task_id);
     // [ORB-23813] Every failed job stopped in a declared dependency-handoff
     // step: each is transient from its failed-step name, without a log read.
-    let handoff_roots = super::super::rerun::handoff_step_set(
+    let handoff_roots = crate::executor::automation::vcs::checks::jobs::handoff_step_set(
         &host.run_settings().pr_config.ci_handoff_steps,
         &head_jobs,
         failed,
@@ -236,18 +248,22 @@ pub(super) fn classify_failed_checks<
         if dependency_only_log(&log) {
             waiter_logs.push((job_id, log.clone()));
         }
-        let (mut class, mut why, tip_passes, signature) =
-            match classify_logged_job(&mut comparison, job, &log) {
-                Ok(classified) => classified,
-                Err(deferred) => {
-                    return Ok(ControlFlow::Break(CheckRecoveryStep::ReadDeferred(
-                        ThrottledRead {
-                            reason: deferred.reason,
-                            throttle: deferred.throttle,
-                        },
-                    )));
-                }
-            };
+        let LoggedJobClassification {
+            mut class,
+            mut why,
+            tip_passes,
+            signature,
+        } = match classify_logged_job(&mut comparison, job, &log) {
+            Ok(classified) => classified,
+            Err(deferred) => {
+                return Ok(ControlFlow::Break(CheckRecoveryStep::ReadDeferred(
+                    ThrottledRead {
+                        reason: deferred.reason,
+                        throttle: deferred.throttle,
+                    },
+                )));
+            }
+        };
         if class == CheckFailureClass::Flaky
             && super::super::suspect::has_matching_candidate_rerun(
                 host,
@@ -286,25 +302,15 @@ pub(super) fn classify_failed_checks<
             super::super::suspect::record_base_suspect(
                 host,
                 std::slice::from_ref(&context.task_id),
-                &CiBaseSuspectRecord {
-                    base: Some(landing_tip.unwrap_or(base).to_string()),
-                    head: Some(head.to_string()),
-                    check: Some(label.clone()),
-                    signature: Some(signature.clone()),
-                    run_id: CiBaseSuspectLegacy::Known(run_id),
-                    job_id: CiBaseSuspectLegacy::Known(job_id),
-                    run_attempt: super::super::suspect::base_suspect_legacy_number(
-                        &job.run_attempt,
-                    ),
-                    pr_number: Some(pr),
-                    event: super::super::suspect::base_suspect_legacy_event(&job.event),
-                    started_at: super::super::suspect::base_suspect_legacy_text(&job.started_at),
-                    completed_at: super::super::suspect::base_suspect_legacy_text(
-                        &job.completed_at,
-                    ),
-                    reason: Some(why.clone()),
-                    legacy_pull_requests: Vec::new(),
-                },
+                &crate::executor::automation::vcs::checks::suspect::base_suspect_record(
+                    landing_tip.unwrap_or(base),
+                    head,
+                    &label,
+                    &signature,
+                    job,
+                    Some(pr),
+                    &why,
+                ),
                 Some(&context.handoff_id),
             )?;
         }

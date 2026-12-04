@@ -3,13 +3,12 @@
 //! the candidate changed. Only such a failure lets a delivery refresh its pull
 //! request to the base tip.
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::path::Path;
 
-use super::super::git::git_output;
 use super::base_tip::base_tip_check_evidence;
-use super::head::{CheckReadGap, prerequisite_log};
-use super::jobs::{answers, commit_jobs, concluded_stopped, job_label, unsuccessful};
+use super::jobs::{concluded_stopped, job_label};
+use super::log::{CheckReadGap, prerequisite_log};
 use super::suspect::cites_changed_candidate;
 use crate::context::{HostEnvironment, RuntimeHostProcessEnvironment};
 
@@ -51,44 +50,18 @@ pub(in crate::executor::automation::vcs) fn base_inherited_failure<
              fork point failed"
         )));
     };
-    if evidence["path"] != "base_refresh" {
+    if !evidence.is_refresh() {
         return Ok(InheritedFailure::NotInherited(format!(
             "a required job still fails on '{base_branch}' the same way, so the base has not \
              fixed it"
         )));
     }
-    if !evidence["checks"].as_array().is_some_and(|checks| {
-        !checks.is_empty()
-            && checks
-                .iter()
-                .all(|check| check["fork_point_failed"] == true)
-    }) {
+    let Some(fork_point) = evidence.inherited_fork_point() else {
         return Ok(InheritedFailure::NotInherited(
             "the fork point has no conclusive failing job for every required failure".to_string(),
         ));
-    }
-    let Ok(fork_point) = git_output(&host.process_env(), workspace, &["merge-base", head, tip])
-    else {
-        return Ok(InheritedFailure::NotInherited(
-            "the head's fork point on the base branch cannot be read".to_string(),
-        ));
     };
-    let fork_point = fork_point.trim().to_string();
-    let Ok(jobs) = commit_jobs(host, workspace, head) else {
-        return Ok(InheritedFailure::NotInherited(
-            "the head's failed jobs cannot be read".to_string(),
-        ));
-    };
-    for check in failed {
-        let Some(job) = jobs
-            .iter()
-            .find(|job| unsuccessful(job) && answers(job, check))
-        else {
-            return Ok(InheritedFailure::NotInherited(format!(
-                "no failed job on the head answers required check '{}'",
-                check.1
-            )));
-        };
+    for job in evidence.failed_jobs() {
         let label = job_label(job);
         if concluded_stopped(job).is_some() {
             return Ok(InheritedFailure::NotInherited(format!(
@@ -107,7 +80,7 @@ pub(in crate::executor::automation::vcs) fn base_inherited_failure<
                 return Ok(InheritedFailure::NotInherited(reason));
             }
         };
-        match cites_changed_candidate(&host.process_env(), workspace, head, &fork_point, &log) {
+        match cites_changed_candidate(&host.process_env(), workspace, head, fork_point, &log) {
             Ok(false) => {}
             Ok(true) => {
                 return Ok(InheritedFailure::NotInherited(format!(
@@ -122,9 +95,7 @@ pub(in crate::executor::automation::vcs) fn base_inherited_failure<
             }
         }
     }
-    Ok(InheritedFailure::Inherited(json!({
-        "fork_point": fork_point,
-        "landed_base": evidence["landed_base"],
-        "checks": evidence["checks"],
-    })))
+    Ok(InheritedFailure::Inherited(
+        evidence.inherited_json(fork_point),
+    ))
 }

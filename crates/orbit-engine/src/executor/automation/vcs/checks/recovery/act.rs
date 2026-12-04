@@ -10,13 +10,19 @@ use std::ops::ControlFlow;
 use super::super::super::operations;
 use super::super::super::pr_answers::PullRequestStatus;
 use super::super::base_update::contains;
-use super::super::head::onto_passing_tip;
 use super::super::jobs::describe;
 use super::super::suspect::green_base_proof;
 use super::classify::{ClassifiedFailures, LandingChecks, classify_failed_checks, task_history};
-use super::{CheckFailureClass, CheckRecovery, CheckRecoveryStep, FailedJob, unreadable_job_text};
+use super::state::{CheckRecovery, CheckRecoveryStep};
 use crate::context::{
     HandoffLandingContext, HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
+};
+use crate::executor::automation::vcs::checks::classify::onto_passing_tip;
+use crate::executor::automation::vcs::checks::failure::{
+    CheckFailureClass, FailedJob, unreadable_job_text,
+};
+use crate::executor::automation::vcs::checks::rerun::{
+    CiRerunPlanInputs, CiRerunStep, RerunLanding, plan_ci_rerun, request_classification_rerun,
 };
 
 /// The requeue evidence for a failure whose automatic repair is already spent.
@@ -79,11 +85,11 @@ pub(in crate::executor::automation::vcs) fn recover_failed_checks<
     };
     let history = || task_history(&history_cell, host, &context.task_id);
     let planned = if has_aggregates {
-        Ok(crate::executor::automation::vcs::checks::rerun::CiRerunStep::NotEligible)
+        Ok(CiRerunStep::NotEligible)
     } else {
-        super::super::rerun::plan_ci_rerun(
+        plan_ci_rerun(
             host,
-            crate::executor::automation::vcs::checks::rerun::CiRerunPlanInputs {
+            CiRerunPlanInputs {
                 workspace,
                 tasks: std::slice::from_ref(&context.task_id),
                 handoff: Some(&context.handoff_id),
@@ -108,15 +114,13 @@ pub(in crate::executor::automation::vcs) fn recover_failed_checks<
             .private_vcs_failure()
             .is_some_and(|failure| failure.read_throttle.is_some())
         {
-            crate::executor::automation::vcs::checks::rerun::CiRerunStep::Wait(reason)
+            CiRerunStep::Wait(reason)
         } else {
-            crate::executor::automation::vcs::checks::rerun::CiRerunStep::Unreadable(reason)
+            CiRerunStep::Unreadable(reason)
         }
     });
     let mut unreadable_retry = None;
-    if let crate::executor::automation::vcs::checks::rerun::CiRerunStep::Unreadable(reason) =
-        &planned
-    {
+    if let CiRerunStep::Unreadable(reason) = &planned {
         let cycles = recovery
             .unreadable_rerun_cycles
             .entry(head.to_owned())
@@ -129,18 +133,16 @@ pub(in crate::executor::automation::vcs) fn recover_failed_checks<
         recovery.unreadable_rerun_cycles.remove(head);
     }
     match planned {
-        crate::executor::automation::vcs::checks::rerun::CiRerunStep::Backoff(reason)
-        | crate::executor::automation::vcs::checks::rerun::CiRerunStep::Wait(reason)
-        | crate::executor::automation::vcs::checks::rerun::CiRerunStep::ReservedWait(reason) => {
+        CiRerunStep::Backoff(reason)
+        | CiRerunStep::Wait(reason)
+        | CiRerunStep::ReservedWait(reason) => {
             return Ok(CheckRecoveryStep::WaitForBase(reason));
         }
-        crate::executor::automation::vcs::checks::rerun::CiRerunStep::Unreadable(reason)
-            if unreadable_retry.is_none() =>
-        {
+        CiRerunStep::Unreadable(reason) if unreadable_retry.is_none() => {
             return Ok(CheckRecoveryStep::WaitForBase(reason));
         }
-        crate::executor::automation::vcs::checks::rerun::CiRerunStep::Unreadable(_) => {}
-        crate::executor::automation::vcs::checks::rerun::CiRerunStep::Acted(plan) => {
+        CiRerunStep::Unreadable(_) => {}
+        CiRerunStep::Acted(plan) => {
             recovery.rerun = true;
             recovery
                 .handled_checks
@@ -151,9 +153,7 @@ pub(in crate::executor::automation::vcs) fn recover_failed_checks<
             ));
             return Ok(CheckRecoveryStep::Acted);
         }
-        crate::executor::automation::vcs::checks::rerun::CiRerunStep::BudgetSpent(reason)
-        | crate::executor::automation::vcs::checks::rerun::CiRerunStep::NoEditRerunFailed(reason) =>
-        {
+        CiRerunStep::BudgetSpent(reason) | CiRerunStep::NoEditRerunFailed(reason) => {
             return Ok(CheckRecoveryStep::Stop(format!(
                 "{reason}; {}",
                 describe(
@@ -165,7 +165,7 @@ pub(in crate::executor::automation::vcs) fn recover_failed_checks<
                 )
             )));
         }
-        crate::executor::automation::vcs::checks::rerun::CiRerunStep::NotEligible => {}
+        CiRerunStep::NotEligible => {}
     }
 
     let class = jobs
@@ -222,9 +222,9 @@ pub(in crate::executor::automation::vcs) fn recover_failed_checks<
         })
         && !super::super::failure_ledger::head_was_rerun(history(), head)
     {
-        match super::super::rerun::request_classification_rerun(
+        match request_classification_rerun(
             host,
-            crate::executor::automation::vcs::checks::rerun::RerunLanding {
+            RerunLanding {
                 workspace,
                 tasks: std::slice::from_ref(&context.task_id),
                 status,

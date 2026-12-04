@@ -5,8 +5,8 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::super::operations;
-use super::{CheckFailureClass, FailedJob};
 use crate::context::{HandoffLandingContext, HostEnvironment};
+use crate::executor::automation::vcs::checks::failure::{CheckFailureClass, FailedJob};
 
 /// What authenticating a waiter's dependency record reads through the
 /// provider adapter: the landing's host, checkout, candidate, PR, head and
@@ -186,7 +186,7 @@ fn authenticated_dependency_ids<H: HostEnvironment + ?Sized>(
     if roots.is_empty() {
         return None;
     }
-    let request = super::super::rerun::RerunPlanRequest {
+    let request = crate::executor::automation::vcs::checks::rerun_request::RerunPlanRequest {
         workspace,
         pr: pr.to_string(),
         head,
@@ -210,21 +210,4 @@ fn authenticated_dependency_ids<H: HostEnvironment + ?Sized>(
         .filter_map(Value::as_u64)
         .collect();
     (!ids.is_empty()).then_some(ids)
-}
-
-/// The unclassified reason for logs that could not be read, one job at a time.
-pub(in crate::executor::automation::vcs::checks) fn unreadable_job_text(
-    jobs: &[FailedJob],
-) -> String {
-    let text = jobs
-        .iter()
-        .filter(|job| job.class == CheckFailureClass::Unknown)
-        .map(|job| format!("the log of '{}' could not be read: {}", job.label, job.why))
-        .collect::<Vec<_>>()
-        .join("; ");
-    if text.is_empty() {
-        "no readable failed-job log decided the classification".to_string()
-    } else {
-        text
-    }
 }

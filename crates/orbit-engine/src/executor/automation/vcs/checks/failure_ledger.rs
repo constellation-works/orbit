@@ -31,7 +31,7 @@ use std::collections::BTreeMap;
 
 use super::super::operations::CiCommitJobEvidence;
 use super::super::pr_answers::{CheckState, PullRequestStatus};
-use super::recovery::{CheckFailureClass, FailedJob};
+use super::failure::{CheckFailureClass, FailedJob};
 use crate::context::{HandoffLandingContext, ReviewGate, RunLifecycle};
 
 /// The recorded failures of one landing's task, read once per attempt and

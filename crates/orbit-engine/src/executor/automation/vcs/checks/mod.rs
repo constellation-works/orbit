@@ -123,8 +123,13 @@
 mod annotations;
 mod base_tip;
 mod base_update;
+mod changed_path;
+mod classify;
+mod dependency_excerpt;
+mod failure;
 mod failure_ledger;
 mod head;
+mod history;
 mod inherited;
 mod jobs;
 mod log;
@@ -133,21 +138,23 @@ mod read_wait;
 mod recovery;
 mod rerun;
 pub(in crate::executor::automation::vcs) mod rerun_diagnostic;
+mod rerun_request;
 mod review_watch;
 mod suspect;
 
-pub(in crate::executor::automation::vcs) use base_tip::base_tip_check_evidence;
+pub(in crate::executor::automation::vcs) use base_tip::{BaseTipOutcome, base_tip_check_evidence};
 pub(in crate::executor::automation::vcs) use base_update::verify_published_base_update;
 pub use base_update::verify_refreshed_head_from_base;
 pub use base_update::{MergedBaseRefresh, verify_merged_base_refresh};
+pub(in crate::executor::automation::vcs) use classify::{BaseComparison, unmoved_red_base};
 pub(in crate::executor::automation::vcs) use head::{
-    BaseComparison, CheckReadGap, DeferredLogRead, HeadCheckEvidence, HeadCheckRead,
-    head_check_evidence, unmoved_red_base,
+    HeadCheckEvidence, HeadCheckRead, head_check_evidence,
 };
 pub(in crate::executor::automation::vcs) use inherited::{
     InheritedFailure, base_inherited_failure,
 };
 pub(super) use log::failed_job_logs_readable;
+pub(in crate::executor::automation::vcs) use log::{CheckReadGap, DeferredLogRead};
 pub(in crate::executor::automation::vcs) use read_wait::{
     ReadWait, landing_log_read_wait, landing_read_wait,
 };
