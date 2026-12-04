@@ -363,7 +363,7 @@ fn recovery_base(rt: &OrbitRuntime) -> Result<(String, String), OrbitError> {
     for candidate in [format!("origin/{branch}"), branch.clone()] {
         let spec = format!("{candidate}^{{commit}}");
         let output = run_git(
-            &orbit_common::Env::capture(),
+            rt.env(),
             &rt.paths().repo_root,
             &["rev-parse", "--verify", "--quiet", &spec],
         )?;
@@ -565,7 +565,7 @@ pub(crate) fn create_recovery_checkout(
     }
     let target = path.to_string_lossy().to_string();
     let output = run_git_within(
-        &orbit_common::Env::capture(),
+        rt.env(),
         &rt.paths().repo_root,
         &["worktree", "add", "--detach", "--quiet", &target, base_sha],
         GIT_CHECKOUT_TIMEOUT,
@@ -603,7 +603,7 @@ pub(crate) fn remove_recovery_checkout(
     }
     let target = path.to_string_lossy().to_string();
     let output = run_git_within(
-        &orbit_common::Env::capture(),
+        rt.env(),
         &rt.paths().repo_root,
         &["worktree", "remove", "--force", &target],
         GIT_CHECKOUT_TIMEOUT,
@@ -616,11 +616,7 @@ pub(crate) fn remove_recovery_checkout(
     std::fs::remove_dir_all(&path).map_err(|error| {
         OrbitError::Execution(format!("remove recovery checkout {target}: {error}"))
     })?;
-    let _ = run_git(
-        &orbit_common::Env::capture(),
-        &rt.paths().repo_root,
-        &["worktree", "prune"],
-    );
+    let _ = run_git(rt.env(), &rt.paths().repo_root, &["worktree", "prune"]);
     Ok(())
 }
 
