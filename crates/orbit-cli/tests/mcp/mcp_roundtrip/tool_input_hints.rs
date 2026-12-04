@@ -528,3 +528,208 @@ fn mcp_rejected_action_quoting_the_listing_remedy_is_echoed_verbatim() {
     let message = error["message"].as_str().expect("message");
     assert!(message.contains(&format!("action `{action}`")), "{message}");
 }
+
+#[test]
+fn mcp_action_checks_precede_id_routing_and_other_required_fields() {
+    let workspace = McpWorkspace::init();
+    let mut client = workspace.serve_with_args(&["--operator", "--toolset", "all"]);
+    let task_id = client.add_task("Action precedence", "Check action before other fields");
+
+    let action_tools: [(&str, &[&str]); 4] = [
+        (
+            "orbit_task_recover",
+            &[
+                "recover_claim",
+                "requeue",
+                "resume_delivery",
+                "repilot",
+                "retry_handoff",
+                "revoke_handoff",
+                "review_reset",
+                "reconcile_review",
+            ],
+        ),
+        ("orbit_task_artifact", &["get", "put"]),
+        (
+            "orbit_task_block_triage",
+            &["candidates", "propose", "report"],
+        ),
+        (
+            "orbit_resident_control",
+            &["pause", "resume", "stop", "wake", "takeover", "release"],
+        ),
+    ];
+
+    for (tool, expected_actions) in action_tools {
+        for (label, input, expected_fragment) in [
+            ("empty", json!({}), "requires `action`"),
+            ("null", json!({"action": null}), "requires `action`"),
+            (
+                "non_string",
+                json!({"action": 42}),
+                "`action` must be a string",
+            ),
+            ("unknown", json!({"action": "bogus"}), "unknown"),
+        ] {
+            let error = client.call_tool_err(tool, input);
+            assert_eq!(error["code"], "invalid_input", "{tool} {label}: {error}");
+            let message = error["message"].as_str().expect("error message");
+            assert!(
+                message.contains(expected_fragment),
+                "{tool} {label} refusal must contain `{expected_fragment}`: {message}"
+            );
+            for action in expected_actions {
+                assert!(
+                    message.contains(action),
+                    "{tool} {label} refusal must list `{action}`: {message}"
+                );
+            }
+        }
+    }
+
+    // Even when an id/task_id is supplied, a bogus action is still refused as
+    // an unknown action rather than missing another field or missing task.
+    for (tool, input) in [
+        (
+            "orbit_task_recover",
+            json!({"action": "bogus", "id": "ORB-99999999"}),
+        ),
+        (
+            "orbit_task_artifact",
+            json!({"action": "bogus", "id": "ORB-99999999"}),
+        ),
+        (
+            "orbit_task_block_triage",
+            json!({"action": "bogus", "id": task_id}),
+        ),
+        (
+            "orbit_resident_control",
+            json!({"action": "bogus", "task_id": task_id}),
+        ),
+    ] {
+        let error = client.call_tool_err(tool, input);
+        assert_eq!(error["code"], "invalid_input", "{tool}: {error}");
+        let message = error["message"].as_str().expect("error message");
+        assert!(
+            message.contains("unknown") && message.contains("bogus"),
+            "{tool} bogus action with id must name unknown action: {message}"
+        );
+    }
+
+    // Valid id-less orbit_task_recover actions never fail with missing `id`.
+    for (action, required_field) in [
+        ("recover_claim", "claim_id"),
+        ("retry_handoff", "handoff_id"),
+        ("revoke_handoff", "handoff_id"),
+    ] {
+        let error = client.call_tool_err("orbit_task_recover", json!({"action": action}));
+        assert_eq!(error["code"], "invalid_input", "{action}: {error}");
+        let message = error["message"].as_str().expect("error message");
+        assert!(
+            message.contains(required_field) && !message.contains("missing `id`"),
+            "{action} must require `{required_field}` and never `id`: {message}"
+        );
+    }
+
+    // Valid actions preserve id routing and required-field refusals.
+    let repilot_missing = client.call_tool_err("orbit_task_recover", json!({"action": "repilot"}));
+    assert_eq!(repilot_missing["message"], "invalid input: missing `id`");
+    client.assert_tool_error(
+        "orbit_task_recover",
+        json!({"action": "repilot", "id": "ORB-99999999"}),
+        "not_found",
+    );
+
+    let artifact_missing = client.call_tool_err("orbit_task_artifact", json!({"action": "get"}));
+    assert_eq!(artifact_missing["message"], "invalid input: missing `id`");
+    let artifact_path_missing = client.call_tool_err(
+        "orbit_task_artifact",
+        json!({"action": "get", "id": task_id}),
+    );
+    assert!(
+        artifact_path_missing["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("missing `path`")),
+        "{artifact_path_missing}"
+    );
+
+    let triage_missing =
+        client.call_tool_err("orbit_task_block_triage", json!({"action": "propose"}));
+    assert_eq!(triage_missing["message"], "invalid input: missing `id`");
+    let candidates =
+        client.call_tool_ok("orbit_task_block_triage", json!({"action": "candidates"}));
+    assert!(candidates.is_object(), "{candidates}");
+
+    let control_missing_task =
+        client.call_tool_err("orbit_resident_control", json!({"action": "pause"}));
+    assert_eq!(
+        control_missing_task["message"],
+        "invalid input: missing `task_id`"
+    );
+    let control_missing_reason = client.call_tool_err(
+        "orbit_resident_control",
+        json!({"action": "pause", "task_id": task_id}),
+    );
+    assert_eq!(
+        control_missing_reason["message"],
+        "invalid input: missing `reason`"
+    );
+    drop(client);
+
+    // Unbound MCP sessions also validate id-routed family actions before routing.
+    let scratch = workspace.scratch("unbound-action-check");
+    let child = McpWorkspace::orbit_command(&scratch, &workspace.home)
+        .args(["mcp", "serve", "--operator", "--toolset", "all"])
+        .spawn_piped();
+    let (mut unbound, _) = McpClient::initialized(
+        child,
+        McpClient::initialize_params("unbound-action-check", None),
+    );
+    for (tool, expected_actions) in &action_tools[..2] {
+        for input in [json!({}), json!({"action": "bogus"})] {
+            let error = unbound.call_tool_err(tool, input);
+            assert_eq!(error["code"], "invalid_input", "{tool}: {error}");
+            let message = error["message"].as_str().expect("error message");
+            for action in *expected_actions {
+                assert!(
+                    message.contains(action),
+                    "unbound {tool} refusal must list `{action}`: {message}"
+                );
+            }
+        }
+    }
+    let unbound_idless =
+        unbound.call_tool_err("orbit_task_recover", json!({"action": "recover_claim"}));
+    assert!(
+        unbound_idless["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("requires an explicit workspace selector")),
+        "{unbound_idless}"
+    );
+    drop(unbound);
+
+    // `orbit tool run` keeps the same action-first refusals for standalone tools.
+    for (tool, input, expected) in [
+        ("orbit.task.block_triage", json!({}), "candidates"),
+        (
+            "orbit.task.block_triage",
+            json!({"action": "bogus"}),
+            "candidates",
+        ),
+        ("orbit.resident.control", json!({}), "pause"),
+        (
+            "orbit.resident.control",
+            json!({"action": "bogus"}),
+            "pause",
+        ),
+    ] {
+        let refused = McpWorkspace::orbit_command(&workspace.work, &workspace.home)
+            .env("ORBIT_OPERATOR", "1")
+            .args(argv(&format!("tool run {tool} --input {input}")))
+            .output()
+            .expect("run orbit tool run");
+        assert!(!refused.status.success(), "{tool} {input}");
+        let text = stderr(&refused);
+        assert!(text.contains(expected), "{tool} {input}: {text}");
+    }
+}

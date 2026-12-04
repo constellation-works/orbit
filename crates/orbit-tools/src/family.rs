@@ -329,21 +329,18 @@ pub(crate) fn is_preloaded_artifact_payload(operation: &str, input: &Value) -> b
     operation == "orbit.task.artifact.put" && input.get("artifacts").is_some()
 }
 
-/// Resolve a call to `family` into its operation and the operation's input:
-/// check the action, drop `action` and hand `mode` back as the operation's
-/// own `action`. The fields the action requires are checked when its
-/// operation runs ([`check_family_action_fields`]), after authorization.
-pub(crate) fn resolve_family_input(
+/// Check that `input` for `family` is an object carrying a known `action`,
+/// returning that action's [`ToolFamilyAction`].
+pub(crate) fn validate_family_action_value(
     family: &'static ToolFamily,
-    members: &[FamilyMember],
-    mut input: Value,
-) -> Result<(&'static str, Value), OrbitError> {
+    input: &Value,
+) -> Result<&'static ToolFamilyAction, OrbitError> {
     let name = family.name;
     let object = input
-        .as_object_mut()
+        .as_object()
         .ok_or_else(|| OrbitError::InvalidInput(format!("`{name}` arguments must be an object")))?;
-    let selected = match object.remove(TOOL_ACTION_FIELD) {
-        Some(Value::String(action)) => action,
+    let selected = match object.get(TOOL_ACTION_FIELD) {
+        Some(Value::String(action)) => action.trim(),
         None | Some(Value::Null) => {
             return Err(OrbitError::InvalidInput(format!(
                 "`{name}` requires `{TOOL_ACTION_FIELD}`: one of {}",
@@ -357,11 +354,7 @@ pub(crate) fn resolve_family_input(
             )));
         }
     };
-    let selected = selected.trim();
-    let Some(member) = members
-        .iter()
-        .find(|member| member.action.action == selected)
-    else {
+    family.action(selected).ok_or_else(|| {
         // Reads of a family's records are not family actions; name the search
         // that serves them, so a refused read is retried through it.
         let recovery_hint = match (name, selected) {
@@ -376,11 +369,47 @@ pub(crate) fn resolve_family_input(
             }
             _ => "",
         };
-        return Err(OrbitError::InvalidInput(format!(
+        OrbitError::InvalidInput(format!(
             "unknown `{name}` action `{selected}`; expected one of {}{recovery_hint}",
             family.action_names(),
-        )));
+        ))
+    })
+}
+
+/// Validate the `action` field when `name` is a registered tool family.
+/// Returns `Ok(())` for non-family tools or calls carrying a valid action.
+pub fn validate_family_action(name: &str, input: &Value) -> Result<(), OrbitError> {
+    let Some(family) = tool_family(name) else {
+        return Ok(());
     };
+    validate_family_action_value(family, input).map(|_| ())
+}
+
+/// Resolve a call to `family` into its operation and the operation's input:
+/// check the action, drop `action` and hand `mode` back as the operation's
+/// own `action`. The fields the action requires are checked when its
+/// operation runs ([`check_family_action_fields`]), after authorization.
+pub(crate) fn resolve_family_input(
+    family: &'static ToolFamily,
+    members: &[FamilyMember],
+    mut input: Value,
+) -> Result<(&'static str, Value), OrbitError> {
+    let selected_action = validate_family_action_value(family, &input)?;
+    let selected = selected_action.action;
+    let name = family.name;
+    let member = members
+        .iter()
+        .find(|member| member.action.action == selected)
+        .ok_or_else(|| {
+            OrbitError::InvalidInput(format!(
+                "unknown `{name}` action `{selected}`; expected one of {}",
+                family.action_names(),
+            ))
+        })?;
+    let object = input
+        .as_object_mut()
+        .ok_or_else(|| OrbitError::InvalidInput(format!("`{name}` arguments must be an object")))?;
+    object.remove(TOOL_ACTION_FIELD);
     let action = member.action;
     // `mode` is the operation's own `action` where it takes one, or an
     // operation field of that name (ship's `pr` or `local`).

@@ -117,4 +117,34 @@ fn id_only_task_target_accepts_task_id_alias_when_id_absent() {
         id_only_task_target("orbit.task.eligible", &json!({"task_id": "ORB-1"})),
         None
     );
+    // Family calls without a valid id-routed action never resolve a task target.
+    for (tool, input) in [
+        ("orbit.task.recover", json!({"id": "ORB-1"})),
+        (
+            "orbit.task.recover",
+            json!({"action": "bogus", "id": "ORB-1"}),
+        ),
+        (
+            "orbit.task.recover",
+            json!({"action": "recover_claim", "id": "ORB-1"}),
+        ),
+        ("orbit.task.artifact", json!({"id": "ORB-1"})),
+        (
+            "orbit.task.artifact",
+            json!({"action": "bogus", "id": "ORB-1"}),
+        ),
+    ] {
+        assert_eq!(
+            id_only_task_target(tool, &input),
+            None,
+            "{tool} {input} must not route by task id"
+        );
+    }
+    assert_eq!(
+        id_only_task_target(
+            "orbit.task.recover",
+            &json!({"action": "repilot", "id": "ORB-1"})
+        ),
+        Some("ORB-1")
+    );
 }
