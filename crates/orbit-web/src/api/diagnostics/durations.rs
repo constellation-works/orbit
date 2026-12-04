@@ -2,7 +2,7 @@
 //! complexity and actor, and the 30-day actor table per complexity.
 
 use axum::extract::{Query, State};
-use axum::response::{IntoResponse, Json, Response};
+use axum::response::Response;
 use chrono::{DateTime, Duration, Utc};
 use orbit_core::Core;
 use orbit_core::app::audit::InvocationQuery;
@@ -10,12 +10,10 @@ use orbit_core::app::run::Command as RunCommand;
 use orbit_types::task::{UNSET_BUCKET, complexity_bucket_ord};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
-use std::sync::Arc;
 
 use super::super::{DiagnosticsQuery, map_runtime_error};
 use super::metrics::{DiagnosticsRange, actor_label};
-use super::trend::{TrendWindow, trend_range};
-use crate::runtime_memo::DASHBOARD_POLL_MEMO_TTL;
+use super::trend::{TrendWindow, memoized_trend_response};
 use crate::state::run_read;
 use crate::state::{DashboardState, Ws};
 
@@ -53,27 +51,21 @@ pub(in crate::api) async fn diagnostics_implement_one(
             ));
         }
     };
-    let range = match trend_range(&q) {
-        Ok(range) => range,
-        Err(error) => return map_runtime_error(error),
-    };
     // Keyed by the parameters that change the result: the normalized outcome
     // plus the trend window. Invalid outcomes return above and are not cached.
-    let key = (
-        "implement_one".to_string(),
-        format!("outcome={outcome}|range={}", range.key),
-    );
-    let compute_runtime = Arc::clone(&runtime);
-    match state
-        .metrics_trends_memo()
-        .get_or_compute(&runtime, key, DASHBOARD_POLL_MEMO_TTL, move || {
-            implement_one_trend(&compute_runtime, &range, succeeded_only)
-        })
-        .await
-    {
-        Ok(served) => (served.age_header(), Json((*served.body).clone())).into_response(),
-        Err(error) => map_runtime_error(error),
-    }
+    memoized_trend_response(
+        &state,
+        runtime,
+        "implement_one",
+        (q.since, q.month),
+        succeeded_only,
+        |range, succeeded_only| {
+            let outcome = if *succeeded_only { "succeeded" } else { "all" };
+            Ok(format!("outcome={outcome}|range={}", range.key))
+        },
+        |runtime, range, succeeded_only| implement_one_trend(runtime, range, *succeeded_only),
+    )
+    .await
 }
 
 fn implement_one_trend(
