@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use super::super::GENERATION_CONTRACT;
+use crate::fs::generation::GENERATION_CONTRACT;
 use crate::fs::generation::handoff::{
     HandoverCandidate, PROBE_TIMEOUT, RESUME_MCP_STDIO, judge_candidate,
 };

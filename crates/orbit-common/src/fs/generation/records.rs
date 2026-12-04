@@ -69,13 +69,9 @@ pub(super) fn open(root: &Path, name: &str) -> Result<Record, OrbitError> {
     crate::fs::io::create_private_dir_all(&root).map_err(|error| {
         refusal::upgrade_admission_refusal(UpgradeAdmissionRefusalKind::Other, error)
     })?;
-    match OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(&path)
-    {
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create(true).truncate(false);
+    match crate::fs::io::open_private_file(&path, &mut options) {
         Ok(file) => Ok(Record {
             file,
             writable: true,
