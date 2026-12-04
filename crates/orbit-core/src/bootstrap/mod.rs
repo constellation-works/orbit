@@ -3,6 +3,8 @@
 pub(crate) mod activity;
 /// The host's headless browser kit, shared by `orbit config browser-kit`, onboarding
 /// and `orbit doctor`. Exec owns it because the CLI runner reads it too.
+/// A fixture alias only: production code names `orbit_exec::browser_kit` directly.
+#[cfg(feature = "test-support")]
 pub mod browser_kit {
     pub use orbit_exec::browser_kit::*;
 }

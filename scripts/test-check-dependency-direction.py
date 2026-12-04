@@ -270,7 +270,7 @@ class RelativeImportTests(unittest.TestCase):
                     path.mkdir()
 
     def test_missing_scan_paths_fail_closed(self):
-        for relative in ("../app/task", "contracts", "../app/automation"):
+        for relative in ("../app/task", "contracts", "../app/automation", "../app/host", "../app/doctor"):
             with self.subTest(path=relative):
                 path = self.app / relative
                 # Park the tree aside: app/task holds the fixture's flow directories.
@@ -282,6 +282,25 @@ class RelativeImportTests(unittest.TestCase):
                     self.assertNotIn("dependency direction guard passed", result.stdout)
                 finally:
                     parked.rename(path)
+
+    def test_host_and_doctor_name_the_browser_kit_through_orbit_exec(self):
+        # [ORB-31629] The host and doctor apps reach the browser kit through
+        # `orbit-exec`. `crate::bootstrap::browser_kit` is a test-support alias,
+        # so a production path through it is the reversed edge. Their other
+        # bootstrap and composition imports stay outside this check.
+        self.check_rows([
+            ("../app/host/probe.rs", "use crate::bootstrap::browser_kit::KitLayout;\n"),
+            ("../app/doctor/probe.rs", "use crate::bootstrap::{\n    browser_kit::KitLayout,\n};\n"),
+            ("../app/host/nested/mod.rs",
+             "use super::super::super::bootstrap::browser_kit::KitLayout;\n"),
+        ], rejected=True)
+        self.check_rows([
+            ("../app/host/kit.rs",
+             "use orbit_exec::browser_kit::{KitLayout, PLAYWRIGHT_VERSION};\n"),
+            ("../app/host/sandbox.rs",
+             "use crate::bootstrap::linux_sandbox_host::BwrapSource;\n"),
+            ("../app/doctor/note.rs", "// crate::bootstrap::browser_kit was the old path.\n"),
+        ], rejected=False)
 
     def run_guard(self, env=None):
         """Run the public guard script once over the case's fixture tree."""
