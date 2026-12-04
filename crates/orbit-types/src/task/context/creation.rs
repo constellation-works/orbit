@@ -20,10 +20,8 @@
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 
-use crate::identity::lower_hex;
 use crate::task::TaskError;
 
 /// History event whose note is a [`ContextCreationGrant`].
@@ -105,7 +103,7 @@ impl ContextCreationGrant {
             &self.generation,
         );
         let encoded = serde_json::to_string(&identity).unwrap_or_default();
-        lower_hex(Sha256::digest(encoded.as_bytes()))
+        crate::identity::sha256_hex(encoded.as_bytes())
     }
 }
 
@@ -243,5 +241,5 @@ impl ContextCreationState {
 pub fn context_files_sha256(context_files: &[String]) -> String {
     let set = context_files.iter().collect::<BTreeSet<_>>();
     let encoded = serde_json::to_string(&set).unwrap_or_default();
-    lower_hex(Sha256::digest(encoded.as_bytes()))
+    crate::identity::sha256_hex(encoded.as_bytes())
 }

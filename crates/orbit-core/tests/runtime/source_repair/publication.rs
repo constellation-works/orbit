@@ -19,7 +19,7 @@ fn same_pr_publication_retains_each_refused_observation() {
     let f = Fixture::publication();
     let binding = f.inspect();
     let admitted: SourceRepairBinding = serde_json::from_value(binding.clone()).unwrap();
-    let admission_hash = sha256_hex(&serde_json::to_vec(&admitted).unwrap());
+    let admission_hash = sha256_hex(serde_json::to_vec(&admitted).unwrap());
     let submitted = f
         .runtime
         .run_tool_as_human("orbit.workflow.run.resume", f.submit(binding.clone()))

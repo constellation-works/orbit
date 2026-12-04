@@ -601,7 +601,6 @@ impl DecisionRequest {
         binding: &DecisionBinding,
         raised_at: chrono::DateTime<chrono::Utc>,
     ) -> String {
-        use sha2::{Digest, Sha256};
         let seed = format!(
             "{task_id}|{}|{}",
             binding.key(),
@@ -609,7 +608,7 @@ impl DecisionRequest {
         );
         format!(
             "dr-{}",
-            crate::identity::lower_hex(Sha256::digest(seed.as_bytes()))
+            crate::identity::sha256_hex(seed.as_bytes())
                 .chars()
                 .take(16)
                 .collect::<String>()

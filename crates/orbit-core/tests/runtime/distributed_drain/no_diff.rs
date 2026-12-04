@@ -518,7 +518,7 @@ fn owner_refuses_a_no_diff_expected_skip_for_an_untagged_task() {
     handoff.candidate.delivery = HandoffDelivery::NoDiff {
         evidence: HandoffArtifactRef {
             path: path.into(),
-            sha256: sha256_hex(&serde_json::to_vec(&skip).unwrap()),
+            sha256: sha256_hex(serde_json::to_vec(&skip).unwrap()),
         },
     };
     let error = fixture.settle(&handoff).unwrap_err();
@@ -869,7 +869,7 @@ fn owner_refuses_changed_no_diff_evidence_base_or_missing_required_checks_withou
                     _ => "base_sha",
                 }] = json!("another-binding");
                 fixture.attach(&evidence.path, report.clone());
-                evidence.sha256 = sha256_hex(&serde_json::to_vec(&report).unwrap());
+                evidence.sha256 = sha256_hex(serde_json::to_vec(&report).unwrap());
             }
             "removed_tag" => {
                 let owner = &fixture.pair.wire.owner;
