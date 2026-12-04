@@ -538,7 +538,7 @@ pub(crate) fn hand_off_stopped_resident_at(
             "unknown: the stopped cycle died before finalization (process killed or lease expired)",
             None,
         )?;
-        super::cycle::set_resident_live_cycle(rt, task_id, Some(&live.cycle), None)?;
+        super::cycle::clear_resident_live_cycle(rt, task_id, &live.cycle)?;
     }
     let comments = task::get_task_comments(rt, task_id)?;
     let recorded = checkpoints(task_id, &comments);
