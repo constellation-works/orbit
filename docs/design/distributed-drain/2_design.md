@@ -844,7 +844,7 @@ owns delivery:
   as `Fail` and blocks the task [ORB-14274]), `provider` (the
   `provider_unavailable` case above), `baseline_red` (the `[baseline_red]` failure with its hold,
   from `claim_validate`), `transient` (`[transient_failure]`, which `claim_validate` raises for a
-  required command still network-inconclusive after its reruns on a base that is not red, which
+  required command still network-inconclusive after its reruns on a base that is neither red nor supervisor-stopped (a stopped base classes as `environment`), which
   the worker route stamps on an owner call that lost only to the owner's lock-wait deadline
   (`lock_busy`) [ORB-15088], or a leaf whose worker died and was reconciled `interrupted`) and
   `base_conflict` (a committed
