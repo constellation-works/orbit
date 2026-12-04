@@ -512,3 +512,19 @@ fn mcp_artifact_listing_remedy_is_advertised_beside_a_same_named_path() {
         "{message}"
     );
 }
+
+#[test]
+fn mcp_rejected_action_quoting_the_listing_remedy_is_echoed_verbatim() {
+    let workspace = McpWorkspace::init();
+    let mut client = workspace.serve();
+    let task_id = client.add_task("Quoted remedy", "Action quotes the listing remedy");
+    // The remedy is only a hint for `list`/`read`; inside a rejected action it
+    // is the caller's own text and is reported as sent.
+    let action = "x; to list task artifacts, use `orbit.task.show` with `fields: [\"artifacts\"]`";
+    let error = client.call_tool_err(
+        "orbit_task_artifact",
+        json!({"action": action, "id": task_id, "path": "orbit.task.show"}),
+    );
+    let message = error["message"].as_str().expect("message");
+    assert!(message.contains(&format!("action `{action}`")), "{message}");
+}
