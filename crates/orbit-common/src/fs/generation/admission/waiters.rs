@@ -5,6 +5,7 @@
 //! authority; these records only give its exclusive waiters priority.
 
 use fs2::FileExt;
+use orbit_types::identity::lower_hex;
 use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
 
@@ -66,11 +67,7 @@ impl ExclusiveWaiter {
         getrandom::fill(&mut nonce).map_err(|error| {
             refusal::upgrade_admission_refusal(UpgradeAdmissionRefusalKind::Other, error)
         })?;
-        let name = format!(
-            "{}-{}",
-            std::process::id(),
-            nonce.iter().map(|b| format!("{b:02x}")).collect::<String>()
-        );
+        let name = format!("{}-{}", std::process::id(), lower_hex(nonce));
         let staged = dir.join(format!("{name}.staged"));
         let path = dir.join(format!("{name}.waiting"));
         if !staged.starts_with(&dir) || !path.starts_with(&dir) {

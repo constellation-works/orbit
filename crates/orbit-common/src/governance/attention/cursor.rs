@@ -1,6 +1,7 @@
 //! Stateless atc1 cursor and canonical material fingerprints, shared by the
 //! local derivation and the federated aggregator so one cursor spans hosts.
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use orbit_types::identity::lower_hex;
 use orbit_types::tool::{AttentionCursorStatus, AttentionItem, AttentionKind};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -16,11 +17,7 @@ pub type Seen = BTreeSet<[u8; 8]>;
 
 /// First 8 bytes of SHA-256 as 16 lowercase hex digits.
 pub fn attention_digest(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .take(8)
-        .map(|b| format!("{b:02x}"))
-        .collect()
+    lower_hex(&Sha256::digest(bytes)[..8])
 }
 /// Item id `att_<kind>_<digest>`: the digest covers `[kind, machine_id, workspace_id, subject]`,
 /// so every source and the federated aggregator derive the same id for the same item.
