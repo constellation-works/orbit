@@ -499,6 +499,68 @@ fn observing_private_database_headers_creates_no_sidecars() {
     }
 }
 
+/// The last writer closes after the observation has inspected the sidecars and
+/// before its first query. Without a lock on the main file the writer's close
+/// checkpoints and unlinks both sidecars, and the query then recreates them.
+#[test]
+#[cfg(feature = "test-support")]
+fn observation_overlapping_the_last_writer_close_creates_no_sidecars() {
+    use orbit_common::storage::sqlite::{
+        open_observational, with_observation_hook_after_mode_selected,
+    };
+
+    let directory = tempfile::tempdir().expect("private fixture");
+    let path = directory.path().join("racing.db");
+    let writer = Connection::open(&path).expect("fixture writer");
+    writer
+        .pragma_update(None, "journal_mode", "wal")
+        .expect("journal mode");
+    writer
+        .execute_batch("CREATE TABLE fixture(value); INSERT INTO fixture VALUES(7);")
+        .expect("valid fixture");
+    let sidecars = ["-wal", "-shm"]
+        .map(|suffix| std::path::PathBuf::from(format!("{}{suffix}", path.display())));
+    assert!(sidecars.iter().all(|sidecar| sidecar.exists()));
+
+    let writer = std::rc::Rc::new(std::cell::RefCell::new(Some(writer)));
+    let closing = std::rc::Rc::clone(&writer);
+    let after_close = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let recorded = std::rc::Rc::clone(&after_close);
+    let hook_sidecars = sidecars.clone();
+    let opened = with_observation_hook_after_mode_selected(
+        move || {
+            // The last writer closes cleanly in the observation's blind spot.
+            if let Some(connection) = closing.borrow_mut().take() {
+                drop(connection);
+            }
+            *recorded.borrow_mut() = Some(hook_sidecars.each_ref().map(|sidecar| sidecar.exists()));
+        },
+        || open_observational(&path),
+    );
+    let present_after_close = after_close.borrow().expect("the hook must have run");
+
+    match opened {
+        Ok(opened) => {
+            let value: i64 = opened
+                .connection
+                .query_row("SELECT value FROM fixture", [], |row| row.get(0))
+                .expect("observation reads the committed row");
+            assert_eq!(value, 7);
+        }
+        Err(error) => assert!(
+            error.to_string().contains("cannot observe"),
+            "an unavailable observation must be actionable: {error}"
+        ),
+    }
+    for (sidecar, was_present) in sidecars.iter().zip(present_after_close) {
+        assert!(
+            was_present || !sidecar.exists(),
+            "the observation must not create {}",
+            sidecar.display()
+        );
+    }
+}
+
 /// A cleanly checkpointed WAL-mode database with no sidecars, plus the path.
 fn clean_wal_database(directory: &std::path::Path) -> std::path::PathBuf {
     let path = directory.join("inspected.db");
