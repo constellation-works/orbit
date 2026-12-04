@@ -259,8 +259,8 @@ pub(super) fn run_plugin_manifest_migration_once(
     }
     let marker = state_dir.join(PLUGIN_TOOL_NAME_MIGRATION_MARKER);
     // Keep the v1 lock path so overlapping binaries still serialize.
-    // The v3 marker re-runs the repair even if v1 or v2 marked a torn pair
-    // done. A v3 marker records that this pass completed. Its check is repeated
+    // The v4 marker re-runs the repair even if v1, v2 or v3 marked a torn pair
+    // done. A v4 marker records that this pass completed. Its check is repeated
     // inside the lock before any eligible rewrite.
     if marker.exists() {
         return;

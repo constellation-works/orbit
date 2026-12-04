@@ -22,11 +22,15 @@ const RENAMES: &[(&str, &str)] = &[
 
 const MIGRATION_MARKER: &str = "tool-family-names-v1.migrated";
 
-const PLUGIN_MIGRATION_MARKER: &str = "plugin-tool-family-names-v3.migrated";
+const PLUGIN_MIGRATION_MARKER: &str = "plugin-tool-family-names-v4.migrated";
 
 // The intermediate scanner published this marker without recognizing a
 // historical rewrite.
 const PLUGIN_V2_MIGRATION_MARKER: &str = "plugin-tool-family-names-v2.migrated";
+
+// The receipt-backed scanner published this marker after skipping a pre-receipt
+// rewrite it could not reconstruct.
+const PLUGIN_V3_MIGRATION_MARKER: &str = "plugin-tool-family-names-v3.migrated";
 
 const AUTO_TASK_MIGRATION_MARKER: &str = "auto-task-tool-family-names-v2.migrated";
 const MIGRATION_LEDGER: &str = "tool-name-migrations.jsonl";
@@ -109,6 +113,7 @@ impl Fixture {
         for (root, name) in [
             (&self.global, PLUGIN_MIGRATION_MARKER),
             (&self.global, PLUGIN_V2_MIGRATION_MARKER),
+            (&self.global, PLUGIN_V3_MIGRATION_MARKER),
             (&self.global, MIGRATION_MARKER),
             (&self.workspace, MIGRATION_MARKER),
             (&self.workspace, AUTO_TASK_MIGRATION_MARKER),
@@ -828,20 +833,31 @@ fn pre_receipt_plugin_comment_rewrite_recovers_without_a_retained_original() {
                 .exists(),
             "no original may be retained"
         );
+        // The receipt-backed pass skipped this pair and still published its
+        // completion marker, which stays in place.
+        let v3_marker = fixture
+            .global
+            .join("state")
+            .join(PLUGIN_V3_MIGRATION_MARKER);
+        std::fs::write(&v3_marker, "2026-01-01T00:00:00Z\n").unwrap();
 
+        // Ordinary writable opens reconcile the digest without removing a marker.
         drop(fixture.open());
-        let runtime = fixture.open();
-        if case == "authentic" {
-            assert_callback_loads(&runtime, &historical);
-        } else {
-            let plugin = callback_plugin(&runtime);
-            assert_eq!(plugin.status, orbit_types::plugin::PluginStatus::Inactive);
-            assert_eq!(plugin.manifest_digest, digest);
+        for _ in 0..2 {
+            let runtime = fixture.open();
+            if case == "authentic" {
+                assert_callback_loads(&runtime, &historical);
+            } else {
+                let plugin = callback_plugin(&runtime);
+                assert_eq!(plugin.status, orbit_types::plugin::PluginStatus::Inactive);
+                assert_eq!(plugin.manifest_digest, digest);
+            }
+            assert_eq!(
+                std::fs::read_to_string(install.join("plugin.yaml")).unwrap(),
+                on_disk
+            );
         }
-        assert_eq!(
-            std::fs::read_to_string(install.join("plugin.yaml")).unwrap(),
-            on_disk
-        );
+        assert!(v3_marker.exists(), "the earlier marker is never removed");
     }
 }
 

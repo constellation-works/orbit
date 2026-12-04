@@ -55,9 +55,10 @@ pub(crate) const TOOL_NAME_MIGRATION_LEDGER: &str = "tool-name-migrations.jsonl"
 const TOOL_NAME_MIGRATION_MARKER: &str = "tool-family-names-v1.migrated";
 
 /// Revisit plugin pairs earlier passes could incorrectly mark complete,
-/// including a v2 marker an intermediate scanner published without matching
-/// the historical rewrite. A v2 marker proves nothing about the current scan.
-const PLUGIN_TOOL_NAME_MIGRATION_MARKER: &str = "plugin-tool-family-names-v3.migrated";
+/// including a v2 or v3 marker published after a scan that skipped a
+/// pre-receipt rewrite it could not yet reconstruct. An earlier marker proves
+/// nothing about the current scan.
+const PLUGIN_TOOL_NAME_MIGRATION_MARKER: &str = "plugin-tool-family-names-v4.migrated";
 
 /// Revisit auto-task provenance pairs the old pass could mark complete.
 const AUTO_TASK_TOOL_NAME_MIGRATION_MARKER: &str = "auto-task-tool-family-names-v2.migrated";
