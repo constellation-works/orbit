@@ -8,6 +8,7 @@ use orbit_common::{Env, env_vars};
 
 use orbit_common::security::redaction::{
     argv_redactor, redact_all_and_home, redact_secret_values_text,
+    redact_secret_values_with_redactor,
 };
 use orbit_engine::activity_job::ScriptSnapshot;
 use orbit_engine::{ScriptStepEnd, ScriptStepOutputs, ScriptStepRan, ScriptStepRequest};
@@ -191,13 +192,13 @@ pub(super) fn run_in_scratch(plan: RunPlan<'_>) -> Result<ScriptStepRan, Refusal
     );
     argv.extend(args.iter().cloned());
 
-    // Passed values are masked before the argv patterns run. A pattern that
-    // matches part of a passed value would otherwise rewrite that part first,
-    // and the literal scan would then miss the rest of the value's span.
+    // Passed values and argv credential patterns are both matched against each
+    // original argument and merged across overlapping spans, so neither pass
+    // can split the other's match.
     let secrets = passed.values();
     record.argv = argv
         .iter()
-        .map(|argument| argv_redactor().apply_str(&redact_secret_values_text(argument, &secrets)))
+        .map(|argument| redact_secret_values_with_redactor(argument, &secrets, argv_redactor()))
         .collect();
 
     let mut env = script_env_with_env(process_env, request, asset.digest.as_str(), grant, &mount);
