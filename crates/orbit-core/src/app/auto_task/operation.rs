@@ -315,7 +315,7 @@ fn delete(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Value, Orbit
 /// owns the unconditional, cursor-neutral behavior.
 fn mint(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Value, OrbitError> {
     let task = super::crud::auto_task_mint(runtime, &input.required_string("name")?)?;
-    crate::adapter::tool_host::json::serialize_task(runtime, &task)
+    crate::app::task::serialize_task(runtime, &task)
 }
 
 /// Recover a delivery consumer stalled by settings or rebased history.

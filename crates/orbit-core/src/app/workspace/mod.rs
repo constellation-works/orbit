@@ -63,7 +63,6 @@ use crate::{Core, ShipMode};
 use preset::AppliedWorkspacePreset;
 
 // Surface re-exports: what the CLI, dashboard and composition name from this subject.
-pub use crate::adapter::HubCoordinationExecutor;
 pub use crate::bootstrap::init::{
     InitOptions, allocated_task_prefix, init_global, init_workspace_at_root,
 };
@@ -87,9 +86,9 @@ pub use orbit_runtime::{
 pub use preset::WorkspacePreset;
 pub(crate) use product_profile::ProductProfile;
 pub use register::{
-    CheckoutRegistration, DashboardRegistration, RegisterRefusal, RegisterReplicaError,
-    RegisteredCheckout, RegisteredReplica, ReplicaRegistration, ReplicaWorkspace,
-    record_register_denied, register_checkout, register_replica,
+    CheckoutRegistration, DashboardRegistration, HubCoordinationExecutor, RegisterRefusal,
+    RegisterReplicaError, RegisteredCheckout, RegisteredReplica, ReplicaRegistration,
+    ReplicaWorkspace, record_register_denied, register_checkout, register_replica,
 };
 pub use replica_report::{
     READINESS_ROWS, ReadinessRow, ReadinessState, ReplicaReadiness, refuse_non_replica,

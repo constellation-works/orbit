@@ -43,18 +43,18 @@ struct StoredWaitGrant {
 }
 
 /// A redeemed grant: what one shell may read.
-pub(crate) struct AttentionWaitScope(StoredWaitGrant);
+pub(super) struct AttentionWaitScope(StoredWaitGrant);
 
 impl AttentionWaitScope {
     /// Redeem `token`, or refuse it as `capability_denied`. A missing,
     /// unknown or expired token is never read as clean.
-    pub(crate) fn redeem(global_root: &Path, token: &str) -> Result<Self, OrbitError> {
+    pub(super) fn redeem(global_root: &Path, token: &str) -> Result<Self, OrbitError> {
         redeem_wait_grant(global_root, token, Utc::now()).map(Self)
     }
 
     /// Refuse an input that reaches past the grant: the whole host, other
     /// hosts, grant minting, or a workspace the grant does not name.
-    pub(crate) fn check_input(&self, input: &Value) -> Result<(), OrbitError> {
+    pub(super) fn check_input(&self, input: &Value) -> Result<(), OrbitError> {
         for field in ["all", "host", "wait_grant", "candidate_read"] {
             if input.get(field).is_some_and(|value| !value.is_null()) {
                 return Err(OrbitError::CapabilityDenied(format!(
@@ -76,7 +76,7 @@ impl AttentionWaitScope {
 
     /// Refuse a response whose echoed scope is not wholly inside the grant,
     /// whichever way the selector resolved.
-    pub(crate) fn check_response(&self, response: &Value) -> Result<(), OrbitError> {
+    pub(super) fn check_response(&self, response: &Value) -> Result<(), OrbitError> {
         let read = response["filters"]["workspace"]
             .as_array()
             .map(Vec::as_slice)

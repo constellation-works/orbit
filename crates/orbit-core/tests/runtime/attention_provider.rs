@@ -7,6 +7,8 @@ use orbit_types::tool::{McpCapability, ToolSessionContext};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
+use crate::attention_wait::wait_with_grant;
+
 fn session() -> ToolSessionContext {
     ToolSessionContext {
         effective_capabilities: [McpCapability::Operator].into(),
@@ -1095,15 +1097,14 @@ fn ci_red_wait_wakes_when_degraded_workflow_membership_changes() {
     );
     std::fs::write(&gh, script).unwrap();
 
-    let outcome = fixture
-        .runtime
-        .attention_wait(
-            &token,
-            json!({"since": cursor, "kind": "ci_red"}),
-            "20s",
-            Some("5s"),
-        )
-        .unwrap();
+    let outcome = wait_with_grant(
+        &fixture.runtime,
+        &token,
+        json!({"since": cursor, "kind": "ci_red"}),
+        "20s",
+        Some("5s"),
+    )
+    .unwrap();
     assert_eq!(
         outcome.status,
         AttentionWaitStatus::DegradedChanged,
@@ -1124,15 +1125,14 @@ fn ci_red_wait_wakes_when_degraded_workflow_membership_changes() {
 
     // The same membership and no new item keeps waiting to the deadline.
     let cursor = response["cursor"]["next"].as_str().unwrap().to_owned();
-    let outcome = fixture
-        .runtime
-        .attention_wait(
-            &token,
-            json!({"since": cursor, "kind": "ci_red"}),
-            "6s",
-            Some("5s"),
-        )
-        .unwrap();
+    let outcome = wait_with_grant(
+        &fixture.runtime,
+        &token,
+        json!({"since": cursor, "kind": "ci_red"}),
+        "6s",
+        Some("5s"),
+    )
+    .unwrap();
     assert_eq!(outcome.status, AttentionWaitStatus::TimedOut);
 }
 
@@ -1163,15 +1163,14 @@ fn ci_red_wait_keeps_polling_when_provider_diagnostic_changes() {
     );
     std::fs::write(&gh, script).unwrap();
 
-    let outcome = fixture
-        .runtime
-        .attention_wait(
-            &token,
-            json!({"since": cursor, "kind": "ci_red"}),
-            "6s",
-            Some("5s"),
-        )
-        .unwrap();
+    let outcome = wait_with_grant(
+        &fixture.runtime,
+        &token,
+        json!({"since": cursor, "kind": "ci_red"}),
+        "6s",
+        Some("5s"),
+    )
+    .unwrap();
     assert_eq!(
         outcome.status,
         AttentionWaitStatus::TimedOut,
@@ -1280,15 +1279,14 @@ fn ci_red_wait_wakes_when_same_named_degraded_workflows_swap() {
     );
     std::fs::write(&gh, script).unwrap();
 
-    let outcome = fixture
-        .runtime
-        .attention_wait(
-            &token,
-            json!({"since": cursor, "kind": "ci_red"}),
-            "20s",
-            Some("5s"),
-        )
-        .unwrap();
+    let outcome = wait_with_grant(
+        &fixture.runtime,
+        &token,
+        json!({"since": cursor, "kind": "ci_red"}),
+        "20s",
+        Some("5s"),
+    )
+    .unwrap();
     assert_eq!(
         outcome.status,
         AttentionWaitStatus::DegradedChanged,

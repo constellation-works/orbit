@@ -12,9 +12,6 @@ mod evolution_tools;
 mod experiment_tools;
 mod friction_tools;
 mod host;
-mod hub_registry;
-pub(crate) mod input;
-pub(crate) mod json;
 mod memory_tools;
 mod notice_tools;
 mod pipeline_tools;
@@ -27,4 +24,3 @@ mod workflow_tools;
 mod workspace_claim_tools;
 
 pub(crate) use host::{ToolHostRun, build_orbit_tool_host};
-pub use hub_registry::HubCoordinationExecutor;

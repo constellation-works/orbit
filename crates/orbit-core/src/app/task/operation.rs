@@ -14,9 +14,9 @@ use super::show::show;
 use super::write::TaskWriteOutput;
 use super::{TaskJobPort, TaskReviewPort, ToolCall};
 use crate::OrbitRuntime;
-use crate::adapter::tool_host::json::serialize_error;
 use crate::app::port::{TaskJob, TaskReview};
 use crate::app::task;
+use crate::app::tool_fields::serialize_error;
 use crate::unit::landing;
 
 /// Run one migrated task verb. A write also answers the id it persisted, for

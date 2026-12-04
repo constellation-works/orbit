@@ -53,9 +53,8 @@ use query::{
     ATTENTION_AGE_BUMP_HOURS, ATTENTION_CI_CACHE_SECONDS, ATTENTION_RUN_STUCK_AFTER_MINUTES,
     ATTENTION_RUN_WINDOW_HOURS, ATTENTION_SOURCE_TIMEOUT_SECONDS,
 };
-pub(crate) use wait::wait_for_attention_delta;
-pub use wait::{AttentionWaitOutcome, AttentionWaitStatus};
-pub(crate) use wait_grant::AttentionWaitScope;
+
+pub use wait::{AttentionWaitOutcome, AttentionWaitStatus, wait_with_grant};
 
 /// What the attention app can be asked to do.
 pub enum Command {
@@ -134,7 +133,8 @@ impl App for AttentionApp {
                     .orbit_attention_wait_token()
                     .and_then(std::ffi::OsStr::to_str)
                     .unwrap_or_default();
-                Outcome::Waited(runtime.attention_wait(
+                Outcome::Waited(wait_with_grant(
+                    core,
                     token,
                     Value::Object(fields),
                     &timeout,

@@ -19,7 +19,7 @@
 //!   [`Command::Record`].
 //!
 //! Decision commands call the flows in `decision` and `decision_channel`.
-//! The tool dispatch shares the tool host's input and JSON helpers.
+//! Its tool-field parsers and JSON projections live in `input.rs` and `json.rs`.
 //!
 //! Tier: core. Names: none.
 
@@ -81,7 +81,9 @@ mod grant;
 mod handoff_claim;
 mod helpers;
 mod human_format;
+mod input;
 mod job_port;
+mod json;
 mod legacy_decision;
 mod light_delivery;
 mod lint;
@@ -277,9 +279,11 @@ pub(crate) use helpers::{
     implementation_label, is_automation_actor,
 };
 pub(crate) use human_format::human_task_format_warnings;
+pub(crate) use input::parse_artifacts;
 pub(crate) use job_port::{
     CrewPools, DeliveryCompletion, NativePublicationIdentity, TaskJobPort, TaskPageRunReads,
 };
+pub(crate) use json::serialize_task;
 pub(crate) use light_delivery::owner_light_delivery;
 pub(crate) use light_delivery::{
     carries, light_delivery_decision, record_light_delivery, review_skip_decisions,

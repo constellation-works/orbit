@@ -1782,6 +1782,24 @@ for moved_app in notice search evolution crew_memory resident; do
   fi
 done
 
+# [ORB-31663] `task`, `auto_task`, `workspace` and `attention` once reached up
+# into the adapter for the tool host's task parsers and JSON projections, the
+# hub registry executor and the shell attention wait. Those now live in `app/`
+# (`app/task/{input,json}.rs`, `app/workspace/register/hub_registry.rs`,
+# `app/attention/wait.rs`), so none of the four may import `adapter` or call an
+# inherent `OrbitRuntime` method the adapter defines.
+for adapter_free_app in task auto_task workspace attention; do
+  if [[ ! -d "$core_src/app/$adapter_free_app" ]]; then
+    echo "dependency scan path missing: $core_src/app/$adapter_free_app" >&2
+    exit 1
+  fi
+  if ! super_chains_into "$core_src/app" "$adapter_free_app" 'crate::adapter' named-path ||
+    ! inherent_calls_into "$core_src/app" "$adapter_free_app" 'adapter' '' '' "$core_src"; then
+    echo "orbit-core app::${adapter_free_app} must not import adapter or call its inherent OrbitRuntime methods"
+    fail=1
+  fi
+done
+
 # Task flows keep the lower-module rules: none names a module above task,
 # whether `tag_instructions`, `app::automation`, `app::run`, `app::agent`,
 # `app::codebase`, `app::resident`, `app::notice`, `app::search`,

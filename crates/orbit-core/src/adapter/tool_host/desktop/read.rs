@@ -178,7 +178,7 @@ fn task(
         runtime, &id, comments, history, artifacts, limit, session,
     )?;
     let mut value = serde_json::to_value(snapshot)
-        .map_err(super::super::json::serialize_error("desktop task"))?;
+        .map_err(crate::app::tool_fields::serialize_error("desktop task"))?;
     if let Some(url) = runtime.task_permalink_url(&id) {
         value["url"] = serde_json::Value::String(url);
     }
@@ -268,7 +268,7 @@ fn run(runtime: &OrbitRuntime, input: &Value, limit: usize) -> Result<Value, Orb
         state.as_ref(),
         progress.provider_processes.last(),
     ))
-    .map_err(super::super::json::serialize_error(
+    .map_err(crate::app::tool_fields::serialize_error(
         "serialize agent invocation result",
     ))?;
     bound_bounded_agent_invocation_answer(

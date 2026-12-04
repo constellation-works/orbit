@@ -1,7 +1,5 @@
+use super::input::{parse_optional_task_origin, parse_task_type};
 use crate::OrbitRuntime;
-use crate::adapter::tool_host::input::{
-    parse_optional_task_origin, parse_task_priority, parse_task_type,
-};
 use crate::app::task::TaskAutomationPort;
 use crate::app::task::TaskFieldProjection;
 use crate::app::task::{self, parse_task_status};
@@ -9,6 +7,7 @@ use crate::app::task::{
     TaskEligibilityQuery, TaskListFilter, TaskListHydration, TaskListQuery, TaskOsReadout, TaskRow,
     task_listing_field_json,
 };
+use crate::app::tool_fields::parse_task_priority;
 use orbit_common::OrbitError;
 use orbit_common::governance::operation::OperationInput;
 use orbit_types::task::{
@@ -119,7 +118,7 @@ pub(super) fn list(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Val
                 })
                 .transpose()?,
             path: input.optional_string("path")?,
-            limit: crate::adapter::tool_host::input::task_list_limit(input.as_value())?,
+            limit: super::input::task_list_limit(input.as_value())?,
             hydration: if compact {
                 TaskListHydration::EnvelopeOnly
             } else {
@@ -287,7 +286,7 @@ pub(super) fn eligible(
         &TaskEligibilityQuery {
             statuses: statuses(input)?,
             path: input.optional_string("path")?,
-            limit: crate::adapter::tool_host::input::task_list_limit(input.as_value())?,
+            limit: super::input::task_list_limit(input.as_value())?,
         },
     )?;
     let mut payload = Map::new();
