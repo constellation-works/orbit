@@ -285,10 +285,11 @@ result without the right code is refused as `[image_not_seen]`, a retryable
 step failure. Each check emits an `activity.image_canary_checked` audit
 event. The canary proves delivery, not judgement.
 
-A crew whose newest two or more checks all missed is held for visual work
-until 30 minutes after its last miss. The hold doubles with each further miss,
-up to 24 hours, and the next passing check clears it. Probes and deliveries
-both count.
+The probe reports a visual hold on a crew's row when its newest two or more
+canary checks all missed. The initial backoff lasts 30 minutes after the last
+miss; each further miss doubles it, up to 24 hours, and a passing check clears
+the hold. This reported status alone does not exclude the crew from image-input
+dispatch. Probes and deliveries both count.
 
 ## What this is not
 
