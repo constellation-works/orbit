@@ -28,12 +28,16 @@ async fn successful_clock_change_with_failed_follow_up_read_is_audited_and_unkno
         ("ORBIT_AGENT_MODEL", Some("orbit-web-test")),
     ]);
     let runtime = Arc::new(FixtureRuntime::in_memory().expect("build runtime"));
-    orbit_registry::ensure_machine_identity(&runtime.global_root(), || {
-        Ok(orbit_registry::NewMachineIdentity {
-            name: "clock-fixture".to_string(),
-            task_prefix: "CF".to_string(),
-        })
-    })
+    orbit_registry::ensure_machine_identity(
+        &orbit_common::Env::capture(),
+        &runtime.global_root(),
+        || {
+            Ok(orbit_registry::NewMachineIdentity {
+                name: "clock-fixture".to_string(),
+                task_prefix: "CF".to_string(),
+            })
+        },
+    )
     .expect("ensure machine identity");
     let state = DashboardState::single(Arc::new(fixture_core(&runtime)));
     state.set_operator_session(true);
@@ -121,12 +125,16 @@ async fn routine_health_clock_token_for_each_status_combination() {
         return;
     }
     let runtime = Arc::new(FixtureRuntime::in_memory().expect("build runtime"));
-    orbit_registry::ensure_machine_identity(&runtime.global_root(), || {
-        Ok(orbit_registry::NewMachineIdentity {
-            name: "clock-fixture".to_string(),
-            task_prefix: "CF".to_string(),
-        })
-    })
+    orbit_registry::ensure_machine_identity(
+        &orbit_common::Env::capture(),
+        &runtime.global_root(),
+        || {
+            Ok(orbit_registry::NewMachineIdentity {
+                name: "clock-fixture".to_string(),
+                task_prefix: "CF".to_string(),
+            })
+        },
+    )
     .expect("ensure machine identity");
     // (enabled, running, schedulable, issue, health): a reported issue alone
     // does not change the dashboard's token.
@@ -195,12 +203,16 @@ async fn routine_health_clock_token_for_each_status_combination() {
 #[cfg(unix)]
 fn clock_fixture(operator: bool) -> (Arc<FixtureRuntime>, DashboardState, String) {
     let runtime = Arc::new(FixtureRuntime::in_memory().expect("build runtime"));
-    orbit_registry::ensure_machine_identity(&runtime.global_root(), || {
-        Ok(orbit_registry::NewMachineIdentity {
-            name: "clock-fixture".to_string(),
-            task_prefix: "CF".to_string(),
-        })
-    })
+    orbit_registry::ensure_machine_identity(
+        &orbit_common::Env::capture(),
+        &runtime.global_root(),
+        || {
+            Ok(orbit_registry::NewMachineIdentity {
+                name: "clock-fixture".to_string(),
+                task_prefix: "CF".to_string(),
+            })
+        },
+    )
     .expect("ensure machine identity");
     let state = DashboardState::single(Arc::new(fixture_core(&runtime)));
     state.set_operator_session(operator);

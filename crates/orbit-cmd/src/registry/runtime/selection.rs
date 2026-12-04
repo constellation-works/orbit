@@ -579,8 +579,11 @@ pub(super) fn replica_owner_for_binding(
         .flatten()
 }
 
-pub(super) fn workspace_root_hint(cwd: &Path) -> Option<WorkspaceRootHint> {
-    let registry = workspace_registry::load_registry().ok()?;
+pub(super) fn workspace_root_hint(
+    env: &orbit_common::Env,
+    cwd: &Path,
+) -> Option<WorkspaceRootHint> {
+    let registry = workspace_registry::load_registry(env).ok()?;
     checkout_root_hint(&registry, cwd)
 }
 
@@ -603,8 +606,11 @@ pub(super) fn checkout_root_hint(
 /// checkout must not capture a new child repository before Core's Git-bounded
 /// walk-up gets a chance to select `<child>/.orbit`. An explicit path override
 /// rooted inside the child repository remains authoritative.
-pub(super) fn bootstrap_workspace_root_hint(cwd: &Path) -> Option<WorkspaceRootHint> {
-    let registry = workspace_registry::load_registry().ok()?;
+pub(super) fn bootstrap_workspace_root_hint(
+    env: &orbit_common::Env,
+    cwd: &Path,
+) -> Option<WorkspaceRootHint> {
+    let registry = workspace_registry::load_registry(env).ok()?;
     let checkout = workspace_registry::find_checkout_by_path(&registry, cwd)?;
     if checkout_crosses_nested_git_boundary(checkout, cwd) {
         return None;

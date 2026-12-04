@@ -310,11 +310,8 @@ pub fn rebind_checkout_directory(
 }
 
 fn validate_target_git(target: &Path, remote: Option<&str>) -> Result<(), OrbitError> {
-    let root = run_git(
-        &orbit_core::app::host::composition_env(),
-        target,
-        &["rev-parse", "--show-toplevel"],
-    )?;
+    let env = orbit_core::app::host::composition_env();
+    let root = run_git(&env, target, &["rev-parse", "--show-toplevel"])?;
     if !root.success
         || Path::new(root.stdout.trim()).canonicalize()? != target
         || !target.join(".git").is_dir()
@@ -324,11 +321,7 @@ fn validate_target_git(target: &Path, remote: Option<&str>) -> Result<(), OrbitE
             target.display()
         )));
     }
-    let origin = run_git(
-        &orbit_core::app::host::composition_env(),
-        target,
-        &["remote", "get-url", "origin"],
-    )?;
+    let origin = run_git(&env, target, &["remote", "get-url", "origin"])?;
     let Some(remote) = remote else {
         return Err(refused(
             "workspace has no registered source remote; bind its source identity before moving it",

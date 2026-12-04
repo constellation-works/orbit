@@ -220,7 +220,7 @@ impl Fixture {
             )
             .unwrap();
         }
-        orbit_registry::ensure_machine_identity(&global, || {
+        orbit_registry::ensure_machine_identity(&orbit_common::Env::capture(), &global, || {
             Ok(orbit_registry::NewMachineIdentity {
                 name: machine_name.into(),
                 task_prefix: task_prefix.into(),

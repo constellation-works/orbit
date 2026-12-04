@@ -27,7 +27,12 @@ fn a_client_running_as_an_agent_never_propagates_operator() {
         let _agent = as_an_agent(marker, value);
 
         assert_eq!(
-            remote_serve_command("hm_machine", None, McpSessionAuthority::Operator),
+            remote_serve_command(
+                &orbit_common::Env::capture(),
+                "hm_machine",
+                None,
+                McpSessionAuthority::Operator
+            ),
             "orbit mcp serve --remote-caller-machine-id 'hm_machine'",
             "{marker} must suppress operator propagation"
         );

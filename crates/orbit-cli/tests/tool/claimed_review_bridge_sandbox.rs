@@ -1229,6 +1229,7 @@ fn sandbox_fixture() {
             FederatedMcpHost::new(
                 vec![Destination::ssh("isolated-owner", &owner_machine)],
                 Arc::new(SshDestinationProbe::new(
+                    &orbit_common::Env::capture(),
                     follower_machine.clone(),
                     Duration::from_secs(60),
                     Duration::from_secs(60),
