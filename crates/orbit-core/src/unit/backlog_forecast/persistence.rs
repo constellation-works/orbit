@@ -9,8 +9,15 @@ use crate::OrbitRuntime;
 
 /// At most one stored forecast per workspace per this many minutes.
 pub(super) const STORE_INTERVAL_MINUTES: i64 = 60;
+
 /// Stored forecasts the scoring pass reads, newest first.
 pub(super) const SCORED_FORECASTS: usize = 60;
+
+/// Additional current-model forecasts inside the 90-day observation window
+/// that scoring loads when they hold a `(task_id, complexity)` pair's earliest
+/// not-started forecast before the newest [`SCORED_FORECASTS`] rows.
+pub(super) const SCORED_WINDOW_FORECASTS: usize = 240;
+
 /// The key in a stored row's `result_json` holding the whole response as it
 /// was computed at store time. Rows stored before it have only the forecast
 /// quantiles, which scoring reads; the key is additive and scoring ignores it.
