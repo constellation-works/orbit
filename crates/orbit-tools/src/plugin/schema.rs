@@ -3,6 +3,7 @@
 //! registry, `orbit tool show` and the MCP adapter all speak parameters; a
 //! manifest speaks JSON Schema.
 
+use jsonschema::Draft;
 use orbit_common::governance::tool_schema::tool_input_schema_for;
 use orbit_types::tool::ToolParam;
 use serde_json::{Map, Value};
@@ -208,16 +209,36 @@ pub fn input_schema_from_params(tool_name: &str, params: &[ToolParam]) -> Value 
     Value::Object(schema)
 }
 
-/// Compile a plugin schema. A schema without `$schema`, or with an
-/// unrecognized one, keeps the Draft 7 semantics plugin manifests have always
-/// been checked against; a known draft URI selects that draft.
+/// Compile a plugin schema. A schema without `$schema`, with an unrecognized
+/// one or with the versionless `json-schema.org/schema` URI keeps the Draft 7
+/// semantics plugin manifests have always been checked against; a versioned
+/// draft URI selects that draft.
 pub(crate) fn compile_validator(
     schema: &Value,
 ) -> Result<jsonschema::Validator, jsonschema::ValidationError<'static>> {
-    use jsonschema::Draft;
-    let draft = match Draft::Draft7.detect(schema) {
+    let draft = select_draft(schema);
+    jsonschema::options().with_draft(draft).build(schema)
+}
+
+/// The draft an author's schema compiles under. No `$schema`, an unrecognized
+/// one and the versionless `json-schema.org/schema` URI (which the crate maps
+/// to its moving default, 2020-12) all keep Draft 7; a Draft 7, 2019-09 or
+/// 2020-12 URI selects that draft.
+fn select_draft(schema: &Value) -> Draft {
+    let versionless = schema
+        .get("$schema")
+        .and_then(Value::as_str)
+        .is_some_and(|uri| {
+            matches!(
+                uri.trim_end_matches('#'),
+                "http://json-schema.org/schema" | "https://json-schema.org/schema"
+            )
+        });
+    if versionless {
+        return Draft::Draft7;
+    }
+    match Draft::Draft7.detect(schema) {
         Draft::Unknown => Draft::Draft7,
         draft => draft,
-    };
-    jsonschema::options().with_draft(draft).build(schema)
+    }
 }

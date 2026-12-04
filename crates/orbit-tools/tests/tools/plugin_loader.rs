@@ -306,6 +306,75 @@ fn referenced_yaml_schema_resolves_aliases_and_reports_invalid_yaml() {
     assert_eq!(manifest_field(error), "spec.tools[0].input_schema.$ref");
 }
 
+/// Load the design example with `status` carrying `output_schema` (flow YAML)
+/// and return what its compiled output schema says about `instance`.
+fn status_output_violations(output_schema: &str, instance: &serde_json::Value) -> Option<String> {
+    let temp = scratch_example();
+    rewrite_manifest(
+        temp.path(),
+        "input_schema: { type: object, properties: { repository: { type: string } } }",
+        &format!(
+            "input_schema: {{ type: object, properties: {{ repository: {{ type: string }} }} }}\n      output_schema: {output_schema}"
+        ),
+    );
+    let loaded = load_plugin_dir(temp.path()).expect("schema loads");
+    let tool = loaded
+        .tools
+        .iter()
+        .find(|tool| tool.verb == "status")
+        .expect("status tool");
+    tool.output_schema
+        .as_ref()
+        .expect("compiled output schema")
+        .violations(instance)
+}
+
+#[test]
+fn versionless_schema_uri_keeps_draft_7_tuples_and_formats() {
+    for uri in [
+        "http://json-schema.org/schema#",
+        "http://json-schema.org/schema",
+        "https://json-schema.org/schema#",
+        "https://json-schema.org/schema",
+    ] {
+        let tuple = format!(
+            "{{ $schema: \"{uri}\", type: array, items: [{{ type: integer }}, {{ type: string }}] }}"
+        );
+        assert_eq!(
+            status_output_violations(&tuple, &serde_json::json!([1, "a"])),
+            None,
+            "{uri}"
+        );
+        assert!(
+            status_output_violations(&tuple, &serde_json::json!(["a", 1])).is_some(),
+            "{uri} checks each tuple position"
+        );
+        let email = format!("{{ $schema: \"{uri}\", type: string, format: email }}");
+        assert!(
+            status_output_violations(&email, &serde_json::json!("not an email")).is_some(),
+            "{uri} asserts formats"
+        );
+    }
+}
+
+#[test]
+fn explicit_2019_09_and_2020_12_schema_uris_still_select_their_drafts() {
+    // `prefixItems` and `dependentRequired` are ignored by Draft 7, so a
+    // violation here proves the named draft compiled the schema.
+    let prefix = "{ $schema: \"https://json-schema.org/draft/2020-12/schema\", \
+                  prefixItems: [{ type: integer }] }";
+    assert!(status_output_violations(prefix, &serde_json::json!(["a"])).is_some());
+    let dependent = "{ $schema: \"https://json-schema.org/draft/2019-09/schema\", \
+                     dependentRequired: { a: [b] } }";
+    assert!(status_output_violations(dependent, &serde_json::json!({"a": 1})).is_some());
+    let draft7 = "{ $schema: \"http://json-schema.org/draft-07/schema#\", \
+                  prefixItems: [{ type: integer }] }";
+    assert_eq!(
+        status_output_violations(draft7, &serde_json::json!(["a"])),
+        None
+    );
+}
+
 #[test]
 fn rejects_a_ref_escaping_the_plugin_root() {
     let temp = tempfile::tempdir().expect("tempdir");
