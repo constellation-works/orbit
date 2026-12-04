@@ -25,8 +25,8 @@ csv = "1"
 orbit-cmd = { path = "../orbit-cmd" }
 orbit-common = { path = "../orbit-common" }
 orbit-config = { path = "../orbit-config" }
-orbit-types = { path = "../orbit-types" }
-orbit-core = { path = "../orbit-core", features = ["clap"] }
+orbit-types = { path = "../orbit-types", features = ["clap"] }
+orbit-core = { path = "../orbit-core" }
 orbit-mcp = { path = "../orbit-mcp" }
 orbit-registry = { path = "../orbit-registry" }
 orbit-web = { path = "../orbit-web" }
