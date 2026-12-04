@@ -36,6 +36,9 @@ pub mod doctor_host;
 
 pub mod hosts;
 
+#[cfg(target_os = "linux")]
+pub mod linux_host;
+
 pub mod log_format;
 
 pub mod mcp_clients;

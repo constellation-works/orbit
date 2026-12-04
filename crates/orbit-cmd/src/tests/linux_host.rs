@@ -4,7 +4,7 @@ use orbit_core::bootstrap::linux_sandbox_host::{
 };
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use super::super::linux_host::{
+use crate::linux_host::{
     Host, probe_intended_probe_user as intended_probe_user, probe_prepare_with as prepare_with,
     probe_profile_is_loaded as profile_is_loaded, probe_profile_source, probe_profile_target,
 };
