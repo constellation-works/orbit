@@ -136,7 +136,7 @@ may show the decided envelope while its history is still being applied.
 The lease's name is not synced, which keeps every sync out of the section. A host crash can
 therefore lose a lease whose decision survived, so opening a partition's boundary, which every
 process does before it reads, replays any unsettled row whose lease nobody holds. Detection
-never rests on lease files or the legacy marker alone: the interrupted check, the sidecar
+never rests on lease files or the pending marker alone: the interrupted check, the sidecar
 fast path's nothing-to-recover check and pending recovery all also consult the unsettled
 journal rows and probe each row's lease. A
 compensation or replay that fails leaves the lease dead and returns the error: the partition
@@ -227,10 +227,10 @@ registry) refuses construction with a recovery-required error instead of exposin
 unapplied task, history, comment, artifact or reservation sidecars as settled. Reads
 through a composed handle likewise settle or fail before exposing state, never serving
 the old sidecars while recovery is owed. The task and
-reservation stores come from the same composition; the uncoordinated reservation factory
-has been removed. A durable `.task-commit-required` marker makes legacy task compositions
-refuse access to a coordinated partition, including compositions opened before activation.
-There is no automatic downgrade. Maintenance/import operations must be quiesced separately.
+reservation stores come from the same composition. The durable
+`.task-commit-required` marker binds an activated partition to its coordination journal,
+and a composition opened against a different journal is rejected. Maintenance/import
+operations must be quiesced separately.
 
 Ordinary operations remain concurrent under shared host and partition locks. An admission
 section excludes its own partition's writers. It excludes writers across the host registry
