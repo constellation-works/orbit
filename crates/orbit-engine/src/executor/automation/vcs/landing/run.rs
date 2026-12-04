@@ -272,6 +272,25 @@ fn settle_failure<H: ReviewGate + ?Sized>(
         });
         return hold_forge_unavailable(host, pass, &observation, &reason, error);
     }
+    // A lock that stayed held past its deadline decided nothing: with no
+    // intent published and no check recovery requested, no external write was
+    // sent, so the contention says nothing about the candidate. Hold the run;
+    // the next attempt rechecks the pinned candidate before it may merge. A
+    // write that may have happened is excluded above (`wrote`, open intent) and
+    // keeps the failure path, whose next attempt reconciles the intent first.
+    if !pass.wrote.get() && error.is_lock_busy() {
+        let (target, recovery) = held_target(pass);
+        let reason = format!(
+            "{target} could not be landed{tries}: {detail}; the owner's task store stayed \
+             locked before any merge or other external write was sent, so the candidate stays \
+             in review; {recovery}"
+        );
+        let observation = json!({
+            "task_boundary_busy": true,
+            "passes": passes,
+        });
+        return hold_forge_unavailable(host, pass, &observation, &reason, error);
+    }
     let reason = format!("the landing run failed{tries}: {detail}; the candidate stays in review");
     match record_stop(host, pass, &reason, false) {
         Ok(stopped) => stopped,

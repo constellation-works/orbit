@@ -84,6 +84,9 @@ struct LandingHost {
     context: HandoffLandingContext,
     steps: Mutex<Vec<HandoffLandingStep>>,
     intents: Mutex<Vec<(DirectLandingRequest, String)>>,
+    /// Errors the owner's journal returns, in order, for the next recorded
+    /// step each predicate matches; the step is not recorded.
+    record_errors: Mutex<VecDeque<(fn(&HandoffLandingStep) -> bool, OrbitError)>>,
 }
 
 impl LandingHost {
@@ -128,6 +131,11 @@ impl_test_host! {
         }
 
         fn record_handoff_landing(&self, update: &HandoffLandingUpdate) -> Result<(), OrbitError> {
+            let mut injected = self.record_errors.lock().unwrap();
+            if injected.front().is_some_and(|(hit, _)| hit(&update.step)) {
+                return Err(injected.pop_front().unwrap().1);
+            }
+            drop(injected);
             self.steps.lock().unwrap().push(update.step.clone());
             Ok(())
         }
@@ -1080,6 +1088,7 @@ fn owner_checkout(repo: &Path) -> LandingHost {
         },
         steps: Mutex::default(),
         intents: Mutex::default(),
+        record_errors: Mutex::default(),
     }
 }
 
@@ -1375,6 +1384,122 @@ fn owner_local_landing_refuses_and_preserves_cache_shaped_work() {
     assert_eq!(git_rev(&host.repo, "main"), base);
     assert_eq!(git(&host.repo, &status_args), status);
     assert!(host.intents.lock().unwrap().is_empty());
+}
+
+fn task_boundary_busy() -> OrbitError {
+    OrbitError::StorageLockBusy {
+        layer: orbit_common::StorageLayer::Store,
+        message: "timed out after 30000ms acquiring task commit boundary".into(),
+    }
+}
+
+fn is_publish(step: &HandoffLandingStep) -> bool {
+    matches!(step, PublishIntent { .. })
+}
+
+fn is_resolve(step: &HandoffLandingStep) -> bool {
+    matches!(step, ResolveIntent { .. })
+}
+
+fn a_task_boundary_timeout_before_any_write_holds_the_landing_and_retries_once() {
+    let (_sb, host) = owner_fixture();
+    let base = git_rev(&host.repo, "main");
+    let candidate = host.context.candidate.candidate.commit.clone();
+    host.record_errors
+        .lock()
+        .unwrap()
+        .push_back((is_publish, task_boundary_busy()));
+
+    let held = land(&host).expect_err("the busy boundary stops the first attempt");
+
+    assert!(
+        matches!(
+            &held,
+            OrbitError::DeliveryRefused {
+                refusal: DeliveryRefusal::ForgeObservationUnavailable,
+                message,
+            } if message.contains("stays in review")
+                && message.contains("acquiring task commit boundary")
+        ),
+        "held, not failed: {held}"
+    );
+    assert_eq!(
+        *host.steps.lock().unwrap(),
+        vec![STOP],
+        "one stop, no intent"
+    );
+    assert_eq!(git_rev(&host.repo, "main"), base, "nothing landed");
+
+    land(&host).expect("the retry lands once the boundary is free");
+
+    assert_eq!(git_rev(&host.repo, "main"), candidate);
+    let steps = host.steps.lock().unwrap().clone();
+    assert_eq!(
+        steps
+            .iter()
+            .filter(|s| matches!(s, PublishIntent { .. }))
+            .count(),
+        1,
+        "{steps:?}"
+    );
+    assert_eq!(steps.last(), Some(&Complete));
+}
+
+fn an_unrelated_record_error_still_fails_the_landing() {
+    let (_sb, host) = owner_fixture();
+    host.record_errors.lock().unwrap().push_back((
+        is_publish,
+        OrbitError::Store("journal rejected the handoff".into()),
+    ));
+
+    let failed = land(&host).expect_err("a permanent store error fails the run");
+
+    assert!(
+        matches!(&failed, OrbitError::Execution(m) if m.contains("the landing run failed")),
+        "{failed}"
+    );
+    assert_eq!(host.last_step(), Some(STOP));
+}
+
+fn a_task_boundary_timeout_after_a_write_reconciles_the_intent_before_any_mutation() {
+    let (_sb, host) = owner_fixture();
+    let candidate = host.context.candidate.candidate.commit.clone();
+    host.record_errors
+        .lock()
+        .unwrap()
+        .push_back((is_resolve, task_boundary_busy()));
+
+    let error = land(&host).expect_err("the fast-forward ran but its resolution was not recorded");
+
+    assert!(error.is_lock_busy(), "kept as the failure it is: {error}");
+    assert_eq!(git_rev(&host.repo, "main"), candidate, "the write happened");
+    assert!(
+        matches!(
+            host.steps.lock().unwrap().as_slice(),
+            [PublishIntent { .. }]
+        ),
+        "no stop past an open intent"
+    );
+
+    let mut context = host.context.clone();
+    context.unresolved_merge_intent = Some("handoff-1:local".into());
+    let next = LandingHost {
+        repo: host.repo.clone(),
+        context,
+        steps: Mutex::default(),
+        intents: Mutex::default(),
+        record_errors: Mutex::default(),
+    };
+    land(&next).expect("the next attempt reconciles the landed candidate");
+
+    assert!(
+        next.intents.lock().unwrap().is_empty(),
+        "no further mutation"
+    );
+    assert!(matches!(
+        next.steps.lock().unwrap().as_slice(),
+        [ResolveIntent { merged: true, .. }, Complete]
+    ));
 }
 
 fn a_candidate_that_cannot_fast_forward_records_no_landing_intent() {
@@ -3180,6 +3305,9 @@ scenario_family! {
 scenario_family! {
     handoff_landing_contracts_2:
         landing_refusals_keep_typed_holds_and_candidate_red_stays_failed,
+        a_task_boundary_timeout_before_any_write_holds_the_landing_and_retries_once,
+        an_unrelated_record_error_still_fails_the_landing,
+        a_task_boundary_timeout_after_a_write_reconciles_the_intent_before_any_mutation,
         only_a_conflicting_or_stale_base_stops_a_pull_request_for_repair,
         an_owed_hosted_check_must_pass_before_the_owner_merges,
 }
