@@ -2,7 +2,7 @@
 title: "Remote Access — Overview"
 owner: codex
 created_date: 2026-07-02
-updated_date: 2026-11-07
+updated_date: 2026-12-03
 last_validated: 2026-11-30
 status: Implemented
 stage: shipped
@@ -49,7 +49,7 @@ This tunnel belongs to orbit-web. It is separate from MCP remote mode: MCP uses 
 
 ## Host forward
 
-A serving dashboard reaches the hosts in its host file through `/api/on/<host>/<path>`. It keeps one tunnel per host, opened on the first request with the same attach-first establish, checked against the host's own `machine_id`, and closed when idle or at shutdown. Reads are forwarded for any session; writes need the operator session. See [specs/host-forward.md](./specs/host-forward.md).
+A serving dashboard reaches the hosts in its host file through `/api/on/<host>/<path>`. It keeps one loopback TCP tunnel per host, opened on the first request with the same attach-first establish, checked against the host's own `machine_id`, and closed when idle or at shutdown. Reads are forwarded for any session over that tunnel; writes need the operator session. A write from an operator session uses a second, per-write transport when the remote advertises a private Unix socket: a separate `ssh` process opens a stream-local forward to that socket for that one write, after the TCP tunnel has confirmed the host's identity. A failing write can therefore sit on that path while the TCP tunnel is healthy. A remote that advertises no socket receives the write over TCP instead. A failure on the private path is reported, never retried over TCP. See [specs/host-forward.md](./specs/host-forward.md) for when each transport is used.
 
 ## Security boundary
 
