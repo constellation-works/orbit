@@ -4,12 +4,21 @@ use orbit_common::observability::audit_id::audit_execution_id;
 use orbit_common::security::redaction::redact_sensitive_env_text;
 use orbit_store::AuditEventInsertParams;
 use orbit_types::telemetry::AuditEventStatus;
+use std::cell::RefCell;
 use std::ffi::OsStr;
 use std::time::Instant;
 
 use crate::app::exec::Operation;
 use crate::app::exec::operation::AuditRole;
 use crate::{Core, Error};
+
+thread_local! {
+    /// Active CLI invocation audit settlement scope. `Some(None)` means the
+    /// CLI entry is ready to settle one deferred `AuditGuard` after output
+    /// rendering completes; `Some(Some(_))` holds the unsettled guard.
+    static DEFERRED_INVOCATION_AUDIT: RefCell<Option<Option<Box<DeferredAudit>>>> =
+        const { RefCell::new(None) };
+}
 
 /// An invocation audit guard held across a streaming command until the stream
 /// terminates. Dropping it without calling [`Self::finish`] still writes a
@@ -164,5 +173,68 @@ impl Drop for AuditGuard {
         if matches!(written, Ok(Ok(()))) {
             crate::adapter::command::mark_tool_audit_recorded();
         }
+    }
+}
+
+/// A succeeded command's guard, held for the command-line scope to settle once
+/// rendering is done. Dropping it unsettled writes the guard's `failure / -1`
+/// row.
+pub(in crate::app) struct DeferredAudit {
+    guard: AuditGuard,
+    exit_code: i32,
+}
+
+impl DeferredAudit {
+    /// The exit code the command itself answered.
+    pub(in crate::app) fn exit_code(&self) -> i32 {
+        self.exit_code
+    }
+
+    /// Settle the row with the rendered outcome's exit code and message.
+    pub(in crate::app) fn finish(mut self, exit_code: i32, audit_message: Option<&str>) {
+        self.guard.finished_with_message(exit_code, audit_message);
+    }
+
+    /// Settle the row with the error rendering ended with.
+    pub(in crate::app) fn fail(mut self, error: &Error) {
+        self.guard.failed(error);
+    }
+}
+
+/// Open the deferral slot on this thread for a command-line scope. Returns
+/// `false` when a scope already holds it, so nested scopes defer nothing.
+pub(in crate::app) fn enter_deferral() -> bool {
+    DEFERRED_INVOCATION_AUDIT.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        if slot.is_some() {
+            return false;
+        }
+        *slot = Some(None);
+        true
+    })
+}
+
+/// Close the deferral slot opened by [`enter_deferral`], returning the guard a
+/// succeeded command deferred into it, if any.
+pub(in crate::app) fn take_deferred() -> Option<Box<DeferredAudit>> {
+    DEFERRED_INVOCATION_AUDIT.with(|slot| slot.borrow_mut().take().flatten())
+}
+
+/// Hand a succeeded command-line invocation's guard to the active scope on
+/// this thread, or settle it immediately when no scope is open (for example,
+/// direct in-process `exec` calls).
+pub(super) fn defer_or_finish(guard: AuditGuard, exit_code: i32) {
+    let immediate = DEFERRED_INVOCATION_AUDIT.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        match slot.as_mut() {
+            Some(pending) if pending.is_none() => {
+                *pending = Some(Box::new(DeferredAudit { guard, exit_code }));
+                None
+            }
+            _ => Some(guard),
+        }
+    });
+    if let Some(mut guard) = immediate {
+        guard.finished(exit_code);
     }
 }
