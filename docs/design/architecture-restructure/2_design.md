@@ -365,7 +365,7 @@ The starting cycle had three causes, read from the places that closed it:
   1. *Move the code.* A read that joins several subjects goes to the composing app that owns that view. An item two apps share goes to the lower of them, or below both (STD-02 §R39).
   2. *Pass the value in.* The higher caller reads it and hands it to the lower flow as an argument.
   3. *A port the lower app owns*, as above. Last, because each port adds to the count §12 calls a symptom.
-- **The frame names no app (target).** Today `exec` and `invocation` name `audit`, as [App order](../../architecture/orbit-core.md#app-order) records. The audit row writer moves into the frame. The `audit` app keeps its reads.
+- **The frame names no app.** `exec` and `invocation` name no app: the audit row writer is in the frame at `app/exec/audit/`, and the `audit` app keeps its reads. [App order](../../architecture/orbit-core.md#app-order) lists no frame edge.
 
 **The starting order.** A search for the order with the fewest wrong edges, keeping the chain, gave the list below. It was not made by reading each app, so the task that removes an edge may move an app, in the same change as the table.
 
