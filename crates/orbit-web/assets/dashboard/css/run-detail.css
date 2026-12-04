@@ -33,7 +33,17 @@
 .run-failure-head strong { font-weight: 600; }
 .run-failure-where { color: var(--fg-soft); }
 .run-failure-code { margin-left: auto; color: var(--fg-dim); font-size: var(--text-sm); }
-.run-failure-message, .run-hold-message {
+.run-failure-message {
+  margin: 0;
+  color: var(--fg-soft);
+  font-family: var(--font-sans);
+  font-size: var(--text-sm);
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow-y: auto;
+}
+.run-hold-message {
   margin: 0;
   padding: var(--space-10) var(--space-12);
   border: 1px solid var(--danger-line);
@@ -720,9 +730,8 @@ td.run-event-detail pre {
   color: var(--fg);
 }
 
-.run-agent-effort { display: block; color: var(--muted); font-size: var(--text-xs); white-space: normal; overflow-wrap: anywhere; }
+.run-agent-effort { display: block; color: var(--fg-mute); font-size: var(--text-xs); white-space: normal; overflow-wrap: anywhere; }
 
-.run-failure-message { padding: 0; border: 0; background: none; font-family: var(--font-sans); max-height: none; }
 .run-failure-diagnostic { min-width: 0; }
 .run-failure-diagnostic summary { cursor: pointer; color: var(--fg-dim); }
 .run-failure-diagnostic pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 24em; overflow-y: auto; }
