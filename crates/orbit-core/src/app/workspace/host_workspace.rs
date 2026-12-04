@@ -5,22 +5,27 @@
 //! `--check` form, so a workspace nobody synced after an upgrade is named
 //! instead of staying behind unnoticed.
 
+use super::{WorkspaceConvergenceError, WorkspaceConvergenceOutcome, WorkspaceSyncMode};
 use crate::OrbitRuntime;
-use crate::app::workspace::{
-    self, WorkspaceConvergenceError, WorkspaceConvergenceOutcome, WorkspaceSyncMode,
-};
-
-use super::{WorkspaceDoctorResult, WorkspaceDoctorStatus};
+use crate::app::doctor::{WorkspaceConvergencePort, WorkspaceDoctorResult, WorkspaceDoctorStatus};
 
 const CHECK: &str = "workspace-convergence";
 
 const SYNC_ALL: &str =
     "Run `orbit workspace sync --all` on this host (preview with `--check --all`).";
 
-pub(super) fn host_workspace_convergence_row(runtime: &OrbitRuntime) -> WorkspaceDoctorResult {
+/// Workspace-backed implementation of the doctor convergence probe.
+pub(crate) struct DoctorWorkspaceConvergence<'a>(pub(crate) &'a OrbitRuntime);
+
+impl WorkspaceConvergencePort for DoctorWorkspaceConvergence<'_> {
+    fn host_workspace_convergence_row(&self) -> WorkspaceDoctorResult {
+        host_workspace_convergence_row(self.0)
+    }
+}
+
+pub(crate) fn host_workspace_convergence_row(runtime: &OrbitRuntime) -> WorkspaceDoctorResult {
     let records =
-        match workspace::converge_host_workspaces(&runtime.global_root(), WorkspaceSyncMode::Check)
-        {
+        match super::converge_host_workspaces(&runtime.global_root(), WorkspaceSyncMode::Check) {
             Ok(records) => records,
             Err(WorkspaceConvergenceError::Registry(error)) => {
                 return row(
