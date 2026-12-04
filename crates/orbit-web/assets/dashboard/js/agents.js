@@ -1356,9 +1356,8 @@ function detailNode(rankedRow) {
   const largest = Math.max(1e-9, ...contributions.map((entry) => Math.abs(entry.value || 0)));
   const breakdown = el("ul", { class: "agents-breakdown" });
   if (typeof row.score_base === "number") {
-    breakdown.append(el("li", {}, [
+    breakdown.append(el("li", { class: "agents-term-base" }, [
       el("span", { class: "agents-term-label", text: "Fleet reference" }),
-      el("span"), el("span"),
       el("span", { class: "agents-term-value", text: signed(row.score_base) }),
     ]));
   }

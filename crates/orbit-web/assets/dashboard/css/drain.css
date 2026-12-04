@@ -210,9 +210,8 @@
    › Forecast. Its adjusted state shows a Backlog label and the time, cost and
    token rows. Each is a flat line with a dot at p50 and colour strongest
    there, fading outward to p90; a tick, when there is one, is the
-   pre-regression baseline's p50. A no-figure miss keeps the label and arrow
-   but draws no forecast rows; a baseline-only forecast draws muted bars
-   without a visible label. */
+   pre-regression baseline's p50. An unavailable forecast shows its state;
+   baseline-only rows are muted and labelled. */
 .drain-backlog-forecast {
   display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2) var(--space-10); padding-top: var(--space-10);
   border-top: 1px dashed var(--hair); color: inherit; font-size: var(--text-sm); line-height: 1.45;
@@ -225,6 +224,7 @@
    arrow ends the label row instead of wrapping alone [ORB-20480]. */
 .drain-backlog-forecast-go { margin-left: auto; color: var(--fg-mute); }
 .drain-backlog-forecast.unavailable { color: var(--fg-mute); }
+.drain-backlog-forecast-baseline-label { order: 1; flex: 1 1 100%; color: var(--fg-dim); }
 .drain-backlog-forecast .drain-forecast-peaks.drain-backlog-forecast-bars { order: 1; flex: 1 1 100%; grid-template-columns: max-content minmax(0, 1fr) auto; gap: var(--space-10) var(--space-14); margin-top: var(--space-8); }
 .drain-backlog-forecast .drain-backlog-forecast-bars .drain-forecast-figure { grid-column: auto; min-width: 0; }
 .drain-backlog-forecast-meter { --mark: var(--accent); position: relative; display: block; height: 10px; }

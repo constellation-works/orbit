@@ -252,6 +252,22 @@ a.agents-strip-entry:focus-visible { outline: 2px solid var(--accent); outline-o
 .agents-stats { margin: 0; display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: var(--space-4) var(--space-12); font-size: var(--text-sm); }
 .agents-stats dt { min-width: 0; color: var(--fg-dim); overflow-wrap: anywhere; }
 .agents-stats dd { min-width: 0; margin: 0; text-align: right; color: var(--fg); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+/* The fleet reference row has a label and a value only, so its value takes the
+   contribution column. */
+.agents-term-base > .agents-term-value { grid-column: 4; }
+/* Stacked under the ranking (641px to 1800px) the detail spans the whole panel,
+   which left each label a panel away from its value. There the breakdown and
+   the unscored stats keep one 40rem group: a fixed label track, the bar in the
+   middle track and the value at its end, and the fleet reference's value beside
+   its label. Narrower screens keep the full-width rows; beside the ranking the
+   detail column is already narrow. */
+@media (min-width: 641px) and (max-width: 1800px) {
+  .agents-breakdown,
+  .agents-stats { max-width: 40rem; }
+  .agents-breakdown li { grid-template-columns: minmax(0, 16rem) auto minmax(72px, 1fr) 4.5rem; }
+  .agents-term-base > .agents-term-value { grid-column: 2 / -1; justify-self: start; }
+  .agents-stats { grid-template-columns: minmax(0, 16rem) auto; justify-content: start; }
+}
 
 /* A collapsed section under the ranking; its summary keeps a 44px target. */
 .agents-disclosure { border: 1px solid var(--border); border-radius: var(--radius-xs); background: var(--bg-elev); padding: 0 var(--space-12); min-width: 0; }
