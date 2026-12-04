@@ -648,12 +648,12 @@ impl OrbitRuntime {
                 if result.is_err() {
                     // The registered-tool path stamps the host's run when it
                     // handled the call. A refusal before that still records
-                    // whether this process's managed run is a live cycle.
-                    let live =
-                        crate::runtime::run_input::managed_run_context_run_id_from_env(self.env())
-                            .is_some_and(|run_id| {
-                                crate::app::resident::is_live_resident_cycle_run(self, &run_id)
-                            });
+                    // whether the managed run this call's env names is a live
+                    // cycle.
+                    let live = crate::runtime::run_input::managed_run_context_run_id_from_env(env)
+                        .is_some_and(|run_id| {
+                            crate::app::resident::is_live_resident_cycle_run(self, &run_id)
+                        });
                     stamp_registered_tool_denial_liveness_if_absent(live);
                 }
                 result

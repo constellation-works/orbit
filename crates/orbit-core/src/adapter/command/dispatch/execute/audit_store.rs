@@ -94,6 +94,18 @@ impl Drop for DispatchAuditFrame {
     }
 }
 
+/// The application rate-limit window one audited dispatch charges within.
+/// Dropping it ends the window on every exit from the dispatch, including an
+/// unwind, so a panicking call cannot leave this thread's calls charged for
+/// the next dispatch.
+struct ApplicationDispatchWindow;
+
+impl Drop for ApplicationDispatchWindow {
+    fn drop(&mut self) {
+        crate::runtime::host::application_consent::finish_application_dispatch();
+    }
+}
+
 /// The tool call an audited dispatch runs: its name and input, how the
 /// registry classifies it, and the plugin behind it, if any.
 pub(super) struct AuditedToolCall<'a> {
@@ -200,10 +212,12 @@ where
     let refused_input = input.clone();
     // A stamp from a panicked earlier call must not land on this row.
     clear_registered_tool_denial_liveness();
-    let result = dispatch(input);
+    let result = {
+        let _application_window = ApplicationDispatchWindow;
+        dispatch(input)
+    };
     let resident_cycle_liveness = take_registered_tool_denial_liveness();
     let application = crate::runtime::host::application_consent::take_application_audit();
-    crate::runtime::host::application_consent::finish_application_dispatch();
     let plugin_secrets = take_delivered_plugin_secret_names();
     let plugin_secret_updates = take_plugin_secret_updates();
     let callback = take_callback_plugin_provenance();
