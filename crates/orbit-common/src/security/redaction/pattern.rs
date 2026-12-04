@@ -277,10 +277,6 @@ impl PatternRedactor {
                 "${1}[REDACTED_SECRET]${2}",
             ),
             (
-                Regex::new(r"ghp_[A-Za-z0-9]{36}").expect("valid regex"),
-                "[REDACTED_SECRET]",
-            ),
-            (
                 Regex::new(r"xox[baprs]-[A-Za-z0-9\-]{10,}").expect("valid regex"),
                 "[REDACTED_SECRET]",
             ),
@@ -378,7 +374,6 @@ fn high_confidence_single_token_patterns() -> &'static [Regex] {
                     r"^[A-Za-z][A-Za-z0-9+.\-]*://[^/\s:@?#]+:[^@\s/?#]+@[^/\s?#]+(?:[/?#]\S*)?$",
                 )
                 .expect("valid regex"),
-                Regex::new(r"^ghp_[A-Za-z0-9]{36}$").expect("valid regex"),
                 Regex::new(r"^xox[baprs]-[A-Za-z0-9\-]{10,}$").expect("valid regex"),
                 Regex::new(r"^orbl_[A-Za-z0-9]{32,}$").expect("valid regex"),
             ]
