@@ -35,6 +35,7 @@ pub(in crate::executor::automation::vcs::pr) enum CiRerunRecovery {
     /// The planner holds for the named reason. The caller bounds the hold:
     /// past its deadline the failure goes to the repair path.
     Waiting(String),
+    ReservedWaiting(String),
     /// A rerun was reserved and sent on this poll. Do not admit a repair.
     Retried,
     /// The failure is not a CI retry. The caller may repair it.
@@ -280,21 +281,24 @@ pub(in crate::executor::automation::vcs::pr) fn recover_ci_rerun<
             &failed,
             false,
         )? {
-            super::super::super::checks::CiRerunStep::Backoff(reason) => {
+            crate::executor::automation::vcs::checks::CiRerunStep::Backoff(reason) => {
                 return Ok(CiRerunRecovery::BackingOff(reason));
             }
-            super::super::super::checks::CiRerunStep::Wait(reason)
-            | super::super::super::checks::CiRerunStep::Unreadable(reason) => {
+            crate::executor::automation::vcs::checks::CiRerunStep::ReservedWait(reason) => {
+                return Ok(CiRerunRecovery::ReservedWaiting(reason));
+            }
+            crate::executor::automation::vcs::checks::CiRerunStep::Wait(reason)
+            | crate::executor::automation::vcs::checks::CiRerunStep::Unreadable(reason) => {
                 return Ok(CiRerunRecovery::Waiting(reason));
             }
-            super::super::super::checks::CiRerunStep::Acted(_) => {
+            crate::executor::automation::vcs::checks::CiRerunStep::Acted(_) => {
                 return Ok(CiRerunRecovery::Retried);
             }
             // The repair was already admitted and its one rerun is already
             // spent (legacy CI history or an exhausted classification). That
             // proves no rerun result, so it is a typed hold, not a failed
             // retry and not a generic stop that finalizes the run as failed.
-            super::super::super::checks::CiRerunStep::BudgetSpent(reason) => {
+            crate::executor::automation::vcs::checks::CiRerunStep::BudgetSpent(reason) => {
                 return Ok(CiRerunRecovery::Held {
                     refusal: DeliveryRefusal::RepairDispatched,
                     reason,
@@ -302,10 +306,10 @@ pub(in crate::executor::automation::vcs::pr) fn recover_ci_rerun<
             }
             // [ORB-26860] The completion decides whether this failure is
             // base-inherited and refreshes the head once, or holds.
-            super::super::super::checks::CiRerunStep::NoEditRerunFailed(reason) => {
+            crate::executor::automation::vcs::checks::CiRerunStep::NoEditRerunFailed(reason) => {
                 return Ok(CiRerunRecovery::NoEditRerunFailed(reason));
             }
-            super::super::super::checks::CiRerunStep::NotEligible => {}
+            crate::executor::automation::vcs::checks::CiRerunStep::NotEligible => {}
         }
     }
     match super::super::super::checks::plan_ci_rerun(
@@ -326,21 +330,28 @@ pub(in crate::executor::automation::vcs::pr) fn recover_ci_rerun<
         &auto_fix.run_id,
         observation,
     )? {
-        super::super::super::checks::CiRerunStep::Backoff(reason) => {
+        crate::executor::automation::vcs::checks::CiRerunStep::Backoff(reason) => {
             Ok(CiRerunRecovery::BackingOff(reason))
         }
-        super::super::super::checks::CiRerunStep::NotEligible => Ok(CiRerunRecovery::NotEligible),
-        super::super::super::checks::CiRerunStep::Wait(reason)
-        | super::super::super::checks::CiRerunStep::Unreadable(reason) => {
+        crate::executor::automation::vcs::checks::CiRerunStep::NotEligible => {
+            Ok(CiRerunRecovery::NotEligible)
+        }
+        crate::executor::automation::vcs::checks::CiRerunStep::ReservedWait(reason) => {
+            Ok(CiRerunRecovery::ReservedWaiting(reason))
+        }
+        crate::executor::automation::vcs::checks::CiRerunStep::Wait(reason)
+        | crate::executor::automation::vcs::checks::CiRerunStep::Unreadable(reason) => {
             // The shared bounded journal retains this observation; the caller
             // records the hold on the task and bounds it.
             Ok(CiRerunRecovery::Waiting(reason))
         }
-        super::super::super::checks::CiRerunStep::Acted(_) => Ok(CiRerunRecovery::Retried),
-        super::super::super::checks::CiRerunStep::BudgetSpent(reason) => {
+        crate::executor::automation::vcs::checks::CiRerunStep::Acted(_) => {
+            Ok(CiRerunRecovery::Retried)
+        }
+        crate::executor::automation::vcs::checks::CiRerunStep::BudgetSpent(reason) => {
             Ok(CiRerunRecovery::Stopped(reason))
         }
-        super::super::super::checks::CiRerunStep::NoEditRerunFailed(reason) => {
+        crate::executor::automation::vcs::checks::CiRerunStep::NoEditRerunFailed(reason) => {
             Ok(CiRerunRecovery::Held {
                 refusal: DeliveryRefusal::RepairDispatched,
                 reason,
@@ -398,7 +409,9 @@ pub(in crate::executor::automation::vcs::pr) fn failed_no_edit_rerun<
         &failed,
         true,
     ) {
-        Ok(super::super::super::checks::CiRerunStep::NoEditRerunFailed(reason)) => Some(reason),
+        Ok(crate::executor::automation::vcs::checks::CiRerunStep::NoEditRerunFailed(reason)) => {
+            Some(reason)
+        }
         Ok(_) => None,
         Err(error) => {
             tracing::debug!(%error, "no-edit rerun readback deferred to ordinary conflict handling");

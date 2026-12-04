@@ -343,6 +343,9 @@ pub enum OrbitError {
         /// Diagnostic from the step that exceeded the deadline.
         message: String,
     },
+    /// A shared Git operation deadline elapsed before a command could start.
+    #[error("execution failed: git operation deadline exhausted")]
+    GitDeadlineExhausted,
     /// A private automation VCS operation failed. Displays and serializes
     /// exactly as [`Self::Execution`]; the failure class is decided where the
     /// provider's diagnostic is read, so callers never read it from the text.
