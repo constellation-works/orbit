@@ -263,6 +263,15 @@ class ReleaseBreakingChangesTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout
 
+    def refused_survey(self):
+        result = subprocess.run(
+            [sys.executable, str(SCRIPT), "--repo", str(self.repo.root), "--offline", "--json"],
+            env=git_environment(self.repo.env), capture_output=True, text=True,
+            timeout=self_test_hang.HANG_CEILING_SECONDS)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertNotIn("bump", result.stdout)
+        return result.stderr
+
     def report(self, *extra, tasks=None):
         return json.loads(self.survey("--json", *extra, tasks=tasks))
 
@@ -1156,6 +1165,54 @@ class ReleaseBreakingChangesTest(unittest.TestCase):
                 report = self.report()
                 self.assertEqual(report["bump"], "minor")
                 self.assertEqual(self.signals(report), {("ORB-26158", "mcp-schema", detail)})
+
+    def test_unreadable_mcp_baseline_refuses_a_recommendation(self):
+        def advance_baseline(write):
+            write()
+            self.repo.commit("chore: prepare baseline snapshot [ORB-60]")
+            self.repo.git("tag", "-f", "v0.35.0")
+            return self.repo.git("rev-parse", "HEAD").strip()
+
+        # Controls: an absent path and a valid empty catalog accept a first catalog.
+        for label, baseline in (("absent", None), ("empty-array", "[]"),
+                                ("empty-tools", '{"tools": []}')):
+            with self.subTest(control=label):
+                advance_baseline(lambda: self.repo.remove(MCP) if baseline is None
+                                 else self.repo.write(MCP, baseline + "\n"))
+                self.repo.write_mcp(MCP_TOOLS)
+                self.repo.commit("feat: add the first catalog [ORB-61] (#1)")
+                report = self.report()
+                self.assertEqual(report["signals"], [])
+                self.assertEqual(report["bump"], "patch")
+        # A readable baseline still reports a removed tool.
+        advance_baseline(lambda: self.repo.write_mcp(MCP_TOOLS))
+        self.repo.write_mcp(MCP_TOOLS[1:])
+        self.repo.commit("feat: drop a tool [ORB-62] (#2)")
+        report = self.report()
+        self.assertEqual(report["bump"], "minor")
+        self.assertEqual(self.signals(report), {
+            ("ORB-62", "mcp-schema", f"tool `{MCP_TOOLS[0]['name']}` removed")})
+
+        # A baseline object without `tools` or with a non-array one is refused.
+        for label, baseline in (("no-tools", '{"version": 1}'), ("scalar-tools", '{"tools": 3}'),
+                                ("null", "null")):
+            with self.subTest(refused=label):
+                base = advance_baseline(lambda: self.repo.write(MCP, baseline + "\n"))
+                self.repo.write_mcp(MCP_TOOLS[1:])
+                self.repo.commit("feat: replace the catalog [ORB-63] (#3)")
+                stderr = self.refused_survey()
+                self.assertIn(base, stderr)
+                self.assertIn(MCP, stderr)
+
+        # A tree that lists the baseline blob but cannot read it is refused too.
+        base = advance_baseline(lambda: self.repo.write_mcp(MCP_TOOLS[:1]))
+        blob = self.repo.git("rev-parse", f"{base}:{MCP}").strip()
+        (self.repo.root / ".git/objects" / blob[:2] / blob[2:]).unlink()
+        self.repo.write_mcp(MCP_TOOLS)
+        self.repo.commit("feat: grow the catalog [ORB-64] (#4)")
+        stderr = self.refused_survey()
+        self.assertIn(base, stderr)
+        self.assertIn(MCP, stderr)
 
     def test_help_removal_is_found_when_repo_is_a_subdirectory(self):
         self.repo.write("tools/note.txt", "x\n")

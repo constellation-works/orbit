@@ -32,7 +32,7 @@ import subprocess
 import sys
 from pathlib import PurePosixPath
 
-from release_mcp_schema import compare_mcp_snapshots
+from release_mcp_schema import McpSnapshotError, compare_mcp_catalogs, mcp_tools
 
 BREAKING_TAG = "breaking-change"
 
@@ -82,6 +82,29 @@ class Git:
             result = self.run("show", f"{rev}:{path}", check=False)
             self._blobs[key] = result.stdout if result.returncode == 0 else None
         return self._blobs[key]
+
+    def snapshot(self, rev, path):
+        """The text of `path` at `rev`, or None when `rev`'s tree does not hold it.
+
+        Unlike `show`, a path the tree lists but whose blob cannot be read stops
+        the survey, naming the revision and path, instead of reading as absent.
+        """
+        listing = self.run("ls-tree", "--full-tree", rev, "--", path, check=False)
+        if listing.returncode == 0 and not listing.stdout.strip():
+            return None
+        result = None
+        if listing.returncode == 0:
+            result = self.run("show", f"{rev}:{path}", check=False)
+            if result.returncode == 0:
+                return result.stdout
+        failure = result or listing
+        raise SystemExit(f"release-breaking-changes: cannot read {path} at "
+                         f"{self.resolve(rev)}: {failure.stderr.strip()}")
+
+    def resolve(self, rev):
+        """The commit id `rev` names, or `rev` itself when it names none."""
+        found = self.run("rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}", check=False)
+        return found.stdout.strip() or rev
 
     def tree_files(self, rev, directory):
         """{path: text} for every file under `directory` at `rev`, cached by tree id."""
@@ -235,10 +258,15 @@ def detect_help_removals(git, parent, commit, changed):
 def detect_mcp_changes(git, parent, commit, changed):
     if MCP_SNAPSHOT not in changed:
         return []
-    before = git.show(parent, MCP_SNAPSHOT)
-    after = git.show(commit, MCP_SNAPSHOT)
+    catalogs = []
+    for rev in (parent, commit):
+        try:
+            catalogs.append(mcp_tools(git.snapshot(rev, MCP_SNAPSHOT)))
+        except McpSnapshotError as error:
+            raise SystemExit(f"release-breaking-changes: cannot decode {MCP_SNAPSHOT} "
+                             f"at {git.resolve(rev)}: {error}") from error
     return [signal("mcp-schema", MCP_SNAPSHOT, detail)
-            for detail in compare_mcp_snapshots(before, after)]
+            for detail in compare_mcp_catalogs(*catalogs)]
 
 
 RUST_ITEM = re.compile(
