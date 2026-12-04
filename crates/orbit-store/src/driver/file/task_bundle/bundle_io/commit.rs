@@ -293,10 +293,10 @@ pub(crate) fn check_envelope_pending_write(
     }
 }
 
-/// Committed `events.jsonl` prefix length when an active pending write's
-/// envelope has not yet changed; `None` otherwise.
+/// Committed `events.jsonl` prefix length whenever a pending record exists.
+/// The prefix remains safe even after envelope publication or a failed sync.
 pub(crate) fn pending_committed_events_len(bundle_dir: &Path) -> Result<Option<u64>, OrbitError> {
-    Ok(active_pending_write(bundle_dir)?.map(|pending| pending.events_len))
+    Ok(read_pending(bundle_dir)?.map(|pending| pending.events_len))
 }
 
 /// Read and validate the committed `events.jsonl` prefix recorded by an active
