@@ -120,6 +120,10 @@ SCAN_FILES = (
     "crates/orbit-core/src/app/task/mutation_proposal.rs",
     "crates/orbit-core/src/app/task/screened.rs",
     "crates/orbit-core/src/app/task/write_response.rs",
+    # The final-recovery sibling DAG guard scans these files directly [STD-02 §R39].
+    *(f"crates/orbit-core/src/app/task/final_recovery/{module}.rs" for module in (
+        "requeue_count", "publication", "mechanical", "planning",
+    )),
     f"{CORE_APPLICATION}/tag_instructions.rs",
     # The run app's re-exports name what `job::run` may not reach [ORB-24781].
     "crates/orbit-core/src/app/run/mod.rs",
