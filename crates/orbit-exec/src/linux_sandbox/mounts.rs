@@ -1,5 +1,5 @@
 use orbit_common::OrbitError;
-use orbit_types::policy::{ResolvedFsProfile, WorkspaceWriteScope};
+use orbit_types::policy::WorkspaceWriteScope;
 use std::fs::{File, OpenOptions};
 #[cfg(unix)]
 use std::os::fd::AsRawFd;
@@ -10,11 +10,9 @@ use super::spawn::prepare_mount_source;
 use super::types::{LINUX_STABLE_BUILD_MOUNT, LINUX_STABLE_WORKSPACE_MOUNT, LinuxBwrapPlan};
 use super::write_grants::CompiledModifyRules;
 
-/// Subdirectories of `$CARGO_HOME` a sandboxed build must be able to write.
-const CARGO_WRITABLE_CACHE_SUBDIRS: &[&str] = &["registry", "git"];
-
-/// `$CARGO_HOME` lock files that serialize concurrent writers of those caches.
-const CARGO_PACKAGE_CACHE_LOCK_FILES: &[&str] = &[".package-cache", ".package-cache-mutate"];
+pub(super) use crate::credential_paths::{
+    CARGO_PACKAGE_CACHE_LOCK_FILES, CARGO_WRITABLE_CACHE_SUBDIRS, profile_grants_write,
+};
 
 pub(super) fn cwd_is_writable_root(cwd: &Path, writable_roots: &[PathBuf]) -> bool {
     // A writable descendant cannot justify binding the entire cwd writable
@@ -179,13 +177,6 @@ pub(super) fn pin_workspace_mounts(
 #[cfg(not(unix))]
 fn open_build_cache(_cwd: &Path) -> Result<Option<Arc<File>>, OrbitError> {
     Ok(None)
-}
-
-/// Whether the effective profile grants any write at all. A profile whose
-/// `modify` rules are all negated confines the child to a read-only host, and
-/// no convenience grant may quietly turn it into a writer.
-pub(super) fn profile_grants_write(profile: &ResolvedFsProfile) -> bool {
-    profile.modify.iter().any(|rule| !rule.starts_with('!'))
 }
 
 /// Resolve Cargo's home directory the way cargo itself does: `$CARGO_HOME`
