@@ -48,7 +48,7 @@ pub(crate) mod lock_timeout_hook {
         static TIMEOUT: Cell<Option<Duration>> = const { Cell::new(None) };
     }
 
-    pub(super) fn applied(mut options: FileLockOptions) -> FileLockOptions {
+    pub(crate) fn applied(mut options: FileLockOptions) -> FileLockOptions {
         if let Some(timeout) = TIMEOUT.with(Cell::get) {
             options.timeout = timeout;
         }

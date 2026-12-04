@@ -1234,6 +1234,282 @@ fn run_owned_status_refusal_adapts_recovery_by_caller_class() {
     );
 }
 
+fn guarded_lifecycle_update_waits_for_live_writer_and_keeps_missing_not_found() {
+    use orbit_common::NotFoundKind;
+    use orbit_core::test_support::fixture_store::test_support::pause_next_pending_write_finish;
+    use serde_json::{Value, json};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex, mpsc};
+    use std::time::Duration;
+    use tracing_subscriber::layer::{Context, Layer};
+    use tracing_subscriber::prelude::*;
+
+    struct EnvelopeReadEnterLayer {
+        armed: AtomicBool,
+        entered: Mutex<Option<mpsc::SyncSender<()>>>,
+    }
+
+    impl<S> Layer<S> for EnvelopeReadEnterLayer
+    where
+        S: tracing::Subscriber + for<'lookup> tracing_subscriber::registry::LookupSpan<'lookup>,
+    {
+        fn on_enter(&self, span_id: &tracing::span::Id, ctx: Context<'_, S>) {
+            let Some(span) = ctx.span(span_id) else {
+                return;
+            };
+            if span.name() == "task_envelope_canonical_read"
+                && self.armed.swap(false, Ordering::SeqCst)
+                && let Some(sender) = self.entered.lock().expect("entered sender lock").take()
+            {
+                let _ = sender.send(());
+            }
+        }
+    }
+
+    let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let global = root.path().join("global");
+    let workspace = root.path().join("repo/.orbit");
+    std::fs::create_dir_all(&global).unwrap();
+    std::fs::create_dir_all(&workspace).unwrap();
+    let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let workspace_id = runtime.workspace_id().unwrap();
+    let bundle_dir = |task_id: &str| {
+        global
+            .join("tasks/workspaces")
+            .join(&workspace_id)
+            .join(task_id)
+    };
+    let timeout = Duration::from_secs(10);
+
+    let run_while_writer_paused = |task_id: &str, writer_input: Value, updater_input: Value| {
+        let (paused_tx, paused_rx) = mpsc::sync_channel(1);
+        let (release_tx, release_rx) = mpsc::sync_channel(1);
+        let (entered_tx, entered_rx) = mpsc::sync_channel(1);
+        let (done_tx, done_rx) = mpsc::sync_channel(1);
+        let dir = bundle_dir(task_id);
+        let dispatch = Arc::new(tracing_subscriber::Registry::default().with(
+            EnvelopeReadEnterLayer {
+                armed: AtomicBool::new(true),
+                entered: Mutex::new(Some(entered_tx)),
+            },
+        ));
+        std::thread::scope(|scope| {
+            let runtime_ref = &runtime;
+            let dir_ref = &dir;
+            let writer = scope.spawn(move || {
+                pause_next_pending_write_finish(dir_ref.clone(), move || {
+                    paused_tx
+                        .send(())
+                        .expect("signal post-rename pre-finish window");
+                    release_rx
+                        .recv_timeout(timeout)
+                        .expect("release pending.finish()");
+                });
+                runtime_ref
+                    .execute_tool_command("orbit.task.update", writer_input, None, None)
+                    .expect("writer update succeeds");
+            });
+
+            paused_rx
+                .recv_timeout(timeout)
+                .expect("writer reached window after rewrite_envelope");
+            assert!(
+                dir.join(".pending-write.yaml").is_file(),
+                ".pending-write.yaml must exist before pending.finish()"
+            );
+
+            let updater_dispatch = Arc::clone(&dispatch);
+            let updater = scope.spawn(move || {
+                let result = tracing::subscriber::with_default(updater_dispatch, || {
+                    runtime_ref.execute_tool_command("orbit.task.update", updater_input, None, None)
+                });
+                done_tx.send(result).expect("send updater result");
+            });
+
+            entered_rx
+                .recv_timeout(timeout)
+                .expect("guarded update entered envelope read");
+            assert!(
+                matches!(done_rx.try_recv(), Err(mpsc::TryRecvError::Empty)),
+                "guarded update must wait on the live writer rather than failing early"
+            );
+
+            release_tx.send(()).expect("allow pending.finish()");
+            writer.join().expect("join writer");
+            updater.join().expect("join updater");
+        });
+        done_rx.recv_timeout(timeout).expect("updater result")
+    };
+
+    let proposed_comment = task::add_task(
+        &runtime,
+        TaskAddParams {
+            title: "Comment while approving".into(),
+            plan: "Approve after comment writer settles.".into(),
+            complexity: TaskComplexity::Low,
+            status: Some(TaskStatus::Proposed),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let proposed_transition = task::add_task(
+        &runtime,
+        TaskAddParams {
+            title: "Transition while updating".into(),
+            plan: "Start after writer settles.".into(),
+            complexity: TaskComplexity::Low,
+            status: Some(TaskStatus::Proposed),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let timeout_task = task::add_task(
+        &runtime,
+        TaskAddParams {
+            title: "Contention timeout".into(),
+            plan: "Timeout reports typed contention.".into(),
+            complexity: TaskComplexity::Low,
+            status: Some(TaskStatus::Proposed),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    // 1. Live comment writer paused after `rewrite_envelope`: guarded
+    // `status: "backlog"` waits for settlement and approves the task instead of
+    // reporting `NotFound`.
+    let updated = run_while_writer_paused(
+        &proposed_comment.id,
+        json!({"id": proposed_comment.id, "comment": "Concurrent comment"}),
+        json!({"id": proposed_comment.id, "status": "backlog"}),
+    )
+    .expect("guarded backlog update succeeds after writer settles");
+    assert_eq!(updated["status"], "backlog");
+    assert_eq!(
+        task::get_task(&runtime, &proposed_comment.id)
+            .unwrap()
+            .status,
+        TaskStatus::Backlog
+    );
+    assert!(
+        task::get_task_comments(&runtime, &proposed_comment.id)
+            .unwrap()
+            .iter()
+            .any(|comment| comment.message == "Concurrent comment")
+    );
+
+    // 2. Live writer transitions `Proposed -> Backlog`: a concurrent
+    // `status: "backlog"` + `title` update observes the settled `Backlog`
+    // status (permitting the field edit without approval rejection or
+    // `NotFound`), then a concurrent comment writer during `status: "in-progress"`
+    // also settles cleanly.
+    let updated = run_while_writer_paused(
+        &proposed_transition.id,
+        json!({"id": proposed_transition.id, "status": "backlog"}),
+        json!({
+            "id": proposed_transition.id,
+            "status": "backlog",
+            "title": "Settled backlog title"
+        }),
+    )
+    .expect("settled backlog update allows title edit");
+    assert_eq!(updated["status"], "backlog");
+    assert_eq!(updated["title"], "Settled backlog title");
+
+    let started = run_while_writer_paused(
+        &proposed_transition.id,
+        json!({"id": proposed_transition.id, "comment": "Comment before start"}),
+        json!({"id": proposed_transition.id, "status": "in-progress"}),
+    )
+    .expect("guarded in-progress update succeeds after writer settles");
+    assert_eq!(started["status"], "in-progress");
+    assert_eq!(
+        task::get_task(&runtime, &proposed_transition.id)
+            .unwrap()
+            .status,
+        TaskStatus::InProgress
+    );
+
+    // 3. When a live writer holds past the lock deadline, guarded updates
+    // report typed `FileLockTimeout` contention rather than `NotFound`.
+    {
+        let (paused_tx, paused_rx) = mpsc::sync_channel(1);
+        let (release_tx, release_rx) = mpsc::sync_channel(1);
+        let dir = bundle_dir(&timeout_task.id);
+        std::thread::scope(|scope| {
+            let runtime_ref = &runtime;
+            let task_id = timeout_task.id.as_str();
+            let dir_ref = &dir;
+            let writer = scope.spawn(move || {
+                pause_next_pending_write_finish(dir_ref.clone(), move || {
+                    paused_tx
+                        .send(())
+                        .expect("signal post-rename pre-finish window");
+                    release_rx
+                        .recv_timeout(timeout)
+                        .expect("release pending.finish()");
+                });
+                runtime_ref
+                    .execute_tool_command(
+                        "orbit.task.update",
+                        json!({"id": task_id, "comment": "Held writer"}),
+                        None,
+                        None,
+                    )
+                    .expect("comment write succeeds");
+            });
+
+            paused_rx
+                .recv_timeout(timeout)
+                .expect("writer reached window after rewrite_envelope");
+
+            for target in ["backlog", "in-progress"] {
+                let error = orbit_core::test_support::with_task_commit_lock_timeout(
+                    Duration::from_millis(120),
+                    || {
+                        runtime_ref.execute_tool_command(
+                            "orbit.task.update",
+                            json!({"id": task_id, "status": target}),
+                            None,
+                            None,
+                        )
+                    },
+                )
+                .expect_err("held writer past lock deadline must return contention");
+                assert!(
+                    matches!(error, OrbitError::FileLockTimeout(_)),
+                    "guarded {target} update must report FileLockTimeout contention, got {error:?}"
+                );
+            }
+
+            release_tx.send(()).expect("allow pending.finish()");
+            writer.join().expect("join writer");
+        });
+    }
+
+    // 4. A genuinely absent task keeps its not-found outcome.
+    for target in ["backlog", "in-progress"] {
+        let error = runtime
+            .execute_tool_command(
+                "orbit.task.update",
+                json!({"id": "ORB-99999", "status": target}),
+                None,
+                None,
+            )
+            .expect_err("absent task must remain not-found");
+        assert!(
+            matches!(
+                error,
+                OrbitError::NotFound {
+                    kind: NotFoundKind::Task,
+                    ..
+                }
+            ),
+            "absent task for {target} must return NotFound, got {error:?}"
+        );
+    }
+}
+
 // Related boundary scenarios share the isolated table fixture.
 crate::scenario_table!(
     claim_refused_start_leaves_document_status_history_and_artifacts_unchanged_scenarios,
@@ -1250,7 +1526,8 @@ crate::scenario_table!(
     muse_identity_is_accepted_and_mismatches_refused,
     tag_changes_record_previous_and_new_tags_in_history,
     delete_outside_proposed_or_rejected_carries_the_force_overridable_code,
-    run_owned_status_refusal_adapts_recovery_by_caller_class
+    run_owned_status_refusal_adapts_recovery_by_caller_class,
+    guarded_lifecycle_update_waits_for_live_writer_and_keeps_missing_not_found
 );
 crate::scenario_table!(
     show_and_title_update_bound_bundle_reads_scenarios,

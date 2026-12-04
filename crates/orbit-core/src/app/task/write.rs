@@ -19,7 +19,6 @@ use orbit_types::task::{
     is_task_show_projection_field, unknown_task_show_field_message,
 };
 use serde_json::{Map, Value};
-use std::collections::BTreeSet;
 
 use super::input::{
     parse_artifacts, parse_assessed_task_complexity, parse_optional_not_before,
@@ -422,14 +421,14 @@ fn update_without_repilot(
     if let Some(target) = requested_status
         && matches!(target, TaskStatus::Backlog | TaskStatus::InProgress)
     {
-        // Status for the lifecycle gate is one keyed envelope, not a bundle
-        // read. The locked update reads the task itself.
+        // Status for the lifecycle gate is one keyed envelope under the
+        // bundle's shared lock, waiting for any active writer to settle
+        // rather than treating an in-flight write as absent. The locked
+        // update reads the task itself.
         let current = runtime
             .stores()
             .tasks()
-            .task_envelopes_for_ids(&BTreeSet::from([id.clone()]))?
-            .into_iter()
-            .next()
+            .task_envelope(&id)?
             .ok_or_else(|| OrbitError::not_found(NotFoundKind::Task, id.clone()))?;
         if let Some(kind) = guarded_lifecycle_write(current.status, target, input, operator)? {
             let written = match kind {

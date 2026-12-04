@@ -386,6 +386,19 @@ impl TaskV2Store {
         self.in_boundary(|| self.task_envelopes_for_ids_bare(ids))
     }
 
+    /// Read one task's settled envelope under its shared bundle lock.
+    ///
+    /// Unlike [`Self::task_envelopes_for_ids`], which omits in-flight bundles
+    /// from batch lookups, this waits for an active writer on `id` to settle
+    /// (or fails with contention on timeout) and returns `None` only when no
+    /// bundle exists for `id`.
+    pub fn task_envelope(
+        &self,
+        id: &str,
+    ) -> Result<Option<orbit_types::task::TaskEnvelopeV2>, OrbitError> {
+        self.in_boundary(|| self.task_envelope_bare(id))
+    }
+
     pub fn list_tasks(&self) -> Result<Vec<Task>, OrbitError> {
         self.in_boundary(|| self.list_tasks_bare())
     }

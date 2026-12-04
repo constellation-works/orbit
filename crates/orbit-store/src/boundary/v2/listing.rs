@@ -92,6 +92,25 @@ impl TaskV2Store {
             .collect())
     }
 
+    /// Read one task's settled envelope under its shared bundle lock, waiting
+    /// for any live writer to finish rather than treating an in-flight write
+    /// as absent.
+    pub(crate) fn task_envelope_bare(
+        &self,
+        id: &str,
+    ) -> Result<Option<TaskEnvelopeV2>, OrbitError> {
+        orbit_types::task::validate_orb_task_id(id)?;
+        self.ensure_recovered()?;
+        match self.bundle_store.read_envelope(id) {
+            Ok(envelope) => Ok(Some(envelope)),
+            Err(OrbitError::NotFound {
+                kind: NotFoundKind::Task,
+                ..
+            }) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
     /// Informational read: never enter coordination, settle pending writes,
     /// repair the index or persist freshness proofs. When an index row
     /// disagrees with its envelope, selection merges metadata from the
