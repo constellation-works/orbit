@@ -3,7 +3,7 @@
   "counts": {
     "app_wrong_direction_places": 0,
     "application_port_methods": 0,
-    "env_global_accessor_calls": 48,
+    "env_global_accessor_calls": 42,
     "env_process_env_method_calls": 497,
     "from_kernel_ref_uses": 0,
     "impl_orbit_runtime_files": 19,
