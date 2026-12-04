@@ -14,7 +14,7 @@ Composes the runtime. `OrbitRuntime` owns a `RuntimeKernel` and derefs to it. In
 ## Layering
 
 - `bootstrap` depends on `application` and never the reverse; application and adapter never name `bootstrap` or `composition`. Runtime names no higher layer.
-- Application modules are ordered `contracts < task < unit::crew_pool < app::run < app::automation < app::review < unit::distributed < unit::pull_drain < unit::admission < unit::workspace_auto < unit::backlog_forecast < unit::sweep_filing`. A lower module reaches a higher one only through a port trait the lower module owns. Moved apps and units implement those traits on runtime-backed adapters bound in `app::port`, including the admission adapters for `run::JobAdmissionPort` and `distributed::DistributedAdmissionPort`, and the adapters for `task::TaskJobPort`, `task::TaskAutomationPort`, `task::TaskDistributedPort`, `task::TaskNoticePort`, `task::TaskResidentPort`, `task::TaskReviewPort`, `task::TaskSweepFilingPort`, `task::TaskWorkspaceAutoPort`, `crew_pool::CrewPoolDrainPort`, `crew_pool::CrewPoolExperimentPort`, `run::JobAutoConcurrencyPort`, `run::JobAutomationPort`, `run::JobDrainLeafPort`, `run::JobDrainPort`, `run::JobExperimentPort`, `run::JobGcPort`, `run::JobPullSettlementPort`, `run::ReviewAdmissionHook`, `automation::AutomationAutoTaskPort`, `automation::AutomationBoardPort`, `automation::AutomationReviewPort`, `review::ReviewDistributedPort` and `review::ReviewLandingDispatchPort`.
+- Application modules are ordered `contracts < task < unit::crew_pool < app::run < app::automation < app::review < unit::distributed < unit::pull_drain < unit::admission < unit::workspace_auto < unit::backlog_forecast < unit::sweep_filing`. A lower module reaches a higher one only through a port trait the lower module owns. Moved apps and units implement those traits on runtime-backed adapters bound in `app::port`, including the admission adapters for `run::JobAdmissionPort` and `distributed::DistributedAdmissionPort`, and the adapters for `task::TaskJobPort`, `task::TaskAutomationPort`, `task::TaskDistributedPort`, `task::TaskNoticePort`, `task::TaskResidentPort`, `task::TaskReviewPort`, `task::TaskSweepFilingPort`, `task::TaskWorkspaceAutoPort`, `crew_pool::CrewPoolDrainPort`, `crew_pool::CrewPoolExperimentPort`, `run::JobAutoConcurrencyPort`, `run::JobAutomationPort`, `run::JobDrainLeafPort`, `run::JobDrainPort`, `run::JobExperimentPort`, `run::JobGcPort`, `run::JobPullSettlementPort`, `run::ReviewAdmissionHook`, `automation::AutomationAutoTaskPort`, `automation::AutomationBoardPort`, `automation::AutomationNoticePort`, `automation::AutomationResidentPort`, `automation::AutomationReviewPort`, `review::ReviewDistributedPort` and `review::ReviewLandingDispatchPort`.
 - `unit::crew_pool` owns crew selection, admission and write-back. Its flow modules are private, and callers use the exports in `unit/crew_pool/mod.rs`. Task reaches crew selection through the existing `TaskJobPort`.
 - Modules outside that chain (`app::routine`, `app::codebase`, `app::auto_task`, `app::experiment`, `unit::landing`, `app::resident`, `notice`, `evolution`, `app::agent`, `tag_instructions`) call downward, and the chain reaches them through such ports, except the one authorized forecast call in the next bullet. [App order](#app-order) records each edge that points up, such as `automation` to `notice`; the dispatch-surface files of `app/task` name some of them directly, as the guard's exemption list shows.
 - `unit::backlog_forecast` has one authorized direct call into `app::codebase`: `crate::app::codebase::task_riskiness_model(runtime)` in `unit/backlog_forecast/assembly.rs`, the codebase risk model whose result answers `forecast_regression_prior`. The guard admits exactly `let risk_model = crate::app::codebase::task_riskiness_model(runtime)?;` in that file. It refuses every other forecast-to-codebase path, grouped import, alias or `super::` chain, and every `app::codebase` path back into `unit::backlog_forecast`. Its path checks cover production code, not `tests/`.
@@ -42,7 +42,7 @@ Names lists, in declared order, every app an app or frame module names today in 
 | `task` | core | `codebase`, `resident`, `agent`, `plugin`, `audit` |
 | `unit::crew_pool` | unit | chain rules |
 | `run` | core | `task` |
-| `automation` | core | `task`, `run`, `notice`, `resident` |
+| `automation` | core | `task`, `run` |
 | `review` | core | `task`, `run`, `automation` |
 | `unit::distributed` | unit | chain rules |
 | `unit::pull_drain` | unit | chain rules |
@@ -51,10 +51,10 @@ Names lists, in declared order, every app an app or frame module names today in 
 | `unit::backlog_forecast` | unit | chain rules |
 | `unit::sweep_filing` | unit | chain rules |
 | `unit::landing` | unit | chain rules |
-| `notice` | composing | `task` |
+| `notice` | composing | `task`, `automation` |
 | `evolution` | composing | `task` |
 | `codebase` | composing | `task`, `run`, `review` |
-| `resident` | composing | `task`, `run`, `notice`, `evolution` |
+| `resident` | composing | `task`, `run`, `automation`, `notice`, `evolution` |
 | `gc` | composing | `run` |
 | `agent` | composing | `task`, `codebase` |
 | `search` | composing | `task` |

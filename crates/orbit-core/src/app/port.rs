@@ -6,7 +6,10 @@
 
 use orbit_engine::WorktreeGcResult;
 
-use crate::app::automation::{AutomationAutoTaskPort, AutomationBoardPort, AutomationReviewPort};
+use crate::app::automation::{
+    AutomationAutoTaskPort, AutomationBoardPort, AutomationNoticePort, AutomationResidentPort,
+    AutomationReviewPort,
+};
 use crate::app::crew_memory::CrewMemoryExperimentPort;
 use crate::app::notice::NoticeResidentPort;
 use crate::app::resident::ResidentRoutineStatusPort;
@@ -40,11 +43,13 @@ pub(crate) use super::experiment::{
     DistributedPort as DistributedExperiment, JobPort as JobExperiment,
     TagInstructionPort as TagInstructionExperiment, TaskPort as TaskExperiment,
 };
+pub(crate) use super::notice::AutomationPort as AutomationNotice;
 pub(crate) use super::notice::TaskPort as TaskNotice;
 pub(crate) use super::notice::{
     NoticeListFilter, NoticeStatusFilter, list_notices, select_standing_notices,
 };
 pub(crate) use super::plugin::TaskPort as TaskPluginApply;
+pub(crate) use super::resident::AutomationPort as AutomationResident;
 pub(crate) use super::resident::NoticePort as NoticeResident;
 pub(crate) use super::resident::TaskPort as TaskResident;
 pub(crate) use super::review::{
@@ -107,6 +112,8 @@ const _: () = {
 
 const _: () = {
     const fn binds_automation_board<T: AutomationBoardPort>() {}
+    const fn binds_automation_notice<T: AutomationNoticePort>() {}
+    const fn binds_automation_resident<T: AutomationResidentPort>() {}
     const fn binds_automation_review<T: AutomationReviewPort>() {}
     const fn binds_job_auto_concurrency<T: JobAutoConcurrencyPort>() {}
     const fn binds_job_automation<T: JobAutomationPort>() {}
@@ -119,6 +126,8 @@ const _: () = {
     const fn binds_review_distributed<T: ReviewDistributedPort>() {}
 
     binds_automation_board::<AutomationBoard<'_>>();
+    binds_automation_notice::<AutomationNotice<'_>>();
+    binds_automation_resident::<AutomationResident<'_>>();
     binds_automation_review::<AutomationReview<'_>>();
     binds_job_auto_concurrency::<JobAutoConcurrency<'_>>();
     binds_job_automation::<JobAutomation<'_>>();
