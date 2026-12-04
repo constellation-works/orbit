@@ -24,7 +24,7 @@ use super::routines::{authorization_denied, authorized_caller};
 use super::tasks::human_comment_author;
 use super::{bad_request, blocking, non_empty_string, server_error};
 use crate::state::run_read;
-use crate::state::{DashboardState, Ws, WsCore};
+use crate::state::{CachedWs, DashboardState, Ws};
 
 /// Body of `POST /api/decisions/:id/answer`.
 #[derive(Debug, Default, Deserialize)]
@@ -168,7 +168,7 @@ pub(super) async fn show_decision(Ws(runtime): Ws, Path(id): Path<String>) -> Re
 pub(super) async fn answer_decision(
     State(state): State<DashboardState>,
     caller: super::write_caller::WebWriteCaller,
-    Ws(runtime): Ws,
+    ws: CachedWs,
     Path(id): Path<String>,
     Json(body): Json<DecisionAnswerBody>,
 ) -> Response {
@@ -177,7 +177,7 @@ pub(super) async fn answer_decision(
     };
     let note = body.note.as_deref().and_then(non_empty_string);
     let author = human_comment_author(body.author.as_deref());
-    let reader = std::sync::Arc::clone(&runtime);
+    let reader = std::sync::Arc::clone(ws.runtime());
     let lookup = id.clone();
     let (gate, existing_task_id) = match blocking("decision lookup", move || {
         Ok(run_read(&reader, RunCommand::decision_request(&lookup))?
@@ -211,7 +211,7 @@ pub(super) async fn answer_decision(
         json!({ "decision_id": id, "answer": answer }),
     );
     meta.role = Some(author.clone());
-    let WsCore(core) = WsCore::over(&runtime, state.session());
+    let core = ws.core;
     match blocking("decision answer", move || {
         super::tasks::run_audited_web_task_mutation(
             &core,
