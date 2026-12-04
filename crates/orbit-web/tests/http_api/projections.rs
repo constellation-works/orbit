@@ -1926,3 +1926,33 @@ projections_test!(
         }
     }
 );
+
+projections_test!(
+    routine_toggle_reports_pilot_switch,
+    fixture,
+    Fixture::new(),
+    {
+        fixture.job("task_pilot_pipeline");
+        let routines = fixture.work.join("routines");
+        fs::create_dir_all(&routines).unwrap();
+        fs::write(routines.join("pilot.yaml"), format!(
+            "schemaVersion: 1\nname: pilot\nenabled: true\ntarget: job:task_pilot_pipeline\ntrigger:\n  state:\n    kind: preparation_eligible\n    owner_machine: {}\n    branch: agent-main\n    debounce_minutes: 2\n    max_wait_minutes: 10\n    max_items: 50\n    retries: 1\n    deadline_minutes: 90\n",
+            fixture.runtime.automation_machine_identity().unwrap()
+        )).unwrap();
+        let server = fixture.server(true);
+        let toggle = |expected, enabled| {
+            json_ok(server.send(
+                "POST",
+                "/api/routines/toggle?workspace=ws_http_fixture",
+                json!({"name":"pilot", "source":"fixture", "target":"job:task_pilot_pipeline",
+                "machine_name":"http-fixture", "expected_enabled":expected, "enabled":enabled}),
+            ))
+        };
+        let off = toggle(true, false);
+        assert_eq!(off["task_pilot"], "off", "{off}");
+        let same = toggle(false, false);
+        assert!(same.get("task_pilot").is_none(), "{same}");
+        let on = toggle(false, true);
+        assert_eq!(on["task_pilot"], "on", "{on}");
+    }
+);

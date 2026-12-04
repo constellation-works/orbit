@@ -362,13 +362,13 @@ pub(super) async fn toggle_routine(
     )
     .await;
     let outcome = match written {
-        Ok(DashboardWritten::Edited(Ok(Ok(outcome)))) => outcome,
-        Ok(DashboardWritten::Edited(Ok(Err(refusal)))) => return routine_edit_refused(&refusal),
-        Ok(DashboardWritten::Edited(Err(error))) => return map_runtime_error(error),
+        Ok(DashboardWritten::Toggled(Ok(Ok(outcome)))) => outcome,
+        Ok(DashboardWritten::Toggled(Ok(Err(refusal)))) => return routine_edit_refused(&refusal),
+        Ok(DashboardWritten::Toggled(Err(error))) => return map_runtime_error(error),
         Ok(_) => return unexpected_outcome("routine toggle"),
         Err(response) => return *response,
     };
-    Json(json!({
+    let mut result = json!({
         "name": body.name,
         "source": body.source,
         "target": body.target,
@@ -376,8 +376,11 @@ pub(super) async fn toggle_routine(
         "enabled": body.enabled,
         "changed": outcome.changed,
         "message": if body.enabled { "Routine enabled" } else { "Routine disabled" },
-    }))
-    .into_response()
+    });
+    if let Some(pilot) = outcome.pilot {
+        result["task_pilot"] = json!(pilot.as_str());
+    }
+    Json(result).into_response()
 }
 
 /// A refused routine definition edit as the dashboard answers it: the core

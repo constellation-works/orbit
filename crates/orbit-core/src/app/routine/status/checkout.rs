@@ -1,6 +1,6 @@
 use super::*;
-
-use super::super::edit_contract::RoutineEditOutcome;
+use crate::app::routine::RoutineEnabledOutcome;
+use crate::app::routine::toggle::toggle_enabled;
 
 /// A selected checkout is the entire discovery scope: never another store by
 /// cwd, never a client-supplied path.
@@ -82,9 +82,10 @@ pub(crate) fn toggle_checkout_routine(
     target: &str,
     expected_enabled: bool,
     enabled: bool,
-) -> Result<RoutineEditOutcome, OrbitError> {
+) -> Result<RoutineEnabledOutcome, OrbitError> {
     let report = checkout_edit_report(runtime)?;
-    Ok(toggle_listed_routine(
+    Ok(toggle_enabled(
+        runtime.clone(),
         &report,
         name,
         None,

@@ -135,7 +135,8 @@ Where it appears:
    context files run beside other work without file locks."
 4. **The switch.** `orbit routine disable` on the last enabled preparation routine prints
    what changes for admission, and `orbit routine enable` prints that the footprint and
-   complexity rules apply again.
+   complexity rules apply again. The dashboard toggle API and MCP `orbit.routine.control`
+   toggle include `task_pilot: "off"` or `"on"` only when the edit switches that state.
 5. **The record.** When a drain admits a task under this rule, the task history gains one
    `admitted_unprepared` entry with the drain run id and the gaps that were waived. After a
    landing conflict, this entry shows that the task ran without a lock.

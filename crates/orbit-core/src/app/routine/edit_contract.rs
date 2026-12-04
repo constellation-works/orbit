@@ -24,7 +24,17 @@ pub enum TaskPilotSwitch {
     On,
 }
 
-/// What `orbit routine enable|disable` did.
+impl TaskPilotSwitch {
+    /// The wire value used when a toggle switched the pilot.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::On => "on",
+        }
+    }
+}
+
+/// What a routine enable or disable did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RoutineEnabledOutcome {
     /// `true` when the definition file was rewritten.
