@@ -11,10 +11,9 @@ use orbit_common::fs::io::{
 };
 use std::path::Path;
 
-pub use orbit_common::fs::io::FileLockHolderInfo as LockHolderInfo;
 pub(crate) use orbit_common::fs::io::{FileLockGuard, FileLockOptions as LockOptions};
 
-pub fn read_lock_holder(path: &Path) -> Option<LockHolderInfo> {
+pub fn read_lock_holder(path: &Path) -> Option<orbit_common::fs::io::FileLockHolderInfo> {
     read_file_lock_holder(path)
 }
 
