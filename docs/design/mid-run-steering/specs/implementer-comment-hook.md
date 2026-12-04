@@ -1,97 +1,104 @@
 ---
 type: design
 status: Draft
-summary: "Deliver new human and operator task comments at the next model-context hook of a running implementation step."
+summary: "Include pending human and operator guidance in the implementing agent's next Orbit tool result."
 last_validated: 2026-12-03
 ---
 
-# Task comments inside a running implementation step
+# Task comments in Orbit tool results
 
 ## Why this exists
 
-A human told Neon on ORB-31416 to wrap up a readiness optimization while its
-implementation step was still running. Orbit had the comment on the task. Its
-existing steering mechanism can deliver guidance when building another step
-prompt, and asks the agent to reread at expensive checkpoints. Neither gives
-the operator a receipt that the comment entered the current provider session.
-The proposed hook shortens that gap to the next supported model turn.
+During ORB-31416 a human asked the implementing agent to wrap up. The
+comment was durable on the task, but the implementation step could run for
+hours before Orbit built another prompt. An Orbit tool call already has a
+return path to the agent. Use that response to carry pending guidance. This
+works across agent providers and costs no extra Orbit process per call.
 
-## What the implementer sees
+## Operator control and timing
 
-After an eligible comment is committed, the next hook that can supply model
-context in the bound implementation session carries the author, time, task ID
-and comment text. For example, after a long build returns, the agent receives
-the guidance alongside the tool result and can change its next action before
-starting another benchmark. A running shell command can finish normally.
-Actual cancellation continues through the existing run-cancel operation.
+Add the boolean workspace setting
+`workflow.mid_run_steering.tool_result_comments`, default `false`. It follows
+the existing configuration layering and takes effect at the next eligible
+call when both it and `workflow.mid_run_steering.enabled` are true. Disabling
+the response path leaves pending comments available to ordinary checkpoint
+steering. Re-enabling resumes from the authoritative watermark.
 
-Use the workspace's resolved mid-run steering setting and the existing owner
-comment log. Include comments attributed by the owner to a human or an
-authorized operator, including an operator acting through a service whose
-write records that role. Evaluate authenticated write provenance at append
-time. A display name, message prefix or tool-supplied author string cannot
-establish operator authority. Ordinary worker, pilot and system bookkeeping
-stay outside the feed. For historical rows use the existing prompt-steering
-rules; a row of uncertain provenance cannot gain live delivery privileges.
-Guidance has the same standing as task text. Permissions, acceptance criteria,
-placement, locks, cancellation and deadlines change through their existing
-governed operations.
+Deliver on the next registered Orbit tool result returned to the bound
+implementer after the comment commits, even when the tool is unrelated to
+task comments. Take the pending snapshot when finalizing the response so
+comments written during a long call can be included. An append racing after
+that snapshot rides on the next response. If the agent only runs shell
+commands or other services, the comment waits for an Orbit call or the
+existing prompt checkpoint. No provider hook, helper invocation, background
+poller or extra agent tool call is needed.
 
-## Hook and owner contract
+## Binding and response format
 
-1. At dispatch, bind the provider session to the owner, workspace, task, run,
-   step, implementation attempt and any live follower claim. Install the hook
-   through the managed runner. Its narrow capability reads pending guidance
-   and acknowledges delivery only for that binding. Workspace files and
-   comment text cannot select a different destination or execute hook code.
-2. A committed eligible append signals that task's active binding. Coalesce
-   notifications into a pending bit or high-water mark. A tool-return or
-   before-next-turn hook checks this cheap signal. Startup, reconnect and
-   handoff reconcile from the owner log to recover missed signals. An idle
-   hook performs no full task scan, subprocess launch or per-token polling.
-3. Recheck task state, attempt and claim, then read outstanding marks in
-   append order from the existing steering watermark. Render the bounded
-   steering block as attributed, quoted content. Use the existing truncation
-   and outstanding-mark rules so two simultaneous comments, or a long comment,
-   cannot hide an earlier undelivered one. A terminal task or superseded
-   attempt stops receiving new blocks.
-4. The provider adapter supplies the block through a documented context hook.
-   Before enabling a lane, demonstrate with its pinned headless executor that
-   the next model input actually includes the hook result. A notification in a
-   tool log or text written to a subprocess pipe is insufficient evidence.
-   For a lane without a verifiable insertion point, the existing prompt
-   checkpoint and promotion gate deliver the outstanding guidance.
-5. Record delivery only after host-observable confirmation of context
-   insertion. Extend the existing steering receipt with its delivery path
-   and attempt. Merge confirmed comment marks idempotently on the owner under
-   the existing claim fences. Serialize delivery with a simultaneous prompt
-   checkpoint for the same attempt. If insertion succeeds but receipt storage
-   fails, allow replay with the same marks. The agent may see a duplicate;
-   the gate must never certify a comment that was lost.
+Use the managed execution binding to identify the owner, workspace, task,
+run, step, attempt and any active follower claim. The tool's input task ID
+may refer to another task and must never select the comment stream. Fence
+stopped runs, superseded attempts and stale claims. Read only eligible
+human/operator comments from the owner using trusted author provenance;
+agent and system bookkeeping cannot become steering by imitating an author
+label. Comment text has the same authority as task text. It cannot grant
+permissions, change lifecycle or execute a command.
 
-## Failure and operator visibility
+Append an attributed, bounded text block after the original MCP result
+content. Keep the tool's structuredContent, original text/image blocks,
+field projections and error status intact. A normal authorized tool error
+can carry guidance when its result is visible to the same bound agent.
+Transport/authentication failures that cannot establish the binding return
+their ordinary error. Federated calls attach guidance once at the
+agent-facing return boundary. The remote target cannot contribute comments
+from the workspace being queried.
 
-While the provider is waiting on a long command or cannot accept context,
-keep the comment pending. Surface the last confirmed delivery by task, run and
-step, plus the pending reason when available (waiting for next hook, checkpoint
-fallback, or owner unavailable). A confirmed receipt means the text entered
-model context. Review determines whether the implementation followed it.
-Do not copy comment bodies into telemetry. A hook failure leaves the current
-command alone and the existing promotion check authoritative. A disconnected
-follower cannot acknowledge against a replica.
+For a managed `orbit tool run` invocation, use the existing invocation and
+a result channel the agent actually receives. Preserve raw JSON, bare-field
+stdout and exit codes. For example, a managed caller that captures both
+streams can include attributed guidance from stderr alongside stdout.
+Unbound scripts get the ordinary CLI contract. A client that discards extra
+content or offers only machine-readable stdout must leave guidance pending
+until a compatible call or checkpoint. Implementations must verify the
+agent-facing transport before enabling receipt advancement for that path.
 
-## Acceptance before enabling a provider
+## Cost, receipts and failure
 
-- Start an implementation step, append a human comment while its first tool
-  is blocked, release that tool and inspect the next model input. Repeat for
-  an authenticated operator. Verify order, attribution and one owner receipt
-  per delivered mark without restarting the step.
-- Exercise a second task on the same worker, an old claim and a forged author
-  label. None receives or advances the first task's guidance. Repeat with
-  steering disabled and verify no live-hook work occurs.
-- Exercise coalesced appends, equal timestamps, oversize comments, a lost
-  notification, a failed receipt write, and a simultaneous stop or resume.
-  Verify safe replay, bounded context and the existing promotion-gate result.
-- Run a provider integration check per enabled lane and a fallback replay for
-  an unsupported lane. Measure the idle hook cost and append-to-next-input
-  latency on a small deterministic fixture.
+Maintain a cheap pending high-water mark on eligible append. Reuse owner
+steering marks and existing recovery/claim fences. The disabled path exits
+before any steering lookup; the enabled idle path needs at most a bounded
+generation check. Across processes or hosts use an authoritative generation
+or invalidation-aware cache. Recover missed signals after reconnect. Avoid
+a full comment-log scan, full task load or process launch on idle calls.
+
+Serialize selection against simultaneous results and prompt checkpoints for
+the same attempt. Render pending marks in append order with the existing
+size and truncation rules. Advance the watermark only for marks carried in
+full on a successfully emitted agent-facing response; record the delivery
+path, run, step and marks. A receipt proves emission to the agent channel.
+It makes no claim about model compliance. If the response write or receipt
+is uncertain, keep the marks replayable. Duplicate guidance after a crash
+is preferable to silently skipping a comment. Never retry the underlying
+tool operation to recover a steering receipt, especially for writes.
+
+A slow or unavailable steering owner must not lose or replace a completed
+tool result. Bound the side lookup, leave guidance pending and let the
+existing checkpoint and promotion gate handle outstanding marks. Keep
+comment bodies out of telemetry.
+
+## Acceptance
+
+- Append a human comment during an unrelated Orbit call and an operator
+  comment before the next one. Inspect the actual MCP result delivered to
+  the agent, verify order and attribution, then verify a later successful
+  call omits acknowledged marks. Repeat on the supported managed CLI path.
+- Cover scalar, projected JSON, text, image and error results. Compare the
+  original payload and exit/error semantics with the feature disabled.
+  Validate that federation delivers once and that a call naming task B
+  carries only the guidance authorized for the implementer bound to task A.
+- Race two responses, append at the snapshot boundary, truncate a block,
+  disconnect a follower, fail a flush and fail a receipt write after emission.
+  Verify replay, terminal fences, fallback and the existing promotion gate.
+- Toggle the setting both ways during a run. Measure idle calls with a small
+  deterministic fixture and assert zero spawned helpers, zero full-log scans
+  on the idle path and zero steering reads when disabled.
