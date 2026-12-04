@@ -616,6 +616,19 @@ impl RuntimeKernel {
     }
 }
 
+impl RuntimeKernel {
+    /// Where a dispatch from this workspace would launch an executor's
+    /// `program` from, or `None` when it would fail to find it. Uses the same
+    /// lookup as dispatch (`PATH`, conventional home bins, system prefixes).
+    pub fn locate_provider_launcher(&self, program: &str) -> Option<std::path::PathBuf> {
+        orbit_engine::activity_job::cli_runner::locate_provider_launcher(
+            self.env(),
+            program,
+            Some(&self.paths().repo_root),
+        )
+    }
+}
+
 fn new_reservation(admitted: AdmissionReservationRequest) -> NewAdmissionReservation {
     NewAdmissionReservation {
         workspace_id: admitted.lookup.workspace_id,

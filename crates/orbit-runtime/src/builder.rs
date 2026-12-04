@@ -25,6 +25,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::base::actor::ActorIdentity;
+use crate::base::binding::{is_explicit_data_dir, selected_explicit_root_workspace_id};
 use crate::base::config::{
     CrewRuntimeSettings, DeliveryRuntimeSettings, HostRuntimeSettings, OrbitRuntimeSettings,
     PathPolicySettings, WorkflowRuntimeSettings,
@@ -63,8 +64,6 @@ pub(crate) enum StateAccess {
     /// migration-free connection without widening these state handles.
     WriteFree,
 }
-
-pub(crate) type TempDir = tempfile::TempDir;
 
 /// Runtime builder. Global root provides activities, jobs, executors, policies,
 /// config and global skills; `store` is the SQLite handle composition opened.
@@ -683,32 +682,6 @@ fn stored_checkout_repo_root(
     Ok(registry
         .find_checkout_by_orbit_dir(workspace_root)?
         .map(|checkout| checkout.repo_root))
-}
-
-/// A shared explicit root's compatibility config names only its first
-/// workspace. The selected logical binding is authoritative there; ordinary
-/// checkout roots retain their persisted partition identity.
-pub(super) fn selected_explicit_root_workspace_id<'a>(
-    global_root: &Path,
-    orbit_dir: &Path,
-    binding: Option<&'a WorkspaceRuntimeBinding>,
-) -> Option<&'a str> {
-    binding
-        .filter(|_| is_explicit_data_dir(global_root, orbit_dir))
-        .map(|binding| binding.logical_workspace_id.as_str())
-}
-
-fn is_explicit_data_dir(global_root: &Path, orbit_dir: &Path) -> bool {
-    if global_root == orbit_dir {
-        return true;
-    }
-    match (
-        std::fs::canonicalize(global_root),
-        std::fs::canonicalize(orbit_dir),
-    ) {
-        (Ok(left), Ok(right)) => left == right,
-        _ => false,
-    }
 }
 
 fn workspace_slug(repo_root: &Path) -> String {

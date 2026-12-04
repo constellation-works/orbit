@@ -35,7 +35,7 @@ struct RuntimeLayerParts {
     context: OrbitContext,
     config_loader: RuntimeConfigLoader,
     binding: Option<Arc<WorkspaceRuntimeBinding>>,
-    temp_dir: Option<Arc<builder::TempDir>>,
+    temp_dir: Option<Arc<tempfile::TempDir>>,
     layout_report: orbit_store::migrate::layout::LayoutUpgradeReport,
     host_resources: Arc<HostResourceMonitor>,
     host_signals: Arc<dyn HostSignalProbe>,
@@ -113,7 +113,7 @@ impl RuntimeKernel {
         data_root: &Path,
         workspace_root: &Path,
         runtime_config: &orbit_config::ResolvedConfig,
-        temp_dir: builder::TempDir,
+        temp_dir: tempfile::TempDir,
         config_loader: RuntimeConfigLoader,
         store: orbit_store::Store,
     ) -> Result<Self, OrbitError> {
@@ -295,15 +295,6 @@ impl RuntimeKernel {
                 machine_id: machine_id.into(),
                 machine_name: session.process_machine_name.clone(),
             })
-    }
-
-    /// Whether this runtime opened Orbit's state without write access, for
-    /// observational routine status or a live generation it cannot record into.
-    /// Reads work; operations that would repair or finalize stored state must
-    /// be skipped rather than attempted. Tool audit appends use a separate
-    /// connection without granting writes to these runtime state handles.
-    pub fn is_write_free(&self) -> bool {
-        self.stored().write_free
     }
 
     /// Install a one-shot hook run at the start of the next orphaned-leaf

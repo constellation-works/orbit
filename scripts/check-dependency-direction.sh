@@ -1213,6 +1213,16 @@ for path in paths:
         parts.pop()
     source = path.read_text()
     tokens = list(code_tokens(source))
+    if sys.argv[4] == "accessors":
+        for index, (name, start) in enumerate(tokens):
+            if (name not in upper or index < 2 or index + 2 >= len(tokens)
+                    or tokens[index - 1][0] != "." or tokens[index + 1][0] != "("
+                    or tokens[index + 2][0] != ")"):
+                continue
+            number = source.count("\n", 0, start) + 1
+            print(f"{path}:{number}:{source.splitlines()[number - 1]}")
+            failed = True
+        continue
     if sys.argv[4] == "named-path":
         prefixes = [tuple(name.split("::")) for name in upper]
         module_parts = crate_module_parts(path)
@@ -2619,6 +2629,24 @@ if ! super_chains_into "$runtime_src" host "$runtime_run_names" crate-root; then
   echo "orbit-runtime host must not name run"
   fail=1
 fi
+
+# Inherent methods can hide upward edges from module-path scans. Check
+# accessor dispatch as well as the composition-only builder module.
+for layer in base stored host; do
+  case "$layer" in
+    base) forbidden_accessors='stored|stored_mut|host|host_mut|run|run_mut' ;;
+    stored) forbidden_accessors='host|host_mut|run|run_mut|task_pr_forge' ;;
+    host) forbidden_accessors='run|run_mut' ;;
+  esac
+  if ! super_chains_into "$runtime_src" "$layer" builder crate-root include-tests; then
+    echo "orbit-runtime ${layer} must not name builder"
+    fail=1
+  fi
+  if ! super_chains_into "$runtime_src" "$layer" "$forbidden_accessors" accessors include-tests; then
+    echo "orbit-runtime ${layer} must not call upward layer accessors"
+    fail=1
+  fi
+done
 
 # orbit-mcp keeps tool-name translation below both the adapter and error
 # renderer. Neither shared leaf may reach back into its consumers.

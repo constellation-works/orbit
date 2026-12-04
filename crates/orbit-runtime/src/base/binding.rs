@@ -4,7 +4,7 @@ use orbit_common::OrbitError;
 use orbit_store::workspace_id_for_orbit_dir;
 use orbit_types::workflow::{ShipMode, resolved_ship_mode};
 use orbit_types::workspace::{Workspace, WorkspaceCheckout, WorkspaceCheckoutRole};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Registry-neutral metadata supplied by a higher-level workspace catalog.
 ///
@@ -52,4 +52,30 @@ pub fn workspace_runtime_binding(
         ship_mode: resolved_ship_mode(workspace),
         base_branch: Some(workspace.base_branch.clone()),
     })
+}
+
+/// A shared explicit root's compatibility config names only its first
+/// workspace. The selected logical binding is authoritative there; ordinary
+/// checkout roots retain their persisted partition identity.
+pub(crate) fn selected_explicit_root_workspace_id<'a>(
+    global_root: &Path,
+    orbit_dir: &Path,
+    binding: Option<&'a WorkspaceRuntimeBinding>,
+) -> Option<&'a str> {
+    binding
+        .filter(|_| is_explicit_data_dir(global_root, orbit_dir))
+        .map(|binding| binding.logical_workspace_id.as_str())
+}
+
+pub(crate) fn is_explicit_data_dir(global_root: &Path, orbit_dir: &Path) -> bool {
+    if global_root == orbit_dir {
+        return true;
+    }
+    match (
+        std::fs::canonicalize(global_root),
+        std::fs::canonicalize(orbit_dir),
+    ) {
+        (Ok(left), Ok(right)) => left == right,
+        _ => false,
+    }
 }
