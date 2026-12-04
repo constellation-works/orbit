@@ -10,6 +10,9 @@
 //! provider refuses because the base moved (HTTP 405) was never applied, so
 //! the run resolves its intent as unmerged and asks again on fresh evidence,
 //! up to the same attempt ceiling `pr_complete` uses.
+#[path = "quota.rs"]
+mod quota;
+
 use orbit_engine::HandoffLandingStep;
 
 use super::absent_context::{AcceptedLanding, NEW, accepted_landing, setup};
