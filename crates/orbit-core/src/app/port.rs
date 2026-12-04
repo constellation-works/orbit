@@ -4,27 +4,31 @@
 //! and the higher app implementing it. Each binding exposes the implementor
 //! under its port name and asserts at compile time that it satisfies the trait.
 
+use orbit_engine::WorktreeGcResult;
+
 use crate::app::automation::{AutomationAutoTaskPort, AutomationBoardPort, AutomationReviewPort};
-use crate::app::codebase;
 use crate::app::crew_memory::CrewMemoryExperimentPort;
+use crate::app::notice::NoticeResidentPort;
 use crate::app::resident::ResidentRoutineStatusPort;
 use crate::app::review::{
     ReviewCandidateSizePort, ReviewDistributedPort, ReviewLandingDispatchPort,
 };
 use crate::app::run::{
     JobAdmissionPort, JobAutoConcurrencyPort, JobAutoTaskPort, JobAutomationPort, JobDrainLeafPort,
-    JobDrainPort, JobExperimentPort, JobPullSettlementPort, ReviewAdmissionHook,
+    JobDrainPort, JobExperimentPort, JobGcPort, JobPullSettlementPort, ReviewAdmissionHook,
 };
 use crate::app::task::{
     TaskAutomationPort, TaskCodebasePort, TaskDistributedPort, TaskEvolutionPort,
     TaskExperimentPort, TaskNoticePort, TaskPluginApplyPort, TaskResidentPort, TaskReviewPort,
     TaskSweepFilingPort, TaskWorkspaceAutoPort,
 };
+use crate::app::{codebase, gc};
 use crate::application::tag_instructions::TagInstructionExperimentPort;
 use crate::unit::distributed::{
     DistributedAdmissionPort, DistributedAutoTaskPort, DistributedExperimentPort,
 };
 use crate::unit::landing;
+use crate::{OrbitError, OrbitRuntime};
 
 pub(crate) use super::auto_task::{
     AutomationPort as AutomationAutoTask, DistributedPort as DistributedAutoTask,
@@ -41,12 +45,14 @@ pub(crate) use super::notice::{
     NoticeListFilter, NoticeStatusFilter, list_notices, select_standing_notices,
 };
 pub(crate) use super::plugin::TaskPort as TaskPluginApply;
+pub(crate) use super::resident::NoticePort as NoticeResident;
 pub(crate) use super::resident::TaskPort as TaskResident;
 pub(crate) use super::review::{
     AutomationPort as AutomationReview, JobPort as JobReview, TaskPort as TaskReview,
 };
 pub(crate) use super::routine::ResidentRoutineStatus;
 pub(crate) use super::run::TaskPort as TaskJob;
+pub(crate) use super::workspace::DoctorWorkspaceConvergence;
 pub(crate) use crate::unit::admission::{
     DistributedPort as DistributedAdmission, JobPort as JobAdmission,
 };
@@ -67,6 +73,12 @@ const _: () = {
 
     binds_distributed_admission::<DistributedAdmission<'_>>();
     binds_job_admission::<JobAdmission<'_>>();
+};
+
+const _: () = {
+    const fn binds_notice_resident<T: NoticeResidentPort>() {}
+
+    binds_notice_resident::<NoticeResident<'_>>();
 };
 
 const _: () = {
@@ -159,6 +171,22 @@ impl ResidentRoutineStatusPort for ResidentRoutineStatus<'_> {
 impl ReviewLandingDispatchPort for ReviewLandingDispatch<'_> {
     fn dispatch_recorded_landing_authority(&self) {
         landing::dispatch_recorded_authority(self.0);
+    }
+}
+
+/// Binds run lifecycle hooks to the worktree collector in `gc`.
+pub(crate) struct JobGc<'a>(pub(crate) &'a OrbitRuntime);
+
+impl JobGcPort for JobGc<'_> {
+    fn reclaim_worktrees_on_admission(&self) {
+        gc::reclaim_worktrees_on_admission(self.0);
+    }
+
+    fn cleanup_delivered_worktree(
+        &self,
+        run_id: &str,
+    ) -> Result<Option<WorktreeGcResult>, OrbitError> {
+        gc::cleanup_delivered_worktree(self.0, run_id)
     }
 }
 

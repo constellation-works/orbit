@@ -94,7 +94,7 @@ fn codebase_selection(
 ) -> Result<CodebaseQuery, Box<Response>> {
     let layers = || match codebase_app::exec(core, Command::RegressionLayers)? {
         Outcome::RegressionLayers(layers) => Ok(layers),
-        Outcome::Value(_) | Outcome::Facts(_) => Err(mismatched("regression layers")),
+        _ => Err(mismatched("regression layers")),
     };
     let selection = CodebaseQuery::parse(
         query.window.as_deref(),
@@ -145,7 +145,7 @@ fn facts(
 ) -> Result<CodebaseFacts, orbit_common::OrbitError> {
     match codebase_app::exec(core, command)? {
         Outcome::Facts(facts) => Ok(facts),
-        Outcome::Value(_) | Outcome::RegressionLayers(_) => Err(mismatched("scan")),
+        _ => Err(mismatched("scan")),
     }
 }
 

@@ -50,9 +50,19 @@ fn truncated_candidate_status_marks_the_omitted_count_as_a_lower_bound() {
         .insert_job_run("task_pr_pipeline", 1, Utc::now(), None, None)
         .expect("insert run");
     let worktrees = root.path().join("worktrees");
-    // The isolated child can inherit a host worktree root. Pin it for this process.
-    unsafe { std::env::set_var("ORBIT_WORKTREE_ROOT", &worktrees) };
-    let runtime = crate::test_support::with_runtime_env(runtime, orbit_common::Env::capture());
+    // The isolated child starts with inherited authority cleared; inject the
+    // temporary worktrees root through the runtime env, not the process.
+    let env = orbit_common::Env::from_vars(
+        runtime
+            .env()
+            .vars()
+            .map(|(name, value)| (name.to_owned(), value.to_owned()))
+            .chain([(
+                std::ffi::OsString::from("ORBIT_WORKTREE_ROOT"),
+                worktrees.as_os_str().to_owned(),
+            )]),
+    );
+    let runtime = crate::test_support::with_runtime_env(runtime, env);
     let path = run_worktree_paths(runtime.env(), &runtime.paths().repo_root, &run)
         .expect("worktree path")
         .into_iter()
@@ -106,8 +116,20 @@ fn stopped_uncommitted_candidates_refuse_plain_requeue() {
         return;
     }
     let (root, runtime) = test_runtime();
-    unsafe { std::env::set_var("ORBIT_WORKTREE_ROOT", root.path().join("worktrees")) };
-    let runtime = crate::test_support::with_runtime_env(runtime, orbit_common::Env::capture());
+    // The isolated child starts with inherited authority cleared; inject the
+    // temporary worktrees root through the runtime env, not the process.
+    let worktrees = root.path().join("worktrees");
+    let env = orbit_common::Env::from_vars(
+        runtime
+            .env()
+            .vars()
+            .map(|(name, value)| (name.to_owned(), value.to_owned()))
+            .chain([(
+                std::ffi::OsString::from("ORBIT_WORKTREE_ROOT"),
+                worktrees.as_os_str().to_owned(),
+            )]),
+    );
+    let runtime = crate::test_support::with_runtime_env(runtime, env);
     for (blocked_by_agent, clean) in [(true, false), (false, false), (false, true)] {
         let task = task::add_task(
             &runtime,

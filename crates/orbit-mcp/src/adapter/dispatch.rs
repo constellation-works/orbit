@@ -30,7 +30,8 @@ use super::structured::mcp_tool_call_result;
 use super::{OrbitToolServer, ToolSurface};
 use crate::error::tool_error_result;
 use crate::name_map::{
-    advertise_tool_names, advertise_tool_names_in_schema, build_name_map, sanitize_tool_name,
+    CallLiterals, advertise_tool_names, advertise_tool_names_in_schema, build_name_map,
+    sanitize_tool_name, string_values,
 };
 
 impl OrbitToolServer {
@@ -202,6 +203,7 @@ impl OrbitToolServer {
         err: &OrbitError,
         surface: &ToolSurface,
         name_map: &HashMap<String, String>,
+        call: CallLiterals<'_>,
     ) -> CallToolResult {
         // Longest first, so a name is never matched as a prefix of a longer one.
         let mut names = surface
@@ -210,14 +212,14 @@ impl OrbitToolServer {
             .map(|definition| definition.schema.name.as_str())
             .collect::<Vec<_>>();
         names.sort_by_key(|name| std::cmp::Reverse(name.len()));
-        crate::error::tool_error_result_for_surface(err, self.error_surface(name_map), &names)
+        crate::error::tool_error_result_for_surface(err, self.error_surface(name_map), &names, call)
     }
 
     fn tool_error_result_for_session(&self, err: &OrbitError) -> CallToolResult {
         if let Ok(surface) = self.load_tool_surface()
             && let Ok(name_map) = &surface.name_map
         {
-            return self.surface_error_result(err, &surface, name_map);
+            return self.surface_error_result(err, &surface, name_map, CallLiterals::default());
         }
         tool_error_result(err)
     }
@@ -429,6 +431,7 @@ impl OrbitToolServer {
                 orbit_types::tool::mcp_advertised_tool_name(&canonical)
             ))));
         }
+        let sent_strings = string_values(&input);
         let host = Arc::clone(&self.host);
         let execution_name = canonical.clone();
         let result = tokio::task::spawn_blocking(move || {
@@ -448,7 +451,15 @@ impl OrbitToolServer {
                 }
                 Ok(mcp_tool_call_result(value))
             }
-            Ok(Err(error)) => Ok(self.surface_error_result(&error, &surface, &name_map)),
+            Ok(Err(error)) => Ok(self.surface_error_result(
+                &error,
+                &surface,
+                &name_map,
+                CallLiterals {
+                    tool: &canonical,
+                    strings: &sent_strings,
+                },
+            )),
             Err(join_error) => {
                 let error = OrbitError::Execution(format!(
                     "tool '{canonical}' worker panicked or was cancelled: {join_error}"

@@ -249,7 +249,10 @@ requires the delivery selection.
 
 Delivery reports what the run committed and landed for the task: typed status,
 base/head and landed commit SHAs, PR number, timestamps and provenance only,
-from the host's own commit and merge step records. Missing or inconsistent
+from the host's own commit and merge step records. Its `repository` field is
+`owner/name` for a GitHub remote or `git:<digest>` otherwise; when reading that
+identity fails, `repository` is `null` and `repository_unavailable` gives a
+one-line reason (omitted when `repository` is present). Missing or inconsistent
 evidence is reported as unavailable, never inferred. Full run details remain
 on the operator-only `orbit.run` action `show`.
 

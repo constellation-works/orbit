@@ -87,11 +87,17 @@ owner before reconciliation or a run beyond its bound:
 - a run that declares
   no bound is stuck beyond 120 minutes.
 
-Either cause also carries `detail.current_step_id` and `detail.current_step_status`: the id
-and state of the latest step the run has recorded, so you can tell an active run from an
-abandoned one without the operator-only `orbit.run` show. A step is recorded when it ends, so
-this is the last finished step, and the step now in flight is not yet named. Both are null
-when the run has recorded no step. No step output or log text is included.
+Each item carries `detail.owner_liveness`: `alive`, `stopped`, or `unknown`.
+`unknown` means the owner cannot be judged here, including a foreign PID
+namespace or an unavailable platform probe; it is not evidence of either life
+or death. The cause and recovery advice remain unchanged.
+
+`detail.current_step_id` and `detail.current_step_status` name the latest
+recorded step and its state. `current_step_source` is `step_row` for a persisted
+step row, `audit` when no step row exists but the run's step-lifecycle audit
+trail records a step (with null status while still in flight), or `none` when no
+step is recorded (both fields null). No step is inferred, and no step output or
+log text is included.
 
 Linux uses
 `/proc` start identity with PID-namespace fencing; macOS uses libproc with a bounded `ps`

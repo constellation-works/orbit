@@ -1,16 +1,16 @@
 # Dashboard theme
 
-The **Theme** select sits in the dashboard's top bar, beside **Notify** and
-**New task**. It has three choices:
+The **Theme** control sits in the dashboard's top bar, beside **Notify** and
+**New task**. It has three icon choices:
 
-- **Dark**: the default, the dark palette.
-- **Light**: the light palette.
-- **System**: light or dark, following the operating system's appearance as the
+- **Dark** (moon): the default, the dark palette.
+- **Light** (sun): the light palette.
+- **System** (monitor): light or dark, following the operating system's appearance as the
   browser reports it. It follows a change to that setting while the tab is open.
 
 The choice belongs to one browser. Nothing on the host stores or configures it:
-no `orbit config` key or server setting holds it. The select appears in Orbit
-0.56.0 and later; an older dashboard has no **Theme** select.
+no `orbit config` key or server setting holds it. Theme selection appears in Orbit
+0.56.0 and later; an older dashboard has no **Theme** control.
 
 ## Choose a theme
 
@@ -41,8 +41,8 @@ without a reload. Dark and Light ignore the operating system's setting.
 
 ## Verify
 
-1. Choose **Light**. The page turns light and the **Theme** select reads Light.
-2. Reload. The page opens light and the select still reads Light, which confirms
+1. Choose **Light**. The page turns light and the sun is selected.
+2. Reload. The page opens light and the sun is still selected, which confirms
    the saved choice.
 3. Choose **System**. With the operating system set to light appearance the page
    is light; switch it to dark appearance and the page turns dark, with no reload.

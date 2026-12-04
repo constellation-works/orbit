@@ -111,6 +111,7 @@ pub use super::tool_call::Input;
 use crate::{Core, Task};
 use std::borrow::Cow;
 
+pub(crate) use crate::app::plugin::DEFAULT_AUTO_TASK_FILES;
 pub(crate) use automation_port::AutomationPort;
 #[cfg(feature = "test-support")]
 pub(crate) use completion::test_support as completion_test_support;
@@ -176,92 +177,6 @@ pub use toggle::{
 /// breaks this. An operator's `orbit auto-task toggle` (the settings table)
 /// or a forked body still decides for a workspace.
 pub(crate) const ENABLED_BY_DEFAULT_AUTO_TASKS: &[&str] = &[];
-
-/// Default definitions embedded in the Orbit binary and materialized into a
-/// workspace on initialization. Defaults are deliberately inert: users must
-/// explicitly mint one or enable it through the existing auto-task surface.
-/// No default ships enabled: [`ENABLED_BY_DEFAULT_AUTO_TASKS`] is empty.
-/// A default a later release dropped moves to
-/// [`retired::RETIRED_AUTO_TASK_FILES`] when something replaced it, or to
-/// `orbit_config::DEMOTED_DEFAULT_AUTO_TASKS` when it had not proven its
-/// yield (its bundled body then lives in [`REFERENCE_AUTO_TASK_FILES`] only
-/// when a consumer still needs it). A definition joins this list only after it
-/// has proven its yield as a workspace-local definition
-/// (`docs/design/auto-tasks/1_overview.md`).
-pub(crate) const DEFAULT_AUTO_TASK_FILES: &[(&str, &str)] = &[
-    (
-        "agent-guidance-audit",
-        include_str!("../../../assets/auto_tasks/agent-guidance-audit.yaml"),
-    ),
-    (
-        "auto-task-yield-review",
-        include_str!("../../../assets/auto_tasks/auto-task-yield-review.yaml"),
-    ),
-    (
-        "architecture-audit",
-        include_str!("../../../assets/auto_tasks/architecture-audit.yaml"),
-    ),
-    (
-        "code-health-sweep",
-        include_str!("../../../assets/auto_tasks/code-health-sweep.yaml"),
-    ),
-    (
-        "delivery-code-review",
-        include_str!("../../../assets/auto_tasks/delivery-code-review.yaml"),
-    ),
-    (
-        "dependency-freshness",
-        include_str!("../../../assets/auto_tasks/dependency-freshness.yaml"),
-    ),
-    (
-        "code-review",
-        include_str!("../../../assets/auto_tasks/code-review.yaml"),
-    ),
-    (
-        "comment-hygiene",
-        include_str!("../../../assets/auto_tasks/comment-hygiene.yaml"),
-    ),
-    (
-        "doc-duties",
-        include_str!("../../../assets/auto_tasks/doc-duties.yaml"),
-    ),
-    (
-        "escape-to-guard",
-        include_str!("../../../assets/auto_tasks/escape-to-guard.yaml"),
-    ),
-    (
-        "friction-curation",
-        include_str!("../../../assets/auto_tasks/friction-curation.yaml"),
-    ),
-    (
-        "full-code-review",
-        include_str!("../../../assets/auto_tasks/full-code-review.yaml"),
-    ),
-    (
-        "host-health",
-        include_str!("../../../assets/auto_tasks/host-health.yaml"),
-    ),
-    (
-        "path-risk-review",
-        include_str!("../../../assets/auto_tasks/path-risk-review.yaml"),
-    ),
-    (
-        "qa-full-sweep",
-        include_str!("../../../assets/auto_tasks/qa-full-sweep.yaml"),
-    ),
-    (
-        "qa-sweep",
-        include_str!("../../../assets/auto_tasks/qa-sweep.yaml"),
-    ),
-    (
-        "regression-label-audit",
-        include_str!("../../../assets/auto_tasks/regression-label-audit.yaml"),
-    ),
-    (
-        "security-review",
-        include_str!("../../../assets/auto_tasks/security-review.yaml"),
-    ),
-];
 
 /// Bundled bodies of demoted defaults that stay available as reference copies
 /// without being seeded. A demoted default's workspace copy keeps its file; the

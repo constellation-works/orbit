@@ -10,10 +10,11 @@
 //! Forgetting is exponential. A residual's weight is `0.5` raised to
 //! `age_days / HALF_LIFE_DAYS`, and a residual older than [`WINDOW_DAYS`]
 //! is dropped. The fit is a single pass over the stored forecasts scoring
-//! already loaded. That set is bounded (the newest stored rows, plus the
-//! mature window), so the pass is recomputed each forecast rather than
-//! stored as an incremental baseline that would keep stale crew and effort
-//! mix.
+//! already loaded. That set is bounded (the newest stored rows, up to
+//! `SCORED_WINDOW_FORECASTS` first-not-started current-model rows across the
+//! 90-day window, plus the mature window), so the pass is recomputed each
+//! forecast rather than stored as an incremental baseline that would keep
+//! stale crew and effort mix.
 //!
 //! A model version only learns from its own scored tasks. Each distinct
 //! task contributes one forecast, and so one residual per metric: the first

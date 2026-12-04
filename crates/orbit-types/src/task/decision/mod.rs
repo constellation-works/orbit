@@ -33,7 +33,9 @@ pub use ci_evidence::{
     CiFailureExcerptSignature, CiFailureIdentity, CiFailureIdentityError, CiFailureSource,
 };
 pub use code_scanning::{
-    CodeScanningAlertEvidence, CodeScanningAlertEvidenceError, CodeScanningGroupEvidence,
+    CODE_SCANNING_DISPOSITIONS_ARTIFACT, CODE_SCANNING_DISPOSITIONS_SCHEMA_VERSION,
+    CodeScanningAlertDisposition, CodeScanningAlertEvidence, CodeScanningAlertEvidenceError,
+    CodeScanningDispositionEntry, CodeScanningDispositionReport, CodeScanningGroupEvidence,
     CodeScanningGroupEvidenceError,
 };
 pub use crew_assignment::{

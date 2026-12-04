@@ -8,7 +8,7 @@ use super::source::{
 use crate::app::task;
 use crate::{
     OrbitRuntime,
-    app::run::{self, RunOwnerLiveness},
+    app::run::{self, AuditStepOutcome, RunOwnerLiveness},
 };
 use chrono::{DateTime, Duration, Utc};
 use orbit_common::{OrbitError, governance::attention::cursor};
@@ -322,7 +322,8 @@ impl RuntimeAttention<'_> {
                 }
                 let mut declared_deadline: Option<DateTime<Utc>> = None;
                 let mut last_progress_at: Option<DateTime<Utc>> = None;
-                let mut current_step: Option<(String, JobRunState)> = None;
+                let mut current_step: Option<(String, Option<JobRunState>, &'static str)> = None;
+                let mut owner_liveness = RunOwnerLiveness::Unknown;
                 let (since, cause) = match kind {
                     AttentionKind::RunFailed
                         if is_newest
@@ -377,9 +378,28 @@ impl RuntimeAttention<'_> {
                         current_step = steps
                             .iter()
                             .max_by_key(|step| step.step_index)
-                            .map(|step| (step.target_id.to_string(), step.state));
+                            .map(|step| (step.target_id.to_string(), Some(step.state), "step_row"));
+                        if current_step.is_none() {
+                            match self.runtime.collect_latest_audit_step(&run.run_id) {
+                                Ok(Some(step)) => {
+                                    let status = step.outcome.as_ref().map(|outcome| {
+                                        AuditStepOutcome::job_run_state(Some(outcome))
+                                    });
+                                    current_step = Some((step.step_id, status, "audit"));
+                                }
+                                Ok(None) => {}
+                                Err(error) => {
+                                    tracing::warn!(
+                                        run_id = %run.run_id,
+                                        %error,
+                                        "run_stuck omitted audit step fallback after read error",
+                                    );
+                                }
+                            }
+                        }
+                        owner_liveness = run::run_owner_liveness(run);
                         let cause = if (run.pid.is_some() || run.state == JobRunState::Running)
-                            && run::run_owner_liveness(run) == RunOwnerLiveness::Stopped
+                            && owner_liveness == RunOwnerLiveness::Stopped
                         {
                             "dead_owner"
                         } else {
@@ -490,9 +510,18 @@ impl RuntimeAttention<'_> {
                     }
                 }
                 if kind == AttentionKind::RunStuck {
-                    detail["current_step_id"] = json!(current_step.as_ref().map(|(id, _)| id));
-                    detail["current_step_status"] =
-                        json!(current_step.as_ref().map(|(_, state)| state));
+                    detail["owner_liveness"] = json!(match owner_liveness {
+                        RunOwnerLiveness::Alive => "alive",
+                        RunOwnerLiveness::Stopped => "stopped",
+                        RunOwnerLiveness::Unknown => "unknown",
+                    });
+                    let (step_id, step_status, step_source) = match current_step.as_ref() {
+                        Some((id, status, source)) => (Some(id), *status, *source),
+                        None => (None, None, "none"),
+                    };
+                    detail["current_step_source"] = json!(step_source);
+                    detail["current_step_id"] = json!(step_id);
+                    detail["current_step_status"] = json!(step_status);
                 }
                 if let Some(deadline) = declared_deadline {
                     detail["declared_deadline"] =
@@ -504,7 +533,14 @@ impl RuntimeAttention<'_> {
                 }
                 let item = self.item(kind, refs, since, &reason, detail, next);
                 let state = if let Some(cause) = cause {
-                    json!({"run_id": run.run_id, "cause": cause})
+                    json!({
+                        "run_id": run.run_id,
+                        "cause": cause,
+                        "owner_liveness": item.detail["owner_liveness"],
+                        "current_step_id": item.detail["current_step_id"],
+                        "current_step_status": item.detail["current_step_status"],
+                        "current_step_source": item.detail["current_step_source"],
+                    })
                 } else {
                     json!({"run_id": run.run_id, "state": run.state})
                 };

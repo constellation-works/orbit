@@ -11,10 +11,15 @@ use orbit_core::app::task;
 use orbit_core::app::task::EXTERNAL_MERGE_SETTLED_EVENT;
 use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
-use orbit_engine::{Dispatch, RunLifecycle};
+use orbit_engine::{Dispatch, DispatchError, RunLifecycle};
+use orbit_store::contract::TaskArtifactUpdateParams;
+use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
 use orbit_tools::ToolContext;
-use orbit_types::task::{CodeScanningAlertEvidence, TaskDecision, TaskRelation, TaskRelationType};
-use orbit_types::task::{TaskComplexity, TaskHistoryEntry, TaskStatus};
+use orbit_types::task::{
+    CODE_SCANNING_DISPOSITIONS_ARTIFACT, CodeScanningAlertDisposition, CodeScanningAlertEvidence,
+    CodeScanningDispositionEntry, CodeScanningDispositionReport, Task, TaskArtifact,
+    TaskComplexity, TaskDecision, TaskHistoryEntry, TaskRelation, TaskRelationType, TaskStatus,
+};
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use orbit_types::workflow::{JobRunState, PipelineState};
 use serde_json::{Value, json};
@@ -110,18 +115,24 @@ fn snapshot() -> Value {
 }
 
 fn file(runtime: &OrbitRuntime, snapshot: Value, severity: Option<&str>) -> Value {
+    try_file(runtime, snapshot, severity).unwrap()
+}
+
+fn try_file(
+    runtime: &OrbitRuntime,
+    snapshot: Value,
+    severity: Option<&str>,
+) -> Result<Value, DispatchError> {
     let mut input = json!({"dependabot_snapshot": snapshot});
     if let Some(severity) = severity {
         input["min_severity"] = json!(severity);
     }
-    orbit_core::test_support::EngineHost::new(runtime)
-        .run_deterministic(
-            "file_dependabot_alert_tasks",
-            &json!({}),
-            &input,
-            ToolContext::default(),
-        )
-        .unwrap()
+    orbit_core::test_support::EngineHost::new(runtime).run_deterministic(
+        "file_dependabot_alert_tasks",
+        &json!({}),
+        &input,
+        ToolContext::default(),
+    )
 }
 
 fn consolidation_retires_every_duplicate_alert_owner_once() {
@@ -1490,6 +1501,70 @@ fn orbit_code_snapshot(repository: &str, alerts: Vec<Value>) -> Value {
     snapshot
 }
 
+fn assert_disposition_brief(task: &Task) {
+    assert!(
+        task.required_tools
+            .iter()
+            .any(|tool| tool == "orbit.task.artifact:put")
+    );
+    assert!(
+        task.description
+            .contains(CODE_SCANNING_DISPOSITIONS_ARTIFACT)
+    );
+}
+
+fn disposition_entry(
+    alert_number: u64,
+    disposition: CodeScanningAlertDisposition,
+    covering_revision: Option<&str>,
+) -> CodeScanningDispositionEntry {
+    CodeScanningDispositionEntry {
+        alert_number,
+        disposition,
+        evidence: "crates/a.rs:12 — observed source and checked the local rule".into(),
+        covering_revision: covering_revision.map(str::to_owned),
+    }
+}
+
+fn disposition_report(dispositions: Vec<CodeScanningDispositionEntry>) -> Vec<u8> {
+    serde_json::to_vec(&CodeScanningDispositionReport {
+        schema_version: 1,
+        dispositions,
+    })
+    .unwrap()
+}
+
+fn put_disposition_artifact(runtime: &OrbitRuntime, id: &str, content: Vec<u8>) {
+    runtime
+        .stores()
+        .task_artifacts()
+        .upsert_task_artifacts(
+            id,
+            TaskArtifactUpdateParams {
+                actor: "executor".into(),
+                upsert_artifacts: vec![TaskArtifact::from_bytes(
+                    CODE_SCANNING_DISPOSITIONS_ARTIFACT,
+                    content,
+                )],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+}
+
+fn remove_disposition_blob(runtime: &OrbitRuntime, id: &str) {
+    let registry = TaskRegistryStore::open(&task_registry_path(&runtime.global_root())).unwrap();
+    let bundle = registry
+        .canonical_task_bundle_path(&runtime.workspace_id().unwrap(), id)
+        .unwrap();
+    let file = task::get_task_artifact_manifest(runtime, id)
+        .unwrap()
+        .into_iter()
+        .find(|entry| entry.path == CODE_SCANNING_DISPOSITIONS_ARTIFACT)
+        .unwrap();
+    std::fs::remove_file(bundle.join("artifacts").join(file.blob)).unwrap();
+}
+
 fn settle_task_external_merge(
     runtime: &OrbitRuntime,
     task_id: &str,
@@ -1811,6 +1886,7 @@ fn pre_fix_code_scanning_replay_defers_all_18_alerts_until_post_fix_scan() {
     assert_eq!(single_filed["filed_count"], 2, "{single_filed}");
     let single_a = single_filed["filed"][0]["task_id"].as_str().unwrap();
     let single_b = single_filed["filed"][1]["task_id"].as_str().unwrap();
+    assert_disposition_brief(&task::get_task(&runtime, single_b).unwrap());
 
     orbit_core::test_support::EngineHost::new(&runtime)
         .apply_task_automation_update(
@@ -1831,14 +1907,21 @@ fn pre_fix_code_scanning_replay_defers_all_18_alerts_until_post_fix_scan() {
         false,
     );
 
+    put_disposition_artifact(
+        &runtime,
+        single_b,
+        disposition_report(vec![disposition_entry(
+            602,
+            CodeScanningAlertDisposition::AlreadyCovered,
+            Some(&history.landed_shas[1]),
+        )]),
+    );
     orbit_core::test_support::EngineHost::new(&runtime)
         .apply_task_automation_update(
             single_b,
             orbit_engine::TaskAutomationUpdate {
                 status: Some(TaskStatus::Done),
-                execution_summary: Some(
-                    "## Per-alert disposition\n- #602: `already-covered`".to_string(),
-                ),
+                execution_summary: Some("The source check and its evidence are attached.".into()),
                 status_note: Some("completed".to_string()),
                 append_history: vec![TaskHistoryEntry {
                     at: chrono::Utc::now(),
@@ -2018,8 +2101,8 @@ fn unmatched_branch_or_missing_and_contradictory_evidence_remain_eligible() {
     let git_ref = "refs/heads/agent-main";
 
     // Helper that creates one completed single-alert task and runs a replay.
-    let run_case = |setup: &dyn Fn(&OrbitRuntime, &str, &CodeScanningHistory),
-                    alert_fn: &dyn Fn(&CodeScanningHistory) -> Value| {
+    let replay_with = |setup: &dyn Fn(&OrbitRuntime, &str, &CodeScanningHistory),
+                       alert_fn: &dyn Fn(&CodeScanningHistory) -> Value| {
         let (root, runtime) = fixture();
         let history = init_code_scanning_git_history(root.path());
         let first = file(
@@ -2039,11 +2122,15 @@ fn unmatched_branch_or_missing_and_contradictory_evidence_remain_eligible() {
         );
         let owner = first["filed"][0]["task_id"].as_str().unwrap().to_string();
         setup(&runtime, &owner, &history);
-        let replay = file(
+        try_file(
             &runtime,
             orbit_code_snapshot(repo_name, vec![alert_fn(&history)]),
             None,
-        );
+        )
+    };
+    let run_case = |setup: &dyn Fn(&OrbitRuntime, &str, &CodeScanningHistory),
+                    alert_fn: &dyn Fn(&CodeScanningHistory) -> Value| {
+        let replay = replay_with(setup, alert_fn).unwrap();
         assert_eq!(
             replay["awaiting_post_fix_scan"],
             json!([]),
@@ -2182,6 +2269,15 @@ fn unmatched_branch_or_missing_and_contradictory_evidence_remain_eligible() {
     // 6. Contradictory delivery evidence (run delivery vs external_merge_settled disagree).
     run_case(
         &|runtime, id, history| {
+            put_disposition_artifact(
+                runtime,
+                id,
+                disposition_report(vec![disposition_entry(
+                    507,
+                    CodeScanningAlertDisposition::Fixed,
+                    None,
+                )]),
+            );
             settle_task_external_merge(
                 runtime,
                 id,
@@ -2288,29 +2384,109 @@ fn unmatched_branch_or_missing_and_contradictory_evidence_remain_eligible() {
         },
     );
 
-    // 9. `not-reproducible-in-source` disposition does not defer.
-    run_case(
-        &|runtime, id, history| {
+    // 9. Present reports decide even when the legacy summary would defer.
+    let fixed = disposition_entry(507, CodeScanningAlertDisposition::Fixed, None);
+    let encoded_fixed = disposition_report(vec![fixed.clone()]);
+    let mut future_report: Value = serde_json::from_slice(&encoded_fixed).unwrap();
+    future_report["schema_version"] = json!(2);
+    let mut unclear = fixed.clone();
+    unclear.evidence = " ".into();
+    let reports = [
+        disposition_report(vec![disposition_entry(
+            507,
+            CodeScanningAlertDisposition::NotReproducibleInSource,
+            None,
+        )]),
+        disposition_report(vec![fixed.clone(), fixed.clone()]),
+        disposition_report(vec![
+            fixed.clone(),
+            disposition_entry(599, CodeScanningAlertDisposition::Fixed, None),
+        ]),
+        disposition_report(vec![
+            fixed.clone(),
+            disposition_entry(0, CodeScanningAlertDisposition::Fixed, None),
+        ]),
+        disposition_report(vec![disposition_entry(
+            507,
+            CodeScanningAlertDisposition::AlreadyCovered,
+            None,
+        )]),
+        disposition_report(vec![unclear]),
+        disposition_report(vec![]),
+        serde_json::to_vec(&future_report).unwrap(),
+        br#"{"schema_version":1,"dispositions":[{"alert_number":507,"disposition":"unknown","evidence":"fixture"}]}"#
+            .to_vec(),
+        b"truncated JSON".to_vec(),
+        vec![0xff],
+    ];
+    let pre_fix_alert = |history: &CodeScanningHistory| {
+        code_alert_at(
+            507,
+            "rust/cleartext-logging",
+            "crates/a.rs",
+            12,
+            git_ref,
+            &history.pre_fix_sha,
+        )
+    };
+    let land_with_legacy_summary =
+        |runtime: &OrbitRuntime, id: &str, history: &CodeScanningHistory| {
             settle_task_external_merge(
                 runtime,
                 id,
                 9,
                 "agent-main",
                 &history.landed_shas[0],
-                "## Per-alert disposition\n- #507: `not-reproducible-in-source` — stale line",
+                "## Per-alert disposition\n- #507: `fixed`",
             );
+        };
+    for report in reports {
+        run_case(
+            &|runtime, id, history| {
+                put_disposition_artifact(runtime, id, report.clone());
+                land_with_legacy_summary(runtime, id, history);
+            },
+            &pre_fix_alert,
+        );
+    }
+    // The task store rejects a corrupt bundle before the sweep can use its records.
+    let missing_blob = replay_with(
+        &|runtime, id, history| {
+            put_disposition_artifact(runtime, id, encoded_fixed.clone());
+            land_with_legacy_summary(runtime, id, history);
+            remove_disposition_blob(runtime, id);
         },
-        &|history| {
-            code_alert_at(
-                507,
-                "rust/cleartext-logging",
-                "crates/a.rs",
-                12,
-                git_ref,
-                &history.pre_fix_sha,
-            )
-        },
-    );
+        &pre_fix_alert,
+    )
+    .unwrap_err();
+    assert!(matches!(
+        missing_blob,
+        DispatchError::DeterministicActionFailed { action, message }
+            if action == "file_dependabot_alert_tasks"
+                && message.contains("artifact manifest references missing file")
+    ));
+    for use_diverged_revision in [true, false] {
+        run_case(
+            &|runtime, id, history| {
+                let covering_revision = if use_diverged_revision {
+                    history.diverged_sha.clone()
+                } else {
+                    history.pre_fix_sha.to_ascii_uppercase()
+                };
+                put_disposition_artifact(
+                    runtime,
+                    id,
+                    disposition_report(vec![disposition_entry(
+                        507,
+                        CodeScanningAlertDisposition::AlreadyCovered,
+                        Some(&covering_revision),
+                    )]),
+                );
+                land_with_legacy_summary(runtime, id, history);
+            },
+            &pre_fix_alert,
+        );
+    }
 
     // 10. Missing per-alert disposition for #507 does not defer.
     run_case(
@@ -2491,7 +2667,9 @@ fn grouped_code_scanning_identity_reads_typed_decision_or_legacy_description() {
     assert_eq!(numbers, vec![484, 485]);
     assert_eq!(group.alerts[1].path, "crates/b/src/lib.rs");
     assert_eq!(group.alerts[1].start_line, Some(12));
-    let description = task::get_task(&runtime, id).unwrap().description;
+    let filed_task = task::get_task(&runtime, id).unwrap();
+    assert_disposition_brief(&filed_task);
+    let description = filed_task.description;
     for rendered in [
         "## Shared cause\n\n- Repository: `acme/orbit`\n- Rule: `rust/cleartext-logging` (Cleartext logging)\n- Highest open security severity: `high`\n- Tool: `CodeQL` (version `2`, guid `codeql`)\n- Ref: `refs/heads/main`\n- Message: Logs sensitive data\n",
         "\n## Per-alert evidence ledger\n\n- **Alert `#484`** — location `crates/a/src/lib.rs` line 12; security severity `high`; analyzed commit `fixture`; created `unknown`; updated `unknown`; alert URL: unknown\n- **Alert `#485`** — location `crates/b/src/lib.rs` line 12;",
@@ -2539,18 +2717,46 @@ fn grouped_code_scanning_identity_reads_typed_decision_or_legacy_description() {
             orbit_code_snapshot(repo_name, alerts.clone()),
             shape,
         );
+        let summary = match shape {
+            GroupShape::DescriptionOnly => {
+                "Per-alert disposition:\n- Alert `#507`: `fixed`.\n- Alert `#508`: `fixed`."
+            }
+            GroupShape::TypedDecision => {
+                put_disposition_artifact(
+                    &runtime,
+                    &owner,
+                    disposition_report(vec![
+                        disposition_entry(507, CodeScanningAlertDisposition::Fixed, None),
+                        disposition_entry(
+                            508,
+                            CodeScanningAlertDisposition::AlreadyCovered,
+                            Some(&history.landed_shas[0]),
+                        ),
+                    ]),
+                );
+                "See the attached source disposition evidence."
+            }
+        };
         settle_task_external_merge(
             &runtime,
             &owner,
             11408,
             "agent-main",
-            &history.landed_shas[0],
-            "Per-alert disposition:\n- Alert `#507`: `fixed`.\n- Alert `#508`: `fixed`.",
+            &history.landed_shas[1],
+            summary,
         );
         let replay = file(&runtime, orbit_code_snapshot(repo_name, alerts), None);
         assert_eq!(replay["filed_count"], 0, "{shape:?}: {replay}");
         let awaiting = replay["awaiting_post_fix_scan"].as_array().unwrap();
         assert_eq!(awaiting.len(), 2, "{shape:?}: {replay}");
+        assert_eq!(awaiting[0]["disposition"], "fixed");
+        assert_eq!(
+            awaiting[1]["disposition"],
+            match shape {
+                GroupShape::DescriptionOnly => "fixed",
+                GroupShape::TypedDecision => "already-covered",
+            }
+        );
         for (entry, number) in awaiting.iter().zip([507, 508]) {
             assert_eq!(entry["alert_number"], number);
             assert_eq!(entry["covering_task_id"], owner.as_str());

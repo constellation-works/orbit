@@ -219,25 +219,14 @@ impl Store {
         kind: &str,
     ) -> Result<Vec<TaskCoordinationRow>, OrbitError> {
         self.with_read_connection(|conn| {
-            let mut stmt = conn
-                .prepare(
-                    "SELECT kind, row_id, payload_json
-                     FROM task_coordination_rows
-                     WHERE workspace_id = ?1 AND kind = ?2
-                     ORDER BY row_id ASC",
-                )
-                .map_err(sqlite_store_error)?;
-            let rows = stmt
-                .query_map(params![workspace_id, kind], |row| {
-                    Ok(TaskCoordinationRow {
-                        kind: row.get(0)?,
-                        row_id: row.get(1)?,
-                        payload_json: row.get(2)?,
-                    })
-                })
-                .map_err(sqlite_store_error)?;
-            rows.collect::<Result<Vec<_>, _>>()
-                .map_err(sqlite_store_error)
+            read_coordination_rows(
+                conn,
+                "SELECT kind, row_id, payload_json
+                 FROM task_coordination_rows
+                 WHERE workspace_id = ?1 AND kind = ?2
+                 ORDER BY row_id ASC",
+                params![workspace_id, kind],
+            )
         })
     }
 
@@ -264,14 +253,7 @@ impl Store {
                 .map_err(sqlite_store_error)?;
             let rows = stmt
                 .query_map(params![workspace_id, kind, related_kind], |row| {
-                    Ok((
-                        TaskCoordinationRow {
-                            kind: row.get(0)?,
-                            row_id: row.get(1)?,
-                            payload_json: row.get(2)?,
-                        },
-                        row.get(3)?,
-                    ))
+                    Ok((decode_coordination_row(row)?, row.get(3)?))
                 })
                 .map_err(sqlite_store_error)?;
             rows.collect::<Result<Vec<_>, _>>()
@@ -295,26 +277,15 @@ impl Store {
         };
         let upper = format!("{stem};");
         self.with_read_connection(|conn| {
-            let mut stmt = conn
-                .prepare(
-                    "SELECT kind, row_id, payload_json
-                     FROM task_coordination_rows
-                     WHERE workspace_id = ?1 AND kind = ?2
-                       AND row_id >= ?3 AND row_id < ?4
-                     ORDER BY row_id ASC",
-                )
-                .map_err(sqlite_store_error)?;
-            let rows = stmt
-                .query_map(params![workspace_id, kind, prefix, upper], |row| {
-                    Ok(TaskCoordinationRow {
-                        kind: row.get(0)?,
-                        row_id: row.get(1)?,
-                        payload_json: row.get(2)?,
-                    })
-                })
-                .map_err(sqlite_store_error)?;
-            rows.collect::<Result<Vec<_>, _>>()
-                .map_err(sqlite_store_error)
+            read_coordination_rows(
+                conn,
+                "SELECT kind, row_id, payload_json
+                 FROM task_coordination_rows
+                 WHERE workspace_id = ?1 AND kind = ?2
+                   AND row_id >= ?3 AND row_id < ?4
+                 ORDER BY row_id ASC",
+                params![workspace_id, kind, prefix, upper],
+            )
         })
     }
 
@@ -421,13 +392,7 @@ impl Store {
                  FROM task_coordination_rows
                  WHERE workspace_id = ?1 AND kind = ?2 AND row_id = ?3",
                 params![workspace_id, kind, row_id],
-                |row| {
-                    Ok(TaskCoordinationRow {
-                        kind: row.get(0)?,
-                        row_id: row.get(1)?,
-                        payload_json: row.get(2)?,
-                    })
-                },
+                decode_coordination_row,
             )
             .optional()
             .map_err(sqlite_store_error)
@@ -442,14 +407,18 @@ fn read_coordination_rows(
 ) -> Result<Vec<TaskCoordinationRow>, OrbitError> {
     let mut stmt = conn.prepare(sql).map_err(sqlite_store_error)?;
     let rows = stmt
-        .query_map(params, |row| {
-            Ok(TaskCoordinationRow {
-                kind: row.get(0)?,
-                row_id: row.get(1)?,
-                payload_json: row.get(2)?,
-            })
-        })
+        .query_map(params, decode_coordination_row)
         .map_err(sqlite_store_error)?;
     rows.collect::<Result<Vec<_>, _>>()
         .map_err(sqlite_store_error)
+}
+
+fn decode_coordination_row(
+    row: &rusqlite::Row<'_>,
+) -> Result<TaskCoordinationRow, rusqlite::Error> {
+    Ok(TaskCoordinationRow {
+        kind: row.get(0)?,
+        row_id: row.get(1)?,
+        payload_json: row.get(2)?,
+    })
 }

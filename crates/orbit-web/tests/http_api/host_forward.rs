@@ -25,7 +25,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Child, Command};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -757,6 +757,149 @@ fn forwarded_writes_need_the_operator_session() {
             assert_eq!(allowed["forward_writes"]["authorized"], true, "{allowed}");
             json_ok(operator.send("POST", &comment, body));
             assert_eq!(comments(&b_server, &task), 1, "the comment lands on B");
+        },
+    );
+}
+
+/// Models a rolling upgrade while preserving the attached TCP endpoint.
+#[test]
+fn attached_tunnel_refreshes_write_capability_before_each_mutation() {
+    isolated(
+        "host_forward::attached_tunnel_refreshes_write_capability_before_each_mutation",
+        || {
+            let a = Fixture::new();
+            let b = Fixture::host("hostb", "HB");
+            let b_server = b.server(true);
+            let a_task = seed_task(&a);
+            let b_task = seed_task(&b);
+            let identity = json_ok(b_server.get("/api/hosts?probe=false"));
+            let mut old_identity = identity.clone();
+            let local = old_identity["hosts"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|row| row["local"] == true)
+                .unwrap();
+            local.as_object_mut().unwrap().remove("write_socket");
+            let advertised = Arc::new(AtomicBool::new(false));
+            let flag = Arc::clone(&advertised);
+            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+            let proxy_port = listener.local_addr().unwrap().port();
+            let destination = port(&b_server);
+            thread::spawn(move || {
+                for stream in listener.incoming() {
+                    let Ok(mut stream) = stream else { break };
+                    let flag = Arc::clone(&flag);
+                    let old_identity = old_identity.clone();
+                    let identity = identity.clone();
+                    thread::spawn(move || {
+                        let mut first = Vec::new();
+                        let mut byte = [0];
+                        while stream.read_exact(&mut byte).is_ok() {
+                            first.push(byte[0]);
+                            if byte[0] == b'\n' || first.len() > 4096 {
+                                break;
+                            }
+                        }
+                        if first.starts_with(b"GET /api/hosts?probe=false ") {
+                            let mut headers = Vec::new();
+                            while stream.read_exact(&mut byte).is_ok() {
+                                headers.push(byte[0]);
+                                if headers.ends_with(b"\r\n\r\n") || headers.len() > 8192 {
+                                    break;
+                                }
+                            }
+                            let body = if flag.load(Ordering::SeqCst) {
+                                identity.to_string()
+                            } else {
+                                old_identity.to_string()
+                            };
+                            let _ = write!(
+                                stream,
+                                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                                body.len()
+                            );
+                        } else if let Ok(mut upstream) =
+                            TcpStream::connect((Ipv4Addr::LOCALHOST, destination))
+                        {
+                            if upstream.write_all(&first).is_err() {
+                                return;
+                            }
+                            let Ok(mut input) = stream.try_clone() else {
+                                return;
+                            };
+                            let Ok(mut output) = upstream.try_clone() else {
+                                return;
+                            };
+                            thread::spawn(move || {
+                                let _ = std::io::copy(&mut input, &mut output);
+                                let _ = output.shutdown(std::net::Shutdown::Write);
+                            });
+                            let _ = std::io::copy(&mut upstream, &mut stream);
+                        }
+                    });
+                }
+            });
+            write_hosts(&a, &[("hostb", &b.machine_id(), "hostb-ssh", "HB")]);
+            let stub = StubSsh::new(json!({"hostb-ssh": {"attach": proxy_port}}));
+            let a_server = a.server_with_path(true, stub.bin());
+            let body = json!({"message": "rolling upgrade"});
+            let local_path = format!("/api/tasks/{a_task}/comments{WS}");
+            let remote_path = format!("/api/tasks/{b_task}/comments{WS}");
+            let forwarded = format!("/api/on/hostb/tasks/{b_task}/comments{WS}");
+            let callers = |fixture: &Fixture, task: &str| {
+                orbit_core::app::audit::list_audit_events(
+                    &fixture.runtime,
+                    None,
+                    Some("task.mutation".into()),
+                    None,
+                    None,
+                    20,
+                )
+                .unwrap()
+                .into_iter()
+                .filter(|row| {
+                    row.target_id.as_deref() == Some(task)
+                        && row.subcommand.as_deref() == Some("comment")
+                })
+                .map(|row| row.origin_session_id.unwrap())
+                .collect::<Vec<_>>()
+            };
+            json_ok(a_server.send("POST", &local_path, body.clone()));
+            let a_session = callers(&a, &a_task).pop().unwrap();
+            json_ok(b_server.send("POST", &remote_path, body.clone()));
+            let b_session = callers(&b, &b_task).pop().unwrap();
+            json_ok(a_server.get(&format!("/api/on/hostb/tasks{WS}")));
+            assert_eq!(
+                stub.calls().len(),
+                1,
+                "the attached TCP tunnel is established"
+            );
+            json_ok(a_server.send("POST", &forwarded, body.clone()));
+            assert_eq!(callers(&b, &b_task), vec![b_session.clone(); 2]);
+            advertised.store(true, Ordering::SeqCst);
+            json_ok(a_server.send("POST", &forwarded, body));
+            let mut actual = callers(&b, &b_task);
+            actual.sort();
+            let mut expected = vec![b_session.clone(), b_session, a_session];
+            expected.sort();
+            assert_eq!(
+                actual, expected,
+                "each comment has exactly one audit event from its transport's session"
+            );
+            assert_eq!(comments(&b_server, &b_task), 3);
+            assert_eq!(
+                stub.calls()
+                    .iter()
+                    .filter(|call| call["argv"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|arg| arg.as_str().is_some_and(|s| s.starts_with("127.0.0.1:"))))
+                    .count(),
+                1,
+                "the original TCP tunnel stays attached"
+            );
         },
     );
 }

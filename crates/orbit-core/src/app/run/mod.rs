@@ -1,7 +1,7 @@
 //! Run commands and their typed results. Only this module and its flows can
 //! construct a command, pairing its operation with the work it authorizes.
 //!
-//! Tier: core. Names: task, codebase, gc, search, experiment, plugin, workspace, audit.
+//! Tier: core. Names: task.
 
 mod activity_tool_requirements;
 mod admission_port;
@@ -20,6 +20,7 @@ mod exec;
 mod experiment_port;
 mod final_recovery;
 mod forge_hold_resume;
+mod gc_port;
 mod orphan_adoption;
 mod pilot_submit;
 mod review_hold;
@@ -166,6 +167,7 @@ pub(crate) use experiment_port::JobExperimentPort;
 pub(crate) use failure::failure_root_line;
 pub(crate) use final_recovery::{admit_run_final_recovery, apply_run_final_recovery};
 pub(crate) use forge_hold_resume::auto_resume_forge_held_runs;
+pub(crate) use gc_port::JobGcPort;
 pub use history::{
     FailureRow, RUN_FAILURE_OUTCOMES, RunHistory, RunListFilter, RunListProfile, RunStateRefusal,
     RunStateSelector,
@@ -335,7 +337,6 @@ pub(crate) use upgrade_resume::{
     yield_run_at_step_boundary,
 };
 // Surface re-exports: what the CLI, dashboard and composition name from this subject.
-pub use crate::app::workspace::workspace_live_run_ids;
 pub use crate::application::change_watch::{RunStateStamp, TaskChangeStamp};
 pub use crate::application::contracts::{
     ClaimedLeafStage, DrainClaimedLeaf, PULL_DRAIN_JOB, PullSettlementEntry, PullSettlementOutcome,
@@ -364,7 +365,6 @@ pub use orbit_runtime::host_resource::profile::{
 };
 pub use orbit_runtime::host_resource::{HostResourceMonitor, HostResourceStatus};
 pub use orbit_runtime::scripts::{ScriptGrantOptions, ScriptGrantState, ScriptStatus};
-pub use orbit_store::contract::LandedDiffStats;
 
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
@@ -398,6 +398,8 @@ pub use pilot_submit::submit_explicit_task_pilot;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use pr_repair::{start_task_pr_auto_fix, task_pr_auto_fix_readiness};
+#[cfg(feature = "test-support")]
+pub(crate) use record::delivery_repository_reads;
 #[cfg(feature = "test-support")]
 pub use record::with_run_root_cause_write_hook;
 #[cfg(feature = "test-support")]

@@ -6,13 +6,20 @@
 
 ## Backlog forecast
 
-The drain card's **Backlog forecast** line shows p50–p90 time to drain the
-workspace's startable backlog and estimated cost of the full backlog. It
+The Tasks drain card's **Backlog forecast** link shows **Time to drain**,
+**Cost** and **Tokens**, each one p50–p90 range (cost in whole dollars; a
+missing percentile reads **unknown**, and a cost or tokens total with no
+quantiles keeps an **Unknown** row with its reason in the tooltip). It
 resamples delivery history and simulates the drain's admission behavior:
 dependencies, file locks, dispatch order, CPU and memory fit, blocked, failed
 and retried runs, review modes, and expected regression rework.
-**Analytics › Forecast** adds token and exact-cost ranges, backlog and
-in-progress counts, assumptions, and how earlier forecasts scored.
+**Analytics › Forecast** adds the exact cost, backlog and
+in-progress counts, assumptions, and how earlier forecasts scored. When the
+adjusted forecast is unavailable the card link reads **Backlog forecast
+unavailable** and labels any muted fallback rows **Pre-regression baseline**;
+the reason, freshness and baseline caveat stay in the link tooltip and
+accessible text, and with no drawable baseline the link shows the unavailable
+state without figures.
 
 Time to drain excludes tasks whose effective `not_before` is still future and
 tasks admission excludes with `no-drain`. The Forecast task table shows

@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "counts": {
-    "app_wrong_direction_places": 61,
+    "app_wrong_direction_places": 44,
     "application_port_methods": 0,
     "env_global_accessor_calls": 50,
     "env_process_env_method_calls": 502,

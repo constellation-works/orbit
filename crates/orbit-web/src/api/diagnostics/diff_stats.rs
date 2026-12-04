@@ -11,8 +11,7 @@
 use axum::extract::{Query, State};
 use axum::response::{IntoResponse, Json, Response};
 use orbit_core::Core;
-use orbit_core::app::run::Command as RunCommand;
-use orbit_core::app::run::LandedDiffStats;
+use orbit_core::app::codebase::{self, Command, LandedDiffStats, Outcome};
 use orbit_types::task::{UNSET_BUCKET, complexity_bucket, complexity_bucket_ord};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -23,7 +22,6 @@ use super::super::{DiagnosticsQuery, map_runtime_error};
 use super::metrics::DiagnosticsRange;
 use super::trend::{TrendWindow, trend_range};
 use crate::runtime_memo::DASHBOARD_POLL_MEMO_TTL;
-use crate::state::run_read;
 use crate::state::{DashboardState, Ws};
 
 /// Complexities a request may name; `unassessed` is an alias of the unset
@@ -222,10 +220,15 @@ fn diff_stats_trend(
     range: &DiagnosticsRange,
     complexities: Option<&BTreeSet<&'static str>>,
 ) -> Result<Value, orbit_common::OrbitError> {
-    let rows = run_read(
+    let Outcome::LandedDiffStats(rows) = codebase::exec(
         runtime,
-        RunCommand::landed_diff_stats(TrendWindow::read_since_with_day_lead(range)),
-    )?;
+        Command::LandedDiffStats(TrendWindow::read_since_with_day_lead(range)),
+    )?
+    else {
+        return Err(orbit_common::OrbitError::Execution(
+            "expected landed diff statistics".into(),
+        ));
+    };
     let window = TrendWindow::with_day_lead(range, rows.first().map(|row| row.landed_at));
     let bucket_count = window.bucket_count();
     let lead_count = window.lead_count();

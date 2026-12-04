@@ -9,7 +9,8 @@ use orbit_common::governance::search::SearchVerb;
 use orbit_common::protocol::tool_input::{optional_string_list_alias, optional_u32_alias};
 use serde_json::Value;
 
-use crate::{GlobalSearchKind, OrbitRuntime, SearchRequest, SearchRequestProfile};
+use super::{GlobalSearchKind, SearchRequest, SearchRequestProfile};
+use crate::OrbitRuntime;
 
 /// Run one search verb. The tool entry checked `input` against the verb's
 /// spec.

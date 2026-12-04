@@ -122,8 +122,11 @@ Notes that bind implementations:
   liveness check. A drain inside its declared window whose pipeline is still advancing is
   not stuck, however long it has run; `detail` names `declared_deadline` and
   `last_progress_at` when a declared bound was used. Every `run_stuck` item also names the
-  latest recorded step in `current_step_id` and `current_step_status` (null when none), so a
-  caller without the operator-only run read can tell an active run from an abandoned one.
+  owner liveness as `alive`, `stopped` or `unknown`. `current_step_id` and
+  `current_step_status` name the latest step row; without a row they come from the
+  run's step-lifecycle audit trail when recorded (with null status while still
+  in flight). `current_step_source` identifies `step_row`, `audit` or `none`.
+  Unknown liveness is not proof of life or death.
 
 `delivery_stale_base` observes recorded owner-base refusals and local refs without fetching or modifying the checkout. It reports one item per workspace, with `detail.base`, `ahead`, `behind`, `owner_only_commits` (up to 20 entries with SHA, summary and task marker if known), and `tracked_changes`. The `ahead` count preserves the total number of owner-only commits. It clears when the observed base is admissible or a later setup admits the same base. When the recorded checkout cannot be read, a diverged base (owner-only commits, behind origin) still reports: `tracked_changes` is `null`, `tracked_status` is `unavailable`, and a `source_unavailable` degraded entry names the checkout. A behind-only base whose checkout cannot be read has no ref-proven alert and stays degraded only. Missing or stale remote-tracking refs limit the observation; setup remains authoritative.
 
@@ -228,10 +231,12 @@ Read-only derivation never invokes resume, cancel or claim recovery, including d
 
 For `resident_stalled`, a disabled resident cycle routine changes `next`: `wake` cannot fire a cycle while the routine is off, so the item instead suggests `orbit.routine.control` toggling the observed routine to enabled, with an empty `needs` list. The stall reason names the disabled routine as the cause, and `detail` carries `cycle_routine_disabled` and `cycle_routine_name` alongside `stall` and `last_checkpoint_at`.
 
-`run_failed` fingerprints run id and state. `run_stuck` fingerprints run id and cause
-(`dead_owner` or `wall_clock_bound`, with dead owner taking precedence). `claim_stale`
-fingerprints claim id, phase and sorted diagnostics. Severity is included by the shared
-fingerprint rule; clock ticks and last-event timestamp alone do not change a fingerprint.
+`run_failed` fingerprints run id and state. `run_stuck` fingerprints run id, cause
+(`dead_owner` or `wall_clock_bound`, with dead owner taking precedence), owner liveness
+(`alive`, `stopped` or `unknown`), and `current_step_id`, `current_step_status` and
+`current_step_source`. `claim_stale` fingerprints claim id, phase and sorted diagnostics.
+Severity is included by the shared fingerprint rule; clock ticks and last-event timestamp
+alone do not change a fingerprint.
 
 `next` is a suggestion with the right shape, never an action the tool takes. Choosing among
 `also` answers, supplying `needs`, and running the call are the operator's.

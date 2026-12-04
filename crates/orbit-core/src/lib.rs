@@ -210,6 +210,11 @@ pub mod test_support {
     /// the `Core` its server is given.
     pub type FixtureRuntime = crate::OrbitRuntime;
 
+    /// Delivery repository identity reads on this thread.
+    pub fn delivery_repository_reads() -> u64 {
+        crate::app::run::delivery_repository_reads()
+    }
+
     /// The `Core` a service opens over a fixture's workspace handle. It
     /// shares the handle's stores, so the fixture sees what the server writes.
     pub fn fixture_core(runtime: &FixtureRuntime) -> crate::Core {
@@ -306,7 +311,6 @@ pub(crate) use app::run::{
 pub(crate) use app::run::{
     DrainAdmissionsStopRequest, DrainWindowExtensionRequest, DrainWorkerLimitRequest,
 };
-pub(crate) use app::search::{GlobalSearchKind, SearchRequest, SearchRequestProfile};
 pub(crate) use application::contracts::DrainEntryPoint;
 pub(crate) use application::workflow::{
     CompletionPolicy, ShipMode, find_workflow, resolved_ship_mode,
@@ -317,7 +321,6 @@ pub(crate) use orbit_runtime::context::ActorIdentity;
 pub(crate) use orbit_store::V2AuditEventFilter;
 pub(crate) use orbit_store::skill_store as skill_catalog;
 pub(crate) use orbit_types::task::{DEFAULT_TASK_LIST_LIMIT, Task, TaskStatus};
-pub(crate) use orbit_types::telemetry::incident::FailureIncidentReport;
 pub(crate) use orbit_types::workflow::{JobRun, JobRunState, JobRunStep};
 pub(crate) use runtime::OrbitRuntime;
 pub(crate) use runtime::engine::ResolvedCrewProjection;

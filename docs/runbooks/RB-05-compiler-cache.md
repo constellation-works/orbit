@@ -409,19 +409,33 @@ measures a 20-PR window after merge.
 | Configured host validation output | Primary repository, keyed by canonical source checkout | `.orbit/state/host-validation-targets/<source-path-sha256>/` |
 
 Linux implementer sandboxes grant `$HOME/.orbit/cache` as a narrow extra write
-root. Managed worktrees whose activity cwd lies within a writable policy root
-also bind that cwd at `/tmp/orbit-workspace` and
-`<cwd>/target` at `/tmp/orbit-build` inside the private mount namespace so
-sccache keys do not include the `jrun-*` path. A profile granting only a
-subdirectory below the cwd receives neither alias, preserving read-only
-access to ungranted source and build paths. Workspace `.orbit/**`
-protected-path denies are unchanged. Reviewer and other read-only profiles do
-not receive the cache grant. macOS already allows `$HOME/Library/Caches` and
-also grants `$HOME/.orbit/cache/**` to write-capable profiles so the same
-default directory works; macOS read-only profiles do not receive it either. The
-stable `/tmp` mounts are Linux Bubblewrap-only. Both OS sandboxes skip the
-host-cache grant when a symlink redirects the cache outside the global Orbit
-root; an alias within that root remains supported.
+root. For a managed worktree whose activity cwd lies within a writable policy
+root, Bubblewrap binds that cwd at `/tmp/orbit-workspace`. This condition
+selects the workspace alias only. The build alias is independent: Bubblewrap
+binds `<cwd>/target` at `/tmp/orbit-build` only when the resolved policy also
+grants write access to `<cwd>/target` and the target is a real directory. If
+that grant is denied, the build alias is omitted and spawn does not create
+`<cwd>/target`. If the target is missing but writable, spawn creates it before
+mounting. An existing symlink is not followed, and a symlink or non-directory
+target entry omits only the build alias; the workspace alias can still be
+present. A profile granting only a subdirectory below the cwd receives
+neither alias, preserving
+read-only access to ungranted source and build paths. The aliases let sccache
+keys omit the `jrun-*` path; the mounts live on the sandbox's private `/tmp`
+tmpfs and do not share a Cargo target directory. When `<cwd>/target` is
+mounted at `/tmp/orbit-build`, the mounted target is a bind-mount root in the
+worker namespace, so its directory entry cannot be removed from inside the
+sandbox: emptying it succeeds, but `remove_dir` fails with `EBUSY`. The target
+directory is git-ignored, run-local, and reclaimed with the worktree, so agent
+contracts must not ask an agent to delete it or treat it as a leftover that
+blocks handoff. Workspace
+`.orbit/**` protected-path denies are unchanged. Reviewer and other read-only
+profiles do not receive the cache grant. macOS already allows
+`$HOME/Library/Caches` and also grants `$HOME/.orbit/cache/**` to write-capable
+profiles so the same default directory works; macOS read-only profiles do not
+receive it either. The stable `/tmp` mounts are Linux Bubblewrap-only. Both OS
+sandboxes skip the host-cache grant when a symlink redirects the cache outside
+the global Orbit root; an alias within that root remains supported.
 
 The provider **agent cwd stays on the real worktree**. Bubblewrap `--chdir` is
 not mapped onto `/tmp/orbit-workspace`. The rustc wrapper, and only the rustc

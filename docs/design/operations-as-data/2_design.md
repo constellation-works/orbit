@@ -2,8 +2,8 @@
 title: Operations as Data — Design
 owner: claude
 created_date: 2026-07-26
-updated_date: 2026-11-27
-last_validated: 2026-11-04
+updated_date: 2026-12-03
+last_validated: 2026-12-03
 status: Accepted
 feature: operations-as-data
 doc_role: design
@@ -351,6 +351,8 @@ dispatch: `parse_input_fields` canonicalizes and checks shapes, then
 `Tool::execute_with_input_check` hook with its family required-field diagnostic
 between those phases. Unknown fields, with their structured suggestions, are
 therefore refused before missing family fields, without a second shape check.
+When there is no close match, the shared refusal lists the schema's accepted
+fields in declaration order ([ORB-29169]).
 Other tool implementations use the hook's default check before execution. After
 host preparation and any guarded-mode preemption, the noun's `normalize_input`
 hook preserves accepted legacy shapes before strict spec parsing: task writes
@@ -374,6 +376,11 @@ actor), then runs the call. The field stays in the input during warn mode, so
 behaviour that already read it, such as a claimed worker's argument binding
 check, is unchanged. See
 [Declare effect, aliases, and redaction in the spec, and validate input once at the tool entry](./4_decisions.md#declare-effect-aliases-and-redaction-in-the-spec-and-validate-input-once-at-the-tool-entry).
+
+The claimed-worker artifact-put route removes the family action before parsing
+the nested operation input ([ORB-24753]). Friction refusal is still pending:
+the compatibility window expired on 2026-11-12, [ORB-15934] remains archived,
+and backlog task [ORB-31428] tracks the warning audit and refusal.
 
 ## 5. Effect-derived runtime wiring
 
@@ -516,6 +523,8 @@ second per-tool table can drift from it. A value's wire spelling is its
 CLI). The schema emits no `default` keyword: a `default` affects only the CLI,
 as before. `ParamType::Enum` maps to the `string` tool type. This change
 re-blesses the MCP `tools/list` snapshot.
+The migration cookbook's corresponding schema guidance was corrected in
+[ORB-28277].
 
 ## 7. CLI adapter
 
@@ -654,7 +663,9 @@ other nouns.
 ## 9. Migration plan
 
 **Implemented:** phases 0a and 1–5 and phase 0b's warn mode are complete.
-The separately scheduled unknown-field refusal remains planned. This replaces
+The friction unknown-field refusal remains planned. Its compatibility window
+expired on 2026-11-12; [ORB-15934] is archived and backlog task [ORB-31428] tracks
+the warning audit and refusal. This replaces
 the touch-it-move-it ratchet; see
 [Migrate the remaining nouns on a plan, not on contact](./4_decisions.md#migrate-the-remaining-nouns-on-a-plan-not-on-contact).
 
@@ -665,6 +676,7 @@ slice); the task IDs follow the table. Each starts with cookbook Step 0 and puts
 |---|---|---|
 | 0a (done) | Kernel v2 structure, ported onto friction: noun spec, `cli_path`, `effect`, parameter groups, `redact`, the registry macro, generic tool and CLI adapters, CLI surface tables | Proves v2 against existing goldens with no new noun at stake; the only behaviour change is §5's read-only runtime for three verbs |
 | 0b (warn mode done) | Kernel v2 input validation on friction: `parse_input`, aliases, retired fields, `at_least_one_of`, unknown-field warnings | Moves the friction handlers onto canonical names and the warn-then-refuse rollout onto the one migrated noun |
+| 0c (planned; [ORB-31428] in backlog) | Audit the full friction warning window, then refuse undeclared fields | Preserves the 30-day compatibility window and resolves legitimate callers before tightening the tool contract |
 | 1 (done) | auto-task: 5 tools (`show` inactive), 10 CLI verbs | Second pilot. First noun whose CLI calls core directly; exercises `Enum`, `default`, parameter groups, CLI-only verbs (`toggle`, `delete`, `restore`, `recover`, `reset` with `mcp_scope: None`) and the tool-path rule |
 | 2 (done) | drain (6 tools) and workspace claim (3 inactive tools) | Tool-only, mechanical; collapses nine `OrbitBuiltinAction` variants; drain verbs keep their agent-floor rows in `GOVERNED_OPERATIONS` |
 | 3 (done) | task, in slices: reads (`show`, `list`, `eligible`, `lint`); writes (`add`, `update`, with the guarded schema extension); `artifact get`/`put` (nested); `locks` (nested); review (`reconcile_review`, `review_reset`, `reject`); `delete` | Largest noun; slices keep each PR reviewable. `flow`, `export`, `import`, `publication`, `reindex`, `recheck-blocked` and `archive` have no tool and are judged per subcommand, not migrated by default |
@@ -672,8 +684,9 @@ slice); the task IDs follow the table. Each starts with cookbook Step 0 and puts
 | 5 (done) | `search` with `orbit search`; the remaining builtin tools judged individually below | Routine pause/resume is host-local state, not a definition toggle. Wider agent/job CLIs and tool-only operations retain their contracts |
 
 Tasks: phase 0a is [ORB-15932] (kernel v2 structure, done); phase 0b is
-[ORB-15933] (input validation, warn mode, done) and [ORB-15934] (refuse unknown
-fields after the window); phase 1
+[ORB-15933] (input validation, warn mode, done); phase 0c was assigned to
+[ORB-15934] (archived without implementation) and is now tracked by backlog
+[ORB-31428]; phase 1
 [ORB-15935] (done); phase 2 [ORB-15936] (done); phase 3 [ORB-15937] (reads, done), [ORB-15938]
 (add/update, done), [ORB-15939] (artifact and locks, done), [ORB-15940] (review and
 lifecycle, done); phase 4 [ORB-15941] (done); phase 5 [ORB-15942] (done). [ORB-15943] verifies the
@@ -1034,7 +1047,10 @@ migration phase.
   it.
 - [ORB-15933] — phase 0b: built input validation at the tool entry in warn
   mode, with aliases, retired fields and `at_least_one_of`.
-- [ORB-15934] — phase 0b: unknown-field refusal after the compatibility window.
+- [ORB-15934] — phase 0c: assigned the unknown-field refusal after the
+  compatibility window; archived without implementing it.
+- [ORB-31428] — backlog phase 0c follow-up to audit warning history and
+  refuse undeclared friction fields.
 - [ORB-15935] — phase 1: migrated auto-task and built the switch, enum, object
   and CLI-only parameter kinds.
 - [ORB-15936] — phase 2, drain and workspace claim.
@@ -1049,6 +1065,12 @@ migration phase.
 - [ORB-15942] — phase 5, routine control and search.
 - [ORB-15943] — verifies the authorization golden still catches placement and
   permission drift.
+- [ORB-24753] — fixed claimed-worker artifact-put routing after strict
+  operation parsing rejected the family-only action field.
+- [ORB-28222] — derived MCP enum values from operation declarations rather
+  than a separate per-tool table.
+- [ORB-28277] — corrected the migration cookbook's generated enum guidance.
+- [ORB-29169] — added declared schema fields to unknown-field refusals when no close match exists.
 - [ORB-16787] — declared the read-only codebase noun in the registry after
   phase 5, with its CLI and MCP surfaces derived from it.
 - [ORB-16957] — declared the agent scorecard registry behind the

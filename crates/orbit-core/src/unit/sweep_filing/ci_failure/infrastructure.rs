@@ -7,7 +7,7 @@ use orbit_engine::ci_log_signature::{
 use orbit_tools::github_cli::strip_ansi_sequences;
 use serde_json::{Value, json};
 
-use super::evidence::selected_diagnostic;
+use super::evidence::{CapturedFailure, selected_diagnostic};
 use super::fields::value_string;
 
 /// Separate the failures a declared signature names. Each keeps only its
@@ -19,9 +19,9 @@ use super::fields::value_string;
 /// not an infrastructure failure in this snapshot, or a malformed record,
 /// keeps the waiter's ordinary filing route.
 pub(super) fn split_declared_infrastructure(
-    failures: Vec<Value>,
+    failures: Vec<CapturedFailure>,
     signatures: &[String],
-) -> (Vec<Value>, Vec<Value>) {
+) -> (Vec<CapturedFailure>, Vec<Value>) {
     let mut remaining = Vec::new();
     let mut infrastructure = Vec::new();
     for failure in failures {
@@ -30,15 +30,15 @@ pub(super) fn split_declared_infrastructure(
         // signature; fall back to the bounded display otherwise.
         let raw = selected_diagnostic(&failure)
             .map(ToOwned::to_owned)
-            .unwrap_or_else(|| value_string(&failure, "log_excerpt"));
+            .unwrap_or_else(|| value_string(&failure.row, "log_excerpt"));
         let log = strip_ansi_sequences(&raw);
         let matched = declared_infrastructure_signature(&log, signatures);
         match matched {
             Some(signature) => infrastructure.push(json!({
-                "run_id": failure.get("run_id"),
-                "job_id": failure.get("job_id"),
-                "workflow": failure.get("workflow"),
-                "url": failure.get("url"),
+                "run_id": failure.row.get("run_id"),
+                "job_id": failure.row.get("job_id"),
+                "workflow": failure.row.get("workflow"),
+                "url": failure.row.get("url"),
                 "signature": signature,
             })),
             None => remaining.push((failure, log)),
@@ -57,12 +57,12 @@ pub(super) fn split_declared_infrastructure(
     let mut folded = Vec::new();
     let mut kept = Vec::new();
     for (failure, log) in remaining {
-        match dependency_fold_signature(&failure, &log, &infra_by_job) {
+        match dependency_fold_signature(&failure.row, &log, &infra_by_job) {
             Some((signature, dependency_ids)) => folded.push(json!({
-                "run_id": failure.get("run_id"),
-                "job_id": failure.get("job_id"),
-                "workflow": failure.get("workflow"),
-                "url": failure.get("url"),
+                "run_id": failure.row.get("run_id"),
+                "job_id": failure.row.get("job_id"),
+                "workflow": failure.row.get("workflow"),
+                "url": failure.row.get("url"),
                 "signature": signature,
                 "dependency_job_ids": dependency_ids,
             })),

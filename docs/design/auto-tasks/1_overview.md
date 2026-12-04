@@ -2,7 +2,7 @@
 title: Auto-tasks — Overview
 owner: claude
 created_date: 2026-07-12
-updated_date: 2026-11-20
+updated_date: 2026-12-04
 last_validated: 2026-11-15
 status: Implemented
 stage: shipped
@@ -306,10 +306,15 @@ re-init does not overwrite a workspace-authored definition of the same name.
   absent escapes from the regression task and the culprit's landed diff,
   recording each classification through the supported `orbit.task.update`
   relations write (or, when that write cannot change an existing link, in
-  its artifact plus one deduplicated gap task), clusters regressions by
-  nature × escape × layer plus a one-line mechanism, and files at most
-  3 `proposed` remedy tasks for clusters of 3 or more regressions in
-  30 days. Each task names the highest-reliability expressive rung and why
+  its artifact plus one deduplicated gap task). Each run reads the previous
+  artifact, re-verifies its recorded classifications by reading the links back,
+  and classifies at most 20 links per run, oldest regression `created_at`
+  first, recording the remainder and every attempted link left unsettled by a
+  transient failure in `pending_classification` (IDs, reason and count) so the
+  next run resumes and retries them. It clusters regressions classified so far by
+  nature × escape × layer plus a one-line mechanism (labelling clusters partial
+  while links remain pending), and files at most 3 `proposed` remedy tasks for
+  clusters of 3 or more regressions in 30 days. Each task names the highest-reliability expressive rung and why
   higher rungs cannot cover it: mechanical guard in an existing gate,
   in-line hazard comment, nested `AGENTS.md`/`CLAUDE.md` pair, tag instruction,
   then global instruction. Review-instruction remedies remain available for
@@ -326,10 +331,13 @@ re-init does not overwrite a workspace-authored definition of the same name.
   the same or more. Ineffective mechanical guards compete for strengthening;
   ineffective instructions get deduplicated retirement proposals under a
   separate cap of 3, with a higher-reliability replacement where possible.
-  Each run attaches schema-version-2 `escape-to-guard.json` with cluster
-  rungs and higher-rung rejections, classification counts, landing dates,
-  filing/post-landing counts, verdicts and retirement IDs, diffed against
-  the previous run (including version 1). A workspace with no regression
+  Each run that starts classification (including a capped partial pass, which is
+  a successful partial pass) or finds zero regression links attaches
+  schema-version-3 `escape-to-guard.json` with `pending_classification`,
+  cluster partial status, rungs and higher-rung rejections, classification
+  counts, landing dates, filing/post-landing counts, verdicts and retirement
+  IDs, diffed against the previous run (accepting versions 1 and 2, marking
+  missing fields unavailable, never zero). A workspace with no regression
   links is a successful no-op.
 - `code-health-sweep` — disabled-by-default sweep every 3 days of dead code,
   compatibility paths, and one churn-selected area read in full for

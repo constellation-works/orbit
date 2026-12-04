@@ -39,6 +39,7 @@ pub struct OrbitRuntime {
     pub(crate) cache_friction_tasks: bool,
     pub(crate) friction_tasks:
         std::sync::Arc<std::sync::Mutex<Option<crate::app::friction::TaskSnapshot>>>,
+    pub(crate) delivery_repository: std::sync::Arc<OnceLock<Result<String, String>>>,
 }
 
 impl Deref for OrbitRuntime {
@@ -66,6 +67,7 @@ impl OrbitRuntime {
             kernel,
             cache_friction_tasks: false,
             friction_tasks: Default::default(),
+            delivery_repository: Default::default(),
         }
     }
 

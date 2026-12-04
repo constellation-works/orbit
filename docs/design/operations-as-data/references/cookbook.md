@@ -1,8 +1,8 @@
 ---
 title: Operations as Data — Migration Cookbook
 owner: claude
-last_updated: 2026-11-26
-last_validated: 2026-11-04
+last_updated: 2026-12-03
+last_validated: 2026-12-03
 status: Accepted
 feature: operations-as-data
 doc_role: reference

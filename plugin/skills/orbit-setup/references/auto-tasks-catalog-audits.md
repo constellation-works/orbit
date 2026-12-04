@@ -30,9 +30,15 @@
   absent regression escapes from the regression task and the culprit's landed
   diff, recording each through the supported `orbit.task.update` relations
   write (or in its artifact plus one deduplicated gap task when that write
-  cannot change an existing link). Clusters regressions by nature × escape ×
-  layer plus a one-line mechanism, and files at most 3 `proposed` remedy tasks
-  for clusters of 3 or more regressions in 30 days.
+  cannot change an existing link). Caps classification at 20 links per run,
+  oldest regression `created_at` first, recording the remainder and every
+  attempted link left unsettled by a transient failure in
+  `pending_classification` (IDs, reason and count); each subsequent run reads the
+  previous artifact, re-verifies its recorded classifications by reading the
+  links back, and resumes from `pending_classification`. Clusters regressions
+  classified so far by nature × escape × layer plus a one-line mechanism
+  (labelling clusters partial while links remain pending), and files at most 3
+  `proposed` remedy tasks for clusters of 3 or more regressions in 30 days.
 
   Remedies take the highest-reliability expressive rung: mechanical guard in an
   existing gate, in-line hazard comment, nested regular `AGENTS.md` and
@@ -55,10 +61,13 @@
   Ineffective guards compete for strengthening under the normal cap;
   ineffective instructions get deduplicated retirement proposals, at most 3
   separately per run, with a higher-reliability replacement where possible.
-  Each run attaches schema-version-2 `escape-to-guard.json` (cluster rungs and
-  higher-rung rejections, classification counts, landing dates,
-  filing/post-landing counts, verdicts, retirement IDs); version-1 artifacts
-  remain comparable. Legacy review-instruction remedies are included. A
+  Each run that starts classification (including a capped partial pass, which is
+  a successful partial pass) or finds zero regression links attaches
+  schema-version-3 `escape-to-guard.json` (`pending_classification`, cluster
+  partial status, rungs and higher-rung rejections, classification counts,
+  landing dates, filing/post-landing counts, verdicts, retirement IDs);
+  version-1 and version-2 artifacts remain comparable (marking missing fields
+  unavailable, never zero). Legacy review-instruction remedies are included. A
   workspace with no regression links is a successful no-op.
 - **`code-health-sweep`** (`hard`) — every 3 days. Discovers languages, source
   roots, gate commands and public surface from tracked files, scans for dead

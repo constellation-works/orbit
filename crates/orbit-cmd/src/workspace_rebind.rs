@@ -3,7 +3,7 @@
 use orbit_common::OrbitError;
 use orbit_common::fs::{git::run_git, io::atomic_write_text};
 use orbit_common::observability::audit_id::audit_execution_id;
-use orbit_core::app::run::workspace_live_run_ids;
+use orbit_core::app::workspace::workspace_live_run_ids;
 use orbit_registry::workspace_registry;
 use orbit_runtime::JobRuns;
 use orbit_store::compose::workspace_observational_backends;

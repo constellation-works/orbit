@@ -1,6 +1,7 @@
 //! Admission: combinatorial attribution/safety checks for the private CI
 //! boundary, which public engine fixtures cannot supply scripted logs to.
 
+use orbit_types::workflow::{BoundCiDiagnosticUnit, CiStepAttribution};
 use serde_json::json;
 
 use super::super::{investigate::bound_diagnostic, query::bounded_run_log};
@@ -17,15 +18,19 @@ fn nextest_regions_bind_only_complete_evidence_to_the_known_failed_step() {
     let failure = json!({"failed_jobs": [{"name": "CI", "failed_steps": [{"name": "Tests"}]}]});
     let unit =
         bound_diagnostic(&log, &failure, 42).expect("mid-log regions bind to the failed step");
-    assert_eq!(unit["job_id"], 42);
-    assert_eq!(unit["step"], "Tests");
-    assert!(
-        unit["text"]
-            .as_str()
-            .unwrap()
-            .contains("expected a completed operation")
-    );
-    assert!(unit["byte_ranges"].as_array().is_some());
+    let regions = unit
+        .as_failure_regions()
+        .expect("nextest regions bind as FailureRegions");
+    assert_eq!(regions.job_id, 42);
+    assert_eq!(regions.step, "Tests");
+    assert!(regions.text.contains("expected a completed operation"));
+    assert!(regions.byte_ranges.as_ref().is_some_and(|r| !r.is_empty()));
+    let wire = unit.to_json();
+    assert_eq!(wire["kind"], "runner_failure_regions");
+    assert_eq!(wire["complete"], false);
+    assert_eq!(wire["job_id"], 42);
+    assert_eq!(wire["step"], "Tests");
+    assert!(wire["byte_ranges"].as_array().is_some());
     for flag in ["command_complete", "selection_complete"] {
         let mut incomplete = log.clone();
         incomplete.failure_regions.as_mut().unwrap()[flag] = json!(false);
@@ -34,10 +39,76 @@ fn nextest_regions_bind_only_complete_evidence_to_the_known_failed_step() {
             "incomplete {flag} is not actionable CI evidence"
         );
     }
+    for (label, mutate) in [
+        (
+            "omission sum mismatch",
+            Box::new(|r: &mut serde_json::Value| r["command_bytes"] = json!(1))
+                as Box<dyn Fn(&mut serde_json::Value)>,
+        ),
+        (
+            "assertions exceed omitted",
+            Box::new(|r| r["assertion_payload_omitted_bytes"] = json!(u64::MAX)),
+        ),
+        (
+            "zero anchors",
+            Box::new(|r| r["failure_anchor_count"] = json!(0)),
+        ),
+        (
+            "returned_bytes mismatch",
+            Box::new(|r| r["returned_bytes"] = json!(0)),
+        ),
+    ] {
+        let mut contradictory = log.clone();
+        mutate(contradictory.failure_regions.as_mut().unwrap());
+        assert!(
+            bound_diagnostic(&contradictory, &failure, 42).is_none(),
+            "contradictory failure regions ({label}) must not bind"
+        );
+    }
     let other = json!({"failed_jobs": [{"name": "Other", "failed_steps": [{"name": "Tests"}]}]});
     assert!(
         bound_diagnostic(&log, &other, 42).is_none(),
         "regions must not borrow another job's identity"
+    );
+    let wrong_job_id = json!({
+        "job_id": 99,
+        "failed_jobs": [{"job_id": 42, "name": "CI", "failed_steps": [{"name": "Tests"}]}],
+    });
+    assert!(
+        bound_diagnostic(&log, &wrong_job_id, 42).is_none(),
+        "mismatched row job_id must not bind"
+    );
+    let wrong_entry_job_id = json!({
+        "failed_jobs": [{"job_id": 99, "name": "CI", "failed_steps": [{"name": "Tests"}]}],
+    });
+    assert!(
+        bound_diagnostic(&log, &wrong_entry_job_id, 42).is_none(),
+        "mismatched failed_jobs entry job_id must not bind"
+    );
+    let two_jobs = json!({
+        "failed_jobs": [
+            {"name": "CI", "failed_steps": [{"name": "Tests"}]},
+            {"name": "Lint", "failed_steps": [{"name": "Clippy"}]},
+        ],
+    });
+    assert!(
+        bound_diagnostic(&log, &two_jobs, 42).is_none(),
+        "multiple failed jobs must not bind one diagnostic unit"
+    );
+    let two_steps = json!({
+        "failed_jobs": [{
+            "name": "CI",
+            "failed_steps": [{"name": "Tests"}, {"name": "Check"}],
+        }],
+    });
+    assert!(
+        bound_diagnostic(&log, &two_steps, 42).is_none(),
+        "multiple failed steps must not bind one diagnostic unit"
+    );
+    let wrong_step = json!({"failed_jobs": [{"name": "CI", "failed_steps": [{"name": "Clippy"}]}]});
+    assert!(
+        bound_diagnostic(&log, &wrong_step, 42).is_none(),
+        "mismatched step must not bind"
     );
     let conflicting = raw.replacen("CI\tTests\tPASS", "Other\tTests\tPASS", 1);
     let conflicting = bounded_run_log(&conflicting, 128);
@@ -62,4 +133,47 @@ fn nextest_regions_bind_only_complete_evidence_to_the_known_failed_step() {
         bound_diagnostic(&ambiguous, &failure, 42).is_none(),
         "raw logs cannot attribute multiple failed commands to one known step"
     );
+
+    let command = [
+        "##[group]Run cargo test",
+        "##[endgroup]",
+        "error: test failed",
+        "##[error]Process completed with exit code 101.",
+    ];
+    let named_raw = command
+        .iter()
+        .map(|line| format!("CI\tTests\t2026-10-10T06:37:01Z {line}\n"))
+        .collect::<String>();
+    let cmd_failure = json!({
+        "job_id": 42,
+        "failed_jobs": [{"job_id": 42, "name": "CI", "failed_steps": [{"name": "Tests"}]}],
+    });
+    let named_log = bounded_run_log(&named_raw, 4096);
+    let named = bound_diagnostic(&named_log, &cmd_failure, 42).expect("complete command binds");
+    let BoundCiDiagnosticUnit::RunnerCommand(cmd) = &named else {
+        panic!("expected RunnerCommand variant");
+    };
+    assert_eq!(cmd.job_id, 42);
+    assert_eq!(cmd.step, "Tests");
+    assert_eq!(cmd.step_attribution, None);
+    assert_eq!(cmd.returned_bytes, Some(cmd.text.len() as u64));
+    let cmd_wire = named.to_json();
+    assert_eq!(cmd_wire["kind"], "runner_command");
+    assert_eq!(cmd_wire["complete"], true);
+    assert!(cmd_wire.get("step_attribution").is_none());
+    assert_eq!(cmd_wire["job_id"], 42);
+    assert_eq!(cmd_wire["step"], "Tests");
+
+    let unattr_raw = command
+        .iter()
+        .map(|line| format!("CI\tUNKNOWN STEP\t2026-10-10T06:37:01Z {line}\n"))
+        .collect::<String>();
+    let unattr_log = bounded_run_log(&unattr_raw, 4096);
+    let unattr = bound_diagnostic(&unattr_log, &cmd_failure, 42)
+        .expect("unattributed command binds to sole step");
+    assert_eq!(
+        unattr.step_attribution(),
+        Some(&CiStepAttribution::Unattributed)
+    );
+    assert_eq!(unattr.to_json()["step_attribution"], "unattributed");
 }

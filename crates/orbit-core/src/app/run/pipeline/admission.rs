@@ -1,5 +1,6 @@
 use super::*;
-use crate::app::gc;
+use crate::app::port::JobGc;
+use crate::app::run::JobGcPort;
 use crate::app::run::catalog::check_auto_task_job;
 use crate::app::run::run_definition_snapshot_path;
 use crate::app::run::{JobAutoConcurrencyPort, JobAutoTaskPort, ReviewAdmissionHook, delivery};
@@ -160,7 +161,7 @@ pub(super) fn submit_persisted_pipeline_run_with_admission(
         &mut input,
         reuse_admission || replay_source_run_id.is_some(),
     )?;
-    gc::reclaim_worktrees_on_admission(rt);
+    JobGc(rt).reclaim_worktrees_on_admission();
     // [ORB-11333] The review admission follows the same discipline: a
     // child inherits its parent's snapshot, an ordinary delivery
     // submission captures the effective policy once, and ordinary input
