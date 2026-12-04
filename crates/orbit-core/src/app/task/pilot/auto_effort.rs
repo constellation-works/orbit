@@ -21,7 +21,7 @@ use orbit_types::workflow::{ActivityCrewDraw, CrewPurpose};
 use serde_json::{Value, json};
 
 use crate::OrbitRuntime;
-use crate::app::task::TaskJobPort;
+use crate::app::task::TaskCrewPoolPort;
 
 /// A partition's representative signal: the filed complexity every task in
 /// it resolves alike from.

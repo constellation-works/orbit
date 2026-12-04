@@ -28,7 +28,7 @@ use crate::app::task::requeue::{
     run_published_through_pipeline,
 };
 use crate::app::task::{SYSTEM_ACTOR_LABEL, authoritative_recovery_outcome};
-use crate::app::task::{TaskJobPort, TaskRecords};
+use crate::app::task::{TaskPublicationPort, TaskRecords};
 use crate::app::task::{ensure_completion_gates, ensure_completion_run_stopped};
 
 pub(crate) const FINAL_RECOVERY_COMPLETED_EVENT: &str = "final_recovery_completed";

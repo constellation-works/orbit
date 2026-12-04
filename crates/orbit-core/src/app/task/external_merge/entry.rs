@@ -11,7 +11,7 @@ use super::{candidate, refusal};
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::TaskWorkspaceAutoPort;
-use crate::app::task::{TaskJobPort, TaskListFilter};
+use crate::app::task::{TaskListFilter, TaskPublicationPort};
 
 /// Settle every task whose delivery PR is among the forge's most recently
 /// merged ones (the owner pass; see the module docs). One task that cannot

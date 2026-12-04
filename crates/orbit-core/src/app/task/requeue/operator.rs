@@ -22,7 +22,7 @@ use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::SYSTEM_ACTOR_LABEL;
 use crate::app::task::TaskRecordUpdateParams as StoreTaskUpdateParams;
-use crate::app::task::{TaskJobPort, TaskRecords};
+use crate::app::task::{TaskRecords, TaskRunReadPort};
 
 /// Return `task` to the backlog with `requeue`'s records, in one
 /// compare-and-set write. Called under the task write lock. The run the

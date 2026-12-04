@@ -315,7 +315,7 @@ Where today's 32 modules go. This mapping is by module name; the task that does 
 
 ## 5. Calls between apps
 
-**Today.** Eleven modules of `application/` have a declared order, enforced by `scripts/check-dependency-direction.sh`. A lower module that needs behaviour from a higher one owns a trait, and the higher module implements it on `OrbitRuntime`. There are 31 such traits (`TaskJobPort`, `JobDrainPort`, `AutomationReviewPort`, …). Because the implementor is the runtime every function already holds, the guard also has to derive the higher module's method names and forbid them by name.
+**Today.** Eleven modules of `application/` have a declared order, enforced by `scripts/check-dependency-direction.sh`. A lower module that needs behaviour from a higher one owns a trait, and the higher module implements it on `OrbitRuntime`. There are 31 such traits (`TaskCrewPoolPort`, `JobDrainPort`, `AutomationReviewPort`, …). Because the implementor is the runtime every function already holds, the guard also has to derive the higher module's method names and forbid them by name.
 
 **Proposed.**
 
@@ -547,7 +547,7 @@ Follow-ups filed while building: [ORB-28488] restored the writer-lock ratchet af
   - *Exhaustive matches on `OrbitError`.* The enum is `#[non_exhaustive]`, so only `orbit-common` can match it without a wildcard. The compiler named two: `wire_code` (`error/classification.rs`) and the redaction pass (`security/redaction/error.rs`). The new variant shares `CapabilityDenied`'s wire code, exit code and serialized form.
   - *Denied rows before a workspace is opened.* None. The lease writes and the run replay answered 403 with no `Core`, so nothing was recorded; early admission still records nothing.
   - *The cost of a `Core` for each request.* The same as before: one clone of the workspace's cached runtime handle. Nothing is opened or read.
-- **The ports are a symptom this does not treat.** There are 31 port traits, and `task` needs 49 methods from `job` through `TaskJobPort` alone. Rebinding the traits keeps the order honest; it does not untangle the two subjects.
+- **The ports are a symptom this does not treat.** There are 31 port traits, and `task` needs 49 methods from `job` through its job ports alone. Rebinding the traits keeps the order honest; it does not untangle the two subjects.
 - **"Move only" rests on review.** Nothing mechanical proves a moved body is unchanged. An agent that tidies while it moves can change behaviour, and the existing tests are the only net.
 - **Collisions with in-flight work.** A conversion touches files that drains change every day. Small changes per subject reduce it; they do not remove it.
 - **The task store keeps three stores and a protocol.** One transaction per write holds per database, not across them.

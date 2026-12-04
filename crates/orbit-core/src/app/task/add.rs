@@ -12,7 +12,7 @@ use orbit_types::tool::{TOOL_ACTION_SEPARATOR, tool_family_action, tool_requirem
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::{
-    SYSTEM_ACTOR_LABEL, TaskAddParams, TaskJobPort,
+    SYSTEM_ACTOR_LABEL, TaskAddParams, TaskCrewPoolPort, TaskDispatchPort,
     TaskRecordUpdateParams as StoreTaskUpdateParams, TaskRecords, authored_role_value,
     build_task_comments, crew_assigned_history, effective_actor_label,
     normalize_context_files_for_write,

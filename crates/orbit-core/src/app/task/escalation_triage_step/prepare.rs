@@ -20,7 +20,9 @@ use crate::app::task::batch_prepare::{
 use crate::app::task::pilot::{
     SourceSnapshot, requested_base_branch, requested_workspace_root, resolve_source_snapshot,
 };
-use crate::app::task::{TaskAutomationPort, TaskDistributedPort, TaskJobPort};
+use crate::app::task::{
+    TaskAutomationPort, TaskCrewPoolPort, TaskDistributedPort, TaskRunReadPort,
+};
 use crate::app::task::{TaskListFilter, crew_named_by};
 use crate::application::contracts::ESCALATION_TRIAGE_JOB;
 

@@ -5,7 +5,7 @@ use orbit_common::governance::authorization::{self, ToolGrantability};
 use orbit_types::task::{GRANTED_TOOLS_FIELD, normalize_required_tools};
 use orbit_types::tool::{McpCapability, tool_policy_operations};
 
-use super::TaskJobPort;
+use super::TaskDispatchPort;
 use crate::OrbitRuntime;
 
 /// Validate an operator's grant before persisting it. Unlike durable

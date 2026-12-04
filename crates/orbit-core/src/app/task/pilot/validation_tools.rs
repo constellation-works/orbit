@@ -42,7 +42,7 @@ use orbit_types::workflow::activity_job::{
 use serde_json::{Value, json};
 
 use crate::OrbitRuntime;
-use crate::app::task::TaskJobPort;
+use crate::app::task::TaskDispatchPort;
 use crate::app::task::pilot::{OperatorValidationRequirement, operator_validation_requirements};
 use crate::app::task::validation_tool::{
     names_tool, positive_criterion_sentences, sentence_requires_tool_invocation,

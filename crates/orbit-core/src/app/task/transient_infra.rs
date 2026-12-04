@@ -55,7 +55,7 @@ use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::CandidateRequeue;
 use crate::app::task::INFRA_BLOCK_CLEARED_EVENT;
-use crate::app::task::{TaskJobPort, TaskRecords};
+use crate::app::task::{TaskPublicationPort, TaskRecords};
 
 /// Transient authentication errors one block may take before it waits for an
 /// operator.

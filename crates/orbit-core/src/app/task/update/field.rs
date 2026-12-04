@@ -13,7 +13,7 @@ use super::entry::{TaskFieldWriter, ValidatedTaskFieldEdits};
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::{
-    TaskJobPort, TaskResidentPort, TaskUpdateParams, canonicalize_context_files_for_read,
+    TaskCrewPoolPort, TaskResidentPort, TaskUpdateParams, canonicalize_context_files_for_read,
     context_workspace_root, normalize_context_files_for_write,
 };
 use crate::application::contracts::CreationCrewAssignment;

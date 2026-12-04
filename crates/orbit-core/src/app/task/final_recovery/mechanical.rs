@@ -2,7 +2,7 @@
 //! human anything:
 //!
 //! - **resume_run**: resume the blocking run from its checkpoints through
-//!   [`TaskJobPort::resume_failed_run`], the path `orbit job resume` takes.
+//!   [`TaskDispatchPort::resume_failed_run`], the path `orbit job resume` takes.
 //!   At most once per run.
 //! - **rerun_ci**: re-request the checks that failed on the task's pull
 //!   request at the head the agent inspected, through the runtime's
@@ -35,7 +35,7 @@ use super::{
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::SYSTEM_ACTOR_LABEL;
-use crate::app::task::TaskJobPort;
+use crate::app::task::TaskDispatchPort;
 use crate::app::task::blocked_recovery::{
     BLOCKED_TASK_TRIAGE_RESUMED_EVENT, BlockSource, blocking_run_of,
 };

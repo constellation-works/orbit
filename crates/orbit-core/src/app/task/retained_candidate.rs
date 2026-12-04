@@ -19,7 +19,7 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::Duration as StdDuration;
 
-use super::TaskJobPort;
+use super::TaskRunReadPort;
 use crate::OrbitRuntime;
 
 /// Changed paths of a retained candidate listed in the agent input and in an
