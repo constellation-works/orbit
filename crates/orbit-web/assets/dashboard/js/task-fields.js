@@ -1,6 +1,6 @@
 // Orbit dashboard task field editors, file and context rows, and complexity.
 
-import { captureWorkspaceVisit, el, patchJson, copyText, copyWithFeedback, bindTaskLink, clockStamp, formatDateTime } from './common.js';
+import { captureWorkspaceVisit, el, openModalDialog, patchJson, copyText, copyWithFeedback, bindTaskLink, clockStamp, formatDateTime } from './common.js';
 import { renderMarkdown, renderMarkdownInline } from './markdown.js';
 import { buildInlineFieldEditor } from './field-editor.js';
 import { onTaskRuntimeChange, taskContextContenders } from './task-runtime.js';
@@ -503,35 +503,22 @@ async function applyTaskComplexityChange(task, nextValue, context) {
 }
 
 function askForHold() {
-  return new Promise((resolve) => {
-    const dialog = el("dialog", { class: "force-override-dialog dialog-surface", role: "dialog", "aria-modal": "true", "aria-labelledby": "task-hold-title" });
+  return openModalDialog({ title: "Hold task", className: "force-override-dialog", label: "Cancel hold (Esc)", build: settle => {
     const reason = el("input", { class: "status-hold-note-input", type: "text", maxlength: "240", required: "", "aria-label": "Reason" });
     const until = el("input", { class: "status-hold-note-input", type: "text", maxlength: "240", required: "", "aria-label": "Release condition" });
-    const cancel = el("button", { class: "esc-close", type: "button", text: "esc", "aria-label": "Cancel hold (Esc)" });
     const save = el("button", { class: "action save", type: "submit", text: "Save hold" });
-    const form = el("form", { method: "dialog" }, [
-      el("header", { class: "dialog-header" }, [el("h3", { id: "task-hold-title", text: "Hold task" }), cancel]),
+    const form = el("form", {}, [
       el("div", { class: "dialog-body" }, [
         el("label", { class: "status-hold-note-field" }, [el("span", { class: "status-hold-note-label", text: "Reason" }), reason]),
         el("label", { class: "status-hold-note-field" }, [el("span", { class: "status-hold-note-label", text: "Release condition" }), until]),
       ]),
       el("div", { class: "dialog-actions" }, [save]),
     ]);
-    dialog.appendChild(form);
-    document.body.appendChild(dialog);
-    let result = null;
-    form.addEventListener("submit", (event) => {
+    form.addEventListener("submit", event => {
       event.preventDefault();
-      if (!reason.value.trim() || !until.value.trim()) {
-        (reason.value.trim() ? until : reason).focus();
-        return;
-      }
-      result = { reason: reason.value.trim(), until: until.value.trim() };
-      dialog.close();
+      if (!reason.value.trim() || !until.value.trim()) { (reason.value.trim() ? until : reason).focus(); return; }
+      settle({ reason: reason.value.trim(), until: until.value.trim() });
     });
-    cancel.addEventListener("click", () => dialog.close());
-    dialog.addEventListener("close", () => { dialog.remove(); resolve(result); }, { once: true });
-    dialog.showModal();
-    reason.focus();
-  });
+    return { body: form, initialFocus: reason };
+  } });
 }
