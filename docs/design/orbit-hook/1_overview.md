@@ -5,7 +5,7 @@ created_date: 2026-12-03
 updated_date: 2026-12-03
 status: Draft
 stage: designing
-next: "Review the hook configuration, result contract and first built-in handler."
+next: "Approve ORB-31611 (hook registry) once the blocking task-store migration is promoted."
 feature: orbit-hook
 doc_role: overview
 type: design
@@ -30,12 +30,15 @@ A **hook** has a stable name, an event, a tool selector and a handler. A user-de
 
 | Operator goal | Design | Work |
 |---|---|---|
-| Add an error hint or disable one rule | [Configuration and example](./2_design.md#1-configure-a-hook) | Proposed hook registry |
-| Deliver pending comments for an active task | [Comment delivery](../mid-run-steering/specs/implementer-comment-hook.md) | ORB-31611 through ORB-31614 |
-| Understand which calls can carry guidance | [Delivery semantics](./2_design.md#3-deliver-the-result) | Proposed response adapters |
+| Add an error hint or disable one rule | [Configuration and example](./2_design.md#1-configure-a-hook) | [ORB-31611] (proposed hook registry) |
+| Deliver pending comments for an active task | [Comment delivery](../mid-run-steering/specs/implementer-comment-hook.md) | [ORB-31611], [ORB-31612], [ORB-31613], [ORB-31614] (all proposed) |
+| Understand which calls can carry guidance | [Delivery semantics](./2_design.md#3-deliver-the-result) | [ORB-31613] (proposed response adapters) |
 
 ## Task References
 
-- ORB-31611 through ORB-31614 cover registration, selection, emission and validation for the first built-in hook.
+- [ORB-31611] configures tool-result hooks and signals pending operator guidance (proposed).
+- [ORB-31612] selects pending guidance and confirms tool-result delivery on the owner (proposed).
+- [ORB-31613] attaches pending comments to Orbit MCP and managed CLI tool results (proposed).
+- [ORB-31614] verifies and documents configurable task-comment delivery on tool calls (proposed).
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

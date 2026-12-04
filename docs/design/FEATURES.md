@@ -6,7 +6,7 @@ Where each feature in `docs/design/` stands, from the `stage` and `next` fields 
 entry doc. Stages run idea, designing, building, shipped, with parked for work on hold.
 Live task progress is in Orbit; this board records what the feature lead last set.
 
-### Building (12)
+### Building (13)
 
 | Feature | Next | Lead |
 | --- | --- | --- |
@@ -16,6 +16,7 @@ Live task progress is in Orbit; this board records what the feature lead last se
 | [Claude Code Mod](./claude-code-mod/1_overview.md) | Trial peer-message links in Claude Code [ORB-28918] | claude |
 | [Condition Triggers](./condition-triggers/1_overview.md) | File phase 3: host scope and notifications | claude |
 | [Experiments](./experiments/1_overview.md) | The horizon decision-channel step remains unfiled | claude |
+| [Friction](./friction/1_overview.md) | Finish ORB-31589 (canonical references), then approve ORB-31590 (shared listing and rates). | codex |
 | [Model Ranking](./model-ranking/1_overview.md) | R4 has no open task (ORB-23305 rejected): file the freeze and 4-week shadow run | claude |
 | [Operations as Data](./operations-as-data/1_overview.md) | Audit friction warnings, then refuse unknown fields: ORB-31428 | claude |
 | [Pilot Notes](./pilot-notes/1_overview.md) | Task-pilot stays owner-side; no claimed note capture [ORB-29590] | claude |
@@ -30,14 +31,14 @@ Live task progress is in Orbit; this board records what the feature lead last se
 | [Cloud Dispatch](./cloud-dispatch/1_overview.md) | Review the Copilot existing-PR recovery companion; the Claude phase 0 spike remains pending | claude |
 | [Context Index](./context-index/1_overview.md) | Decide from the [ORB-24866] measurement whether to file 2_design.md §13 tasks 1–5 in ws_orbit-graph | claude |
 | [Eval Harness](./eval-harness/1_overview.md) | Daniel accepted every recommendation in 2_design.md §14; file build-order tasks 1 to 5 once he names the Q7 spend cap and confirms the Q2 box | claude |
-| [Orbit Hooks](./orbit-hook/1_overview.md) | Review the hook configuration, result contract and first built-in handler. | codex |
+| [Orbit Hooks](./orbit-hook/1_overview.md) | Approve ORB-31611 (hook registry) once the blocking task-store migration is promoted. | codex |
 | [Owner Failover](./owner-failover/1_overview.md) | Daniel reviews the proposal and answers its open questions | claude |
 | [Signal Acknowledgement](./signal-acknowledgement/1_overview.md) | Daniel promotes ORB-27754 from someday to start phase 1; phases 2 and 3 are unfiled | claude |
 | [Symbol Risk Index](./symbol-risk-index/1_overview.md) | Daniel reviews this overview and 2_design.md; implementation tasks are filed after acceptance | claude |
 | [Task Risk](./task-risk/1_overview.md) | Review estimands and evidence prerequisites before authorizing implementation. | codex |
-| [SQLite task store](./task-store-sqlite/1_overview.md) | Review the event and comment cutover design for ORB-28173. | codex |
+| [SQLite task store](./task-store-sqlite/1_overview.md) | Operator promotes ORB-28173 to implementation; its scope is accepted in ORB-31621. | codex |
 
-### Shipped (41)
+### Shipped (40)
 
 | Feature | Next | Lead |
 | --- | --- | --- |
@@ -55,7 +56,6 @@ Live task progress is in Orbit; this board records what the feature lead last se
 | [Executors](./executors/1_overview.md) | — | claude |
 | [Federated MCP](./federated-mcp/1_overview.md) | — | grok |
 | [Fleet Notices](./fleet-notices/1_overview.md) | — | claude |
-| [Friction](./friction/1_overview.md) | Review the shared-reporting spec and rehearse historical address resolution on an owner snapshot. | codex |
 | [Granted Tools](./granted-tools/1_overview.md) | — | claude |
 | [Host onboarding](./host-onboarding/1_overview.md) | — | claude |
 | [Host Registry](./host-registry/1_overview.md) | — | codex |
