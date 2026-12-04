@@ -52,7 +52,7 @@ pub fn create_proposed_task(
                 .into(),
         ));
     }
-    if input.binding.len() != 64 || !input.binding.bytes().all(|b| b.is_ascii_hexdigit()) {
+    if !orbit_types::identity::is_sha256_hex(&input.binding) {
         return Err(OrbitError::InvalidInput(
             "a workspace binding is required".into(),
         ));

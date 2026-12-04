@@ -377,11 +377,7 @@ fn validate_binding(
     let mut identities = std::collections::BTreeSet::new();
     if assessment.observations.iter().any(|source| {
         !full_revision(&source.checkout)
-            || source.diagnostic_sha256.len() != 64
-            || !source
-                .diagnostic_sha256
-                .bytes()
-                .all(|byte| byte.is_ascii_hexdigit())
+            || !orbit_types::identity::is_sha256_hex(&source.diagnostic_sha256)
             || !identities.insert((&source.run_id, &source.job_id))
     }) {
         return Err("contradictory_observation_binding".into());

@@ -50,7 +50,8 @@ pub(in super::super) fn no_target_pilot_assessment(
     {
         let audit: NoTargetPilotReceipt = serde_json::from_str(receipt.body).ok()?;
         if let Some(assessment) = audit.no_target_assessment {
-            return super::super::is_operation_id(&assessment.fingerprint).then_some(assessment);
+            return orbit_types::identity::is_sha256_hex(&assessment.fingerprint)
+                .then_some(assessment);
         }
     }
     let (status, fingerprint) =

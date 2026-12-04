@@ -52,7 +52,7 @@ fn task_pilot_assessment_from_comments(
     reassess_requirements: bool,
 ) -> Result<Option<bool>, OrbitError> {
     for (_, receipt) in super::pilot_receipts(comments) {
-        if !super::is_operation_id(receipt.operation_id) {
+        if !orbit_types::identity::is_sha256_hex(receipt.operation_id) {
             continue;
         }
         // Only the latest accepted receipt is relevant. In particular,

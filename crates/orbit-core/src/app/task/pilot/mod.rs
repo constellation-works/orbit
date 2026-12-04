@@ -306,14 +306,6 @@ pub(crate) fn latest_pilot_operation_id(comments: &[TaskComment]) -> Option<&str
         .map(|(_, receipt)| receipt.operation_id)
 }
 
-/// Whether `value` is 64 ASCII hex digits.
-///
-/// That is the shape of a pilot operation id. The no-target assessment
-/// marker stores its fingerprint in the same shape and uses this check.
-fn is_operation_id(value: &str) -> bool {
-    value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
-}
-
 /// Superseded task outcome whose object is `{task_id, outcome, reason, status, detail}`.
 ///
 /// `source_superseded` omits `status`, and a task held by another pilot names

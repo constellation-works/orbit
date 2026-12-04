@@ -102,11 +102,7 @@ pub(in super::super) fn recorded_base_runs(
         .filter_map(|entry| {
             let name = entry.file_name();
             let key = name.to_str()?.strip_suffix(".lock")?;
-            if key.len() != 64
-                || !key
-                    .bytes()
-                    .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
-            {
+            if !orbit_types::identity::is_lower_sha256_hex(key) {
                 return None;
             }
             Some(RecordedBaseRun {
