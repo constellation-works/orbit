@@ -59,7 +59,7 @@ Names lists, in declared order, every app an app or frame module names today in 
 | `agent` | composing | `task`, `codebase` |
 | `search` | composing | `task` |
 | `friction` | composing | `task`, `search` |
-| `crew_memory` | composing | `task`, `agent`, `experiment` |
+| `crew_memory` | composing | `task`, `agent` |
 | `experiment` | composing | `task`, `run`, `codebase`, `agent`, `crew_memory` |
 | `plugin` | composing | `skill`, `task`, `auto_task` |
 | `auto_task` | composing | `task`, `run`, `automation`, `plugin` |
