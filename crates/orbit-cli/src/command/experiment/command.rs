@@ -3,12 +3,10 @@ use orbit_common::governance::experiment::ExperimentVerb;
 use orbit_core::Core;
 use orbit_core::app::experiment::{self, Command, Input};
 
-use super::{
-    abandon, assign, clone, conclude, create, delete, list, pause, readout, resume, reweight, show,
-    start, update,
-};
+use super::{delete, list, readout, support};
 use crate::command::operation_args::Invocation;
 use crate::command::{CommandOut, ExecuteCore, Payload};
+use crate::output::common::payload::Block;
 
 #[derive(Args)]
 #[command(about = orbit_common::governance::experiment::EXPERIMENT.cli_about)]
@@ -23,20 +21,20 @@ impl ExecuteCore for ExperimentCommand {
         let value =
             experiment::exec(core, Command::new(spec.verb, Input::new(input)))?.into_value();
         let blocks = match spec.verb {
-            ExperimentVerb::Assign => assign::blocks(&value),
+            ExperimentVerb::Assign => vec![Block::text(value.to_string())],
             ExperimentVerb::Delete => delete::blocks(&value),
             ExperimentVerb::List => list::blocks(&value),
             ExperimentVerb::Readout => readout::blocks(&value),
-            ExperimentVerb::Create => create::blocks(&value),
-            ExperimentVerb::Update => update::blocks(&value),
-            ExperimentVerb::Clone => clone::blocks(&value),
-            ExperimentVerb::Start => start::blocks(&value),
-            ExperimentVerb::Pause => pause::blocks(&value),
-            ExperimentVerb::Resume => resume::blocks(&value),
-            ExperimentVerb::Reweight => reweight::blocks(&value),
-            ExperimentVerb::Conclude => conclude::blocks(&value),
-            ExperimentVerb::Abandon => abandon::blocks(&value),
-            ExperimentVerb::Show => show::blocks(&value),
+            ExperimentVerb::Create
+            | ExperimentVerb::Update
+            | ExperimentVerb::Clone
+            | ExperimentVerb::Start
+            | ExperimentVerb::Pause
+            | ExperimentVerb::Resume
+            | ExperimentVerb::Reweight
+            | ExperimentVerb::Conclude
+            | ExperimentVerb::Abandon
+            | ExperimentVerb::Show => support::experiment_blocks(&value),
         };
         Ok(Payload::blocks(value, blocks).into())
     }

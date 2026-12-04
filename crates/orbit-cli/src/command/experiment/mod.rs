@@ -6,21 +6,10 @@
 //! every other verb the experiment's definition, arms and, for `show`, its
 //! event log in order.
 
-mod abandon;
-mod assign;
-mod clone;
 mod command;
-mod conclude;
-mod create;
 mod delete;
 mod list;
-mod pause;
 mod readout;
-mod resume;
-mod reweight;
-mod show;
-mod start;
 mod support;
-mod update;
 
 pub use command::ExperimentCommand;
