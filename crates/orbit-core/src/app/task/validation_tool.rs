@@ -85,11 +85,19 @@ pub(crate) fn positive_validation_tools<'a>(
 /// sentences, preserving fenced quoting across criteria split into lines by
 /// task input normalization.
 pub(crate) fn positive_criterion_sentences(task: &Task) -> Vec<(usize, String, Vec<String>)> {
-    let combined = task.acceptance_criteria.join("\n");
+    positive_criteria_sentences(&task.acceptance_criteria)
+}
+
+/// The unquoted text of each 1-based criterion string alongside its positive
+/// sentences, preserving fenced quoting across criteria split into lines.
+pub(crate) fn positive_criteria_sentences(
+    acceptance_criteria: &[String],
+) -> Vec<(usize, String, Vec<String>)> {
+    let combined = acceptance_criteria.join("\n");
     let blanked = blank_quoted_regions(&combined);
     let mut characters = blanked.chars();
-    let mut criteria = Vec::with_capacity(task.acceptance_criteria.len());
-    for (index, raw) in task.acceptance_criteria.iter().enumerate() {
+    let mut criteria = Vec::with_capacity(acceptance_criteria.len());
+    for (index, raw) in acceptance_criteria.iter().enumerate() {
         let criterion: String = characters.by_ref().take(raw.chars().count()).collect();
         characters.next();
         let positive = sentences(&criterion)
