@@ -128,7 +128,7 @@ pub(super) fn rewrite_yaml_list_item_tokens(
 }
 
 // Historical scanner, retained only to prove interrupted writes made by it.
-fn rewrite_yaml_list_item_tokens_including_comments(
+pub(super) fn rewrite_yaml_list_item_tokens_including_comments(
     line: &str,
     token_len: impl Fn(&str) -> usize,
     mut map: impl FnMut(&str) -> Option<String>,

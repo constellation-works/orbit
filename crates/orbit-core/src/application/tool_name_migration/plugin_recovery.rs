@@ -1,8 +1,9 @@
 //! Exact-consent recovery for interrupted YAML tool-name rewrites.
 //!
 //! New writes retain the original before publishing. Older writes have no
-//! receipt: try the all-legacy form and at most 1,024 mixed forms, always
-//! requiring both the recorded digest and an exact forward rewrite.
+//! receipt: try the all-legacy form and at most 1,024 mixed forms, with and
+//! without list-shaped comment items, always requiring both the recorded digest
+//! and an exact forward rewrite.
 
 use orbit_common::OrbitError;
 use orbit_common::fs::io::{atomic_write_text, create_private_dir_all, sync_parent_dir};
@@ -13,7 +14,7 @@ use std::path::{Path, PathBuf};
 use super::ToolNameRewrite;
 use super::auto_task_catalog::{
     historical_yaml_list_tool_names, rewrite_yaml_keyed_list, rewrite_yaml_list_item_tokens,
-    tool_name_len,
+    rewrite_yaml_list_item_tokens_including_comments, tool_name_len,
 };
 use super::plugin_manifest::plugin_manifest_tool_rewrite;
 
@@ -114,28 +115,39 @@ pub(super) fn consented_yaml_tool_rewrite(
         return Some(rewrite);
     }
 
-    let mut count = 0;
-    let reversed = reverse_yaml_list_tool_names(raw, key, &mut || {
-        count += 1;
-        true
-    });
-    if let Some(rewrite) = recognize(&reversed) {
-        return Some(rewrite);
-    }
-    if count > MAX_LEGACY_MIXED_ITEMS {
-        return None;
-    }
-    // All-canonical is `raw` and all-legacy was tried above. The mask is
-    // over item occurrences, so duplicates need not share their old spelling.
-    for mask in 1..(1_usize << count).saturating_sub(1) {
-        let mut index = 0;
-        let candidate = reverse_yaml_list_tool_names(raw, key, &mut || {
-            let reverse = mask & (1 << index) != 0;
-            index += 1;
-            reverse
+    // Writers before receipts kept no original, and the scanner of one of them
+    // also rewrote list-shaped comments. Offer comment items only in a second
+    // pass, and skip it when no comment holds one: its candidates would repeat.
+    let mut plain_count = 0;
+    for scan_comments in [false, true] {
+        let mut count = 0;
+        let reversed = reverse_yaml_list_tool_names(raw, key, scan_comments, &mut || {
+            count += 1;
+            true
         });
-        if let Some(rewrite) = recognize(&candidate) {
+        if scan_comments && count == plain_count {
+            break;
+        }
+        plain_count = count;
+        if let Some(rewrite) = recognize(&reversed) {
             return Some(rewrite);
+        }
+        if count > MAX_LEGACY_MIXED_ITEMS {
+            continue;
+        }
+        // All-canonical is `raw` and all-legacy was tried above. The mask is
+        // over item occurrences, so duplicates need not share their old
+        // spelling.
+        for mask in 1..(1_usize << count).saturating_sub(1) {
+            let mut index = 0;
+            let candidate = reverse_yaml_list_tool_names(raw, key, scan_comments, &mut || {
+                let reverse = mask & (1 << index) != 0;
+                index += 1;
+                reverse
+            });
+            if let Some(rewrite) = recognize(&candidate) {
+                return Some(rewrite);
+            }
         }
     }
     None
@@ -164,21 +176,35 @@ pub(super) fn consented_plugin_tool_rewrite(
 /// Construct a possible old spelling, not an inverse: forward rewriting
 /// leaves already-canonical actions alone. The caller chooses each occurrence
 /// to reverse and must prove the result with the original digest.
+/// `scan_comments` also offers list-shaped comment items, as the former
+/// scanner rewrote them.
 fn reverse_yaml_list_tool_names(
     raw: &str,
     key: &str,
+    scan_comments: bool,
     reverse: &mut impl FnMut() -> bool,
 ) -> String {
-    rewrite_yaml_keyed_list(raw, key, |line| reverse_line_tool_names(line, reverse))
+    rewrite_yaml_keyed_list(raw, key, |line| {
+        reverse_line_tool_names(line, scan_comments, reverse)
+    })
 }
 
 /// Offer each known family-action list item for reversal, with the same item
 /// boundaries as the forward rewrite. Prose and other tokens stay untouched.
-fn reverse_line_tool_names(line: &str, reverse: &mut impl FnMut() -> bool) -> String {
-    rewrite_yaml_list_item_tokens(line, family_action_len, |token| {
+fn reverse_line_tool_names(
+    line: &str,
+    scan_comments: bool,
+    reverse: &mut impl FnMut() -> bool,
+) -> String {
+    let map = |token: &str| {
         let old = pre_family_tool_name(token);
         (old != token && reverse()).then(|| old.to_string())
-    })
+    };
+    if scan_comments {
+        rewrite_yaml_list_item_tokens_including_comments(line, family_action_len, map)
+    } else {
+        rewrite_yaml_list_item_tokens(line, family_action_len, map)
+    }
 }
 
 /// The byte length of a family action such as `orbit.task.artifact:put`: the
