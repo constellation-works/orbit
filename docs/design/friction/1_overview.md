@@ -6,7 +6,7 @@ updated_date: 2026-12-03
 last_validated: 2026-12-03
 status: Draft
 stage: shipped
-next: "—"
+next: "Review the shared-reporting spec and rehearse historical address resolution on an owner snapshot."
 feature: friction
 doc_role: overview
 type: design
@@ -39,6 +39,7 @@ A report can be useful before anyone knows what to change. For example, an agent
 | Filing and triage examples | [User guide](../../../website/src/content/docs/how-to/friction.md) | — |
 | Agent workflow and response contract | [Skill reference](../../../plugin/skills/orbit/references/friction.md) | — |
 | CLI and MCP operation definitions | [Operations as Data](../operations-as-data/2_design.md) | — |
+| Proposed shared ledger and migration | [Shared reporting spec](./specs/shared-reporting.md) | — |
 
 ## Task References
 
