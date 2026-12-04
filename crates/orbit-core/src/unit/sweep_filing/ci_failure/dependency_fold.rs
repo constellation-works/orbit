@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::cluster::FailureCluster;
-use super::evidence::{DeferredFailure, run_id_key, selected_diagnostic};
+use super::evidence::{CapturedFailure, DeferredFailure, run_id_key, selected_diagnostic};
 use super::fields::value_string;
 use super::log_signature::error_signature;
 
@@ -63,10 +63,12 @@ pub(super) fn normalized_job_name(name: &str) -> String {
 }
 
 /// Failed dependencies for one failure, if it is dependency-only.
-pub(super) fn dependency_only_failed_jobs(failure: &Value) -> Option<Vec<DependencyIdentity>> {
+pub(super) fn dependency_only_failed_jobs(
+    failure: &CapturedFailure,
+) -> Option<Vec<DependencyIdentity>> {
     let raw = selected_diagnostic(failure)
         .map(ToOwned::to_owned)
-        .unwrap_or_else(|| value_string(failure, "log_excerpt"));
+        .unwrap_or_else(|| value_string(&failure.row, "log_excerpt"));
     let text = strip_ansi_sequences(&raw);
     if text.trim().is_empty() {
         return None;
@@ -130,7 +132,7 @@ pub(super) fn dependency_only_failed_jobs(failure: &Value) -> Option<Vec<Depende
         .into_iter()
         .filter(|line| !is_dependency_conclusion_line(line, &failed_names))
         .collect();
-    let step = failing_step(failure);
+    let step = failing_step(&failure.row);
     let signature = error_signature(&remaining.join("\n"), &step);
     if !signature.step_fallback {
         return None;
@@ -176,10 +178,10 @@ fn failing_step(failure: &Value) -> String {
 /// keeping the sweep deferred. Resolves transitive chains (`outer -> mid ->
 /// leaf`) to a fixpoint.
 pub(super) fn split_waiters_of_deferred_leaves(
-    complete: Vec<Value>,
+    complete: Vec<CapturedFailure>,
     deferred: &mut Vec<DeferredFailure>,
     evidence: &Value,
-) -> (Vec<Value>, Vec<IncompleteWaiter>) {
+) -> (Vec<CapturedFailure>, Vec<IncompleteWaiter>) {
     let escalated_roots: Vec<&Value> = ["persistently_incomplete", "landing_evidence_incomplete"]
         .into_iter()
         .filter_map(|key| evidence.get(key).and_then(Value::as_array))
@@ -196,7 +198,8 @@ pub(super) fn split_waiters_of_deferred_leaves(
                 remaining.push(failure);
                 continue;
             };
-            let run_id = run_id_key(&failure);
+            let row = &failure.row;
+            let run_id = run_id_key(row);
             let pending_deferred = run_id.as_ref().and_then(|run_id| {
                 dependencies.iter().find(|dependency| {
                     deferred.iter().any(|entry| {
@@ -208,13 +211,13 @@ pub(super) fn split_waiters_of_deferred_leaves(
             if let Some(pending) = pending_deferred {
                 held_deferred.push(DeferredFailure {
                     row: json!({
-                        "job_id": failure.get("job_id"),
-                        "failed_jobs": failure.get("failed_jobs"),
-                        "run_id": failure.get("run_id"),
-                        "url": failure.get("url"),
-                        "workflow": failure.get("workflow"),
-                        "head_branch": failure.get("head_branch"),
-                        "ref_kind": failure.get("ref_kind"),
+                        "job_id": row.get("job_id"),
+                        "failed_jobs": row.get("failed_jobs"),
+                        "run_id": row.get("run_id"),
+                        "url": row.get("url"),
+                        "workflow": row.get("workflow"),
+                        "head_branch": row.get("head_branch"),
+                        "ref_kind": row.get("ref_kind"),
                         "investigated": true,
                         "retryable": true,
                     }),
@@ -228,8 +231,8 @@ pub(super) fn split_waiters_of_deferred_leaves(
                                 pending.job_name
                             ),
                         )
-                        .with_run_id(failure.get("run_id"))
-                        .with_job_id(failure.get("job_id")),
+                        .with_run_id(row.get("run_id"))
+                        .with_job_id(row.get("job_id")),
                     ],
                 });
                 continue;
@@ -252,7 +255,7 @@ pub(super) fn split_waiters_of_deferred_leaves(
                     .map(|dependency| dependency.job_name.clone())
                     .collect();
                 held_incomplete.push(IncompleteWaiter {
-                    failure,
+                    failure: failure.row,
                     dependency_jobs,
                     leaf_jobs: vec![pending.job_name.clone()],
                 });
@@ -300,7 +303,7 @@ pub(super) fn cluster_dependency_refs(cluster: &FailureCluster) -> Option<Vec<De
     let mut refs = Vec::new();
     for run in &cluster.runs {
         let deps = dependency_only_failed_jobs(run)?;
-        let run_id = value_string(run, "run_id");
+        let run_id = value_string(&run.row, "run_id");
         if run_id.is_empty() {
             return None;
         }
@@ -326,16 +329,17 @@ pub(super) fn sibling_cluster_index(
     let mut index = BTreeMap::new();
     for (position, cluster) in clusters.iter().enumerate() {
         for run in &cluster.runs {
-            let run_id = value_string(run, "run_id");
+            let row = &run.row;
+            let run_id = value_string(row, "run_id");
             if run_id.is_empty() {
                 continue;
             }
             let mut names: Vec<String> = Vec::new();
             let mut ids: Vec<u64> = Vec::new();
-            if let Some(job_id) = run.get("job_id").and_then(Value::as_u64) {
+            if let Some(job_id) = row.get("job_id").and_then(Value::as_u64) {
                 ids.push(job_id);
             }
-            if let Some(job) = run
+            if let Some(job) = row
                 .get("failed_jobs")
                 .and_then(Value::as_array)
                 .and_then(|jobs| jobs.first())

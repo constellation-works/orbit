@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use super::branch_observation::{claimed_entry, retain_owner_receipt};
 use super::cluster::FailureCluster;
-use super::evidence::selected_diagnostic;
+use super::evidence::{CapturedFailure, selected_diagnostic};
 use super::fields::value_string;
 use super::filing::CI_FAILURE_KEY_TAG_PREFIX;
 use crate::OrbitRuntime;
@@ -292,8 +292,8 @@ impl<'a> Assessor<'a> {
             return Err("checkout_not_before_repair".into());
         }
         for run in &cluster.runs {
-            let branch = value_string(run, "head_branch");
-            let head = value_string(run, "current_ref_head_sha");
+            let branch = value_string(&run.row, "head_branch");
+            let head = value_string(&run.row, "current_ref_head_sha");
             if !full_revision(&head) {
                 return Err("branch_head_unavailable".into());
             }
@@ -326,10 +326,10 @@ fn decode<T: DeserializeOwned>(bytes: &[u8]) -> AssessmentResult<T> {
     serde_json::from_slice(bytes).map_err(|_| "malformed_evidence".into())
 }
 
-fn diagnostic(run: &Value) -> Option<&str> {
+fn diagnostic(run: &CapturedFailure) -> Option<&str> {
     selected_diagnostic(run).or_else(|| {
-        (run["log_truncated"] != true)
-            .then(|| run["log_excerpt"].as_str())
+        (run.row["log_truncated"] != true)
+            .then(|| run.row["log_excerpt"].as_str())
             .flatten()
     })
 }
@@ -342,12 +342,12 @@ fn observations(cluster: &FailureCluster) -> AssessmentResult<Vec<Observation>> 
     for run in &cluster.runs {
         let diagnostic = diagnostic(run).ok_or("diagnostic_unavailable")?;
         observations.push(Observation {
-            run_id: value_string(run, "run_id"),
-            job_id: value_string(run, "job_id"),
+            run_id: value_string(&run.row, "run_id"),
+            job_id: value_string(&run.row, "job_id"),
             checkout: cluster.tested_commit.clone(),
             diagnostic_sha256: sha256_hex(diagnostic.as_bytes()),
-            branch: value_string(run, "head_branch"),
-            ref_kind: value_string(run, "ref_kind"),
+            branch: value_string(&run.row, "head_branch"),
+            ref_kind: value_string(&run.row, "ref_kind"),
         });
     }
     observations.sort_by(|a, b| (&a.run_id, &a.job_id).cmp(&(&b.run_id, &b.job_id)));
@@ -487,14 +487,14 @@ pub(super) fn retain(
     if task::get_task_artifact(runtime, owner, &path)?.is_some() {
         return Ok(Vec::new());
     }
-    let first_run = cluster.runs.first().unwrap_or(&Value::Null);
+    let first_run = cluster.runs.first().map_or(&Value::Null, |run| &run.row);
     let outcome = retain_owner_receipt(runtime, owner, first_run, path.clone(), content, None)?;
     Ok(match outcome {
         BranchObservationOutcome::Retained => Vec::new(),
         BranchObservationOutcome::Deferred { .. } => cluster
             .runs
             .iter()
-            .map(|run| claimed_entry(owner, run, &path))
+            .map(|run| claimed_entry(owner, &run.row, &path))
             .collect(),
     })
 }
