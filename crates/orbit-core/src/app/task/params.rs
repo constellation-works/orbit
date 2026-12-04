@@ -47,6 +47,7 @@ pub(crate) struct TaskRecordUpdateParams {
     pub(crate) status_note: Option<String>,
     /// Typed decision recorded on the status event; set only with one.
     pub(crate) status_decision: Option<TaskDecision>,
+    pub(crate) status_event_followup: Option<TaskHistoryEntry>,
     pub(crate) append_history: Vec<TaskHistoryEntry>,
     pub(crate) append_comments: Vec<TaskComment>,
     pub(crate) upsert_artifacts: Vec<TaskArtifact>,
@@ -114,6 +115,7 @@ impl TaskRecordUpdateParams {
         self.status.is_some()
             || self.status_event.is_some()
             || self.status_note.is_some()
+            || self.status_event_followup.is_some()
             || !self.append_history.is_empty()
             || !self.append_comments.is_empty()
     }

@@ -65,6 +65,19 @@ impl TaskHistoryRepository {
         self.store.update_task_history(id, &params)
     }
 
+    /// Commit an entry immediately after the explicit status event. Both use
+    /// the entry's timestamp so the follow-up can bind to the transition
+    /// before either record is published.
+    pub fn update_task_history_with_status_followup(
+        &self,
+        id: &str,
+        params: TaskHistoryUpdateParams,
+        followup: &TaskHistoryEntry,
+    ) -> Result<crate::contract::TaskRow, OrbitError> {
+        self.store
+            .update_task_history_with_status_followup(id, &params, Some(followup))
+    }
+
     /// Refuse a work-starting history write overlapping a protecting claim.
     pub fn check_ordinary_work_start_footprint(
         &self,

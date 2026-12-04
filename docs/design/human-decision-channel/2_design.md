@@ -809,12 +809,13 @@ task-id record whose pending fingerprint or assessed resulting fingerprint
 matches no open request is removed and suppresses nothing.
 
 **Raising.** Requests are raised by the mechanisms that create the hold, in the
-same write: final recovery's `decide`/`escalate` decisions (formerly `record_block_triage`); pilot
-admission when a hold is first derived for an `operation_id`; the digest routine
-for `proposed` tasks (raising is idempotent per binding — one open request per
-(task, gate, binding), enforced at raise time). Raising happens only while
-`[decision_channel] enabled`; with the channel off, no records, no trigger
-members, no behaviour change.
+same write. Final recovery's `decide` and ordinary `escalate` decisions publish
+the request, typed outcome and comment together. The request binds to the
+current block episode or the transition created by that commit, regardless of
+digest settings. Replaying the run's recorded outcome skips another raise.
+Pilot admission raises when a hold is first derived for an `operation_id`.
+The digest routine raises for `proposed` tasks while `[decision_channel] enabled`,
+idempotently per task, gate and binding.
 
 **Digest.** A cron routine (plugin-seeded, default daily 08:00 host-local,
 `enabled: false` until the operator turns it on) calls a plugin tool that lists

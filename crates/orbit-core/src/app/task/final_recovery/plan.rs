@@ -70,24 +70,23 @@ impl Plan {
     }
 
     /// An escalation that opens `raise`, the request that carries what the
-    /// human is asked. Its comment is the header and diagnosis, any `facts`
-    /// the request does not carry, then the request's id (see
-    /// `persist::raise_final_recovery_decision`).
+    /// human is asked. The comment starts with the header and diagnosis and
+    /// any `facts` the request does not carry. The applier adds the request ID.
     pub(super) fn escalated_with_decision(
         request: &FinalRecoveryRequest,
         header: &str,
         diagnosis: &str,
         facts: &str,
         override_reason: Option<String>,
-        mut raise: RaisedDecision,
+        raise: RaisedDecision,
     ) -> Self {
-        raise.comment_head = format!("{header} outcome=escalated\ndiagnosis: {diagnosis}");
+        let mut comment = format!("{header} outcome=escalated\ndiagnosis: {diagnosis}");
         if !facts.is_empty() {
-            raise.comment_head.push('\n');
-            raise.comment_head.push_str(facts);
+            comment.push('\n');
+            comment.push_str(facts);
         }
         Self {
-            comment: raise.comment_head.clone(),
+            comment,
             raise: Some(raise),
             ..Self::escalated(request, header, diagnosis, "", override_reason)
         }
@@ -127,7 +126,6 @@ impl Plan {
                 }],
                 recommended: Some("done".to_string()),
                 human_action: Some(human_action.trim().to_string()),
-                comment_head: String::new(),
             },
         )
     }
@@ -216,10 +214,6 @@ pub(super) struct RaisedDecision {
     pub(super) answers: Vec<DecisionAnswer>,
     pub(super) recommended: Option<String>,
     pub(super) human_action: Option<String>,
-    /// The `final_recovery` comment up to the `diagnosis:` line. The
-    /// request carries the options, consequences, recommendation and human
-    /// action, so the comment adds only the request's id after this.
-    pub(super) comment_head: String,
 }
 
 pub(super) fn comment_header(

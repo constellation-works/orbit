@@ -247,7 +247,6 @@ pub(super) fn plan(
                     answers,
                     recommended: Some(recommended_id),
                     human_action: None,
-                    comment_head: String::new(),
                 },
             )
         }
