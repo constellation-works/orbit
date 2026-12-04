@@ -322,6 +322,7 @@ fn managed_linux_post_run_guard_rejects_new_deny_modify_match() {
                     format!("!{}/**/.env", workspace.display()),
                 ],
             },
+            workspace_write_scope: None,
             allow_fallback: false,
             managed_worktree: true,
             runtime_write_authority: Vec::new(),

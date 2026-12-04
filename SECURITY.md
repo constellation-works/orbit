@@ -70,6 +70,8 @@ Agent filesystem access is scoped by an `fsProfile` (`read` and `modify` globs) 
 
 **Symlinks.** Policy matches the real path. Orbit canonicalizes the target, or the nearest existing ancestor for a new file, and follows dangling links to their target. A symlink from an allowed tree into a denied one is denied, and so is any path that resolves outside the workspace.
 
+Sandbox compilation also checks the physical paths granted by workspace write rules. Workspace rules that redirect a grant through a symlink are refused. Linux uses a held directory descriptor for the managed build-cache alias and skips that alias when the cache entry is a symlink or a non-directory.
+
 **Race conditions.** There is an inherent time-of-check-to-time-of-use gap between a policy decision and the filesystem operation that follows. On Linux, Landlock binds to inodes that exist at spawn, so a denied file created afterward is readable. Treat a workspace an attacker can modify concurrently as untrusted.
 
 Details are in [docs/design/policy-sandbox/](docs/design/policy-sandbox/) and the [Linux sandbox runbook](docs/runbooks/RB-11-linux-sandbox.md).
