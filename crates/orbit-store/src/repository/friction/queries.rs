@@ -9,9 +9,9 @@
 use chrono::{DateTime, SecondsFormat, Utc};
 use orbit_common::OrbitError;
 use orbit_common::storage::sqlite::sqlite_store_error;
-use orbit_types::record::{FrictionRecord, FrictionStatus};
+use orbit_types::record::{FrictionDedupeKey, FrictionRecord, FrictionStatus};
 use rusqlite::types::Value as SqlValue;
-use rusqlite::{Connection, Row};
+use rusqlite::{Connection, OptionalExtension, Row};
 use std::path::PathBuf;
 use std::str::FromStr;
 
@@ -160,30 +160,67 @@ pub(super) fn list_records(
     Ok(records)
 }
 
-/// Oldest record in `workspace_id` whose body contains `marker_line`.
+/// Oldest record in `workspace_id` matching `dedupe_key`.
 ///
-/// `marker_line` is the full `dedupe-key:` line including its trailing
-/// newline, so a longer key that merely shares this key as a prefix does
-/// not match. Callers hold the write transaction when this result decides
-/// whether to insert.
-pub(super) fn find_by_dedupe_marker(
+/// Current rows match on the typed `automatic_dedupe_key` column directly.
+/// Legacy rows whose typed column is `NULL` fall back to the full
+/// `dedupe-key:` marker line (including its trailing newline, so a longer key
+/// sharing this prefix stays distinct). Ordering stays `(created_at,
+/// friction_id)` across coexisting typed and legacy rows. Callers hold the
+/// write transaction when this result decides whether to insert.
+pub(super) fn find_by_dedupe_key(
     conn: &Connection,
     workspace_id: &str,
-    marker_line: &str,
+    dedupe_key: &FrictionDedupeKey,
 ) -> Result<Option<StoredFrictionRecord>, OrbitError> {
+    let legacy_marker = dedupe_key.legacy_body_marker_line();
     let mut statement = conn
         .prepare(&format!(
             "SELECT {RECORD_COLUMNS} FROM friction_records r \
-             WHERE r.workspace_id = ?1 AND instr(r.body, ?2) > 0 \
+             WHERE r.workspace_id = ?1 \
+               AND ( \
+                   r.automatic_dedupe_key = ?2 \
+                   OR (r.automatic_dedupe_key IS NULL AND instr(r.body, ?3) > 0) \
+               ) \
              ORDER BY r.created_at ASC, r.friction_id ASC \
              LIMIT 1"
         ))
         .map_err(sqlite_store_error)?;
     let mut rows = statement
-        .query(rusqlite::params![workspace_id, marker_line])
+        .query(rusqlite::params![
+            workspace_id,
+            dedupe_key.as_str(),
+            legacy_marker
+        ])
         .map_err(sqlite_store_error)?;
     match rows.next().map_err(sqlite_store_error)? {
         Some(row) => Ok(Some(decode_record(row)?)),
+        None => Ok(None),
+    }
+}
+
+/// Persisted typed automatic dedupe key for one friction row, if any.
+pub(super) fn record_dedupe_key(
+    conn: &Connection,
+    workspace_id: &str,
+    id: &str,
+) -> Result<Option<FrictionDedupeKey>, OrbitError> {
+    let raw = conn
+        .query_row(
+            "SELECT automatic_dedupe_key FROM friction_records
+             WHERE workspace_id = ?1 AND friction_id = ?2",
+            rusqlite::params![workspace_id, id],
+            |row| row.get::<_, Option<String>>(0),
+        )
+        .optional()
+        .map_err(sqlite_store_error)?
+        .flatten();
+    match raw {
+        Some(value) => FrictionDedupeKey::new(value).map(Some).map_err(|error| {
+            OrbitError::Store(format!(
+                "friction record {id} has invalid automatic_dedupe_key: {error}"
+            ))
+        }),
         None => Ok(None),
     }
 }

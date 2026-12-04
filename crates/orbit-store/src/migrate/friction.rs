@@ -27,7 +27,7 @@ use crate::driver::file::friction_store::LegacyFrictionDir;
 use crate::{Store, Tx};
 
 pub use identity::backfill_friction_identities;
-pub use submission::{add, add_or_reuse, next_friction_sequence, submit};
+pub use submission::{add, add_or_reuse, add_or_reuse_with_key, next_friction_sequence, submit};
 pub(crate) use submission::{allocate, project_committed_friction};
 
 /// Shape of the import this binary knows how to produce and re-verify. A

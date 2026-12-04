@@ -4,7 +4,7 @@ use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_common::security::release::sha256_hex;
 use orbit_store::contract::FrictionAddParams;
-use orbit_types::record::FrictionStatus;
+use orbit_types::record::{FrictionDedupeKey, FrictionStatus};
 use orbit_types::workflow::FlakyValidation;
 
 use crate::OrbitRuntime;
@@ -23,11 +23,11 @@ pub(crate) fn record_frictions(
     }
     let store = crate::runtime::stored::friction::store_for(runtime)?;
     for failure in &record.failures {
-        let key = format!(
+        let key = FrictionDedupeKey::new(format!(
             "flaky-test:{}",
             sha256_hex(format!("{}\0{failure}", record.command.trim()).as_bytes())
-        );
-        store.add_or_reuse(&key, FrictionAddParams {
+        ))?;
+        store.add_or_reuse_with_key(&key, FrictionAddParams {
             model: "system".into(),
             title: Some(format!("Flaky test: {}", failure.strip_prefix("test ").unwrap_or(failure))),
             body: format!("dedupe-key: {key}\n\nRequired command `{}` failed `{failure}` on candidate `{}`, passed on base `{}`, then passed one serial isolated candidate replay ({} executed tests).\n\nEvidence: {}\n", record.command, record.tested_head, record.base_sha, record.rerun_tests_run, record.text()),

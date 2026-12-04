@@ -827,6 +827,10 @@ fn legacy_db_adopts_versioned_ledger() {
                 "migration.v0099".to_string(),
                 "friction_identity".to_string()
             ),
+            (
+                "migration.v0100".to_string(),
+                "friction_automatic_dedupe_key".to_string()
+            ),
         ]
     );
 }

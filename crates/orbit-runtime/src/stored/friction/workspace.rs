@@ -5,6 +5,7 @@ use orbit_store::Store;
 use orbit_store::contract::{FrictionListFilter, StoredFrictionRecord};
 use orbit_store::friction_taxonomy::{load_tag_taxonomy, load_tag_taxonomy_with_descriptions};
 use orbit_types::identity::validate_friction_id;
+use orbit_types::record::FrictionDedupeKey;
 use std::path::PathBuf;
 
 /// Application operations scoped to the workspace that owns the records.
@@ -45,6 +46,18 @@ impl WorkspaceFrictions {
     pub fn show(&self, id: &str) -> Result<Option<StoredFrictionRecord>, OrbitError> {
         validate_friction_id(id)?;
         self.store.read()?.friction().get(&self.workspace_id, id)
+    }
+
+    /// Oldest friction in this workspace matching `dedupe_key`, consulting the
+    /// legacy body marker only on pre-migration rows without a typed key.
+    pub fn find_by_dedupe_key(
+        &self,
+        dedupe_key: &FrictionDedupeKey,
+    ) -> Result<Option<StoredFrictionRecord>, OrbitError> {
+        self.store
+            .read()?
+            .friction()
+            .first_with_dedupe_key(&self.workspace_id, dedupe_key)
     }
 
     /// Other workspaces on this host that already hold `id`.

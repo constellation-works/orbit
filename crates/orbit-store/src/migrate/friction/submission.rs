@@ -3,7 +3,7 @@
 use orbit_common::OrbitError;
 use orbit_common::governance::friction::{derive_title, normalize_friction_tags};
 use orbit_common::observability::logging;
-use orbit_types::record::{FrictionRecord, FrictionStatus};
+use orbit_types::record::{FrictionDedupeKey, FrictionRecord, FrictionStatus};
 use std::path::Path;
 
 use crate::contract::{FrictionAddParams, StoredFrictionRecord};
@@ -37,7 +37,34 @@ pub fn add(
     submit(store, workspace_id, files_root, params, |_| Ok(None)).map(|(row, _)| row)
 }
 
-/// Submit a friction report or reuse the oldest report with its dedupe marker.
+/// Submit a friction report or reuse the oldest report matching `dedupe_key`.
+///
+/// Looks up the typed `automatic_dedupe_key` column (falling back to the
+/// legacy body marker only for rows whose typed column is `NULL`) and inserts
+/// the record and key in the same writer transaction.
+pub fn add_or_reuse_with_key(
+    store: &Store,
+    workspace_id: &str,
+    files_root: &Path,
+    dedupe_key: &FrictionDedupeKey,
+    params: FrictionAddParams,
+) -> Result<StoredFrictionRecord, OrbitError> {
+    submit_with_dedupe_key(
+        store,
+        workspace_id,
+        files_root,
+        params,
+        Some(dedupe_key),
+        |tx| {
+            tx.friction()
+                .first_with_dedupe_key(workspace_id, dedupe_key)
+        },
+    )
+    .map(|(row, _)| row)
+}
+
+/// String-entry adapter over [`add_or_reuse_with_key`]. Parses `dedupe_key`
+/// once at the boundary into a [`FrictionDedupeKey`].
 pub fn add_or_reuse(
     store: &Store,
     workspace_id: &str,
@@ -45,22 +72,8 @@ pub fn add_or_reuse(
     dedupe_key: &str,
     params: FrictionAddParams,
 ) -> Result<StoredFrictionRecord, OrbitError> {
-    if dedupe_key.is_empty() || dedupe_key.contains(['\n', '\r']) {
-        return Err(OrbitError::InvalidInput(
-            "friction dedupe key must be a single non-empty line".to_string(),
-        ));
-    }
-    // The trailing newline distinguishes keys with the same prefix.
-    let marker = format!("dedupe-key: {dedupe_key}\n");
-    if !params.body.contains(&marker) {
-        return Err(OrbitError::InvalidInput(
-            "friction body must contain its dedupe-key line".to_string(),
-        ));
-    }
-    submit(store, workspace_id, files_root, params, |tx| {
-        tx.friction().first_with_body_marker(workspace_id, &marker)
-    })
-    .map(|(row, _)| row)
+    let dedupe_key = FrictionDedupeKey::new(dedupe_key)?;
+    add_or_reuse_with_key(store, workspace_id, files_root, &dedupe_key, params)
 }
 
 /// Submit a report if the caller's duplicate check finds no matching row.
@@ -70,7 +83,18 @@ pub fn submit(
     store: &Store,
     workspace_id: &str,
     files_root: &Path,
+    params: FrictionAddParams,
+    existing: impl FnOnce(&Tx<'_>) -> Result<Option<StoredFrictionRecord>, OrbitError>,
+) -> Result<(StoredFrictionRecord, bool), OrbitError> {
+    submit_with_dedupe_key(store, workspace_id, files_root, params, None, existing)
+}
+
+fn submit_with_dedupe_key(
+    store: &Store,
+    workspace_id: &str,
+    files_root: &Path,
     mut params: FrictionAddParams,
+    automatic_dedupe_key: Option<&FrictionDedupeKey>,
     existing: impl FnOnce(&Tx<'_>) -> Result<Option<StoredFrictionRecord>, OrbitError>,
 ) -> Result<(StoredFrictionRecord, bool), OrbitError> {
     normalize_model(&mut params)?;
@@ -79,7 +103,7 @@ pub fn submit(
         if let Some(row) = existing(tx)? {
             return Ok((row, false));
         }
-        let record = allocate(tx, workspace_id, params)?;
+        let record = allocate_with_dedupe_key(tx, workspace_id, params, automatic_dedupe_key)?;
         Ok((StoredFrictionRecord { record, path: None }, true))
     })?;
     if created {
@@ -106,7 +130,16 @@ fn normalize_model(params: &mut FrictionAddParams) -> Result<(), OrbitError> {
 pub(crate) fn allocate(
     tx: &Tx<'_>,
     workspace_id: &str,
+    params: FrictionAddParams,
+) -> Result<FrictionRecord, OrbitError> {
+    allocate_with_dedupe_key(tx, workspace_id, params, None)
+}
+
+fn allocate_with_dedupe_key(
+    tx: &Tx<'_>,
+    workspace_id: &str,
     mut params: FrictionAddParams,
+    automatic_dedupe_key: Option<&FrictionDedupeKey>,
 ) -> Result<FrictionRecord, OrbitError> {
     normalize_model(&mut params)?;
     let month = params.created_at.format("%Y-%m").to_string();
@@ -124,8 +157,14 @@ pub(crate) fn allocate(
         rehome_to: None,
         body: params.body,
     };
-    tx.friction()
-        .put(workspace_id, &record, &month, seq, None)?;
+    tx.friction().put_with_dedupe_key(
+        workspace_id,
+        &record,
+        &month,
+        seq,
+        None,
+        automatic_dedupe_key,
+    )?;
     Ok(record)
 }
 

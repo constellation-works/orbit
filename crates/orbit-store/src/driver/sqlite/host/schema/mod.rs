@@ -931,12 +931,21 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         compat: MigrationCompatibility::ReadCompatible,
         apply: friction_identity::apply_friction_identity,
     },
+    // Persist automatic friction dedupe keys outside the mutable report body.
+    // A nullable column and partial index only: older binaries ignore both and
+    // keep reading and writing the table.
+    Migration {
+        version: 100,
+        name: "friction_automatic_dedupe_key",
+        compat: MigrationCompatibility::Additive,
+        apply: friction_records::apply_friction_automatic_dedupe_key,
+    },
 ];
 
 /// Highest schema version this binary knows how to produce. Public for
 /// the future `orbit migrate` surface (P3.4), alongside
 /// [`AppliedMigration`] and the `Store` version accessors.
-pub const SUPPORTED_SCHEMA_VERSION: u32 = 99;
+pub const SUPPORTED_SCHEMA_VERSION: u32 = 100;
 
 /// Registry metadata for one schema migration not yet recorded as applied,
 /// as surfaced by `orbit migrate --dry-run` (ORB-10012).
