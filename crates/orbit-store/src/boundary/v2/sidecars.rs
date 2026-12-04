@@ -80,33 +80,17 @@ impl TaskV2Store {
         if !matches!(self.coordination.has_nothing_to_recover(), Ok(true)) {
             return ids.iter().map(|id| self.read_task_history(id)).collect();
         }
-        let threads = std::thread::available_parallelism()
-            .map_or(1, |parallelism| parallelism.get())
-            .min(MAX_HISTORY_READ_THREADS);
-        let slots = if !self.coordination.is_active_on_current_thread()
-            && ids.len() >= PARALLEL_HISTORY_READ_MIN_TASKS
-            && threads >= 2
-        {
-            std::thread::scope(|scope| {
-                let chunks = ids
-                    .chunks(ids.len().div_ceil(threads))
-                    .map(|chunk| {
-                        let handle = std::thread::Builder::new()
-                            .spawn_scoped(scope, move || self.read_settled_events_slice(chunk))
-                            .ok();
-                        (chunk, handle)
-                    })
-                    .collect::<Vec<_>>();
-                chunks
-                    .into_iter()
-                    .flat_map(|(chunk, handle)| match handle {
-                        Some(handle) => handle
-                            .join()
-                            .unwrap_or_else(|_| self.read_settled_events_slice(chunk)),
-                        None => self.read_settled_events_slice(chunk),
-                    })
-                    .collect::<Vec<_>>()
-            })
+        let slots = if !self.coordination.is_active_on_current_thread() {
+            parallel_chunks(
+                ids,
+                PARALLEL_HISTORY_READ_MIN_TASKS,
+                MAX_HISTORY_READ_THREADS,
+                |chunk| self.read_settled_events_slice(chunk),
+                |chunk| self.read_settled_events_slice(chunk),
+            )
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
         } else {
             self.read_settled_events_slice(ids)
         };
@@ -262,39 +246,19 @@ impl TaskV2Store {
         if !self.coordination.has_nothing_to_recover()? {
             return Ok(BTreeMap::new());
         }
-        let threads = std::thread::available_parallelism()
-            .map_or(1, |parallelism| parallelism.get())
-            .min(MAX_BUNDLE_STAMP_THREADS);
-        if ids.len() < PARALLEL_BUNDLE_STAMP_MIN_TASKS || threads < 2 {
-            return self.stamp_settled_task_bundles(ids);
+        // Join all helpers before propagating an error; a panic supplies no proof.
+        let batches = parallel_chunks(
+            ids,
+            PARALLEL_BUNDLE_STAMP_MIN_TASKS,
+            MAX_BUNDLE_STAMP_THREADS,
+            |chunk| self.stamp_settled_task_bundles(chunk),
+            |_| Ok(BTreeMap::new()),
+        );
+        let mut stamps = BTreeMap::new();
+        for batch in batches {
+            stamps.extend(batch?);
         }
-        // Only metadata and non-blocking commit-lease probes run on helpers:
-        // no boundary entry, recovery or bundle read with thread-local locks.
-        std::thread::scope(|scope| {
-            let chunks = ids
-                .chunks(ids.len().div_ceil(threads))
-                .map(|chunk| {
-                    let handle = std::thread::Builder::new()
-                        .spawn_scoped(scope, move || self.stamp_settled_task_bundles(chunk))
-                        .ok();
-                    (chunk, handle)
-                })
-                .collect::<Vec<_>>();
-            // Join every helper before propagating errors. A lost helper
-            // supplies no proof, so those tasks get strict bundle reads.
-            let batches = chunks
-                .into_iter()
-                .map(|(chunk, handle)| match handle {
-                    Some(handle) => handle.join().unwrap_or_else(|_| Ok(BTreeMap::new())),
-                    None => self.stamp_settled_task_bundles(chunk),
-                })
-                .collect::<Vec<_>>();
-            let mut stamps = BTreeMap::new();
-            for batch in batches {
-                stamps.extend(batch?);
-            }
-            Ok(stamps)
-        })
+        Ok(stamps)
     }
 
     /// Stamp a slice after the caller checked partition settledness once.

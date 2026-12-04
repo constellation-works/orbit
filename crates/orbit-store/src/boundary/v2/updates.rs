@@ -651,7 +651,7 @@ fn record_agent_attribution(
 }
 
 /// The retry-resolution entries owed by a transition into done.
-fn pending_done_resolves(
+pub(crate) fn pending_done_resolves(
     bundle: &TaskBundleV2,
     actor: &str,
     now: chrono::DateTime<Utc>,

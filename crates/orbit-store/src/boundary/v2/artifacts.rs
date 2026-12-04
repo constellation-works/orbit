@@ -159,22 +159,11 @@ impl TaskV2Store {
             ));
         }
 
-        use orbit_types::workflow::automation::{
-            COVERAGE_ARTIFACT, CoverageEvidence, EVIDENCE_AUTHORITY_ARTIFACT, EvidenceSubmission,
-        };
+        use orbit_types::workflow::automation::{COVERAGE_ARTIFACT, CoverageEvidence};
         let mut artifacts = fields.upsert_artifacts.clone();
         for artifact in &mut artifacts {
             artifact.path = normalize_v2_artifact_path(&artifact.path)?;
-            if artifact.path == EVIDENCE_AUTHORITY_ARTIFACT {
-                return Err(OrbitError::InvalidInput(
-                    "automation evidence authority is reserved for the artifact store".into(),
-                ));
-            }
-            if artifact.path == REVIEW_REPORT_HISTORY_ARTIFACT {
-                return Err(OrbitError::InvalidInput(format!(
-                    "{REVIEW_REPORT_HISTORY_ARTIFACT} is reserved for the artifact store"
-                )));
-            }
+            reject_reserved_artifact(&artifact.path, false)?;
             // Settlement reads these bytes only after the action stops, when
             // nobody can fix them; refusing here hands the submitter the
             // exact error while its run can still re-put the file.
@@ -198,19 +187,7 @@ impl TaskV2Store {
         if let Some(artifact) = artifacts.iter().find(|a| a.path == COVERAGE_ARTIFACT)
             && let Some(run_id) = &fields.owner_run_id
         {
-            let witness = EvidenceSubmission {
-                action_id: id.into(),
-                evidence_digest: sha256_hex(&artifact.content),
-                run_id: run_id.clone(),
-                claim: None,
-            };
-            artifacts.push(orbit_types::task::TaskArtifact {
-                path: EVIDENCE_AUTHORITY_ARTIFACT.into(),
-                media_type: "application/json".into(),
-                content: serde_json::to_vec(&witness)
-                    .map_err(|e| OrbitError::Store(e.to_string()))?,
-                created_by: None,
-            });
+            artifacts.push(coverage_witness(id, &artifact.content, run_id, None)?);
         }
         self.with_task_lock(id, || {
             let mut bundle = self.read_existing_bundle(id)?;
@@ -430,4 +407,44 @@ fn immutable_artifact_blob(path: &str, sha256: &str) -> String {
         "{TASK_ARTIFACT_FILES_DIR_NAME}/.blob-{}-{sha256}",
         sha256_hex(path.as_bytes())
     )
+}
+
+pub(crate) fn reject_reserved_artifact(path: &str, claimed: bool) -> Result<(), OrbitError> {
+    use orbit_types::workflow::automation::EVIDENCE_AUTHORITY_ARTIFACT;
+    if path == EVIDENCE_AUTHORITY_ARTIFACT {
+        return Err(OrbitError::InvalidInput(if claimed {
+            "automation evidence authority is reserved".into()
+        } else {
+            "automation evidence authority is reserved for the artifact store".into()
+        }));
+    }
+    if path == REVIEW_REPORT_HISTORY_ARTIFACT {
+        return Err(OrbitError::InvalidInput(if claimed {
+            "review report history is reserved".into()
+        } else {
+            format!("{REVIEW_REPORT_HISTORY_ARTIFACT} is reserved for the artifact store")
+        }));
+    }
+    Ok(())
+}
+
+pub(crate) fn coverage_witness(
+    task_id: &str,
+    content: &[u8],
+    run_id: &str,
+    claim: Option<orbit_types::workflow::automation::ClaimedSubmission>,
+) -> Result<TaskArtifact, OrbitError> {
+    use orbit_types::workflow::automation::{EVIDENCE_AUTHORITY_ARTIFACT, EvidenceSubmission};
+    let witness = EvidenceSubmission {
+        action_id: task_id.into(),
+        evidence_digest: sha256_hex(content),
+        run_id: run_id.into(),
+        claim,
+    };
+    Ok(TaskArtifact {
+        path: EVIDENCE_AUTHORITY_ARTIFACT.into(),
+        media_type: "application/json".into(),
+        content: serde_json::to_vec(&witness).map_err(|e| OrbitError::Store(e.to_string()))?,
+        created_by: None,
+    })
 }

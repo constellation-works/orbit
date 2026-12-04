@@ -26,15 +26,7 @@ impl TaskCommitBoundary {
                     "base-update:{}:{}:{}",
                     request.repository, request.pr_number, request.head_sha
                 );
-                let receipt_id = sha256_hex(encode(&(&auth.claim_id, &mutation_id))?.as_bytes());
-                let input = encode(&(
-                    &auth.task_id,
-                    &auth.claim_id,
-                    &auth.machine_id,
-                    &auth.run,
-                    auth.operator,
-                    &mutation,
-                ))?;
+                let (receipt_id, input) = encode_claim_receipt_key(auth, &mutation_id, &mutation)?;
                 self.mutate_claim_locked(auth, &mutation, &receipt_id, input)?;
             }
             Ok(decision)
@@ -85,15 +77,7 @@ impl TaskCommitBoundary {
                     "ci-retry:{}:{}:{}:{}:{}",
                     plan.repository, plan.pr_number, plan.head_sha, plan.run_id, plan.run_attempt
                 );
-                let receipt_id = sha256_hex(encode(&(&auth.claim_id, &mutation_id))?.as_bytes());
-                let input = encode(&(
-                    &auth.task_id,
-                    &auth.claim_id,
-                    &auth.machine_id,
-                    &auth.run,
-                    auth.operator,
-                    &mutation,
-                ))?;
+                let (receipt_id, input) = encode_claim_receipt_key(auth, &mutation_id, &mutation)?;
                 self.mutate_claim_locked(auth, &mutation, &receipt_id, input)?;
             }
             Ok(decision)
@@ -189,15 +173,7 @@ impl TaskCommitBoundary {
         if let ClaimMutation::Friction(params) = &mut identity {
             params.created_at = chrono::DateTime::UNIX_EPOCH;
         }
-        let input = encode(&(
-            &auth.task_id,
-            &auth.claim_id,
-            &auth.machine_id,
-            &auth.run,
-            auth.operator,
-            &identity,
-        ))?;
-        let receipt_id = sha256_hex(encode(&(&auth.claim_id, mutation_id))?.as_bytes());
+        let (receipt_id, input) = encode_claim_receipt_key(auth, mutation_id, &identity)?;
         // A retry of a recorded mutation only reads, so it replays in an
         // ordinary section instead of excluding the partition's readers. The
         // peek outside the boundary only picks the route: the replay reads
@@ -232,4 +208,21 @@ impl TaskCommitBoundary {
         }
         Ok(outcome)
     }
+}
+
+fn encode_claim_receipt_key(
+    auth: &ClaimInvocation,
+    mutation_id: &str,
+    mutation: &ClaimMutation,
+) -> Result<(String, String), OrbitError> {
+    let receipt_id = sha256_hex(encode(&(&auth.claim_id, mutation_id))?.as_bytes());
+    let input = encode(&(
+        &auth.task_id,
+        &auth.claim_id,
+        &auth.machine_id,
+        &auth.run,
+        auth.operator,
+        mutation,
+    ))?;
+    Ok((receipt_id, input))
 }

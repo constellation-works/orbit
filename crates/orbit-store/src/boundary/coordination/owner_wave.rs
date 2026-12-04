@@ -14,7 +14,7 @@
 
 use chrono::{DateTime, Duration, Utc};
 use orbit_common::OrbitError;
-use orbit_types::task::{TaskStatus, is_no_diff_expected, validate_orb_task_id};
+use orbit_types::task::TaskStatus;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -88,15 +88,7 @@ impl TaskCommitBoundary {
             .iter()
             .filter(|claim| claim.phase.protects_footprint())
         {
-            if validate_orb_task_id(&claim.task_id).is_err() {
-                continue;
-            }
-            let envelope = match self.bundle_store.read_envelope_if_settled(&claim.task_id) {
-                Ok(envelope) => envelope,
-                Err(OrbitError::NotFound { .. }) => None,
-                Err(error) => return Err(error),
-            };
-            if envelope.is_some_and(|task| is_no_diff_expected(&task.tags)) {
+            if self.is_no_diff_claim(&claim.task_id)? {
                 no_diff_task_ids.insert(claim.task_id.as_str());
             }
         }
