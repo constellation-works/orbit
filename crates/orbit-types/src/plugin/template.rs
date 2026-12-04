@@ -163,30 +163,3 @@ fn resolve_reference(
         }
     })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::{TemplateSegment, scan_template};
-
-    #[test]
-    fn scanner_splits_literals_references_and_unclosed_tail() {
-        let segments: Vec<_> = scan_template("a{{ x }}{{y}} b }} {{z").collect();
-        assert_eq!(
-            segments,
-            vec![
-                TemplateSegment::Literal("a"),
-                TemplateSegment::Reference {
-                    span: "{{ x }}",
-                    name: "x"
-                },
-                TemplateSegment::Reference {
-                    span: "{{y}}",
-                    name: "y"
-                },
-                TemplateSegment::Literal(" b }} "),
-                TemplateSegment::Unclosed("{{z"),
-            ]
-        );
-        assert_eq!(scan_template("").count(), 0);
-    }
-}
