@@ -90,7 +90,7 @@ pub(crate) use guard::{
     ResidentActionTicket, ResidentCallAdmission, ResidentCallClass, admit_resident_cycle_call,
     clear_failed_resident_action_key, close_resident_action, is_live_resident_cycle_run,
     resident_cycle_attention_scope, resident_cycle_drain_status_allowed,
-    resident_recovery_workspace, resident_task_update_audit, resident_workspace_is_local,
+    resident_recovery_workspace, resident_workspace_is_local,
 };
 pub(crate) use mandate::{RESIDENT_CYCLE_ROUTINE_TARGET, ResidentMandateState};
 use mandate::{resident_cycle_routine_disabled_reason, resident_mandate_ended};

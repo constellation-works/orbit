@@ -21,8 +21,6 @@ use orbit_types::workflow::activity_job::V2_DENIAL_EVENT_TYPES;
 use super::exec::{self, App, Operation};
 use crate::Core;
 
-#[cfg(not(feature = "test-support"))]
-pub(crate) use event::list_audit_events_filtered;
 pub use event::{
     AuditListingColumns, AuditListingExactIds, AuditListingHttpWindow, AuditListingPage,
     AuditListingPredicates, AuditListingProfile, AuditPolicyDenialStats,

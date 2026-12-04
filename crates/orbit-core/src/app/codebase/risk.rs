@@ -52,13 +52,8 @@ use super::regression::RegressionFilter;
 use super::section::{Params, Rollup};
 use crate::OrbitRuntime;
 use crate::app::run::CodebaseDeliveryScan;
+use crate::app::task::{TASK_RISKINESS_ESTIMATOR_VERSION, TaskRiskinessEstimator};
 
-/// Revision of the estimator below. Bump it whenever a change alters an
-/// estimate for the same facts. 2: size-based fit in place of the per-file
-/// maximum and the crew × complexity adjustment. 3: nearby sizes keep their
-/// finite fit: scoring centers the log-size covariate and separation is a
-/// size threshold, not a parameter magnitude [ORB-19376].
-pub const TASK_RISKINESS_ESTIMATOR_VERSION: u32 = 3;
 /// Trailing days of done tasks the riskiness model observes: the former
 /// `workflow.regression_risk.window_days` default, fixed when the key was
 /// removed [ORB-22806].
@@ -440,6 +435,12 @@ impl TaskRiskinessModel {
             complexity: None,
             adjustment: None,
         }
+    }
+}
+
+impl TaskRiskinessEstimator for TaskRiskinessModel {
+    fn estimate_json(&self, task: &Task) -> Result<Value, serde_json::Error> {
+        serde_json::to_value(self.estimate(task))
     }
 }
 

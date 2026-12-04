@@ -9,7 +9,7 @@
 //! implements it on an adapter holding the runtime, bound in `app::port`.
 
 use orbit_common::OrbitError;
-use orbit_types::task::{DecisionRequest, Task};
+use orbit_types::task::{DecisionRequest, Task, TaskStatus};
 use serde_json::{Value, json};
 use std::fmt;
 
@@ -100,4 +100,24 @@ pub(crate) trait TaskResidentPort {
         &self,
         task_id: &str,
     ) -> (Option<Task>, ResidentMandateAttachment);
+}
+
+/// The ledger ticket of one admitted resident-cycle call, as task writes
+/// read it. `resident` implements it on its action ticket, bound in
+/// `app::port`, so a tool call carries it without naming `resident`.
+pub(crate) trait TaskResidentTicket {
+    /// The mandate and cycle the call's key names, without that call's
+    /// ordinal. Every same-cycle call shares it.
+    fn cycle_scope(&self) -> String;
+
+    /// Check the resident's approval authority on the locked `task` an
+    /// update to `status` and `tags` will write. Return the audit text for a
+    /// held approval, whose cited pilot assessment `assess_held` reads.
+    fn task_update_audit(
+        &self,
+        task: &Task,
+        status: Option<TaskStatus>,
+        tags: Option<&[String]>,
+        assess_held: &dyn Fn(&Task) -> Result<String, OrbitError>,
+    ) -> Result<Option<String>, OrbitError>;
 }

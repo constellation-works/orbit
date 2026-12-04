@@ -47,6 +47,8 @@ mod role;
 
 mod score;
 
+mod task_port;
+
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_common::governance::agents::AgentsVerb;
@@ -84,12 +86,10 @@ pub(crate) use effort_backfill::backfill_dispatch_effort;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use fact::ExecutionMode;
 pub(crate) use fact::{review_gate_verdicts, task_execution_modes};
-#[cfg(not(feature = "test-support"))]
-pub(crate) use hand::task_handled_by;
-pub(crate) use hand::task_recorded_crews;
 pub(crate) use memory_evidence::{
     EvidenceSection, ModelEvidence, implementer_units_by_model, model_evidence,
 };
+pub(crate) use task_port::TaskPort;
 
 // Integration-fixture re-exports behind the dev-only `test-support` feature.
 #[cfg(feature = "test-support")]

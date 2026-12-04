@@ -13,8 +13,8 @@ use super::{
     ScreenedWrite, TaskJobPort, TaskPageRunReads, TaskPages,
 };
 use crate::OrbitRuntime;
-use crate::app::codebase::TaskRiskinessModel;
 use crate::app::task;
+use crate::app::task::TaskRiskinessEstimator;
 use crate::app::task::TaskUpdateParams;
 use crate::app::task::{
     DashboardPageReads, ScreenedTaskWrite, TaskUpdateIdentity, TaskWriteResponsePolicy,
@@ -31,7 +31,7 @@ enum Applied {
 struct PageRender<'a> {
     /// The task whose detail the page holding it answers.
     detail: Option<&'a str>,
-    riskiness: Option<Arc<TaskRiskinessModel>>,
+    riskiness: Option<Arc<dyn TaskRiskinessEstimator>>,
     detail_candidate: bool,
 }
 
