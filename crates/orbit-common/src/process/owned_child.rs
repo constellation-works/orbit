@@ -1,7 +1,7 @@
 //! Ownership and safe teardown of a spawned process-group leader.
 
 use std::io;
-use std::process::Child;
+use std::process::{Child, ExitStatus};
 #[cfg(unix)]
 use std::thread;
 use std::time::Duration;
@@ -41,10 +41,9 @@ impl OwnedChild {
         self.child.id()
     }
 
-    /// Borrow the child for pipe setup or waiting. After reaping it, finish
-    /// any descendant cleanup and call [`Self::mark_reaped`].
-    pub fn child_mut(&mut self) -> &mut Child {
-        &mut self.child
+    /// Whether this handle's child has already been reaped or disarmed.
+    pub fn is_reaped(&self) -> bool {
+        self.reaped
     }
 
     /// Signal the owned group, unless cleanup was marked complete.
@@ -59,6 +58,26 @@ impl OwnedChild {
             return Ok(());
         }
         Self::signal_spawned_group(self.pid(), signal)
+    }
+
+    /// Borrow the child for pipe setup or waiting. After reaping it, finish
+    /// any descendant cleanup and call [`Self::mark_reaped`].
+    pub fn child_mut(&mut self) -> &mut Child {
+        &mut self.child
+    }
+
+    /// Poll whether the child has exited without blocking. When an exit status
+    /// is observed, mark this handle reaped so subsequent cleanup never signals
+    /// its former PID or process group.
+    ///
+    /// # Errors
+    /// Returns an OS wait error from `Child::try_wait`.
+    pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
+        let status = self.child.try_wait()?;
+        if status.is_some() {
+            self.mark_reaped();
+        }
+        Ok(status)
     }
 
     /// Send TERM, wait for the child and its original group for `grace`, then

@@ -182,6 +182,56 @@ fn completed_ownership_and_unsafe_group_ids_never_signal_live_peers() {
     });
 }
 
+#[test]
+fn try_wait_reaps_leader_and_disarms_subsequent_group_signals() {
+    struct GroupPeer(Child);
+
+    impl Drop for GroupPeer {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    let mut leader = OwnedChild::from_spawned(
+        Command::new("/bin/sh")
+            .args(["-c", "exit 0"])
+            .process_group(0)
+            .spawn()
+            .expect("spawn exiting leader"),
+    );
+    let mut peer = GroupPeer(
+        Command::new("/bin/sleep")
+            .arg("60")
+            .process_group(leader.pid() as i32)
+            .spawn()
+            .expect("spawn live peer in leader group"),
+    );
+
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let status = loop {
+        if let Some(status) = leader.try_wait().expect("poll exiting leader") {
+            break status;
+        }
+        assert!(Instant::now() < deadline, "exiting leader never finished");
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    assert!(status.success());
+    assert!(leader.is_reaped(), "try_wait must disarm owned cleanup");
+
+    leader.signal_group(libc::SIGKILL).expect("disarmed signal");
+    leader.kill_and_reap();
+    leader.terminate(Duration::ZERO).expect("disarmed TERM");
+    drop(leader);
+    assert!(
+        peer.0
+            .try_wait()
+            .expect("peer after try_wait reap")
+            .is_none(),
+        "post-reap cleanup must never signal the former process group"
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn bounded_timeout_reaps_a_child_that_moves_into_the_callers_group() {
