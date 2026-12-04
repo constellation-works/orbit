@@ -215,7 +215,7 @@ pub fn list_resident_mandate_cards(
     include_ended: bool,
 ) -> Result<Vec<Value>, OrbitError> {
     let now = chrono::Utc::now();
-    let cycle_routine_disabled = resident_cycle_routine_disabled(rt);
+    let cycle_routine_disabled = ResidentRoutineStatus(rt).disabled_resident_cycle_for_cards();
     let mut tasks: Vec<Task> = Vec::new();
     for task in list_resident_task_metadata(rt)? {
         if !task.tags.iter().any(|tag| tag == RESIDENT_TAG) {

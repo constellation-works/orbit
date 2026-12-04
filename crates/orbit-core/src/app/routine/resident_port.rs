@@ -2,7 +2,6 @@
 
 use super::status;
 use crate::OrbitRuntime;
-use crate::app::resident::RESIDENT_CYCLE_ROUTINE_TARGET;
 
 pub(crate) struct ResidentRoutineStatus<'a>(pub(crate) &'a OrbitRuntime);
 
@@ -18,9 +17,13 @@ impl ResidentRoutineStatus<'_> {
             .find(|status| {
                 canonical(&status.routine.source_orbit_dir).as_ref() == Some(&orbit_dir)
                     && status.routine.definition.target.as_ref_string()
-                        == RESIDENT_CYCLE_ROUTINE_TARGET
+                        == crate::app::resident::RESIDENT_CYCLE_ROUTINE_TARGET
                     && !status.routine.definition.enabled
             })
             .map(|status| status.routine.definition.name.clone())
+    }
+
+    pub(crate) fn disabled_cycle_for_cards(&self) -> Option<String> {
+        status::SelectedCheckout(self.0).disabled_cycle_routine_name()
     }
 }
