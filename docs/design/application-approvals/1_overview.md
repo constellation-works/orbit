@@ -3,7 +3,7 @@ title: Application Approvals — Overview
 owner: claude
 created_date: 2026-11-01
 updated_date: 2026-11-28
-last_validated: 2026-11-04
+last_validated: 2026-12-03
 status: Draft
 stage: building
 next: "Orbit slices 1-5 shipped; office profile remains ORB-20363, compatibility retirement ORB-21043"
