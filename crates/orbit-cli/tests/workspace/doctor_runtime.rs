@@ -195,7 +195,7 @@ fn task_relations_probe_warns_when_a_pending_writer_hides_the_dangling_source() 
             .expect("writer paused after rewriting the envelope");
         assert!(pending.is_file(), "the writer's journal is still pending");
 
-        let row = task_relations_row(&runtime);
+        let row = task_relations_row(runtime);
         assert_eq!(
             row.status,
             WorkspaceDoctorStatus::Warning,
