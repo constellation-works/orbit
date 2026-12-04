@@ -295,13 +295,6 @@ function setDiagSubtabImpl(ctx, name, view = ctx.getIncidentsView()) {
     btn.classList.toggle("active", btn.dataset.subtab === name);
   }
 
-  const subIndicator = $("subtab-indicator") || el("div", {id: "subtab-indicator", class: "tab-indicator"});
-  if (!subIndicator.parentNode) document.querySelector("#diag-subtabs").appendChild(subIndicator);
-  const activeBtn = document.querySelector(`#diag-subtabs .subtab[data-subtab="${name}"]`);
-  if (activeBtn) {
-    subIndicator.style.width = `${activeBtn.offsetWidth}px`;
-    subIndicator.style.left = `${activeBtn.offsetLeft}px`;
-  }
   syncViewTabs("incidents-views", view, name === "incidents");
 
   // Events and Doctor render into their own full-width <main>, so the list
@@ -727,18 +720,6 @@ function setActiveTabImpl(ctx, raw, opts = {}) {
     pane.classList.toggle("active", pane.dataset.tab === top);
   }
   if (top === "tasks") requestAnimationFrame(ctx.fitLogPanelToViewport || (() => {}));
-
-  const indicator = $("tab-indicator") || el("div", {id: "tab-indicator", class: "tab-indicator"});
-  if (!indicator.parentNode) document.querySelector(".tabs").appendChild(indicator);
-  // For run-detail (no top tab button), hide the indicator
-  const activeTabEl = document.querySelector(`.tab[data-tab="${railKey}"]`);
-  if (activeTabEl) {
-    indicator.style.display = "";
-    indicator.style.width = `${activeTabEl.offsetWidth}px`;
-    indicator.style.left = `${activeTabEl.offsetLeft}px`;
-  } else {
-    indicator.style.display = "none";
-  }
 
   // The shared window rides in the hash of Jobs History, Health and Analytics
   // (including Agents), except Events and Codebase, whose queries carry their own windows.

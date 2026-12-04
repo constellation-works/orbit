@@ -9,11 +9,6 @@
   word-break: break-all;
 }
 
-.detail-side .complexity {
-  flex-shrink: 0;
-  font-size: var(--text-sm);
-}
-
 .row-detail {
   padding: var(--space-16) var(--space-20);
   background: var(--bg-well);

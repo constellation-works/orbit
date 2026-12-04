@@ -511,11 +511,6 @@ a.agents-strip-entry:focus-visible { outline: 2px solid var(--accent); outline-o
 .agents-rank-whisker-clip.is-high { right: 0; }
 .agents-rank-score.is-offscale { text-decoration: underline dotted; text-underline-offset: 3px; }
 
-/* Contribution values in the breakdown: blue helps, amber hurts. */
-.agents-rank-contrib { color: var(--fg-mute); font-variant-numeric: tabular-nums; }
-.agents-rank-contrib.is-up { color: var(--accent); }
-.agents-rank-contrib.is-down { color: var(--status-proposed); }
-
 /* Cost per task with its ratio to the fleet. Below 1× is the accent in a
    lighter tint; above 1× is warm and darker, so the two never rely on hue
    alone. */
