@@ -610,14 +610,13 @@ fn published_owner_requeue_source(
     {
         return Ok(None);
     }
-    let pr_open = source_repair_definition(rt, &source).is_ok_and(|definition| {
-        crate::app::run::resume::source_repair::observation::authenticated_checkpoint(
-            &definition,
-            &state,
-            "pr_open",
-            "pr_open",
-        )
-        .is_ok()
-    });
+    let definition = source_repair_definition(rt, &source)?;
+    let pr_open = crate::app::run::resume::source_repair::observation::authenticated_checkpoint(
+        &definition,
+        &state,
+        "pr_open",
+        "pr_open",
+    )
+    .is_ok();
     Ok(Some((source, pr_open)))
 }

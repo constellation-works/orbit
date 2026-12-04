@@ -196,3 +196,54 @@ pub(super) fn requeue_refuses_a_push_with_no_pr_open_checkpoint() {
         })]
     );
 }
+
+pub(super) fn requeue_reports_unreadable_source_definition() {
+    let mut f = Fixture::new();
+    publication(&mut f);
+    assert!(
+        f.state
+            .pipeline
+            .get("pr_open")
+            .is_some_and(|v| !v.is_null())
+    );
+    let snapshot = f
+        .runtime
+        .paths()
+        .job_runs_dir
+        .join(format!("{}.job.yaml", f.source.run_id));
+    std::fs::create_dir_all(&f.runtime.paths().job_runs_dir).unwrap();
+    std::fs::write(&snapshot, "invalid: [").unwrap();
+    let observed =
+        task::final_recovery_revision(&f.runtime, &task::get_task(&f.runtime, &f.task).unwrap())
+            .unwrap();
+    let request = FinalRecoveryRequest {
+        task_id: f.task.clone(),
+        run_id: f.source.run_id.clone(),
+        observed,
+        repo_root: f.repo.clone(),
+        base_ref: "origin/main".into(),
+        completion: FinalRecoveryCompletion::Review,
+        requeue_bound: Default::default(),
+    };
+    let error = task::apply_final_recovery(
+        &f.runtime,
+        &request,
+        Some(&json!({"decision":"requeue","reason":"observation connectivity recovered"})),
+    )
+    .unwrap_err();
+    assert!(
+        error.to_string().contains(&snapshot.display().to_string()),
+        "{error}"
+    );
+    let history = task::get_task_history(&f.runtime, &f.task).unwrap();
+    assert!(
+        !history
+            .iter()
+            .any(|entry| entry.event == "published_owner_requeued")
+    );
+    assert!(
+        !history
+            .iter()
+            .any(|entry| entry.event == "final_recovery_unresumable_publication")
+    );
+}
