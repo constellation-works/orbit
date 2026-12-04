@@ -197,3 +197,6 @@ impl<Access> FrictionRepository<'_, Access> {
         stats::counts_by_tag_and_model(self.conn, workspace_id)
     }
 }
+
+#[cfg(test)]
+mod tests;
