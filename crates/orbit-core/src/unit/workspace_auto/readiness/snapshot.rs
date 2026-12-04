@@ -47,6 +47,9 @@ pub(super) enum ReadinessDetail {
     Unavailable { task_id: String },
 }
 
+pub(super) type ReadinessSnapshotDetail =
+    (Value, Option<ReadinessDetail>, BTreeMap<String, TaskStatus>);
+
 struct ProjectedReadinessTasks {
     tasks: Vec<Value>,
     total: usize,
@@ -105,8 +108,8 @@ pub(super) fn readiness_snapshot(
     limit: usize,
     allowed_crews: &[String],
     depth: ReadinessDepth<'_>,
-) -> Result<Value, OrbitError> {
-    Ok(readiness_snapshot_with_detail(
+) -> Result<(Value, BTreeMap<String, TaskStatus>), OrbitError> {
+    let (payload, _, statuses) = readiness_snapshot_with_detail(
         runtime,
         task_ids,
         &[],
@@ -114,8 +117,8 @@ pub(super) fn readiness_snapshot(
         limit,
         allowed_crews,
         depth,
-    )?
-    .0)
+    )?;
+    Ok((payload, statuses))
 }
 
 /// One admission snapshot, projected for `task_ids`, and when `detail_task_ids`
@@ -133,7 +136,7 @@ pub(super) fn readiness_snapshot_with_detail(
     limit: usize,
     allowed_crews: &[String],
     depth: ReadinessDepth<'_>,
-) -> Result<(Value, Option<ReadinessDetail>), OrbitError> {
+) -> Result<ReadinessSnapshotDetail, OrbitError> {
     let snapshot = runtime.admission_policy_snapshot();
     let runtime = &snapshot;
     if !(1..=MAX_READINESS_LIMIT).contains(&limit) {
@@ -650,5 +653,5 @@ pub(super) fn readiness_snapshot_with_detail(
     {
         payload["live_agents"] = counts;
     }
-    Ok((payload, detail))
+    Ok((payload, detail, snapshot.status_by_id))
 }

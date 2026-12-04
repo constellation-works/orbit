@@ -50,7 +50,8 @@ pub use readiness::{
     FleetReadinessFacts, fleet_readiness_facts, workspace_auto_readiness, workspace_fleet_readiness,
 };
 pub(crate) use readiness::{
-    executor_readiness_change_keys, workspace_auto_readiness_with_detail, workspace_drain_phase,
+    executor_readiness_change_keys, workspace_auto_readiness_with_detail,
+    workspace_auto_readiness_with_statuses, workspace_drain_phase,
 };
 pub(crate) use task_port::TaskPort;
 pub(crate) use window::drain_window;
