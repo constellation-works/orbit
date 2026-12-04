@@ -8,21 +8,32 @@
 # integrations.
 set -euo pipefail
 
-repo_root="${1:-${ORBIT_REPO_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}}"
+script_dir="$(cd "$(dirname "$0")" && pwd)"
+repo_root="${1:-${ORBIT_REPO_ROOT:-$(cd "$script_dir/.." && pwd)}}"
 
 if ! command -v python3 >/dev/null 2>&1; then
   echo "validate-agent-plugin: required binary 'python3' not on PATH" >&2
   exit 2
 fi
 
-python3 - "$repo_root" <<'PY'
+python3 - "$repo_root" "$script_dir" <<'PY'
 from __future__ import annotations
 
-import json
 import re
 import sys
 from pathlib import Path, PurePosixPath
 from typing import Any
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(sys.argv[2]).resolve()))
+
+from plugin_validation import (
+    SEMVER_RE,
+    load_json,
+    reject_todos,
+    require_string,
+    validate_skill_frontmatter,
+)
 
 repo = Path(sys.argv[1]).resolve()
 plugin_root = repo / "plugin"
@@ -38,14 +49,6 @@ PLUGIN_SCHEMA = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"
 MCP_SCHEMA = "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json"
 PLUGIN_NAME_RE = re.compile(
     r"^(?!.*(?:--|\.\.))[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$"
-)
-SEMVER_RE = re.compile(
-    r"^(0|[1-9]\d*)\."
-    r"(0|[1-9]\d*)\."
-    r"(0|[1-9]\d*)"
-    r"(?:-(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\."
-    r"(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*)?"
-    r"(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$"
 )
 EXPECTED_MCP_COMMAND = "npx"
 EXPECTED_OWNER_NAME = "constellation-works"
@@ -68,35 +71,6 @@ STDIO_KEYS = {"type", "command", "args", "env", "cwd"}
 errors: list[str] = []
 
 
-def load_json(path: Path, label: str) -> dict[str, Any] | None:
-    if not path.is_file():
-        errors.append(f"{label} is missing")
-        return None
-    try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as exc:
-        errors.append(f"{label} is not valid JSON: {exc}")
-        return None
-    except UnicodeDecodeError as exc:
-        errors.append(f"{label} is not valid JSON: {exc}")
-        return None
-    except OSError as exc:
-        errors.append(f"{label} cannot be read: {exc}")
-        return None
-    if not isinstance(payload, dict):
-        errors.append(f"{label} must contain a JSON object")
-        return None
-    return payload
-
-
-def require_string(payload: dict[str, Any], key: str, label: str) -> str | None:
-    value = payload.get(key)
-    if not isinstance(value, str) or not value.strip():
-        errors.append(f"{label}.{key} must be a non-empty string")
-        return None
-    return value
-
-
 def require_owner(payload: dict[str, Any] | None, label: str) -> None:
     if not isinstance(payload, dict):
         errors.append(f"{label} must be an object")
@@ -105,18 +79,6 @@ def require_owner(payload: dict[str, Any] | None, label: str) -> None:
         errors.append(f"{label}.name must be {EXPECTED_OWNER_NAME!r}")
     if payload.get("url") != EXPECTED_OWNER_URL:
         errors.append(f"{label}.url must be {EXPECTED_OWNER_URL!r}")
-
-
-def reject_todos(value: Any, path: str) -> None:
-    if isinstance(value, str):
-        if "[TODO:" in value:
-            errors.append(f"{path} still contains a [TODO: ...] placeholder")
-    elif isinstance(value, list):
-        for index, item in enumerate(value):
-            reject_todos(item, f"{path}[{index}]")
-    elif isinstance(value, dict):
-        for key, item in value.items():
-            reject_todos(item, f"{path}.{key}")
 
 
 def reject_user_specific_paths(value: Any, path: str) -> None:
@@ -169,34 +131,6 @@ def mcp_launch(payload: dict[str, Any] | None, label: str, name: str = "orbit") 
     return command, args
 
 
-def validate_skill_frontmatter(skill_dir: Path) -> None:
-    skill_path = skill_dir / "SKILL.md"
-    if not skill_path.is_file():
-        errors.append(f"skill {skill_dir.name} is missing SKILL.md")
-        return
-    try:
-        text = skill_path.read_text(encoding="utf-8")
-    except (UnicodeDecodeError, OSError) as exc:
-        errors.append(f"skill {skill_dir.name} SKILL.md cannot be read: {exc}")
-        return
-    if not text.startswith("---\n"):
-        errors.append(f"skill {skill_dir.name} must start with YAML frontmatter")
-        return
-    end = text.find("\n---", 4)
-    if end == -1:
-        errors.append(f"skill {skill_dir.name} frontmatter is not closed")
-        return
-    fields: dict[str, str] = {}
-    for line in text[4:end].splitlines():
-        if ":" not in line:
-            continue
-        key, value = line.split(":", 1)
-        fields[key.strip()] = value.strip().strip('"').strip("'")
-    for key in ("name", "description"):
-        if not fields.get(key):
-            errors.append(f"skill {skill_dir.name} frontmatter field {key} must be non-empty")
-
-
 def relative_plugin_cwd(raw: Any) -> bool:
     if not isinstance(raw, str) or not raw:
         return False
@@ -220,13 +154,13 @@ def relative_plugin_cwd(raw: Any) -> bool:
     return not path.is_absolute() and ".." not in path.parts and raw.startswith("./")
 
 
-manifest = load_json(manifest_path, "plugin/plugin.json")
-mcp = load_json(mcp_path, "plugin/mcp.json")
-claude_manifest = load_json(claude_manifest_path, "plugin/.claude-plugin/plugin.json")
-codex_manifest = load_json(codex_manifest_path, "plugin/.codex-plugin/plugin.json")
-claude_mcp = load_json(claude_mcp_path, "plugin/.mcp.json")
-npm_package = load_json(npm_package_path, "npm/package.json")
-claude_marketplace = load_json(claude_marketplace_path, ".claude-plugin/marketplace.json")
+manifest = load_json(manifest_path, "plugin/plugin.json", errors)
+mcp = load_json(mcp_path, "plugin/mcp.json", errors)
+claude_manifest = load_json(claude_manifest_path, "plugin/.claude-plugin/plugin.json", errors)
+codex_manifest = load_json(codex_manifest_path, "plugin/.codex-plugin/plugin.json", errors)
+claude_mcp = load_json(claude_mcp_path, "plugin/.mcp.json", errors)
+npm_package = load_json(npm_package_path, "npm/package.json", errors)
+claude_marketplace = load_json(claude_marketplace_path, ".claude-plugin/marketplace.json", errors)
 
 npm_version = None
 if npm_package is not None:
@@ -247,28 +181,28 @@ if (plugin_root / ".cursor-plugin").exists():
     )
 
 if manifest is not None:
-    reject_todos(manifest, "plugin/plugin.json")
+    reject_todos(manifest, "plugin/plugin.json", errors)
     reject_user_specific_paths(manifest, "plugin/plugin.json")
     for key in sorted(set(manifest) - PLUGIN_MANIFEST_KEYS):
         errors.append(f"plugin/plugin.json field {key} is not supported by Agent Plugins 1.0")
     if manifest.get("$schema") != PLUGIN_SCHEMA:
         errors.append("plugin/plugin.json.$schema must be the Agent Plugins 1.0.0 plugin schema")
-    name = require_string(manifest, "name", "plugin/plugin.json")
+    name = require_string(manifest, "name", "plugin/plugin.json", errors)
     if name is not None:
         if name != "orbit":
             errors.append("plugin/plugin.json.name must be 'orbit'")
         if len(name) > 64 or PLUGIN_NAME_RE.fullmatch(name) is None:
             errors.append("plugin/plugin.json.name must match the Agent Plugins 1.0 name pattern")
-    version = require_string(manifest, "version", "plugin/plugin.json")
+    version = require_string(manifest, "version", "plugin/plugin.json", errors)
     if version is not None and SEMVER_RE.fullmatch(version) is None:
         errors.append("plugin/plugin.json.version must use strict semver")
-    require_string(manifest, "description", "plugin/plugin.json")
-    require_string(manifest, "license", "plugin/plugin.json")
+    require_string(manifest, "description", "plugin/plugin.json", errors)
+    require_string(manifest, "license", "plugin/plugin.json", errors)
     author = manifest.get("author")
     if not isinstance(author, dict):
         errors.append("plugin/plugin.json.author must be an object")
     else:
-        require_string(author, "name", "plugin/plugin.json.author")
+        require_string(author, "name", "plugin/plugin.json.author", errors)
         require_owner(author, "plugin/plugin.json.author")
         for extra in sorted(set(author) - {"name", "email", "url"}):
             errors.append(f"plugin/plugin.json.author field {extra} is not supported")
@@ -299,7 +233,7 @@ if manifest is not None:
         errors.append(f"plugin manifest versions drifted: {rendered}")
 
 if mcp is not None:
-    reject_todos(mcp, "plugin/mcp.json")
+    reject_todos(mcp, "plugin/mcp.json", errors)
     reject_user_specific_paths(mcp, "plugin/mcp.json")
     for key in sorted(set(mcp) - MCP_TOP_KEYS):
         errors.append(f"plugin/mcp.json field {key} is not supported by Agent Plugins 1.0")
@@ -396,7 +330,7 @@ if not orbit_skill.is_dir():
     errors.append("plugin/skills/orbit is missing")
 if skills_root.is_dir():
     for skill_dir in sorted(path for path in skills_root.iterdir() if path.is_dir()):
-        validate_skill_frontmatter(skill_dir)
+        validate_skill_frontmatter(skill_dir, errors)
 
 if errors:
     print("validate-agent-plugin: failed", file=sys.stderr)
