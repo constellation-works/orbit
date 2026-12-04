@@ -23,12 +23,12 @@ use crate::contract::{
     IndexedTaskRow, TaskChangeStamp, TaskIndexFilter, TaskIndexKey, TaskIndexSelection,
 };
 
-/// Bound at most this many ids per `IN (...)` list; well under SQLite's
-/// default variable limit.
 /// Terminal statuses in the order bound by index queries.
 const TERMINAL_STATUSES: [TaskStatus; 3] =
     [TaskStatus::Done, TaskStatus::Archived, TaskStatus::Rejected];
 
+/// Bound at most this many ids per `IN (...)` list; well under SQLite's
+/// default variable limit.
 pub(crate) const ID_CHUNK: usize = 500;
 
 impl TaskRegistryStore {
