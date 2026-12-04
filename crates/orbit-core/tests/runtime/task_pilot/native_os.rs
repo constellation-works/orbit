@@ -773,6 +773,7 @@ fn an_explicit_owner_host_criterion_requires_machine_while_bridge_and_post_deplo
     // Portable bridge-capable criteria and external post-handoff/sign-off wording
     // are not forced to the owner merely for mentioning it.
     let portable_criteria = [
+        "A unit test verifies that task reconciliation runs on the workspace owner host.",
         "List owner tasks and read only this task's artifacts.",
         "Read this task from the workspace owner through the claimed-workspace bridge.",
         "Query `orbit.task.list` and `orbit.task.show` on the workspace owner for counts.",
@@ -808,6 +809,7 @@ fn an_explicit_owner_host_criterion_requires_machine_while_bridge_and_post_deplo
     // A deployed release named only as the comparison baseline still needs the
     // candidate to run on the owner before merge, so an empty finding is refused.
     for criterion in [
+        "Run the unit test on the workspace owner host that verifies task reconciliation.",
         "Run the candidate timing protocol on the workspace owner host against the deployed release as the baseline.",
         "Measure candidate latency on the owner host and compare it with the deployed release.",
     ] {
