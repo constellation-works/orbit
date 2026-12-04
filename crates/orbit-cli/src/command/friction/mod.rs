@@ -13,15 +13,9 @@
 //! here until its CLI behaviour is decided. Field presence rules live in the
 //! spec; the adapter only words their refusal in flags.
 
-mod add;
 mod command;
 mod list;
-mod rehome;
-mod resolve;
-mod show;
-mod stats;
 mod support;
 mod tags;
-mod update;
 
 pub use command::FrictionCommand;

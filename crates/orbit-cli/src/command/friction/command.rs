@@ -4,9 +4,9 @@ use orbit_core::Core;
 use orbit_core::app::friction::{self, Command, Input, Outcome};
 use serde_json::{Map, Value};
 
-use super::{add, list, rehome, resolve, show, stats, tags, update};
+use super::{list, support, tags};
 use crate::command::operation_args::Invocation;
-use crate::command::{CommandOut, ExecuteCore};
+use crate::command::{CommandOut, ExecuteCore, Payload};
 
 #[derive(Args)]
 #[command(about = orbit_common::governance::friction::FRICTION.cli_about)]
@@ -43,14 +43,14 @@ fn prepare(verb: FrictionVerb, input: &mut Map<String, Value>) -> Result<(), orb
 /// Build a friction response's text payload.
 fn render(verb: FrictionVerb, value: &Value) -> CommandOut {
     match verb {
-        FrictionVerb::Add => add::render(value),
-        FrictionVerb::Show => show::render(value),
-        FrictionVerb::Update => update::render(value),
-        FrictionVerb::Resolve => resolve::render(value),
-        FrictionVerb::Rehome => rehome::render(value),
+        FrictionVerb::Add
+        | FrictionVerb::Show
+        | FrictionVerb::Update
+        | FrictionVerb::Resolve
+        | FrictionVerb::Rehome => support::record_payload(value),
         FrictionVerb::List => list::render(value),
         FrictionVerb::Tags => tags::render(value),
         // Aggregate rates have no useful flat rendering.
-        FrictionVerb::Stats => stats::render(value),
+        FrictionVerb::Stats => Ok(Payload::document(value.clone()).into()),
     }
 }
