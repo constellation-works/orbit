@@ -381,7 +381,11 @@ pub(super) fn lock_events_observed<T>(
             if !matches!(
                 event.metadata().target(),
                 "orbit.common.fs.file_lock" | "orbit.store.task_query"
-            ) {
+            ) && !event
+                .metadata()
+                .target()
+                .starts_with("orbit_store::boundary::v2::listing")
+            {
                 return;
             }
             let mut fields = BTreeMap::new();
@@ -1573,6 +1577,15 @@ fn assert_cross_workspace_pending_document_write_completed_archive() {
             }),
             "must neither wait on bundle lock/writer nor scan workspace: {events:?}"
         );
+        assert!(
+            !events.iter().any(|event| {
+                event.get("task_id") == Some(&completed_archive.id)
+                    && event.get("message").is_some_and(|message| {
+                        message.contains("archived dependency history unreadable")
+                    })
+            }),
+            "completed archive history must remain readable: {events:?}"
+        );
         assert_eq!(reads, 0, "compact listing must read no bundles");
         page
     };
@@ -1666,6 +1679,81 @@ fn assert_cross_workspace_pending_document_write_completed_archive() {
         .expect("release completed document write");
     writer.join().expect("completed document writer finishes");
 
+    // Pause after the envelope rename while the bundle lock and journal remain.
+    let before_events =
+        crate::driver::file::task_bundle::bundle_io::read_committed_events_at(&completed_bundle)
+            .expect("read committed history before write");
+    let events_path = completed_bundle.join(orbit_types::task::TASK_EVENTS_FILE_NAME);
+    let original_events = std::fs::read(&events_path).expect("read event bytes");
+    let old_envelope =
+        std::fs::read(completed_bundle.join(orbit_types::task::TASK_ENVELOPE_FILE_NAME))
+            .expect("read old envelope");
+    let (paused_tx, paused) = mpsc::channel();
+    let (release_tx, release) = mpsc::channel();
+    let tasks = Arc::clone(&tasks_b);
+    let id = completed_archive.id.clone();
+    let target = completed_bundle.clone();
+    let writer = std::thread::spawn(move || {
+        crate::driver::file::task_bundle::bundle_io::pending_finish_checkpoint::set(
+            target,
+            move || {
+                paused_tx.send(()).expect("signal finish checkpoint");
+                release
+                    .recv_timeout(HANDSHAKE_TIMEOUT)
+                    .expect("release finish checkpoint");
+            },
+        );
+        tasks
+            .update_task_document(
+                &id,
+                &TaskDocumentUpdateParams {
+                    actor: "codex".into(),
+                    title: Some("Published title".into()),
+                    ..Default::default()
+                },
+            )
+            .expect("publish document update");
+    });
+    paused
+        .recv_timeout(HANDSHAKE_TIMEOUT)
+        .expect("writer reached finish checkpoint");
+    assert_ne!(
+        old_envelope,
+        std::fs::read(completed_bundle.join(orbit_types::task::TASK_ENVELOPE_FILE_NAME))
+            .expect("read published envelope")
+    );
+    assert!(completed_bundle.join(PENDING_WRITE_FILE_NAME).is_file());
+    // A valid extra row represents an unsettled append and must not leak.
+    use std::io::Write;
+    let mut events_file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&events_path)
+        .expect("open events");
+    events_file
+        .write_all(&original_events)
+        .expect("append unsettled events");
+    let committed =
+        crate::driver::file::task_bundle::bundle_io::read_committed_events_at(&completed_bundle)
+            .expect("read committed prefix");
+    assert_eq!(committed.len(), before_events.len());
+    for variant in 0..4 {
+        let page = run_compact_ready(variant);
+        assert_eq!(
+            page.status_by_id.get(&completed_archive.id),
+            Some(&TaskStatus::Done)
+        );
+        assert!(
+            page.items
+                .iter()
+                .any(|row| row.task.id == ready_dependent.id)
+        );
+    }
+    events_file
+        .set_len(original_events.len() as u64)
+        .expect("restore events");
+    release_tx.send(()).expect("release writer");
+    writer.join().expect("writer finishes");
+
     // 2. Live description write pending on never-Done archive in B keeps dependent unready.
     let uncompleted_bundle = boundary_b
         .bundle_store
@@ -1747,6 +1835,36 @@ fn assert_cross_workspace_pending_document_write_completed_archive() {
     );
     unlock_tx.send(()).expect("release unreadable hold");
     locker.join().expect("unreadable locker finishes");
+
+    // A rename followed by a failed parent sync leaves the same journal after
+    // the writer releases its lock. Even then the extra row stays hidden.
+    orbit_common::fs::io::fail_next_staged_commit(
+        completed_bundle.join(orbit_types::task::TASK_ENVELOPE_FILE_NAME),
+        true,
+    );
+    assert!(
+        tasks_b
+            .update_task_document(
+                &completed_archive.id,
+                &TaskDocumentUpdateParams {
+                    actor: "codex".into(),
+                    title: Some("Sync failure title".into()),
+                    ..Default::default()
+                }
+            )
+            .is_err()
+    );
+    assert!(completed_bundle.join(PENDING_WRITE_FILE_NAME).is_file());
+    events_file
+        .write_all(&original_events)
+        .expect("append unsettled events after failure");
+    let committed =
+        crate::driver::file::task_bundle::bundle_io::read_committed_events_at(&completed_bundle)
+            .expect("read prefix after failed sync");
+    assert_eq!(committed.len(), before_events.len());
+    events_file
+        .set_len(original_events.len() as u64)
+        .expect("restore events after failure");
 }
 
 /// A directory on a real disk for the hold-time fixture: tmpfs syncs cost
