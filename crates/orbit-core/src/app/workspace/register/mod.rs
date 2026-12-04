@@ -6,6 +6,8 @@
 //! checkout in the coordination store, seeds `.orbit/` and adds the managed
 //! `.gitignore` block. It never contacts another host.
 
+mod hub_registry;
+
 mod identity;
 
 mod replica;
@@ -22,10 +24,7 @@ use orbit_types::workspace::{
 };
 use std::path::{Path, PathBuf};
 
-use super::{
-    HubCoordinationExecutor, InitOptions, WorkspacePreset, ensure_orbit_gitignore_entry,
-    init_workspace_at_root,
-};
+use super::{InitOptions, WorkspacePreset, ensure_orbit_gitignore_entry, init_workspace_at_root};
 use crate::app::routine::RoutineSeedIdentity;
 use identity::{
     canonical_workspace_id, conflicting_checkout_identity, identity_conflict_message,
@@ -34,6 +33,7 @@ use identity::{
     validate_shared_root_identity, write_workspace_identity,
 };
 
+pub use hub_registry::HubCoordinationExecutor;
 pub use replica::{
     DashboardRegistration, RegisterRefusal, RegisterReplicaError, RegisteredReplica,
     ReplicaRegistration, ReplicaWorkspace, record_register_denied, register_replica,

@@ -7,10 +7,9 @@ use orbit_types::task::validate_relative_artifact_path;
 use orbit_types::tool::ToolSessionContext;
 use serde_json::Value;
 
+use super::json::serialize_task_artifact_read;
 use crate::OrbitRuntime;
 use crate::app::task;
-
-use crate::adapter::tool_host::json::serialize_task_artifact_read;
 
 impl OrbitRuntime {
     /// Run a read callback that application consent admitted: `orbit.task.show`
@@ -88,7 +87,7 @@ impl OrbitRuntime {
                 ));
             }
             // `fields` is an array here, so even one field stays keyed.
-            crate::adapter::tool_host::json::task_fields_to_json(self, &task, &fields, true)?
+            super::json::task_fields_to_json(self, &task, &fields, true)?
         } else {
             let path = string("path")?;
             validate_relative_artifact_path(path)

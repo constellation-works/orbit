@@ -543,7 +543,7 @@ fn worker_update(
             "fields",
         ],
     )?;
-    let mut artifacts = super::input::parse_artifacts(input)?;
+    let mut artifacts = crate::app::task::parse_artifacts(input)?;
     // A worker on its owner's machine reaches this boundary in
     // process, past any broker, so the reserved review namespace is
     // enforced here for every route. Only the host's own channel —
@@ -657,5 +657,5 @@ fn apply(
         );
     }
     let task = task::get_task(runtime, &binding.task_id)?;
-    super::json::serialize_task(runtime, &task)
+    crate::app::task::serialize_task(runtime, &task)
 }

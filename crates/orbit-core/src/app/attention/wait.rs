@@ -7,8 +7,14 @@
 //! reported as clean: the timeout answer carries the current `degraded`
 //! entries, and a read that failed to the deadline is its own outcome.
 use orbit_common::{OrbitError, protocol::tool_input::parse_duration_seconds};
+use orbit_tools::ToolContext;
+use orbit_types::tool::{McpCapability, ToolSessionContext};
 use serde_json::Value;
 use std::time::{Duration, Instant};
+
+use super::wait_grant::AttentionWaitScope;
+use crate::Core;
+use crate::application::contracts::ToolInvocationPort;
 
 /// Default and minimum gap between polls, in seconds.
 const DEFAULT_POLL_INTERVAL_SECONDS: u64 = 15;
@@ -76,7 +82,7 @@ fn degraded_signature(response: &Value) -> Vec<DegradedKey> {
 /// `orbit.attention` input with a required `since` cursor and the ordinary
 /// filters. A refused read or invalid input is an error at once; only
 /// transient read failures are retried until the deadline.
-pub(crate) fn wait_for_attention_delta(
+fn wait_for_attention_delta(
     mut input: Value,
     timeout: &str,
     interval: Option<&str>,
@@ -155,5 +161,43 @@ pub(crate) fn wait_for_attention_delta(
             error: error.or_else(|| Some("attention could not be read".into())),
             waited_seconds,
         },
+    })
+}
+
+/// Wait for an attention delta on behalf of a shell that presents a wait
+/// grant minted by a session.
+///
+/// Every poll re-redeems the grant, so an expiry mid-wait ends it, and runs
+/// as an agent-capability session limited to the grant's workspaces:
+/// runtime kinds and host health stay `degraded` as for any agent, and the
+/// whole-host, cross-host and grant-minting inputs are refused. A token
+/// that is missing, unknown or expired is `capability_denied`, never read
+/// as clean.
+pub fn wait_with_grant(
+    core: &Core,
+    token: &str,
+    input: Value,
+    timeout: &str,
+    interval: Option<&str>,
+) -> Result<AttentionWaitOutcome, OrbitError> {
+    let runtime = core.runtime();
+    wait_for_attention_delta(input, timeout, interval, &mut |input| {
+        let scope = AttentionWaitScope::redeem(&runtime.global_root(), token)?;
+        scope.check_input(&input)?;
+        let session_context = ToolSessionContext {
+            effective_capabilities: [McpCapability::Agent].into(),
+            ..ToolSessionContext::default()
+        };
+        let response = ToolInvocationPort::run_tool_with_context(
+            runtime,
+            "orbit.attention",
+            input,
+            ToolContext {
+                session_context,
+                ..Default::default()
+            },
+        )?;
+        scope.check_response(&response)?;
+        Ok(response)
     })
 }

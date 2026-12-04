@@ -6,8 +6,6 @@ use orbit_types::task::{
 use serde_json::Value;
 use std::str::FromStr;
 
-pub(crate) use crate::app::tool_fields::parse_task_priority;
-
 /// Resolve the `limit` for a task listing: the caller-supplied value when
 /// present (accepting a JSON number or numeric string), otherwise the
 /// status-neutral default. A zero limit is rejected with a clear input error
@@ -148,39 +146,6 @@ pub(crate) fn parse_relations(input: &Value) -> Result<Option<Vec<TaskRelation>>
             "`relations` must be an array of {type, target, regression?} objects".to_string(),
         )),
     }
-}
-
-pub(crate) fn empty_string_to_none(raw: String) -> Option<String> {
-    if raw.trim().is_empty() {
-        None
-    } else {
-        Some(raw)
-    }
-}
-
-pub(crate) fn optional_bool_alias(
-    input: &Value,
-    names: &[&str],
-) -> Result<Option<bool>, OrbitError> {
-    for name in names {
-        let Some(value) = input.get(*name) else {
-            continue;
-        };
-        return match value {
-            Value::Bool(value) => Ok(Some(*value)),
-            Value::String(raw) => match raw.trim().to_ascii_lowercase().as_str() {
-                "true" => Ok(Some(true)),
-                "false" => Ok(Some(false)),
-                _ => Err(OrbitError::InvalidInput(format!(
-                    "`{name}` must be a boolean"
-                ))),
-            },
-            _ => Err(OrbitError::InvalidInput(format!(
-                "`{name}` must be a boolean"
-            ))),
-        };
-    }
-    Ok(None)
 }
 
 fn parse_task_complexity(field: &str, raw: &str) -> Result<TaskComplexity, OrbitError> {
