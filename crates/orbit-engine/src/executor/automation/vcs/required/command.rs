@@ -632,10 +632,18 @@ pub(in crate::executor::automation::vcs) fn run_required_command<
         .and_then(|_| first_failure_cause(&format!("{}\n{}", outcome.stdout, outcome.stderr)));
     let diagnostic_fingerprint = (!passed && failures.is_empty())
         .then(|| {
-            diagnostic::diagnostic_fingerprint(
-                &format!("{}\n{}", outcome.stdout, outcome.stderr),
-                workspace_path,
-            )
+            diagnostic::guard_fingerprint(command, &outcome.stdout, &outcome.stderr).or_else(|| {
+                if command.trim() == "make ci-guards"
+                    && (outcome.stdout.contains("ci-guardrails: FAILED ")
+                        || outcome.stderr.contains("ci-guardrails: FAILED "))
+                {
+                    return None;
+                }
+                diagnostic::diagnostic_fingerprint(
+                    &format!("{}\n{}", outcome.stdout, outcome.stderr),
+                    workspace_path,
+                )
+            })
         })
         .flatten();
     let mut output = capture(&outcome.stdout, &outcome.stderr);

@@ -30,7 +30,9 @@ const CACHE_DIR: &str = "orbit-baseline";
 /// Version 9 keys workspace output bindings as part of the execution contract.
 /// Version 10 withholds partial command-evidence payloads before caching;
 /// earlier results can contain unrecognized credential boundary fragments.
-pub(super) const CACHE_SCHEMA_VERSION: u32 = 10;
+/// Version 11 computes named guard fingerprints from complete streams;
+/// older cached fingerprints cannot establish that comparison.
+pub(super) const CACHE_SCHEMA_VERSION: u32 = 11;
 
 pub(in super::super) struct CachePaths {
     pub(super) result: PathBuf,
