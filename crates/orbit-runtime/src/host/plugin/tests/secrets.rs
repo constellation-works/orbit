@@ -5,6 +5,20 @@ use crate::host::plugin::paths::plugin_secret_store_dir;
 use crate::host::plugin::sandbox_mask::PLUGIN_MASK_SENTINEL_FILE;
 use crate::host::plugin::secrets::{PluginSecretStore, PluginSecretValue};
 
+/// Restores a directory's mode on drop so a failed assertion still lets the
+/// tempdir clean up.
+#[cfg(unix)]
+struct RestoreMode(std::path::PathBuf);
+
+#[cfg(unix)]
+impl Drop for RestoreMode {
+    fn drop(&mut self) {
+        use std::os::unix::fs::PermissionsExt;
+
+        let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
+    }
+}
+
 fn value(text: &str) -> PluginSecretValue {
     PluginSecretValue::new(text.to_string()).expect("valid secret value")
 }
@@ -144,9 +158,21 @@ fn directory_entries_are_synced_after_create_and_final_removal_under_lock() {
     use std::rc::Rc;
 
     let root = tempfile::tempdir().expect("tempdir");
-    let nested = root.path().join("new-root");
-    let store = PluginSecretStore::new(&nested);
-    let dir = plugin_secret_store_dir(&nested);
+    // The global root exists, below an ancestor that can be traversed but not
+    // opened: syncing stops at the global root and never reaches it.
+    let guarded = root.path().join("guarded");
+    let global_root = guarded.join("global");
+    orbit_common::fs::io::create_private_dir_all(&global_root).expect("global root");
+    #[cfg(unix)]
+    let _restore = {
+        use std::os::unix::fs::PermissionsExt;
+
+        std::fs::set_permissions(&guarded, std::fs::Permissions::from_mode(0o111))
+            .expect("traverse-only ancestor");
+        RestoreMode(guarded.clone())
+    };
+    let store = PluginSecretStore::new(&global_root);
+    let dir = plugin_secret_store_dir(&global_root);
     let file = dir.join("demo.json");
     let lock = dir.join("demo.lock");
     let events = Rc::new(RefCell::new(Vec::new()));
@@ -167,20 +193,40 @@ fn directory_entries_are_synced_after_create_and_final_removal_under_lock() {
             .push((path.to_path_buf(), observed_file.exists()));
     })));
 
-    store.put("demo", "token", &value("secret")).expect("put");
+    let first = store.put("demo", "token", &value("secret")).expect("put");
     let create = events.replace(Vec::new());
-    let canonical_dir = std::fs::canonicalize(&dir).expect("store directory");
-    let relevant: Vec<_> = canonical_dir
+    // Bottom-up through the directories this write created, ending at the
+    // deepest one that already existed.
+    let expected: Vec<_> = dir
         .ancestors()
+        .take_while(|path| *path != global_root)
         .map(std::path::Path::to_path_buf)
+        .chain(std::iter::once(global_root.clone()))
         .collect();
+    assert!(
+        expected.len() >= 3,
+        "the first write creates several levels"
+    );
     assert_eq!(
         create.iter().map(|(path, _)| path).collect::<Vec<_>>(),
-        relevant.iter().collect::<Vec<_>>()
+        expected.iter().collect::<Vec<_>>()
     );
     assert!(
         create.iter().all(|(_, exists)| *exists),
         "rename precedes directory syncs"
+    );
+
+    let swap = store
+        .compare_and_swap("demo", "token", &value("rotated"), Some(&first))
+        .expect("compare and swap");
+    assert!(matches!(
+        swap,
+        crate::host::plugin::secrets::PluginSecretSwap::Applied { .. }
+    ));
+    assert_eq!(
+        events.replace(Vec::new()),
+        vec![(dir.clone(), true)],
+        "an existing store syncs only its own directory"
     );
 
     assert!(store.remove("demo", "token").expect("remove"));
