@@ -9,6 +9,7 @@
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_common::fs::io::create_private_dir_all;
+use orbit_common::fs::io::{PrivateFilePathRefusal, private_file_path_refusal};
 use orbit_common::fs::open_read_only_no_follow;
 use orbit_types::identity::{validate_machine_id, validate_registry_identifier};
 use orbit_types::task::{TASK_ARTIFACT_FILES_DIR_NAME, TASK_ARTIFACTS_DIR_NAME, TaskEnvelopeV2};
@@ -56,6 +57,9 @@ const SNAPSHOT_TREES_DIR_NAME: &str = "trees";
 /// A waiter queues behind another request's fetch and checkout, which run
 /// several Git steps that each carry their own deadline.
 const CACHE_LOCK_TIMEOUT: Duration = Duration::from_secs(600);
+
+#[cfg(test)]
+type SnapshotOpenHook = Box<dyn FnOnce(&Path)>;
 
 /// Caller-supplied pairing and fetch inputs. Identity is never inferred from
 /// repository contents.
@@ -435,6 +439,8 @@ fn read_bounded_snapshot_text(path: &Path, rel: &str) -> Result<String, OrbitErr
         Err(error) => return Err(OrbitError::from_write_io(path, error)),
     };
     refuse_regular_snapshot_file(rel, &metadata)?;
+    #[cfg(test)]
+    run_snapshot_open_hook(path);
     let file =
         open_read_only_no_follow(path).map_err(|error| map_snapshot_open(path, rel, error))?;
     let opened = file
@@ -456,22 +462,13 @@ fn map_snapshot_open(path: &Path, rel: &str, error: std::io::Error) -> OrbitErro
     if error.kind() == std::io::ErrorKind::NotFound {
         return missing_envelope();
     }
+    match private_file_path_refusal(&error) {
+        Some(PrivateFilePathRefusal::Symlink) => return symlink_entry(rel),
+        Some(PrivateFilePathRefusal::NonRegularFile) => return special_entry(rel),
+        None => {}
+    }
     if is_symlink_open_refusal(&error) {
         return symlink_entry(rel);
-    }
-    if error.kind() == std::io::ErrorKind::InvalidInput
-        && error
-            .to_string()
-            .starts_with("private file path must not be a symlink:")
-    {
-        return symlink_entry(rel);
-    }
-    if error.kind() == std::io::ErrorKind::InvalidInput
-        && error
-            .to_string()
-            .starts_with("private file path must be a regular file:")
-    {
-        return special_entry(rel);
     }
     OrbitError::from_write_io(path, error)
 }
@@ -788,4 +785,23 @@ fn inspect_error(message: impl Into<String>) -> OrbitError {
 
 fn identity_error(error: orbit_types::identity::IdentityError) -> OrbitError {
     OrbitError::InvalidInput(error.to_string())
+}
+
+#[cfg(test)]
+thread_local! {
+    static SNAPSHOT_OPEN_HOOK: std::cell::RefCell<Option<SnapshotOpenHook>> =
+        std::cell::RefCell::new(None);
+}
+
+#[cfg(test)]
+pub(super) fn set_snapshot_open_hook(hook: impl FnOnce(&Path) + 'static) {
+    SNAPSHOT_OPEN_HOOK.with(|slot| *slot.borrow_mut() = Some(Box::new(hook)));
+}
+
+#[cfg(test)]
+fn run_snapshot_open_hook(path: &Path) {
+    let hook = SNAPSHOT_OPEN_HOOK.with(|slot| slot.borrow_mut().take());
+    if let Some(hook) = hook {
+        hook(path);
+    }
 }
