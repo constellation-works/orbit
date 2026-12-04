@@ -1,7 +1,7 @@
 use super::leaves::{DrainLeafSummary, held_review_leaf, summarize_drain_leaves};
 use super::lock_holders::{LockHolders, waiting_lock_holders};
 use super::read::{resolve_run, resolve_run_step};
-use super::{Command, Operation, RunRead};
+use super::{Command, JobAutoConcurrencyPort, Operation, RunRead};
 use crate::app::run::{
     ActivityInvocationEvidence, RunDisplayStep, RunDisplaySteps, RunFailureCause,
     RunFailureContextProfile, RunFailureRead, job_run_task_ids, run_display_steps,
@@ -174,7 +174,9 @@ fn inspect_run(
     let effort_evidence =
         crate::app::run::activity_invocation_evidence(runtime, &run.run_id).unwrap_or_default();
     let auto_concurrency = (run.job_id == "workspace_auto_pipeline")
-        .then(|| crate::unit::workspace_auto::run_auto_concurrency(runtime, &run.run_id))
+        .then(|| {
+            crate::app::port::JobAutoConcurrency(runtime).captured_auto_concurrency(&run.run_id)
+        })
         .transpose()?;
     let mut ids: BTreeSet<_> = job_run_task_ids(&run).into_iter().collect();
     if let Some(state) = &state {

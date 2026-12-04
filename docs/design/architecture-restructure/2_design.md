@@ -327,7 +327,7 @@ The number of ports is not reduced by this design. §12 says why that matters.
 
 ### App tiers
 
-**Status.** The operator approved this on 2026-11-30 [ORB-31016]. The declared order and its gates are built [ORB-31022]. The task app no longer names run or review [ORB-31026]. It extends the declared order above; it replaces none of it. The order it declares is checked in at [App order](../../architecture/orbit-core.md#app-order).
+**Status.** The operator approved this on 2026-11-30 [ORB-31016]. The declared order and its gates are built [ORB-31022]. The task app no longer names run or review [ORB-31026]. The run app no longer names the drain units: the commands that compose them moved to a new composing app, `drain`, which builds run commands [ORB-31032]. It extends the declared order above; it replaces none of it. The order it declares is checked in at [App order](../../architecture/orbit-core.md#app-order).
 
 **Today (design time, before [ORB-31022]).** The order above covered four apps (`task < run < automation < review`). The other 24 were outside that complete shared order, so it did not say how every pair relates. Some relationships already had targeted direction checks: `scripts/check-dependency-direction.sh` rejects `app::auto_task → app::routine` and `app::resident → app::routine`; resident must use its `ResidentRoutineStatusPort`. Those specific prohibitions still apply, but they did not establish a complete shared order for all the other apps. Measured at `2c351f203d`, in production code only:
 
@@ -562,6 +562,7 @@ Follow-ups filed while building: [ORB-28488] restored the writer-lock ratchet af
 - [ORB-28318] — carried this proposal to Daniel's approval.
 - [ORB-31016] — designed the app tiers in §5.
 - [ORB-31022] — built the declared app order, the tier lines and their gates in §5.
+- [ORB-31032] — moved the run app's commands that compose the drain units to the `drain` app in §5.
 - [ORB-28362] — added the ratchet check and its baseline; the first of the filed tasks (`orbit task list --tag architecture-restructure`).
 - [ORB-28364] — wrote the app and unit table.
 - [ORB-28365] — added the one environment capture in `main`.

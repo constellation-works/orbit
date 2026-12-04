@@ -4,7 +4,8 @@ use chrono::Utc;
 use clap::Args;
 use orbit_common::OrbitError;
 use orbit_core::Core;
-use orbit_core::app::run::{Command, exec};
+use orbit_core::app::drain;
+use orbit_core::app::run::exec;
 use orbit_core::app::task::{ProviderLimitReading, ProviderUsageStatus};
 use orbit_types::workflow::ResourceThrottle;
 use serde_json::Value;
@@ -43,7 +44,7 @@ impl ExecuteCore for ReadinessCommand {
         validate_task_ids(&self.task_ids)?;
         let (payload, tasks) = exec(
             core,
-            Command::readiness(
+            drain::readiness(
                 &self.task_ids,
                 self.concurrency,
                 self.limit,

@@ -1,8 +1,10 @@
 use clap::Args;
 use orbit_common::OrbitError;
 use orbit_core::Core;
-use orbit_core::app::run::{Command, exec};
-use orbit_core::app::run::{FollowerRunObserver, LeafHydrationOutcome, LeafHydrationRequest};
+use orbit_core::app::drain::{
+    self, FollowerRunObserver, LeafHydrationOutcome, LeafHydrationRequest,
+};
+use orbit_core::app::run::exec;
 use orbit_mcp::federated::FederatedMcpHost;
 use orbit_mcp::{McpHost, McpSessionAuthority};
 use orbit_types::tool::ToolSessionContext;
@@ -77,7 +79,7 @@ impl RunHydrateSettlementsArgs {
     pub(super) fn execute(self, core: &Core) -> CommandOut {
         let report = exec(
             core,
-            Command::hydrate(move |global_root, caller| {
+            drain::hydrate(move |global_root, caller| {
                 let request = LeafHydrationRequest {
                     claim_id: self.claim,
                     task_id: self.task,

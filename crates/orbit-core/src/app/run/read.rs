@@ -1,4 +1,4 @@
-use crate::app::run::{JobRunListParams, RunDisplayStep as RunStepRecord};
+use crate::app::run::{JobPullSettlementPort, JobRunListParams, RunDisplayStep as RunStepRecord};
 use crate::runtime::audit::run::RunAuditStep;
 use crate::{JobRun, JobRunStep, OrbitError, OrbitRuntime};
 use orbit_types::workflow::JobTargetType;
@@ -30,7 +30,7 @@ impl RunRead {
         match self {
             Self::Reconcile => {
                 let run = crate::app::run::show_job_run(runtime, run_id)?;
-                crate::unit::pull_drain::settle_orphaned_pulls(runtime);
+                crate::app::port::JobPullSettlement(runtime).settle_orphaned_admissions();
                 Ok(run)
             }
             Self::Observe => crate::app::run::show_job_run_observed(runtime, run_id),
@@ -45,7 +45,7 @@ impl RunRead {
         match self {
             Self::Reconcile => {
                 let runs = crate::app::run::list_job_runs(runtime, params)?;
-                crate::unit::pull_drain::settle_orphaned_pulls(runtime);
+                crate::app::port::JobPullSettlement(runtime).settle_orphaned_admissions();
                 Ok(runs)
             }
             Self::Observe => crate::app::run::list_job_runs_observed(runtime, params),
