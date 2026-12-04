@@ -842,7 +842,7 @@ Tests follow the repository rules: behavior at public boundaries, no copy-matchi
 | D | Implementers role | Landed [ORB-16954]; original cost/tier panel removed by [ORB-17736] | `crates/orbit-core/src/app/agent/role/implementer/` |
 | E | Reviewers role, false rejects, provisional banner and outcome panel | Landed [ORB-16955] | `crates/orbit-core/src/app/agent/role/reviewers.rs`, `crates/orbit-web/assets/dashboard/js/agents-reviewers.js` |
 | F | Pilots role, pilot evidence and calibration panel | Landed [ORB-16956] | `crates/orbit-core/src/app/agent/role/pilots.rs`, `crates/orbit-core/src/app/codebase/pilot/**`, `crates/orbit-web/assets/dashboard/js/agents-pilots.js` |
-| G | CLI and MCP scorecards | Landed [ORB-16957]; orchestrator aliases later removed by [ORB-23582] | `crates/orbit-cli/src/command/agents/`, `crates/orbit-tools/src/builtin/orbit/agents.rs` |
+| G | CLI and MCP scorecards | Landed [ORB-16957]; orchestrator aliases later removed by [ORB-23582] | `crates/orbit-cli/src/command/agents/` |
 
 ```
 A ── B ── C ─┬─ D

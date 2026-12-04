@@ -10,13 +10,9 @@
 //! and apply-tool allowlist verbs are operator CLI only and refused here
 //! like answering.
 
-use orbit_common::{
-    OrbitError,
-    governance::{
-        decision::DecisionVerb,
-        operation::{OperationInput, ToolOnlyRegistration},
-    },
-};
+use orbit_common::OrbitError;
+use orbit_common::governance::decision::DecisionVerb;
+use orbit_common::governance::operation::ToolOnlyRegistration;
 use serde_json::Value;
 
 use super::operation::GuardedModes;
@@ -59,73 +55,6 @@ impl GuardedModes for DecisionVerb {
             .into(),
                 )))
             }
-        }
-    }
-
-    fn guarded_mode(
-        self,
-        _ctx: &ToolContext,
-        _input: &OperationInput,
-    ) -> Option<Result<Value, OrbitError>> {
-        match self {
-            Self::List
-            | Self::Show
-            | Self::Raise
-            | Self::Answer
-            | Self::Reverse
-            | Self::RuleAuto
-            | Self::Submit
-            | Self::Digest
-            | Self::PluginRaise
-            | Self::ChannelRegister
-            | Self::ChannelList
-            | Self::ChannelRevoke
-            | Self::ChannelRotateKey
-            | Self::ApplyToolAllow
-            | Self::ApplyToolRevoke
-            | Self::ApplyToolList => None,
-        }
-    }
-
-    fn shape_input(self, _ctx: &ToolContext, _input: &mut Value) -> Result<(), OrbitError> {
-        match self {
-            Self::List
-            | Self::Show
-            | Self::Raise
-            | Self::Answer
-            | Self::Reverse
-            | Self::RuleAuto
-            | Self::Submit
-            | Self::Digest
-            | Self::PluginRaise
-            | Self::ChannelRegister
-            | Self::ChannelList
-            | Self::ChannelRevoke
-            | Self::ChannelRotateKey
-            | Self::ApplyToolAllow
-            | Self::ApplyToolRevoke
-            | Self::ApplyToolList => Ok(()),
-        }
-    }
-
-    fn schema_extension(self) -> Option<fn(&mut Value)> {
-        match self {
-            Self::List
-            | Self::Show
-            | Self::Raise
-            | Self::Answer
-            | Self::Reverse
-            | Self::RuleAuto
-            | Self::Submit
-            | Self::Digest
-            | Self::PluginRaise
-            | Self::ChannelRegister
-            | Self::ChannelList
-            | Self::ChannelRevoke
-            | Self::ChannelRotateKey
-            | Self::ApplyToolAllow
-            | Self::ApplyToolRevoke
-            | Self::ApplyToolList => None,
         }
     }
 }
