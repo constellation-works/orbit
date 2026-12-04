@@ -67,6 +67,7 @@ impl FailureLog<'_> {
                 }))),
             ),
             ("network_retries".to_string(), json!(run.network_retries)),
+            ("network_evidence".to_string(), json!(run.network_evidence)),
             ("timing".to_string(), json!(run.timing)),
             ("summary".to_string(), json!(run.summary)),
             (
