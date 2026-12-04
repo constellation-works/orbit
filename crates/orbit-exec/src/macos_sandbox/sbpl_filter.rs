@@ -92,7 +92,8 @@ pub(super) fn glob_deny_matcher(rule: &str) -> Result<Option<Regex>, OrbitError>
 /// credential path was denied, so over-approximating is the safe direction.
 /// [ORB-10931]
 pub(super) fn deny_rule_reaches_path(rule: &str, path: &Path) -> bool {
-    crate::physical_with_missing_tail(path).starts_with(subpath_root(&physical_rule(rule)))
+    crate::path_identity::physical_with_missing_tail(path)
+        .starts_with(subpath_root(&physical_rule(rule)))
 }
 
 /// Seatbelt compares physical paths. Resolve only the literal directory above
@@ -107,7 +108,7 @@ fn physical_rule(rule: &str) -> String {
     if prefix_end == 0 {
         return rule.to_string();
     }
-    let physical = crate::physical_with_missing_tail(Path::new(&rule[..prefix_end]));
+    let physical = crate::path_identity::physical_with_missing_tail(Path::new(&rule[..prefix_end]));
     format!("{}{}", physical.display(), &rule[prefix_end..])
 }
 

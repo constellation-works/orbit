@@ -76,7 +76,7 @@ impl CodexSideRootFixture {
             global.join("tasks/ORB-1.yaml"),
             global.join("cache/artifact"),
         ];
-        let root = orbit_exec::physical_with_missing_tail(
+        let root = orbit_common::fs::physical::physical_with_missing_tail(
             runtime.paths().repo_root.parent().expect("fixture root"),
         );
         Self {
@@ -513,7 +513,7 @@ fn codex_side_roots_compile_to_store_subpaths_only() {
     )
     .expect("compile");
     for path in &fixture.protected {
-        let physical = orbit_exec::physical_with_missing_tail(path);
+        let physical = orbit_common::fs::physical::physical_with_missing_tail(path);
         assert!(
             !last_compiled_file_write_allows_under(&sbpl, &physical, &fixture.root),
             "a Codex side root must not reach {}:\n{sbpl}",
@@ -521,7 +521,7 @@ fn codex_side_roots_compile_to_store_subpaths_only() {
         );
     }
     for path in &fixture.granted {
-        let physical = orbit_exec::physical_with_missing_tail(path);
+        let physical = orbit_common::fs::physical::physical_with_missing_tail(path);
         assert!(
             last_compiled_file_write_allows_under(&sbpl, &physical, &fixture.root),
             "the Codex side roots must keep {} writable:\n{sbpl}",

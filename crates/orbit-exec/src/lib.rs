@@ -41,9 +41,6 @@
 //!   owner-side repository tooling (required validation, `local_shell`) runs in
 //! - [`browser_kit`] — the host's headless browser kit: its layout, state
 //!   and the variables a worker receives once it is verified
-//! - [`physical_with_missing_tail`] — the one resolution a granted path
-//!   gets, shared by the layer that validates it and the layer that compiles
-//!   the rule for it
 //!
 //! # Dependency direction
 //! `orbit-types` → `orbit-exec` → orbit-tools
@@ -112,8 +109,6 @@ pub use macos_sandbox::{
     sandbox_exec_program_for_audit, sandbox_exec_unavailable_message, seatbelt_deferral_notice,
     spawn_under_macos_sandbox,
 };
-// Compatibility paths; the definitions live in `orbit_common::fs::physical`.
-pub use orbit_common::fs::physical::{lexical_normalize, physical_with_missing_tail};
 pub use process::{InheritedFd, spawn_with_inherited_fds};
 pub use result::ExecutionResult;
 pub use runner::{
