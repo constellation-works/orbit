@@ -335,7 +335,7 @@ impl PluginSecretStore {
         let path = self.file_path(plugin)?;
         if file.secrets.is_empty() {
             return match std::fs::remove_file(&path) {
-                Ok(()) => Ok(()),
+                Ok(()) => sync_store_dir(&self.dir),
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
                 Err(error) => Err(OrbitError::Io(format!(
                     "remove {}: {error}",
@@ -362,10 +362,13 @@ impl PluginSecretStore {
             let _ = std::fs::remove_file(&staged);
             return Err(OrbitError::Io(format!("write {}: {error}", path.display())));
         }
-        // The rename is durable only once the directory entry is synced.
-        std::fs::File::open(&self.dir)
-            .and_then(|dir| sync_parent_dir(&dir))
-            .map_err(|error| OrbitError::Io(format!("sync {}: {error}", self.dir.display())))?;
+        // Sync bottom-up, including every ancestor: a concurrently created or
+        // previously unsynced directory must not leave the file unreachable.
+        let dir = std::fs::canonicalize(&self.dir)
+            .map_err(|error| OrbitError::Io(format!("resolve {}: {error}", self.dir.display())))?;
+        for ancestor in dir.ancestors() {
+            sync_store_dir(ancestor)?;
+        }
         Ok(())
     }
 
@@ -395,6 +398,32 @@ impl PluginSecretStore {
             _ => Ok(()),
         }
     }
+}
+
+#[cfg(test)]
+type SyncObserver = Box<dyn FnMut(&Path)>;
+
+#[cfg(test)]
+thread_local! {
+    static SYNC_OBSERVER: std::cell::RefCell<Option<SyncObserver>> =
+        std::cell::RefCell::new(None);
+}
+
+#[cfg(test)]
+pub(super) fn observe_secret_syncs(observer: Option<SyncObserver>) {
+    SYNC_OBSERVER.with(|slot| *slot.borrow_mut() = observer);
+}
+
+fn sync_store_dir(path: &Path) -> Result<(), OrbitError> {
+    #[cfg(test)]
+    SYNC_OBSERVER.with(|slot| {
+        if let Some(observer) = slot.borrow_mut().as_mut() {
+            observer(path);
+        }
+    });
+    std::fs::File::open(path)
+        .and_then(|dir| sync_parent_dir(&dir))
+        .map_err(|error| OrbitError::Io(format!("sync {}: {error}", path.display())))
 }
 
 /// On Unix, refuse an existing store directory that another user owns or

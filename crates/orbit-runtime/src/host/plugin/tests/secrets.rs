@@ -136,3 +136,60 @@ fn masked_store_stays_unreadable() {
         "listing a masked store is refused"
     );
 }
+
+#[test]
+fn directory_entries_are_synced_after_create_and_final_removal_under_lock() {
+    use fs2::FileExt;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    let root = tempfile::tempdir().expect("tempdir");
+    let nested = root.path().join("new-root");
+    let store = PluginSecretStore::new(&nested);
+    let dir = plugin_secret_store_dir(&nested);
+    let file = dir.join("demo.json");
+    let lock = dir.join("demo.lock");
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let captured = Rc::clone(&events);
+    let observed_file = file.clone();
+    let observed_lock = lock.clone();
+    crate::host::plugin::secrets::observe_secret_syncs(Some(Box::new(move |path| {
+        let lock_file = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&observed_lock)
+            .expect("plugin lock exists");
+        assert!(
+            lock_file.try_lock_exclusive().is_err(),
+            "plugin lock is held"
+        );
+        captured
+            .borrow_mut()
+            .push((path.to_path_buf(), observed_file.exists()));
+    })));
+
+    store.put("demo", "token", &value("secret")).expect("put");
+    let create = events.replace(Vec::new());
+    let canonical_dir = std::fs::canonicalize(&dir).expect("store directory");
+    let relevant: Vec<_> = canonical_dir
+        .ancestors()
+        .map(std::path::Path::to_path_buf)
+        .collect();
+    assert_eq!(
+        create.iter().map(|(path, _)| path).collect::<Vec<_>>(),
+        relevant.iter().collect::<Vec<_>>()
+    );
+    assert!(
+        create.iter().all(|(_, exists)| *exists),
+        "rename precedes directory syncs"
+    );
+
+    assert!(store.remove("demo", "token").expect("remove"));
+    assert_eq!(
+        events.replace(Vec::new()),
+        vec![(dir, false)],
+        "unlink precedes directory sync"
+    );
+    assert!(!store.remove("demo", "token").expect("absent removal"));
+    assert!(events.borrow().is_empty());
+    crate::host::plugin::secrets::observe_secret_syncs(None);
+}
