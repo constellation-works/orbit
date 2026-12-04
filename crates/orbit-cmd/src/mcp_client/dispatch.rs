@@ -79,7 +79,7 @@ impl McpAction<'_> {
 
 /// Which clients a run targets.
 pub enum ProviderSelection {
-    /// Every client [`auto_detected_clients`] finds.
+    /// Every client `auto_detected_clients` finds.
     Auto,
     Explicit(Vec<McpClient>),
 }
