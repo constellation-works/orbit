@@ -630,8 +630,8 @@ fn effective_json(roots: &ConfigShowRoots, values: &[EffectiveConfigValue]) -> J
     }
     let global_path = roots.global_root.join("config.toml");
     let workspace_path = roots.shared_root.join("config.toml");
-    let global_exists = global_path.exists();
-    let workspace_exists = workspace_path.exists() && roots.has_workspace_layer;
+    let global_exists = roots.global_exists;
+    let workspace_exists = roots.workspace_exists;
     let config_path = if workspace_exists {
         &workspace_path
     } else {
@@ -687,7 +687,7 @@ fn scoped_json(
         "source": {
             "scope": store.scope().label(),
             "path": store.path().to_string_lossy(),
-            "exists": store.path().exists(),
+            "exists": roots.store_exists,
         },
         "shadowed_global_path": JsonValue::Null,
         "settings": settings_obj,
@@ -713,7 +713,7 @@ fn effective_text(
     let global_path = roots.global_root.join("config.toml");
     let workspace_path = roots.shared_root.join("config.toml");
     let has_workspace_layer = roots.has_workspace_layer;
-    let workspace_file_exists = has_workspace_layer && workspace_path.exists();
+    let workspace_file_exists = roots.workspace_exists;
 
     let _ = writeln!(out, "orbit config — effective{}", workspace_suffix(roots));
     let _ = writeln!(out);
@@ -721,7 +721,7 @@ fn effective_text(
         out,
         "{:<HEADING_WIDTH$} built-in defaults → global {}",
         "Layers (later wins)",
-        display_path(&global_path, global_path.exists())
+        display_path(&global_path, roots.global_exists)
     );
     if has_workspace_layer {
         let _ = write!(
@@ -733,7 +733,7 @@ fn effective_text(
     let _ = writeln!(out);
     // A workspace file holding only `[plugin_enablement]` is not a policy
     // layer, so the exception is not in force for it.
-    if workspace_file_exists && orbit_config::workspace_config_sets_policy(&workspace_path) {
+    if roots.workspace_sets_policy {
         let _ = writeln!(
             out,
             "{:<HEADING_WIDTH$} ⚠ security keys (execution.*) do not inherit from global once a \
@@ -780,7 +780,7 @@ fn scoped_text(
         out,
         "{:<HEADING_WIDTH$} {}",
         "Source",
-        display_path(store.path(), store.exists_on_disk())
+        display_path(store.path(), roots.store_exists)
     );
     if let Some(line) = workspace_binding_line(roots) {
         let _ = writeln!(out, "{line}");

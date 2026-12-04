@@ -134,7 +134,8 @@ pub(super) fn providers(core: &Core) -> Result<Providers, OrbitError> {
                 .command
                 .as_deref()
                 .and_then(|program| runtime.locate_provider_launcher(program));
-            (def, launcher)
+            let telemetry = super::provider_telemetry::classify_tool_telemetry(&def);
+            (def, launcher, telemetry)
         })
         .collect();
     Ok(Providers {

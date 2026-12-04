@@ -3,7 +3,7 @@
 use chrono::{DateTime, Duration, TimeZone, Utc};
 use orbit_types::task::TaskStatus;
 
-use crate::command::task::flow::{FlowPoint, StatusChange, compute_flow};
+use crate::app::task::flow::{FlowPoint, StatusChange, compute_flow};
 
 fn at(day: u32) -> DateTime<Utc> {
     Utc.with_ymd_and_hms(2026, 1, day, 12, 0, 0)
