@@ -91,6 +91,7 @@ SCAN_DIRECTORIES = (
     "crates/orbit-runtime/src/stored",
     "crates/orbit-runtime/src/host",
     "crates/orbit-automation/src",
+    "crates/orbit-store/src/boundary",
     "crates/orbit-store/src/contract",
     "crates/orbit-store/src/driver/file",
     "crates/orbit-store/src/driver/sqlite",
