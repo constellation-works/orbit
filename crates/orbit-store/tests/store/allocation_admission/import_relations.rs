@@ -315,6 +315,102 @@ fn unresolved_known_prefix_relation_fails_before_import_mutation() {
     );
 }
 
+#[test]
+fn owner_wins_replacement_keeps_unverified_retired_siblings() {
+    if !allocation_admission_isolated(
+        "import_relations::owner_wins_replacement_keeps_unverified_retired_siblings",
+    ) {
+        return;
+    }
+
+    let foreign_root = TempDir::new().unwrap();
+    {
+        let registry = registry_at(foreign_root.path());
+        registry.set_task_prefix("DANI").unwrap();
+    }
+    let foreign = Coordinated::open(foreign_root.path());
+    let task = foreign.create_task("foreign task");
+    let archive = foreign_root.path().join("dani-task.tar.zst");
+    export_selected(&foreign.registry, &[&task.id], &archive);
+
+    let mirror_root = TempDir::new().unwrap();
+    let mirror = registry_at(mirror_root.path());
+    import_tasks(&mirror, &archive, None, ImportConflictPolicy::OwnerWins)
+        .expect("owner-wins lands the foreign task");
+    let bundle_dir = mirror
+        .find_task_binding(&task.id)
+        .unwrap()
+        .expect("the import binds the task")
+        .canonical_path;
+    let parent = bundle_dir.parent().unwrap().to_path_buf();
+    let name = bundle_dir
+        .file_name()
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_string();
+
+    // A backup from an interrupted earlier swap holding data the incoming
+    // bundle does not carry: nothing proves it redundant.
+    let unverified = parent.join(format!(".{name}.1.0.retired"));
+    orbit_common::fs::io::create_private_dir_all(&unverified).unwrap();
+    orbit_common::fs::io::atomic_write_text(&unverified.join("only-copy.txt"), "unrecovered")
+        .unwrap();
+    let retired_siblings = || {
+        let mut found: Vec<_> = fs::read_dir(&parent)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|entry| entry.ends_with(".retired"))
+            .collect();
+        found.sort();
+        found
+    };
+
+    // A swap over a present bundle drops only the directory it moved aside.
+    let rename = |title: &str| {
+        foreign
+            .backends
+            .task
+            .document
+            .update_task_document(
+                &task.id,
+                orbit_store::contract::TaskDocumentUpdateParams {
+                    actor: "codex".into(),
+                    title: Some(title.into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        export_selected(&foreign.registry, &[&task.id], &archive);
+    };
+    rename("foreign task renamed");
+    let swapped = import_tasks(&mirror, &archive, None, ImportConflictPolicy::OwnerWins)
+        .expect("owner-wins refreshes the present mirror");
+    assert_eq!(imported_action(&swapped, &task.id), ImportAction::Updated);
+    assert_eq!(
+        retired_siblings(),
+        vec![format!(".{name}.1.0.retired")],
+        "the swap's own superseded copy is removed and nothing else"
+    );
+    assert_eq!(
+        fs::read_to_string(unverified.join("only-copy.txt")).unwrap(),
+        "unrecovered"
+    );
+
+    // A missing mirror directory is recreated and the import completes, still
+    // without touching the unverified sibling.
+    fs::remove_dir_all(&bundle_dir).unwrap();
+    rename("foreign task renamed again");
+    import_tasks(&mirror, &archive, None, ImportConflictPolicy::OwnerWins)
+        .expect("owner-wins recreates the missing mirror");
+    assert!(bundle_dir.is_dir(), "the replacement is published");
+    assert_eq!(retired_siblings(), vec![format!(".{name}.1.0.retired")]);
+    assert_eq!(
+        fs::read_to_string(unverified.join("only-copy.txt")).unwrap(),
+        "unrecovered"
+    );
+}
+
 fn linked_pair(root: &Path) -> (Coordinated, String, String) {
     let source = Coordinated::open(root);
     let parent = source.create_task("archive parent");

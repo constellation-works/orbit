@@ -236,6 +236,11 @@ fn publish_staged_bundle(staging_dir: &Path, bundle_dir: &Path) -> std::io::Resu
 /// `rename` cannot overwrite a non-empty directory, so the superseded bundle
 /// is moved aside first and dropped only once the replacement is in place; a
 /// failed swap puts the original back, so the destination is never left empty.
+///
+/// Only the directory this call moved aside is removed. Other `.retired`
+/// siblings (an interrupted earlier swap, an operator's backup) are never read
+/// by this call, so nothing proves they are redundant with the replacement and
+/// they stay where they are.
 fn publish_replacement_bundle(staging_dir: &Path, bundle_dir: &Path) -> std::io::Result<()> {
     let retired = if bundle_dir.exists() {
         let retired = scratch_sibling_path(bundle_dir, "retired")?;
@@ -263,45 +268,10 @@ fn publish_replacement_bundle(staging_dir: &Path, bundle_dir: &Path) -> std::io:
     }
     sync_bundle_parent(bundle_dir)?;
 
-    for retired in retired_bundle_paths(bundle_dir)? {
+    if let Some(retired) = retired {
         fs::remove_dir_all(retired)?;
     }
     Ok(())
-}
-
-/// Find interrupted replacement directories for `bundle_dir`.
-///
-/// These siblings are deliberately ignored while resolving a bundle. Once a
-/// replacement has been published and synced, they are safe to remove: the
-/// canonical path now contains the complete owner copy.
-fn retired_bundle_paths(bundle_dir: &Path) -> std::io::Result<Vec<PathBuf>> {
-    let parent = bundle_dir.parent().ok_or_else(|| {
-        std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            format!("no parent dir for {}", bundle_dir.display()),
-        )
-    })?;
-    let bundle_name = bundle_dir
-        .file_name()
-        .and_then(|name| name.to_str())
-        .ok_or_else(|| {
-            std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                format!("no UTF-8 file name for {}", bundle_dir.display()),
-            )
-        })?;
-    let prefix = format!(".{bundle_name}.");
-
-    let mut retired = Vec::new();
-    for entry in parent.read_dir()? {
-        let entry = entry?;
-        let name = entry.file_name();
-        let name = name.to_string_lossy();
-        if name.starts_with(&prefix) && name.ends_with(".retired") && entry.file_type()?.is_dir() {
-            retired.push(entry.path());
-        }
-    }
-    Ok(retired)
 }
 
 fn sync_bundle_parent(bundle_dir: &Path) -> std::io::Result<()> {
