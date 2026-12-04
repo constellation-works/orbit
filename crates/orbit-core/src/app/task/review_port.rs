@@ -48,6 +48,13 @@ pub(crate) trait TaskReviewPort {
         input: &OperationInput,
     ) -> Result<(Value, Option<String>), OrbitError>;
 
+    /// Retry an owner handoff through the task tool.
+    fn retry_handoff(
+        &self,
+        caller: ToolCaller<'_>,
+        input: &OperationInput,
+    ) -> Result<(Value, Option<String>), OrbitError>;
+
     /// Revoke an owner handoff through the task tool.
     fn revoke_handoff(
         &self,

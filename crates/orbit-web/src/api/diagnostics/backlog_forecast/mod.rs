@@ -4,7 +4,7 @@ use axum::extract::Query;
 use axum::response::{IntoResponse, Json, Response};
 use orbit_common::OrbitError;
 use orbit_core::app::drain;
-use orbit_core::app::task::BacklogForecastHistory;
+use orbit_core::app::drain::BacklogForecastHistory;
 use serde::Deserialize;
 
 use crate::state::Ws;
