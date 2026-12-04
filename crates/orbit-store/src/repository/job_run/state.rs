@@ -12,7 +12,7 @@ use rusqlite::OptionalExtension;
 use std::collections::HashMap;
 use std::str::FromStr;
 
-use super::{JobRunRepository, STEP_RUN_ID_CHUNK};
+use super::{JobRunRepository, for_each_run_id_chunk};
 use crate::store::Tx;
 
 impl<Access> JobRunRepository<'_, Access> {
@@ -52,11 +52,7 @@ impl<Access> JobRunRepository<'_, Access> {
         if run_ids.is_empty() {
             return Ok(states);
         }
-        for chunk in run_ids.chunks(STEP_RUN_ID_CHUNK) {
-            let placeholders = (0..chunk.len())
-                .map(|index| format!("?{}", index + 2))
-                .collect::<Vec<_>>()
-                .join(", ");
+        for_each_run_id_chunk(workspace_id, run_ids, |chunk, placeholders, param_refs| {
             let mut stmt = self
                 .conn
                 .prepare(&format!(
@@ -64,17 +60,8 @@ impl<Access> JobRunRepository<'_, Access> {
                      WHERE workspace_id = ?1 AND run_id IN ({placeholders})"
                 ))
                 .map_err(sqlite_store_error)?;
-            let mut params: Vec<Box<dyn rusqlite::types::ToSql>> =
-                vec![Box::new(workspace_id.to_string())];
-            params.extend(
-                chunk
-                    .iter()
-                    .map(|run_id| Box::new(run_id.clone()) as Box<dyn rusqlite::types::ToSql>),
-            );
-            let param_refs: Vec<&dyn rusqlite::types::ToSql> =
-                params.iter().map(|b| b.as_ref()).collect();
             let rows = stmt
-                .query_map(param_refs.as_slice(), |row| {
+                .query_map(param_refs, |row| {
                     let run_id: String = row.get(0)?;
                     let raw: String = row.get(1)?;
                     Ok((run_id, raw))
@@ -87,7 +74,8 @@ impl<Access> JobRunRepository<'_, Access> {
             for run_id in chunk {
                 states.entry(run_id.clone()).or_insert(None);
             }
-        }
+            Ok(())
+        })?;
         Ok(states)
     }
 
@@ -153,11 +141,7 @@ impl<Access> JobRunRepository<'_, Access> {
         if run_ids.is_empty() {
             return Ok(states);
         }
-        for chunk in run_ids.chunks(STEP_RUN_ID_CHUNK) {
-            let placeholders = (0..chunk.len())
-                .map(|index| format!("?{}", index + 2))
-                .collect::<Vec<_>>()
-                .join(", ");
+        for_each_run_id_chunk(workspace_id, run_ids, |_chunk, placeholders, param_refs| {
             let mut stmt = self
                 .conn
                 .prepare(&format!(
@@ -167,17 +151,8 @@ impl<Access> JobRunRepository<'_, Access> {
                      WHERE r.workspace_id = ?1 AND r.run_id IN ({placeholders})"
                 ))
                 .map_err(sqlite_store_error)?;
-            let mut params: Vec<Box<dyn rusqlite::types::ToSql>> =
-                vec![Box::new(workspace_id.to_string())];
-            params.extend(
-                chunk
-                    .iter()
-                    .map(|run_id| Box::new(run_id.clone()) as Box<dyn rusqlite::types::ToSql>),
-            );
-            let param_refs: Vec<&dyn rusqlite::types::ToSql> =
-                params.iter().map(|b| b.as_ref()).collect();
             let rows = stmt
-                .query_map(param_refs.as_slice(), |row| {
+                .query_map(param_refs, |row| {
                     let run_id: String = row.get(0)?;
                     let raw: Option<String> = row.get(1)?;
                     Ok((run_id, raw))
@@ -199,7 +174,8 @@ impl<Access> JobRunRepository<'_, Access> {
                 };
                 states.insert(run_id, state);
             }
-        }
+            Ok(())
+        })?;
         Ok(states)
     }
 }

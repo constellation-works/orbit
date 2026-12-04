@@ -385,16 +385,10 @@ impl<Access> ResourceUsageRepository<'_, Access> {
         // Otherwise the next batch can mistake a partial delivery for a profile.
         let order = if matches!(table, ResourceMinutesTable::Run) {
             format!(
-                " ORDER BY CASE WHEN resumed != 0 OR \
-                     (cpu_accounting IS NULL AND {}) OR \
-                     (cpu_accounting IS NOT NULL AND cpu_accounting NOT IN ('{}', '{}', '{}')) OR \
-                     NOT EXISTS (SELECT 1 FROM job_runs j WHERE j.workspace_id = r.workspace_id \
+                " ORDER BY CASE WHEN {} OR NOT EXISTS (SELECT 1 FROM job_runs j WHERE j.workspace_id = r.workspace_id \
                          AND j.run_id = r.run_id AND j.job_id IS NOT NULL AND j.finished_at IS NOT NULL) \
                      THEN 1 ELSE 0 END, CASE WHEN minute_index = 0 THEN 1 ELSE 0 END",
-                if cfg!(target_os = "linux") { 0 } else { 1 },
-                CPU_ACCOUNTING_LINUX,
-                CPU_ACCOUNTING_MACOS,
-                CPU_ACCOUNTING_MACOS_TREE_ONLY
+                run_ineligible_sql()
             )
         } else {
             String::new()
@@ -571,6 +565,16 @@ fn prune_bounds(
     (stamp(cutoff), i64::try_from(kept).unwrap_or(i64::MAX))
 }
 
+fn run_ineligible_sql() -> String {
+    format!(
+        "r.resumed != 0 OR (r.cpu_accounting IS NULL AND {}) OR (r.cpu_accounting IS NOT NULL AND r.cpu_accounting NOT IN ('{}', '{}', '{}'))",
+        if cfg!(target_os = "linux") { 0 } else { 1 },
+        CPU_ACCOUNTING_LINUX,
+        CPU_ACCOUNTING_MACOS,
+        CPU_ACCOUNTING_MACOS_TREE_ONLY
+    )
+}
+
 /// The rows of `table` retention may remove: older than the cutoff `?1` and
 /// not among the `?2` that [`ResourceHistoryKeep`] holds.
 ///
@@ -619,11 +623,7 @@ fn prunable(table: ResourceMinutesTable) -> String {
                                  ON j.workspace_id = r.workspace_id AND j.run_id = r.run_id \
                                WHERE r.delivery_admitted_at IS NOT NULL \
                                GROUP BY r.workspace_id, r.task_id, r.delivery_admitted_at \
-                               HAVING MAX(CASE WHEN r.resumed != 0 OR j.job_id IS NULL \
-                                   OR j.finished_at IS NULL OR \
-                                   (r.cpu_accounting IS NULL AND {null_untrusted}) OR \
-                                   (r.cpu_accounting IS NOT NULL AND r.cpu_accounting NOT IN \
-                                       ('{linux}', '{macos}', '{macos_tree}')) \
+                               HAVING MAX(CASE WHEN {ineligible} OR j.job_id IS NULL OR j.finished_at IS NULL \
                                    THEN 1 ELSE 0 END) = 0)) \
                      WHERE newest <= ?2) \
                  AND workspace_id || char(31) || task_id || char(31) || delivery_admitted_at \
@@ -655,10 +655,7 @@ fn prunable(table: ResourceMinutesTable) -> String {
                            AND m.first_run = 1 \
                          WHERE r.delivery_admitted_at IS NOT NULL \
                          GROUP BY r.workspace_id, r.task_id, r.delivery_admitted_at \
-                         HAVING MAX(CASE WHEN r.resumed != 0 OR j.job_id IS NULL \
-                             OR j.finished_at IS NULL OR (r.cpu_accounting IS NULL AND {null_untrusted}) OR \
-                             (r.cpu_accounting IS NOT NULL AND r.cpu_accounting NOT IN \
-                                 ('{linux}', '{macos}', '{macos_tree}')) THEN 1 ELSE 0 END) = 0), \
+                         HAVING MAX(CASE WHEN {ineligible} OR j.job_id IS NULL OR j.finished_at IS NULL THEN 1 ELSE 0 END) = 0), \
                      ranked AS (SELECT *, \
                          ROW_NUMBER() OVER (PARTITION BY workspace_id, work_class, complexity, model \
                              ORDER BY finished DESC, delivery_admitted_at DESC, task_id DESC) AS newest \
@@ -669,10 +666,7 @@ fn prunable(table: ResourceMinutesTable) -> String {
                  NOT IN (SELECT workspace_id || char(31) || task_id || char(31) || delivery_admitted_at \
                      FROM run_resource_minutes WHERE delivery_admitted_at IS NOT NULL \
                      AND minute_started_at >= ?1))",
-                null_untrusted = if cfg!(target_os = "linux") { 0 } else { 1 },
-                linux = CPU_ACCOUNTING_LINUX,
-                macos = CPU_ACCOUNTING_MACOS,
-                macos_tree = CPU_ACCOUNTING_MACOS_TREE_ONLY
+                ineligible = run_ineligible_sql()
             )
         }
         ResourceMinutesTable::Host => "minute_at < ?1 AND minute_at < IFNULL(( \

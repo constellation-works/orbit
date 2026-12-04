@@ -60,6 +60,27 @@ impl<'a, 'tx> JobRunRepository<'a, Tx<'tx>> {
     }
 }
 
+fn for_each_run_id_chunk(
+    workspace_id: &str,
+    run_ids: &[String],
+    mut visit: impl FnMut(
+        &[String],
+        &str,
+        &[&dyn rusqlite::types::ToSql],
+    ) -> Result<(), orbit_common::OrbitError>,
+) -> Result<(), orbit_common::OrbitError> {
+    for chunk in run_ids.chunks(STEP_RUN_ID_CHUNK) {
+        let placeholders = (0..chunk.len())
+            .map(|index| format!("?{}", index + 2))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let mut params: Vec<&dyn rusqlite::types::ToSql> = vec![&workspace_id];
+        params.extend(chunk.iter().map(|id| id as &dyn rusqlite::types::ToSql));
+        visit(chunk, &placeholders, &params)?;
+    }
+    Ok(())
+}
+
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) fn job_run_full_step_reads() -> u64 {
     rows::JOB_RUN_FULL_STEP_READS.with(std::cell::Cell::get)
