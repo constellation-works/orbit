@@ -331,125 +331,33 @@ impl DoctorProbe {
     }
 }
 
-/// The doctor's repairs and checks on `OrbitRuntime`, which the doctor
-/// app's flows and the surfaces not yet routed through it call.
-pub trait DoctorCommands {
-    /// Restrict writable Orbit-owned state directories to owner-only access,
-    /// excluding run worktrees, Cargo target trees and child symlinks.
-    fn repair_state_directory_permissions(&self) -> Result<usize, OrbitError>;
-    /// Run every workspace-level doctor check. Individual checks never abort
-    /// the diagnosis: probe failures surface as `Warning`/`Error` rows and
-    /// absent subsystems as `Skipped`.
-    /// `deep` scans every database page with SQLite quick_check.
-    fn doctor_workspace_with_depth(
-        &self,
-        env: &orbit_common::Env,
-        deep: bool,
-        host: &dyn Host,
-    ) -> Result<Vec<WorkspaceDoctorResult>, OrbitError>;
-
-    /// Clear records left by dead holders, without disturbing a lock that
-    /// is currently held by another process. Lock files remain in place so
-    /// queued openers keep sharing the same inode.
-    fn remove_stale_lock_files(&self) -> Result<usize, OrbitError>;
-
-    /// Release reservations that remain conclusively stale after a write-boundary recheck.
-    fn clear_stale_task_reservations(&self) -> Result<usize, OrbitError>;
-
-    /// Remove retired graph state from the exact worktree-local and shared
-    /// workspace locations. Missing locations are a successful no-op.
-    fn remove_retired_graph_state(&self) -> Result<usize, OrbitError>;
-
-    /// Retire deprecated definition artifacts whose recorded digest proves
-    /// Orbit wrote them, preserving locally modified ones outside the active
-    /// catalog. Faulty and user-authored artifacts are never touched.
-    fn remove_stale_definition_artifacts(&self) -> Result<usize, OrbitError>;
-
-    /// Delete task-store partitions under `<global_root>/tasks/workspaces/`
-    /// whose workspace id is no longer present in the registry — left behind
-    /// by a `workspace teardown` run on an older binary, or by removing a
-    /// checkout without running teardown [ORB-12109]. Partitions that are
-    /// unowned and still hold task bundles are reported but never deleted
-    /// [ORB-12131]; partitions whose bound checkout is confirmed gone are
-    /// deleted along with their task bundles [ORB-12143].
-    fn remove_orphan_task_stores(
-        &self,
-        host: &dyn Host,
-    ) -> Result<OrphanTaskStoreRemoval, OrbitError>;
-
-    /// Cheap store write probe for health endpoints: open the store and
-    /// acquire + roll back the write lock without mutating anything.
-    fn health_check_store_writable(&self) -> Result<String, OrbitError>;
-
-    /// Back up each config file that still sets a retired or deprecated key,
-    /// migrating translated review settings before removal. Refuse legacy
-    /// after-landing policies before any write. A file with none is untouched.
-    fn remove_retired_config_keys(&self) -> Result<super::RetiredConfigKeyRepair, OrbitError>;
+/// Clear stale lock records while preserving locks held by live processes.
+pub fn remove_stale_lock_files(paths: &WorkspacePaths) -> Result<usize, OrbitError> {
+    let mut cleared = 0;
+    for path in collect_lock_files(paths) {
+        if remove_stale_lock_file(&path)? {
+            cleared += 1;
+        }
+    }
+    Ok(cleared)
 }
 
-impl DoctorCommands for OrbitRuntime {
-    fn repair_state_directory_permissions(&self) -> Result<usize, OrbitError> {
-        super::permission::repair_state_directory_permissions(self)
-    }
-    fn doctor_workspace_with_depth(
-        &self,
-        env: &orbit_common::Env,
-        deep: bool,
-        host: &dyn Host,
-    ) -> Result<Vec<WorkspaceDoctorResult>, OrbitError> {
-        Ok(WORKSPACE_PROBES
-            .iter()
-            .flat_map(|probe| probe.run(self, env, deep, host))
-            .collect())
-    }
-
-    fn remove_stale_lock_files(&self) -> Result<usize, OrbitError> {
-        let mut cleared = 0;
-        for path in collect_lock_files(self.paths()) {
-            if remove_stale_lock_file(&path)? {
-                cleared += 1;
-            }
+/// Remove retired graph state from the local and shared workspace roots.
+pub fn remove_retired_graph_state(
+    local_root: &Path,
+    shared_root: &Path,
+) -> Result<usize, OrbitError> {
+    let targets = [
+        (local_root, Path::new("graph")),
+        (shared_root, Path::new("knowledge/graph")),
+    ];
+    let mut removed = 0;
+    for (root, relative) in targets {
+        if remove_workspace_subtree(root, relative)? {
+            removed += 1;
         }
-        Ok(cleared)
     }
-
-    fn clear_stale_task_reservations(&self) -> Result<usize, OrbitError> {
-        crate::app::run::release_stale_task_reservations(self)
-    }
-
-    fn remove_stale_definition_artifacts(&self) -> Result<usize, OrbitError> {
-        super::remove_stale_definition_artifacts(self)
-    }
-
-    fn remove_orphan_task_stores(
-        &self,
-        host: &dyn Host,
-    ) -> Result<OrphanTaskStoreRemoval, OrbitError> {
-        host.remove_unclaimed_task_stores(&self.global_root())
-    }
-
-    fn remove_retired_graph_state(&self) -> Result<usize, OrbitError> {
-        let targets = [
-            (self.local_root(), Path::new("graph")),
-            (self.shared_root(), Path::new("knowledge/graph")),
-        ];
-        let mut removed = 0;
-        for (root, relative) in targets {
-            if remove_workspace_subtree(&root, relative)? {
-                removed += 1;
-            }
-        }
-        Ok(removed)
-    }
-
-    fn health_check_store_writable(&self) -> Result<String, OrbitError> {
-        self.check_sqlite_store_writable()?;
-        Ok("store database accepts writes".to_string())
-    }
-
-    fn remove_retired_config_keys(&self) -> Result<super::RetiredConfigKeyRepair, OrbitError> {
-        super::retired_config::remove_retired_config_keys(self)
-    }
+    Ok(removed)
 }
 
 fn elapsed_ms(start: std::time::Instant) -> u64 {
@@ -493,7 +401,7 @@ pub(super) fn actionable_check(
     }
 }
 
-/// The workspace-level doctor rows of a kernel a kernel interface handed
+/// The workspace-level doctor rows of a kernel interface handed
 /// back, such as the one a workspace catalog's attention read receives.
 pub fn kernel_workspace_doctor(
     kernel: &crate::runtime::RuntimeKernel,
@@ -501,5 +409,9 @@ pub fn kernel_workspace_doctor(
     deep: bool,
     host: &dyn Host,
 ) -> Result<Vec<WorkspaceDoctorResult>, OrbitError> {
-    OrbitRuntime::from_kernel(kernel.clone()).doctor_workspace_with_depth(env, deep, host)
+    let runtime = OrbitRuntime::from_kernel(kernel.clone());
+    Ok(WORKSPACE_PROBES
+        .iter()
+        .flat_map(|probe| probe.run(&runtime, env, deep, host))
+        .collect())
 }
