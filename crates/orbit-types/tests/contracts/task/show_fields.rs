@@ -1,7 +1,9 @@
 //! The unknown-selector hint lists the whole projection vocabulary from the
 //! same name list as the array, so the two cannot drift (ORB-24585).
 
-use orbit_types::task::{TASK_SHOW_PROJECTION_FIELDS, unknown_task_show_field_message};
+use orbit_types::task::{
+    TASK_SHOW_PROJECTION_FIELDS, TASK_SHOW_PROJECTION_FIELDS_CSV, unknown_task_show_field_message,
+};
 
 #[test]
 fn unknown_field_message_lists_every_projection_field() {
@@ -24,4 +26,17 @@ fn unknown_field_message_lists_every_projection_field() {
         message.contains("completion_hold"),
         "valid-values list omits `completion_hold`: {message}"
     );
+}
+
+#[test]
+fn url_selector_message_explains_unprojected_single_task_result() {
+    let message = unknown_task_show_field_message("url");
+
+    assert_eq!(
+        message,
+        format!(
+            "unknown field selector `url`. Valid values: {TASK_SHOW_PROJECTION_FIELDS_CSV}. `url` is not a projection field; it is returned on an unprojected single-task result only when a public URL is configured. Omit `fields` to receive it."
+        )
+    );
+    assert!(!TASK_SHOW_PROJECTION_FIELDS.contains(&"url"));
 }

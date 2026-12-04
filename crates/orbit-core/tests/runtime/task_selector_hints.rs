@@ -115,6 +115,10 @@ fn task_tool_unknown_selectors_give_specific_recovery_hints() {
             "The injected task is task context, not a projection field; call `orbit.task.show` with `id` and omit `fields` for the full task readout.",
         ),
         (
+            "url",
+            "`url` is not a projection field; it is returned on an unprojected single-task result only when a public URL is configured. Omit `fields` to receive it.",
+        ),
+        (
             "finding_fingerprint",
             "Read `finding_fingerprint` from the injected task context for an invalid-review-finding task; it is not a projection field.",
         ),
