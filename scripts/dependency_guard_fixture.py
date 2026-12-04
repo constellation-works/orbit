@@ -124,6 +124,16 @@ SCAN_FILES = (
     f"{VCS}/commit/already/resolved.rs",
     f"{VCS}/push.rs",
     f"{VCS}/claim/published.rs",
+    # The hosted-check module order scans these files and their parent directories.
+    *(f"{VCS}/checks/{module}.rs" for module in (
+        "annotations", "base_tip", "base_update", "changed_path", "classify",
+        "dependency_excerpt", "failure", "failure_ledger", "head", "history",
+        "inherited", "jobs", "log", "log_cache", "read_wait", "rerun_diagnostic",
+        "rerun_request", "review_watch", "suspect",
+        "recovery/act", "recovery/classify", "recovery/dependency", "recovery/state",
+        "rerun/classification", "rerun/conclusion", "rerun/plan", "rerun/send",
+        "rerun/step", "rerun/unreadable_log",
+    )),
     "crates/orbit-engine/src/context/dispatch_contract.rs",
     # The sandboxed spawn leaf the ORB-26097 executor/automation and
     # sandbox_spawn guards scan directly.

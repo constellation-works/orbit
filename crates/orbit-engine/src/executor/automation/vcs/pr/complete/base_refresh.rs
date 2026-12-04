@@ -12,6 +12,7 @@ use crate::context::{
     HostEnvironment, Recovery, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
 };
 use crate::executor::automation::vcs::candidate_validate::candidate_validate;
+use crate::executor::automation::vcs::checks::BaseTipOutcome;
 use crate::executor::automation::vcs::claim::{
     SKIPPED_NO_REQUIRED_COMMANDS, require_clean_checkout,
 };
@@ -305,7 +306,7 @@ pub(super) fn refresh_landed_base<H>(
     auto_fix: &AutoFix,
     status: &PullRequestStatus,
     candidate: Option<&HandoffCandidate>,
-    evidence: &Value,
+    evidence: &BaseTipOutcome,
     budget: &WaitBudget,
 ) -> Result<LandedRefresh, OrbitError>
 where
@@ -327,14 +328,11 @@ where
             "the base refresh lacks an owned candidate identity",
         )
     })?;
-    reserve_base_refresh(host, auto_fix, candidate, budget.deadline_ms, evidence)?;
-    record_landed_repair(host, auto_fix, pr_number, evidence)?;
-    let expected_base = evidence["landed_base"]
-        .as_str()
-        .ok_or_else(|| stopped(pr_number, "the base refresh lacks its diagnosed base head"))?;
-    let base_branch = evidence["base_branch"]
-        .as_str()
-        .unwrap_or(&candidate.base_branch);
+    let record = evidence.to_json();
+    reserve_base_refresh(host, auto_fix, candidate, budget.deadline_ms, &record)?;
+    record_landed_repair(host, auto_fix, pr_number, &record)?;
+    let expected_base = evidence.tip();
+    let base_branch = evidence.branch();
     let workspace = scope.workspace();
     let env = host.process_env();
     let base_ref = resolve_worktree_start_point(

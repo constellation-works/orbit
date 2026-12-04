@@ -2382,6 +2382,45 @@ for consumer in checks base push.rs claim/published.rs candidate_resume; do
   fi
 done
 
+# Keep the shared check dependencies directed toward lower modules. The
+# matching order is documented in docs/architecture/orbit-engine.md.
+check_module_order() {
+  local root="$1" prefix="$2" higher="" tier unit peer forbidden
+  shift 2
+  for tier in "$@"; do
+    for unit in $tier; do
+      if [[ -f "$root/$unit.rs" && ! -s "$root/$unit.rs" ]]; then
+        continue
+      fi
+      forbidden="$higher"
+      for peer in $tier; do
+        if [[ "$peer" != "$unit" ]]; then
+          forbidden+="|${prefix}::${peer}"
+        fi
+      done
+      if [[ -n "$forbidden" ]] &&
+        ! super_chains_into "$root" "$unit" "${forbidden#|}" named-path; then
+        echo "orbit-engine checks ${unit} must depend on lower modules in ${root##*/}"
+        fail=1
+      fi
+    done
+    for unit in $tier; do
+      higher+="|${prefix}::${unit}"
+    done
+  done
+}
+
+checks_path='crate::executor::automation::vcs::checks'
+check_module_order "$vcs_src/checks" "$checks_path" \
+  'recovery' 'head inherited rerun review_watch' \
+  'annotations base_tip classify dependency_excerpt rerun_diagnostic' \
+  'log suspect failure_ledger' 'jobs' \
+  'base_update changed_path failure history log_cache read_wait rerun_request'
+check_module_order "$vcs_src/checks/rerun" "$checks_path::rerun" \
+  'classification plan' 'unreadable_log' 'send' 'conclusion step'
+check_module_order "$vcs_src/checks/recovery" "$checks_path::recovery" \
+  'act' 'classify' 'dependency state'
+
 # The RuntimeHost port owns its dispatch contracts below activity execution.
 # Include test-support and test fixtures; paths into orbit-types' workflow
 # modules remain legal. The contract leaf must name no engine module at all.

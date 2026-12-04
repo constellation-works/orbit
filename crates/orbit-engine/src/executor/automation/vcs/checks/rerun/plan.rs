@@ -1,11 +1,7 @@
 //! Planning and admitting the unchanged-head failed-jobs retry.
 
 use orbit_common::OrbitError;
-use orbit_types::workflow::{
-    CI_INFRASTRUCTURE_RETRY_BACKOFF_EVENT, CiBaseSuspectLegacy, CiBaseSuspectRecord,
-    CiInfrastructureRetryBackoffRecord, CiRerunAdmission, CiRerunRefusal, CiRerunRoot,
-    PrAutoFixBaseRed,
-};
+use orbit_types::workflow::{CiBaseSuspectLegacy, CiRerunRoot, PrAutoFixBaseRed};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
@@ -14,22 +10,22 @@ use std::{
 use super::super::super::pr_answers::PullRequestStatus;
 use super::super::rerun_diagnostic::{self, CiRerunDiagnostic, CiRerunStage};
 use super::super::{
-    head::{BaseComparison, classify_logged_job},
-    jobs::{answers, commit_jobs, job_label, unsuccessful},
+    classify::{BaseComparison, LoggedJobClassification, classify_logged_job},
+    failure::CheckFailureClass,
+    jobs::{answers, commit_jobs, handoff_step_set, job_label, unsuccessful},
     log::job_log,
-    recovery::CheckFailureClass,
 };
-use super::conclusion::{cancellation_timeout_reason, handoff_step_set, try_conclusion_transient};
-use super::send::{
-    infrastructure_backoff, record_cancellation_exhausted, record_retry_exhausted,
-    record_retry_history, send_reserved_rerun,
-};
+use super::conclusion::try_conclusion_transient;
+use super::send::{RerunPurpose, admit_rerun, infrastructure_backoff};
+use super::step::CiRerunStep;
 use super::unreadable_log::{
     UNREADABLE_LOG_RERUN_PENDING, UnreadableLogRetry, retry_unreadable_log,
     unreadable_log_rerun_pending,
 };
-use super::{CiRerunStep, PlanError, RerunPlanRequest, authenticated_plan};
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::executor::automation::vcs::checks::rerun_request::{
+    PlanError, RerunPlanRequest, authenticated_plan,
+};
 
 /// What one unchanged-head retry plan reads: the owner tasks or handoff,
 /// the pull status and its failed checks, the candidate's base, the base
@@ -46,7 +42,7 @@ pub(in crate::executor::automation::vcs) struct CiRerunPlanInputs<'a> {
     pub(in crate::executor::automation::vcs) base_branch: &'a str,
     pub(in crate::executor::automation::vcs) deadline_ms: u64,
     pub(in crate::executor::automation::vcs) classified:
-        Option<&'a [crate::executor::automation::vcs::checks::recovery::FailedJob]>,
+        Option<&'a [crate::executor::automation::vcs::checks::failure::FailedJob]>,
     pub(in crate::executor::automation::vcs) allow_unreadable_log_rerun: bool,
 }
 
@@ -298,7 +294,9 @@ fn plan_ci_rerun_observed<
                 (prior.class, prior.signature.clone())
             } else {
                 let classification = classify_logged_job(&mut comparison, job, &log);
-                let (class, _, _, signature) = match classification {
+                let LoggedJobClassification {
+                    class, signature, ..
+                } = match classification {
                     Ok(classification) => classification,
                     Err(deferred) => {
                         diagnostic.bind_prerequisite(&deferred);
@@ -419,31 +417,21 @@ fn plan_ci_rerun_observed<
                     .iter()
                     .find(|job| job.job_id.number() == Some(root.job_id))
                 {
-                    super::super::suspect::record_base_suspect(
-                        host,
-                        tasks,
-                        &CiBaseSuspectRecord {
-                            base: Some(tip.to_string()),
-                            head: Some(head.to_string()),
-                            check: Some(root.check.clone()),
-                            signature: Some(root.signature.clone()),
-                            run_id: CiBaseSuspectLegacy::Known(run_id),
-                            job_id: CiBaseSuspectLegacy::Known(root.job_id),
-                            run_attempt: super::super::suspect::base_suspect_legacy_number(
-                                &job.run_attempt,
-                            ),
-                            pr_number: Some(pr),
-                            event: super::super::suspect::base_suspect_legacy_event(&job.event),
-                            started_at: super::super::suspect::base_suspect_legacy_text(
-                                &job.started_at,
-                            ),
-                            completed_at: super::super::suspect::base_suspect_legacy_text(
-                                &job.completed_at,
-                            ),
-                            reason: Some("qualifying base pass; waiting for complete eligible-set authorization or a manual unchanged-head repeat".to_string()),
-                            legacy_pull_requests: Vec::new(),
-                        },
-                        handoff,
+                    let mut record =
+                        crate::executor::automation::vcs::checks::suspect::base_suspect_record(
+                            tip,
+                            head,
+                            &root.check,
+                            &root.signature,
+                            job,
+                            Some(pr),
+                            "qualifying base pass; waiting for complete eligible-set authorization or a manual unchanged-head repeat",
+                        );
+                    // The plan binds the root to its run even if the job
+                    // listing contains a conflicting run identity.
+                    record.run_id = CiBaseSuspectLegacy::Known(run_id);
+                    crate::executor::automation::vcs::checks::suspect::record_base_suspect(
+                        host, tasks, &record, handoff,
                     )?;
                 }
             }
@@ -453,75 +441,10 @@ fn plan_ci_rerun_observed<
         }
     };
     diagnostic.stage = CiRerunStage::Admission;
-    match host.admit_ci_rerun(
-        tasks,
-        handoff,
-        &plan,
-        super::super::super::completion_deadline::now_ms()?,
-    )? {
-        CiRerunAdmission::Backoff { not_before_ms } => {
-            let reason = format!("infrastructure CI retry backs off until {not_before_ms} ms");
-            let note =
-                CiInfrastructureRetryBackoffRecord::from_plan(&plan, not_before_ms, reason.clone())
-                    .to_history_note()
-                    .map_err(|error| OrbitError::Execution(error.to_string()))?;
-            record_retry_history(
-                host,
-                tasks,
-                handoff,
-                CI_INFRASTRUCTURE_RETRY_BACKOFF_EVENT,
-                &note,
-            )?;
-            Ok(CiRerunStep::Backoff(reason))
-        }
-        CiRerunAdmission::InfrastructureExhausted { attempts } => {
-            let reason = format!(
-                "ci_infrastructure_retry_exhausted: classification=transient attempts={attempts} limit={}; the candidate stays in review",
-                host.run_settings()
-                    .pr_config
-                    .ci_infrastructure_retry
-                    .max_attempts
-            );
-            record_retry_exhausted(host, tasks, handoff, &plan, attempts, &reason)?;
-            Ok(CiRerunStep::BudgetSpent(reason))
-        }
-        CiRerunAdmission::Refused(CiRerunRefusal::SharedBudgetSpent) if conclusion_set => {
-            let stop = cancellation_timeout_reason(&plan.roots);
-            record_cancellation_exhausted(host, tasks, handoff, &stop)?;
-            Ok(CiRerunStep::BudgetSpent(stop))
-        }
-        CiRerunAdmission::Refused(
-            reason @ (CiRerunRefusal::InvalidAuthorization
-            | CiRerunRefusal::UnreadableReservation
-            | CiRerunRefusal::UnsupportedVersion
-            | CiRerunRefusal::ConflictingReservations
-            | CiRerunRefusal::UnreadableLegacyHistory
-            | CiRerunRefusal::MissingLegacyActionIdentity
-            | CiRerunRefusal::SharedBudgetSpent
-            | CiRerunRefusal::RequiresOwningHost
-            | CiRerunRefusal::OwningTaskTerminal
-            | CiRerunRefusal::LedgerAbsent),
-        ) => Ok(CiRerunStep::Wait(format!("CI retry holds: {reason}"))),
-        CiRerunAdmission::Observe(previous) => {
-            // Same attempt: the send is in flight. A later attempt that is
-            // still a conclusion stop has used the one rerun.
-            if conclusion_set && plan.run_attempt > previous.run_attempt {
-                let stop = cancellation_timeout_reason(&plan.roots);
-                record_cancellation_exhausted(host, tasks, handoff, &stop)?;
-                return Ok(CiRerunStep::BudgetSpent(stop));
-            }
-            Ok(CiRerunStep::ReservedWait(format!(
-                "CI retry was reserved for run {} attempt {} on head {}; observing without resending, including after an unknown reply",
-                previous.run_id, previous.run_attempt, previous.head_sha
-            )))
-        }
-        CiRerunAdmission::Reserved => {
-            if !send_reserved_rerun(host, workspace, tasks, handoff, pr, &plan, deadline_ms)? {
-                return Ok(CiRerunStep::Wait(
-                    "CI retry reservation or current owner authority changed before send".into(),
-                ));
-            }
-            Ok(CiRerunStep::Acted(Box::new(plan)))
-        }
-    }
+    let purpose = if conclusion_set {
+        RerunPurpose::ConclusionStops
+    } else {
+        RerunPurpose::FailedJobs
+    };
+    admit_rerun(host, tasks, handoff, pr, &request, plan, purpose)
 }

@@ -2,7 +2,7 @@
 //! state (merged, closed, blocked, conflict, mergeable and pending).
 
 use orbit_common::OrbitError;
-use orbit_types::workflow::{DeliveryRefusal, PrAutoFixBaseRed, PrAutoFixBlocker};
+use orbit_types::workflow::{DeliveryRefusal, PrAutoFixBlocker};
 use serde_json::json;
 
 use super::base_advance_note::base_advance_note;
@@ -321,15 +321,11 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
                 ));
             }
         };
-        if let Some(record) = base_evidence
-            .as_ref()
-            .and_then(PrAutoFixBaseRed::from_base_tip_evidence)
+        if let Some(evidence) = &base_evidence
+            && let Some(record) = evidence.red_record()
         {
             auto_fix::record_base_red(scope.host, auto_fix, &record)?;
-            return Ok(DispatchFlow::WaitPoll(Some(format!(
-                "base_red: required failures also fail on current base {}, so no repair agent runs",
-                json!(record.landed_base)
-            ))));
+            return Ok(DispatchFlow::WaitPoll(Some(evidence.base_red_reason())));
         }
         if !self.refresh.landed_attempted
             && let Some(evidence) = base_evidence

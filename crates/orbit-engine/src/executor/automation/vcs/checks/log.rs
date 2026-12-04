@@ -1,13 +1,49 @@
 //! Failed-job log reads and provenance binding for landing recovery.
 
-use orbit_common::{OrbitError, PrivateVcsFailure, PrivateVcsFailureClass};
+use orbit_common::{OrbitError, PrivateVcsFailure, PrivateVcsFailureClass, ProviderReadThrottle};
 use serde_json::json;
 use std::path::Path;
 
 use super::super::operations;
 use super::super::operations::{CiCommitJobEvidence, CiJobLogAnswer, CiLogReadThrottle};
+use super::jobs::job_label;
 use super::log_cache::{self, JobLogKey};
 use crate::context::HostEnvironment;
+
+/// One throttled failed-job log read, bound to the exact job it was for.
+pub(in crate::executor::automation::vcs) struct DeferredLogRead {
+    /// What an unreadable log reports, with the provider's own diagnostic.
+    pub(in crate::executor::automation::vcs) reason: String,
+    pub(in crate::executor::automation::vcs) head: String,
+    pub(in crate::executor::automation::vcs) repository: Option<String>,
+    pub(in crate::executor::automation::vcs) run_id: u64,
+    pub(in crate::executor::automation::vcs) job_id: u64,
+    pub(in crate::executor::automation::vcs) run_attempt: Option<u64>,
+    pub(in crate::executor::automation::vcs) throttle: ProviderReadThrottle,
+}
+
+impl DeferredLogRead {
+    pub(super) fn error(&self) -> OrbitError {
+        OrbitError::PrivateVcs(Box::new(orbit_common::PrivateVcsFailure {
+            operation: operations::CI_JOB_LOG.into(),
+            class: orbit_common::PrivateVcsFailureClass::Other,
+            message: self.reason.clone(),
+            read_throttle: Some(self.throttle.clone()),
+        }))
+    }
+}
+
+/// A prerequisite read gap; typed throttles retain the actual read identity.
+pub(in crate::executor::automation::vcs) enum CheckReadGap {
+    Unavailable(String),
+    Deferred(Box<DeferredLogRead>),
+}
+
+impl From<String> for CheckReadGap {
+    fn from(reason: String) -> Self {
+        Self::Unavailable(reason)
+    }
+}
 
 /// One failed job's log. A completed job's readable answer is reused from
 /// the host's [`log_cache`] for its run attempt. A read that recovered no
@@ -107,4 +143,33 @@ pub(in crate::executor::automation::vcs) fn failed_job_logs_readable<
         }
     }
     Ok(false)
+}
+
+pub(super) fn prerequisite_log<H: HostEnvironment + ?Sized>(
+    host: &H,
+    workspace: &Path,
+    watched_head: &str,
+    job: &CiCommitJobEvidence,
+    run_id: u64,
+    job_id: u64,
+    deadline_ms: Option<u64>,
+) -> Result<String, CheckReadGap> {
+    job_log(host, workspace, run_id, job_id, job, deadline_ms).map_err(|error| {
+        let reason = format!("the log of '{}' could not be read: {error}", job_label(job));
+        match error
+            .private_vcs_failure()
+            .and_then(|failure| failure.read_throttle.clone())
+        {
+            Some(throttle) => CheckReadGap::Deferred(Box::new(DeferredLogRead {
+                reason,
+                head: watched_head.to_string(),
+                repository: job.repository.text().map(ToOwned::to_owned),
+                run_id,
+                job_id,
+                run_attempt: job.run_attempt.number(),
+                throttle,
+            })),
+            None => CheckReadGap::Unavailable(reason),
+        }
+    })
 }

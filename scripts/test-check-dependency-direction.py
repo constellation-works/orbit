@@ -117,6 +117,11 @@ class RelativeImportTests(unittest.TestCase):
                 "use super::super::{git::Probe, landing::{Other}};",
             )
         ], rejected=True, base=vcs)
+        self.check_rejected_exact_rows(vcs, [
+            ("checks/jobs.rs", "use super::recovery::FailedJob;\n", 1),
+            ("checks/head.rs", "use super::rerun::RerunPlanRequest;\n", 1),
+            ("checks/rerun/conclusion.rs", "use super::send::admit_rerun;\n", 1),
+        ])
         self.check_rows([
             (f"{consumer}/probe.rs", source + "\n")
             for consumer in ("pr", "base", "claim")
@@ -140,6 +145,8 @@ class RelativeImportTests(unittest.TestCase):
                "use super::super::landing as l;\nuse l::Probe as Other;\n")
               for consumer in ("pr", "base", "claim")],
         ], rejected=False, base=vcs)
+        self.check_files({"checks/jobs.rs": "use super::failure::FailedJob;\n"},
+                         rejected=False, base=vcs)
 
     def test_vcs_pr_answers_dependency_direction(self):
         # The read model sits below checks, pr, landing, base, push and claim.

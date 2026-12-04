@@ -8,8 +8,8 @@ use std::path::Path;
 
 use super::super::super::super::input::input_string_field;
 use super::super::super::checks::{
-    BaseComparison, CheckReadGap, DeferredLogRead, HeadCheckEvidence, HeadCheckRead,
-    head_check_evidence, unmoved_red_base,
+    BaseComparison, BaseTipOutcome, CheckReadGap, DeferredLogRead, HeadCheckEvidence,
+    HeadCheckRead, head_check_evidence, unmoved_red_base,
 };
 use super::{admission, ledger, verdict};
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment};
@@ -142,19 +142,13 @@ pub(in crate::executor::automation::vcs::pr) fn red_base_wait<
         failed,
         deadline_ms,
     ) {
-        Ok(Some(evidence)) if evidence["path"] == "known_red_base" => {
-            return Ok(Some((
-                format!(
-                    "base_red: required failures also fail on current base {}, so no repair agent runs",
-                    evidence["landed_base"]
-                ),
-                PrAutoFixBaseRed::from_base_tip_evidence(&evidence),
-            )));
-        }
-        Ok(Some(evidence))
-            if evidence["path"] == "base_refresh" && recorded_base_red(host, auto_fix, head) =>
-        {
-            return Ok(None);
+        Ok(Some(evidence)) => {
+            if let Some(record) = evidence.red_record() {
+                return Ok(Some((evidence.base_red_reason(), Some(record))));
+            }
+            if recorded_base_red(host, auto_fix, head) {
+                return Ok(None);
+            }
         }
         Err(CheckReadGap::Deferred(deferred)) => return Err(deferred),
         _ => {}
@@ -601,7 +595,7 @@ pub(in crate::executor::automation::vcs::pr) fn base_tip_checks<
     status: &PullRequestStatus,
     failed: &[(Option<String>, String)],
     deadline_ms: Option<u64>,
-) -> Result<Option<Value>, CheckReadGap> {
+) -> Result<Option<BaseTipOutcome>, CheckReadGap> {
     let workspace = Path::new(workspace_path);
     let Some(head) = status.head_sha.as_deref() else {
         return Ok(None);
