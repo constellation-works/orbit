@@ -12,7 +12,13 @@ use orbit_core::app::task;
 use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::WorkspaceRuntimeBinding;
-use orbit_types::task::{TaskComplexity, TaskStatus};
+use orbit_store::contract::{TaskDocumentUpdateParams, TaskHistoryUpdateParams};
+use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
+use orbit_types::task::{
+    CREW_ASSIGNED_EVENT, CrewAssignmentCause, CrewAssignmentState, CrewSource,
+    RecordedCrewAssignment, TASK_COMMENTS_FILE_NAME, TaskComment, TaskCommentRowV2, TaskComplexity,
+    TaskDecision, TaskHistoryEntry, TaskStatus,
+};
 use orbit_types::telemetry::{ProviderLimitObservation, ProviderLimitSource};
 use orbit_types::workflow::{JobRunState, JobRunTrigger};
 use serde_json::{Value, json};
@@ -777,6 +783,69 @@ fn an_auto_task_explicit_crew_is_reassigned_when_its_provider_is_limited() {
         assert!(warning.contains(named), "warning names {named}: {warning}");
     }
 
+    // The atomic write tags the `crew_assigned` history entry with the typed
+    // cause at the warning comment's timestamp, keeping the existing note and
+    // before/after state. Records without a cause omit `"cause"` on the wire.
+    let history = task::get_task_history(&runtime, &task).unwrap();
+    let typed_reassignments: Vec<_> = history
+        .iter()
+        .filter_map(|entry| {
+            RecordedCrewAssignment::from_entry(entry)
+                .filter(|recorded| {
+                    recorded.cause == Some(CrewAssignmentCause::ProviderLimitReassignment)
+                })
+                .map(|recorded| (entry, recorded))
+        })
+        .collect();
+    assert_eq!(typed_reassignments.len(), 1, "{history:?}");
+    let (reassignment_entry, recorded) = &typed_reassignments[0];
+    assert_eq!(reassignment_entry.event, CREW_ASSIGNED_EVENT);
+    assert_eq!(reassignment_entry.at, warnings[0].at);
+    assert_eq!(
+        RecordedCrewAssignment::latest_cause_at(
+            &history,
+            CrewAssignmentCause::ProviderLimitReassignment
+        ),
+        Some(warnings[0].at)
+    );
+    assert!(
+        reassignment_entry
+            .note
+            .as_deref()
+            .unwrap_or_default()
+            .starts_with(
+                "assigned crew `sol` from pool:hard (provider-limit reassignment from `opus`: "
+            ),
+        "{reassignment_entry:?}"
+    );
+    assert_eq!(
+        *recorded,
+        RecordedCrewAssignment::new(
+            CrewAssignmentState::new(Some("opus".into()), Some(CrewSource::Explicit)),
+            CrewAssignmentState::new(
+                Some("sol".into()),
+                Some(CrewSource::Pool(TaskComplexity::Hard)),
+            ),
+        )
+        .with_cause(CrewAssignmentCause::ProviderLimitReassignment)
+    );
+    let typed_json = serde_json::to_value(recorded).unwrap();
+    assert_eq!(typed_json["cause"], "provider_limit_reassignment");
+    let plain_record = RecordedCrewAssignment::new(
+        CrewAssignmentState::new(Some("opus".into()), Some(CrewSource::Explicit)),
+        CrewAssignmentState::new(
+            Some("sol".into()),
+            Some(CrewSource::Pool(TaskComplexity::Hard)),
+        ),
+    );
+    let plain_json = serde_json::to_value(&plain_record).unwrap();
+    assert!(
+        plain_json.get("cause").is_none(),
+        "records without a cause keep the existing serialized shape: {plain_json}"
+    );
+    let restored_plain: RecordedCrewAssignment = serde_json::from_value(plain_json).unwrap();
+    assert_eq!(restored_plain, plain_record);
+
     // A second admission uses the reassigned crew and warns only once.
     let admitted = fx.replay_admission(json!({ "task_ids": [task] }));
     assert_eq!(admitted["crew"], "sol", "{admitted}");
@@ -789,7 +858,37 @@ fn an_auto_task_explicit_crew_is_reassigned_when_its_provider_is_limited() {
         1
     );
 
-    // An operator crew change after the warning is left alone.
+    // Rewording the display comment does not weaken the typed reassignment:
+    // an operator crew change after it is still respected by planning and
+    // admission.
+    let registry = TaskRegistryStore::open(&task_registry_path(&runtime.global_root())).unwrap();
+    let comments_path = registry
+        .canonical_task_bundle_path(&runtime.workspace_id().unwrap(), &task)
+        .unwrap()
+        .join(TASK_COMMENTS_FILE_NAME);
+    let reworded_comments = std::fs::read_to_string(&comments_path)
+        .unwrap()
+        .lines()
+        .map(|line| {
+            let mut row: TaskCommentRowV2 = serde_json::from_str(line).unwrap();
+            row.body = row
+                .body
+                .replace("Provider-limit reassignment:", "Reworded display notice:");
+            serde_json::to_string(&row).unwrap()
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n";
+    std::fs::write(&comments_path, reworded_comments).unwrap();
+    assert!(
+        task::get_task_comments(&runtime, &task)
+            .unwrap()
+            .iter()
+            .all(|comment| !comment.message.starts_with("Provider-limit reassignment:")),
+        "fixture reworded the display comment so only typed history remains"
+    );
+
+    // An operator crew change after the typed reassignment is left alone.
     task::update_task_with_identity(
         &runtime,
         &task,
@@ -803,13 +902,310 @@ fn an_auto_task_explicit_crew_is_reassigned_when_its_provider_is_limited() {
     .unwrap();
     let admitted = fx.replay_admission(json!({ "task_ids": [task] }));
     assert_eq!(admitted["crew"], "opus", "{admitted}");
-    assert_eq!(
-        task::get_task(&runtime, &task).unwrap().crew.as_deref(),
-        Some("opus")
-    );
+    let stored = task::get_task(&runtime, &task).unwrap();
+    assert_eq!(stored.crew.as_deref(), Some("opus"));
+    assert_eq!(stored.crew_source, Some(CrewSource::Explicit));
     let entry = fx.readiness(&task);
     assert_eq!(entry["eligible"], false, "{entry}");
     assert_eq!(entry["reason"], "provider_limit", "{entry}");
+
+    // The reassignment's own same-timestamp history event does not count as an
+    // override in planning or locked revalidation.
+    let same_ts = fx.filed_task(
+        Some("opus"),
+        &["auto-task:ux-review-ui"],
+        "file:auto-same-timestamp.txt",
+    );
+    let prior_reassignment_at = Utc::now() + Duration::seconds(1);
+    runtime
+        .stores()
+        .task_history()
+        .update_task_history(
+            &same_ts.id,
+            TaskHistoryUpdateParams {
+                actor: "system".into(),
+                append_history: vec![TaskHistoryEntry {
+                    at: prior_reassignment_at,
+                    by: "system".into(),
+                    event: CREW_ASSIGNED_EVENT.into(),
+                    note: Some(
+                        "assigned crew `sol` from pool:hard \
+                         (provider-limit reassignment from `opus`: claude five_hour)"
+                            .into(),
+                    ),
+                    from_status: None,
+                    to_status: None,
+                    operation_id: None,
+                    decision: Some(TaskDecision::CrewAssignment(
+                        RecordedCrewAssignment::new(
+                            CrewAssignmentState::new(
+                                Some("opus".into()),
+                                Some(CrewSource::Explicit),
+                            ),
+                            CrewAssignmentState::new(
+                                Some("sol".into()),
+                                Some(CrewSource::Pool(TaskComplexity::Hard)),
+                            ),
+                        )
+                        .with_cause(CrewAssignmentCause::ProviderLimitReassignment),
+                    )),
+                    surface: None,
+                    caller: None,
+                }],
+                append_comments: vec![TaskComment {
+                    at: prior_reassignment_at,
+                    by: "system".into(),
+                    message: "Reworded display notice: crew moved from opus to sol.".into(),
+                    operation_id: None,
+                }],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let entry = fx.readiness(&same_ts.id);
+    assert_eq!(entry["eligible"], true, "{entry}");
+    let admitted = fx.replay_admission(json!({ "task_ids": [same_ts.id] }));
+    assert_eq!(admitted["crew"], "sol", "{admitted}");
+    let stored = task::get_task(&runtime, &same_ts.id).unwrap();
+    assert_eq!(stored.crew.as_deref(), Some("sol"));
+    assert_eq!(
+        stored.crew_source,
+        Some(CrewSource::Pool(TaskComplexity::Hard))
+    );
+
+    // Locked revalidation refuses to persist a planned reassignment when a
+    // typed reassignment and later operator crew assignment land before the
+    // write lock, even with no legacy warning prefix.
+    let revalidated = fx.filed_task(
+        Some("opus"),
+        &["auto-task:ux-review-ui"],
+        "file:auto-locked-revalidation.txt",
+    );
+    let hook_ran = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let hook_ran_in_hook = std::sync::Arc::clone(&hook_ran);
+    let runtime_in_hook = fx.runtime();
+    let revalidated_id = revalidated.id.clone();
+    orbit_core::test_support::with_crew_selection_checkpoint(
+        move || {
+            hook_ran_in_hook.store(true, std::sync::atomic::Ordering::SeqCst);
+            let reassigned_at = Utc::now() + Duration::seconds(1);
+            let override_at = reassigned_at + Duration::seconds(1);
+            runtime_in_hook
+                .stores()
+                .task_history()
+                .update_task_history(
+                    &revalidated_id,
+                    TaskHistoryUpdateParams {
+                        actor: "system".into(),
+                        append_history: vec![
+                            TaskHistoryEntry {
+                                at: reassigned_at,
+                                by: "system".into(),
+                                event: CREW_ASSIGNED_EVENT.into(),
+                                note: Some(
+                                    "assigned crew `sol` from pool:hard \
+                                     (provider-limit reassignment from `opus`: claude five_hour)"
+                                        .into(),
+                                ),
+                                from_status: None,
+                                to_status: None,
+                                operation_id: None,
+                                decision: Some(TaskDecision::CrewAssignment(
+                                    RecordedCrewAssignment::new(
+                                        CrewAssignmentState::new(
+                                            Some("opus".into()),
+                                            Some(CrewSource::Explicit),
+                                        ),
+                                        CrewAssignmentState::new(
+                                            Some("sol".into()),
+                                            Some(CrewSource::Pool(TaskComplexity::Hard)),
+                                        ),
+                                    )
+                                    .with_cause(CrewAssignmentCause::ProviderLimitReassignment),
+                                )),
+                                surface: None,
+                                caller: None,
+                            },
+                            TaskHistoryEntry {
+                                at: override_at,
+                                by: "codex".into(),
+                                event: CREW_ASSIGNED_EVENT.into(),
+                                note: Some(
+                                    "crew changed from `sol` to `opus` via explicit name".into(),
+                                ),
+                                from_status: None,
+                                to_status: None,
+                                operation_id: None,
+                                decision: Some(TaskDecision::CrewAssignment(
+                                    RecordedCrewAssignment::new(
+                                        CrewAssignmentState::new(
+                                            Some("sol".into()),
+                                            Some(CrewSource::Pool(TaskComplexity::Hard)),
+                                        ),
+                                        CrewAssignmentState::new(
+                                            Some("opus".into()),
+                                            Some(CrewSource::Explicit),
+                                        ),
+                                    ),
+                                )),
+                                surface: None,
+                                caller: None,
+                            },
+                        ],
+                        append_comments: vec![TaskComment {
+                            at: reassigned_at,
+                            by: "system".into(),
+                            message: "Reworded display notice: crew moved from opus to sol.".into(),
+                            operation_id: None,
+                        }],
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+        },
+        || fx.replay_admission(json!({ "task_ids": [revalidated.id] })),
+    );
+    assert!(
+        hook_ran.load(std::sync::atomic::Ordering::SeqCst),
+        "admission reached the selection checkpoint before locked revalidation"
+    );
+    assert!(
+        task::get_task_comments(&runtime, &revalidated.id)
+            .unwrap()
+            .iter()
+            .all(|comment| !comment.message.starts_with("Provider-limit reassignment:")),
+        "locked revalidation refused the reassignment warning"
+    );
+    assert_eq!(
+        task::get_task_history(&runtime, &revalidated.id)
+            .unwrap()
+            .iter()
+            .filter(|entry| {
+                RecordedCrewAssignment::from_entry(entry).is_some_and(|recorded| {
+                    recorded.cause == Some(CrewAssignmentCause::ProviderLimitReassignment)
+                })
+            })
+            .count(),
+        1,
+        "locked revalidation did not append a second typed reassignment"
+    );
+    assert_ne!(
+        task::get_task(&runtime, &revalidated.id)
+            .unwrap()
+            .crew_source,
+        Some(CrewSource::Pool(TaskComplexity::Hard)),
+        "locked revalidation did not overwrite crew_source to pool:hard"
+    );
+
+    // An old fixture without `cause` still respects a later operator override
+    // through the legacy warning-prefix fallback, while its same-timestamp
+    // reassignment entry does not count as an override.
+    let legacy = fx.filed_task(
+        Some("opus"),
+        &["auto-task:ux-review-ui"],
+        "file:auto-legacy-fallback.txt",
+    );
+    let legacy_created_at = task::get_task_history(&runtime, &legacy.id)
+        .unwrap()
+        .iter()
+        .map(|entry| entry.at)
+        .max()
+        .unwrap();
+    let legacy_at = Utc::now().max(legacy_created_at + Duration::microseconds(1));
+    runtime
+        .stores()
+        .task_history()
+        .update_task_history(
+            &legacy.id,
+            TaskHistoryUpdateParams {
+                actor: "system".into(),
+                append_history: vec![TaskHistoryEntry {
+                    at: legacy_at,
+                    by: "system".into(),
+                    event: CREW_ASSIGNED_EVENT.into(),
+                    note: Some(
+                        "assigned crew `sol` from pool:hard \
+                         (provider-limit reassignment from `opus`: claude five_hour)"
+                            .into(),
+                    ),
+                    from_status: None,
+                    to_status: None,
+                    operation_id: None,
+                    decision: Some(TaskDecision::CrewAssignment(RecordedCrewAssignment::new(
+                        CrewAssignmentState::new(Some("opus".into()), Some(CrewSource::Explicit)),
+                        CrewAssignmentState::new(
+                            Some("sol".into()),
+                            Some(CrewSource::Pool(TaskComplexity::Hard)),
+                        ),
+                    ))),
+                    surface: None,
+                    caller: None,
+                }],
+                append_comments: vec![TaskComment {
+                    at: legacy_at,
+                    by: "system".into(),
+                    message: "Provider-limit reassignment: warning: crew `opus` \
+                        (provider claude) is gated by claude five_hour at 93% (limit 90%); \
+                        reassigned to crew `sol` from the hard complexity pool."
+                        .into(),
+                    operation_id: None,
+                }],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        RecordedCrewAssignment::latest_cause_at(
+            &task::get_task_history(&runtime, &legacy.id).unwrap(),
+            CrewAssignmentCause::ProviderLimitReassignment
+        ),
+        None
+    );
+    let entry = fx.readiness(&legacy.id);
+    assert_eq!(
+        entry["eligible"], true,
+        "legacy same-timestamp crew_assigned does not count as an override: {entry}"
+    );
+    runtime
+        .stores()
+        .task_documents()
+        .update_task_document(
+            &legacy.id,
+            TaskDocumentUpdateParams {
+                actor: "system".into(),
+                crew: Some(Some("sol".into())),
+                crew_source: Some(Some(CrewSource::Pool(TaskComplexity::Hard))),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    task::update_task_with_identity(
+        &runtime,
+        &legacy.id,
+        TaskUpdateParams {
+            crew: Some(Some("opus".to_string())),
+            ..Default::default()
+        },
+        Some("codex".to_string()),
+        None,
+    )
+    .unwrap();
+    let entry = fx.readiness(&legacy.id);
+    assert_eq!(entry["eligible"], false, "{entry}");
+    assert_eq!(entry["reason"], "provider_limit", "{entry}");
+    let admitted = fx.replay_admission(json!({ "task_ids": [legacy.id] }));
+    assert_eq!(admitted["crew"], "opus", "{admitted}");
+    let stored = task::get_task(&runtime, &legacy.id).unwrap();
+    assert_eq!(stored.crew.as_deref(), Some("opus"));
+    assert_eq!(stored.crew_source, Some(CrewSource::Explicit));
+    assert_eq!(
+        task::get_task_comments(&runtime, &legacy.id)
+            .unwrap()
+            .iter()
+            .filter(|comment| comment.message.starts_with("Provider-limit reassignment:"))
+            .count(),
+        1
+    );
 
     // A non-auto-task task with the same explicit gated crew is unchanged.
     let plain = fx.filed_task(Some("opus"), &[], "file:auto-plain.txt");

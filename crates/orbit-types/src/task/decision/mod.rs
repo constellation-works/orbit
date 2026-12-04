@@ -39,8 +39,8 @@ pub use code_scanning::{
     CodeScanningGroupEvidenceError,
 };
 pub use crew_assignment::{
-    CREW_ASSIGNED_EVENT, CREW_REDRAWN_EVENT, CrewAssignmentField, CrewAssignmentState,
-    RecordedCrewAssignment,
+    CREW_ASSIGNED_EVENT, CREW_REDRAWN_EVENT, CrewAssignmentCause, CrewAssignmentField,
+    CrewAssignmentState, RecordedCrewAssignment,
 };
 pub use desktop::{DesktopMutationReceipt, DesktopMutationReceiptError};
 pub use publication::{

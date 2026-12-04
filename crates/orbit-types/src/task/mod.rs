@@ -57,7 +57,7 @@ pub use decision::{
     CiFailureExcerptSignature, CiFailureIdentity, CiFailureIdentityError, CiFailureSource,
     CodeScanningAlertDisposition, CodeScanningAlertEvidence, CodeScanningAlertEvidenceError,
     CodeScanningDispositionEntry, CodeScanningDispositionReport, CodeScanningGroupEvidence,
-    CodeScanningGroupEvidenceError, CrewAssignmentField, CrewAssignmentState,
+    CodeScanningGroupEvidenceError, CrewAssignmentCause, CrewAssignmentField, CrewAssignmentState,
     DECISION_ANSWERED_EVENT, DECISION_APPLIED_EVENT, DECISION_APPLY_UNKNOWN_GRACE_SECS,
     DECISION_DIGEST_EXPIRY_WINDOW_HOURS, DECISION_MODEL_CONFIRMED_EVENT, DECISION_REOPENED_EVENT,
     DECISION_REQUESTED_EVENT, DECISION_SUPERSEDED_EVENT, DECISION_TOKEN_CONSUMED_EVENT,
