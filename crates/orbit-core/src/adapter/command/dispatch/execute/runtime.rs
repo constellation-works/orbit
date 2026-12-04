@@ -4,7 +4,9 @@
 use orbit_common::observability::audit_id::audit_execution_id;
 use orbit_common::{Env, NoticeRefusalCode, OrbitError};
 use orbit_tools::{ToolContext, ToolExecutionKind};
-use orbit_types::tool::{ToolSessionContext, is_tool_family_operation, tool_family};
+use orbit_types::tool::{
+    ToolSessionContext, is_tool_family_operation, tool_family, tool_family_action,
+};
 use serde_json::Value;
 use std::path::Path;
 
@@ -165,10 +167,15 @@ impl OrbitRuntime {
         }
         // A family call names its action; from here on the call is that
         // action's operation, which authorization, routing and the audit row
-        // key on. A family operation's own name is not a tool. A refusal here
-        // is this caller's to audit, under the name it gave.
+        // key on. A family operation's own name, or a `family:action` name,
+        // is not a tool: either is refused with the family call that reaches
+        // the operation. A refusal here is this caller's to audit, under the
+        // name it gave.
         let operation;
-        let input = if tool_family(name).is_some() || is_tool_family_operation(name) {
+        let input = if tool_family(name).is_some()
+            || is_tool_family_operation(name)
+            || tool_family_action(name).is_some()
+        {
             match self.tool_registry().resolve_tool_call(name, input.clone()) {
                 Ok((resolved, resolved_input)) => {
                     operation = resolved;
