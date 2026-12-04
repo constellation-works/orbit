@@ -2,9 +2,11 @@
 
 use orbit_common::OrbitError;
 use orbit_mcp::{McpHost, OrbitToolServer, canonical_mcp_tool_definitions};
-use orbit_types::tool::{McpToolDefinition, ToolSessionContext};
+use orbit_types::tool::{
+    McpToolDefinition, McpToolScope, ToolParam, ToolSchema, ToolSessionContext,
+};
 use rmcp::ServiceExt;
-use rmcp::model::ClientConfig;
+use rmcp::model::{ClientConfig, Tool};
 use serde_json::Value;
 use std::sync::Arc;
 use tokio::io::duplex;
@@ -21,25 +23,43 @@ impl McpHost for Surface {
     }
 }
 
+struct AbbreviationHost;
+
+impl McpHost for AbbreviationHost {
+    fn list_mcp_tool_definitions(&self) -> Result<Vec<McpToolDefinition>, OrbitError> {
+        Ok(vec![McpToolDefinition::new(
+            ToolSchema {
+                name: "demo.abbreviations".to_string(),
+                description: "Synthetic tool for e.g. property descriptions.".to_string(),
+                parameters: vec![
+                    string_param("digit_hint", "Min age (e.g. 90m, 36h, 3d)."),
+                    string_param(
+                        "backtick_hint",
+                        "Per-kind status tokens (e.g. `task:open`).",
+                    ),
+                    string_param("uppercase_hint", "Start time (e.g. RFC 3339)."),
+                    string_param("unbracketed_hint", "Status filter, e.g. `task:open`. More."),
+                    string_param(
+                        "multi_sentence",
+                        "Window end (e.g. 24h). Extra details follow.",
+                    ),
+                    string_param("ie_hint", "Timeout (i.e. 30s). Extra details follow."),
+                ],
+                builtin: false,
+            },
+            McpToolScope::Global,
+        )])
+    }
+
+    fn call_tool(&self, _: &str, _: Value, _: ToolSessionContext) -> Result<Value, OrbitError> {
+        unreachable!("read-only tools/list test")
+    }
+}
+
 #[tokio::test]
 async fn descriptions_cover_brackets_and_enum_lists() {
-    let server = OrbitToolServer::new(Arc::new(Surface));
-    let (client_io, server_io) = duplex(1024 * 1024);
-    let task = tokio::spawn(async move {
-        server
-            .serve(tokio::io::split(server_io))
-            .await
-            .expect("server")
-            .waiting()
-            .await
-            .expect("wait");
-    });
-    let client = ClientConfig::default()
-        .serve(tokio::io::split(client_io))
-        .await
-        .expect("client");
-    let listed = client.peer().list_tools(None).await.expect("tools/list");
-    for tool in &listed.tools {
+    let tools = list_advertised_tools(Arc::new(Surface)).await;
+    for tool in &tools {
         let Some(properties) = tool
             .input_schema
             .get("properties")
@@ -124,8 +144,88 @@ async fn descriptions_cover_brackets_and_enum_lists() {
                     tool.name
                 );
             }
+            if tool.name.as_ref() == "orbit_attention" && field == "older_than" {
+                assert!(
+                    description.contains("90m, 36h, 3d")
+                        && description != "See `orbit tool show` for details.",
+                    "{}.{field}: {description}",
+                    tool.name
+                );
+            }
+            if tool.name.as_ref() == "orbit_search" && field == "status" {
+                assert!(
+                    description.contains("`task:open`")
+                        && description != "See `orbit tool show` for details.",
+                    "{}.{field}: {description}",
+                    tool.name
+                );
+            }
         }
     }
+}
+
+#[tokio::test]
+async fn complete_first_clause_with_eg_is_not_replaced_by_generic_pointer() {
+    let tools = list_advertised_tools(Arc::new(AbbreviationHost)).await;
+    let tool = tools
+        .iter()
+        .find(|tool| tool.name.as_ref() == "demo_abbreviations")
+        .expect("demo_abbreviations tool");
+    let properties = tool
+        .input_schema
+        .get("properties")
+        .and_then(Value::as_object)
+        .expect("properties");
+    let expected = [
+        ("digit_hint", "Min age (e.g. 90m, 36h, 3d)."),
+        (
+            "backtick_hint",
+            "Per-kind status tokens (e.g. `task:open`).",
+        ),
+        ("uppercase_hint", "Start time (e.g. RFC 3339)."),
+        ("unbracketed_hint", "Status filter, e.g. `task:open`."),
+        ("multi_sentence", "Window end (e.g. 24h)."),
+        ("ie_hint", "Timeout (i.e. 30s)."),
+    ];
+    for (field, want) in expected {
+        let got = properties
+            .get(field)
+            .and_then(|property| property.get("description"))
+            .and_then(Value::as_str)
+            .unwrap_or_else(|| panic!("missing description for {field}"));
+        assert_ne!(got, "See `orbit tool show` for details.", "{field}: {got}");
+        assert_eq!(got, want, "{field}");
+    }
+}
+
+async fn list_advertised_tools(host: Arc<dyn McpHost>) -> Vec<Tool> {
+    let server = OrbitToolServer::new(host);
+    let (client_io, server_io) = duplex(1024 * 1024);
+    let task = tokio::spawn(async move {
+        server
+            .serve(tokio::io::split(server_io))
+            .await
+            .expect("server")
+            .waiting()
+            .await
+            .expect("wait");
+    });
+    let client = ClientConfig::default()
+        .serve(tokio::io::split(client_io))
+        .await
+        .expect("client");
+    let listed = client.peer().list_tools(None).await.expect("tools/list");
     client.cancel().await.expect("close");
     task.await.expect("server task");
+    listed.tools
+}
+
+fn string_param(name: &str, description: &str) -> ToolParam {
+    ToolParam {
+        name: name.to_string(),
+        description: description.to_string(),
+        param_type: "string".to_string(),
+        required: false,
+        enum_values: Vec::new(),
+    }
 }

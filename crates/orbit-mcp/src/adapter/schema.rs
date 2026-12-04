@@ -456,33 +456,52 @@ fn first_sentence(text: &str) -> &str {
 }
 
 /// Split on sentence-ending periods: a `.` followed by an uppercase letter,
-/// a digit or a backtick, so dotted names and abbreviations stay whole.
+/// a digit or a backtick, so dotted names, Latin abbreviations and parenthesized
+/// or code spans stay whole.
 fn split_sentences(text: &str) -> Vec<String> {
     let trimmed = text.trim();
     let mut sentences = Vec::new();
     let mut start = 0usize;
     let bytes = trimmed.as_bytes();
+    let mut brackets = Vec::new();
+    let mut in_backtick = false;
     let mut index = 0usize;
     while index < bytes.len() {
-        if bytes[index] == b'.' {
-            let mut next = index + 1;
-            while next < bytes.len() && bytes[next] == b' ' {
-                next += 1;
-            }
-            if next > index + 1
-                && next < bytes.len()
-                && (bytes[next].is_ascii_uppercase()
-                    || bytes[next].is_ascii_digit()
-                    || bytes[next] == b'`')
-            {
-                let sentence = trimmed[start..=index].trim();
-                if !sentence.is_empty() {
-                    sentences.push(sentence.to_string());
+        match bytes[index] {
+            b'`' => in_backtick = !in_backtick,
+            b'(' | b'[' | b'{' if !in_backtick => brackets.push(bytes[index]),
+            b')' | b']' | b'}' if !in_backtick => {
+                let expected = match bytes[index] {
+                    b')' => b'(',
+                    b']' => b'[',
+                    _ => b'{',
+                };
+                if brackets.last() == Some(&expected) {
+                    brackets.pop();
                 }
-                start = next;
-                index = next;
-                continue;
             }
+            b'.' if !in_backtick && brackets.is_empty() => {
+                let mut next = index + 1;
+                while next < bytes.len() && bytes[next] == b' ' {
+                    next += 1;
+                }
+                if next > index + 1
+                    && next < bytes.len()
+                    && (bytes[next].is_ascii_uppercase()
+                        || bytes[next].is_ascii_digit()
+                        || bytes[next] == b'`')
+                    && !ends_with_abbreviation(&trimmed[..=index])
+                {
+                    let sentence = trimmed[start..=index].trim();
+                    if !sentence.is_empty() {
+                        sentences.push(sentence.to_string());
+                    }
+                    start = next;
+                    index = next;
+                    continue;
+                }
+            }
+            _ => {}
         }
         index += 1;
     }
@@ -491,6 +510,23 @@ fn split_sentences(text: &str) -> Vec<String> {
         sentences.push(tail.to_string());
     }
     sentences
+}
+
+/// Latin abbreviations (`e.g.`, `i.e.`) introduce examples or clarifications and
+/// never terminate a sentence.
+fn ends_with_abbreviation(prefix: &str) -> bool {
+    let bytes = prefix.as_bytes();
+    if bytes.len() < 4 {
+        return false;
+    }
+    let tail = &bytes[bytes.len() - 4..];
+    if !(tail.eq_ignore_ascii_case(b"e.g.") || tail.eq_ignore_ascii_case(b"i.e.")) {
+        return false;
+    }
+    prefix[..bytes.len() - 4]
+        .chars()
+        .next_back()
+        .is_none_or(|ch| !ch.is_ascii_alphanumeric() && ch != '.')
 }
 
 fn is_complete_candidate(head: &str) -> bool {
