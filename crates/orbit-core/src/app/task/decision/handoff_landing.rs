@@ -13,7 +13,7 @@ use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::EXTERNAL_MERGE_SETTLED_EVENT;
 use crate::app::task::{PullRequestMergeAttribution, audited_forge_merge};
-use crate::app::task::{TaskJobPort, TaskRecordUpdateParams, TaskRecords, TaskReviewPort};
+use crate::app::task::{TaskPublicationPort, TaskRecordUpdateParams, TaskRecords, TaskReviewPort};
 use crate::runtime::task_pr_forge::PullRequestMergeOutcome;
 
 /// The audit step an operator's handoff landing decision names; its row's run

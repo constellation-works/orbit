@@ -82,7 +82,10 @@ mod handoff_claim;
 mod helpers;
 mod human_format;
 mod input;
-mod job_port;
+mod job_crew_port;
+mod job_dispatch_port;
+mod job_publication_port;
+mod job_run_read_port;
 mod json;
 mod legacy_decision;
 mod light_delivery;
@@ -280,9 +283,10 @@ pub(crate) use helpers::{
 };
 pub(crate) use human_format::human_task_format_warnings;
 pub(crate) use input::parse_artifacts;
-pub(crate) use job_port::{
-    CrewPools, DeliveryCompletion, NativePublicationIdentity, TaskJobPort, TaskPageRunReads,
-};
+pub(crate) use job_crew_port::{CrewPools, TaskCrewPoolPort};
+pub(crate) use job_dispatch_port::TaskDispatchPort;
+pub(crate) use job_publication_port::{NativePublicationIdentity, TaskPublicationPort};
+pub(crate) use job_run_read_port::{DeliveryCompletion, TaskPageRunReads, TaskRunReadPort};
 pub(crate) use json::serialize_task;
 pub(crate) use light_delivery::owner_light_delivery;
 pub(crate) use light_delivery::{

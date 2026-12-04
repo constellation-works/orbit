@@ -12,7 +12,7 @@ use super::listing::{eligible, list};
 use super::pilot::PilotRequestMode;
 use super::show::show;
 use super::write::TaskWriteOutput;
-use super::{TaskJobPort, TaskReviewPort, ToolCall};
+use super::{TaskDispatchPort, TaskReviewPort, ToolCall};
 use crate::OrbitRuntime;
 use crate::app::port::{TaskJob, TaskReview};
 use crate::app::task;

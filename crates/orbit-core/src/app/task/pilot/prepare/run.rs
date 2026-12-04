@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::TaskListFilter;
-use crate::app::task::{TaskAutomationPort, TaskJobPort};
+use crate::app::task::{TaskAutomationPort, TaskDispatchPort};
 use crate::application::contracts::PilotTaskReservation;
 
 use super::super::input::{bounded_usize, requested_workspace_root, string_array};
@@ -116,7 +116,7 @@ pub(crate) fn prepare(
     // Shared with delivery admission: the workspace's own ship mode decides
     // whether a task would take the PR route.
     let ship_mode = runtime.automatic_delivery_ship_mode();
-    let forge = <crate::app::port::TaskJob<'_> as TaskJobPort>::PrForge::default();
+    let forge = <crate::app::port::TaskJob<'_> as TaskDispatchPort>::PrForge::default();
     let forge_refused = |tags: &[String]| {
         crate::app::port::TaskJob(runtime).pr_route_lacks_forge(&forge, tags, ship_mode)
     };

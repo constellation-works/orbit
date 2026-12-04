@@ -26,7 +26,7 @@ use serde_json::json;
 use super::TaskRecordUpdateParams;
 use crate::OrbitRuntime;
 use crate::app::task;
-use crate::app::task::{TaskJobPort, TaskRecords};
+use crate::app::task::{TaskCrewPoolPort, TaskRecords};
 use crate::application::contracts::FINDING_VERIFICATION_JOB;
 use crate::application::contracts::InspectionPool;
 

@@ -26,7 +26,7 @@ use super::input::{
     parse_optional_task_origin, parse_relations, parse_task_type,
 };
 use super::pilot::{TaskPilotRefusal, TaskPilotSubmitError};
-use super::{TaskJobPort, TaskResidentTicket, ToolCaller};
+use super::{TaskDispatchPort, TaskResidentTicket, ToolCaller};
 use crate::OrbitRuntime;
 use crate::app::port::TaskJob;
 use crate::app::task::{self, parse_task_status};

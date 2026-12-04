@@ -20,7 +20,7 @@ use super::persistence::owner_publication_revision;
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::unsettled_claim_reason;
-use crate::app::task::{TaskJobPort, TaskReviewPort};
+use crate::app::task::{TaskPublicationPort, TaskReviewPort};
 use crate::runtime::task_pr_forge::{ForgePullRequest, MergedPullRequest};
 
 /// A task that may settle, with the PRs that may have delivered it.

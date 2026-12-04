@@ -54,7 +54,7 @@ use serde_json::{Value, json};
 use crate::OrbitRuntime;
 use crate::app::task::PILOT_WARNING_TRIAGED_EVENT;
 use crate::app::task::TaskUpdateParams;
-use crate::app::task::{self, SourceGit, TaskAutomationPort, TaskJobPort};
+use crate::app::task::{self, SourceGit, TaskAutomationPort, TaskRunReadPort};
 
 /// The hold reason, and the admission classification, for a proposed task
 /// whose latest pilot assessment is `verified_no_diff`.

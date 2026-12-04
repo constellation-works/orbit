@@ -10,7 +10,7 @@ use serde_json::Value;
 use super::projection::{TaskListProjection, task_detail_json};
 use super::{
     DashboardAction, DashboardWrite, Outcome, PageRead, PageSelection, Read, RowRead, RowsRead,
-    ScreenedWrite, TaskJobPort, TaskPageRunReads, TaskPages,
+    ScreenedWrite, TaskPageRunReads, TaskPages, TaskRunReadPort,
 };
 use crate::OrbitRuntime;
 use crate::app::task;

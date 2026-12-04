@@ -49,7 +49,7 @@ use super::baseline_repair::{RepairIndex, RepairLink};
 use super::{SYSTEM_ACTOR_LABEL, TaskRecordUpdateParams};
 use crate::OrbitRuntime;
 use crate::app::task;
-use crate::app::task::{TaskJobPort, TaskRecords};
+use crate::app::task::{TaskDispatchPort, TaskRecords};
 use crate::application::contracts::EngineHostPort;
 
 /// The job a clock tick dispatches to check holds whose base moved to a tip

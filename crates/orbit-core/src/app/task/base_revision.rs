@@ -4,13 +4,13 @@
 //! overlays share them.
 //!
 //! They sit in `task` so task code reads them without climbing into a higher
-//! module; the run record comes through [`TaskJobPort::stored_run_state`].
+//! module; the run record comes through [`TaskRunReadPort::stored_run_state`].
 //! `tag_instructions` re-exports the free functions for its older importers.
 
 use serde_json::Value;
 use std::path::Path;
 
-use super::TaskJobPort;
+use super::TaskRunReadPort;
 use crate::OrbitRuntime;
 
 /// The kind of a regular entry in a commit's tree.

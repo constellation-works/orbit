@@ -13,7 +13,7 @@ use super::operator::unsettled_run_with;
 use super::{HandoffReceipt, operator_discard_hint};
 use crate::OrbitRuntime;
 use crate::app::task;
-use crate::app::task::TaskJobPort;
+use crate::app::task::TaskRunReadPort;
 
 /// Refuse a fresh requeue when the stopped local run recorded a worktree
 /// whose uncommitted candidate has not been carried by a supported route.

@@ -15,7 +15,9 @@ use crate::app::task::TriageTarget;
 use crate::app::task::decision::candidate_disposition::open_review_finding_lines;
 use crate::app::task::is_application_consent_actor;
 use crate::app::task::pilot::{PilotAdmissionHold, pilot_assessable_status};
-use crate::app::task::{OwnerQuestionEvidence, TaskJobPort, TaskRecords, TaskReviewPort};
+use crate::app::task::{
+    OwnerQuestionEvidence, TaskDispatchPort, TaskPublicationPort, TaskRecords, TaskReviewPort,
+};
 use crate::app::task::{TaskAddParams, TaskUpdateParams};
 
 /// Apply a one-click option as the human: its rewrite, then its action,

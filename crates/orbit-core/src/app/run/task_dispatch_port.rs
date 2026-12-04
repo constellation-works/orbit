@@ -1,0 +1,192 @@
+//! Job dispatch's side of the task-owned dispatch port [ORB-17936].
+
+use orbit_common::OrbitError;
+use orbit_common::governance::operation::OperationInput;
+use orbit_tools::ReservationOwnerContext;
+use orbit_types::task::DecisionRequest;
+use orbit_types::workflow::{HostValidationGates, JobRunTrigger, ShipMode};
+use serde_json::{Value, json};
+
+use super::TaskPort;
+use super::delivery::{PrForgeCheck, tags_route_through_pr_pipeline};
+use super::pilot_submit::{
+    check_decision_task_pilot, check_explicit_task_pilot, submit_explicit_task_pilot_in_mode,
+};
+use super::{DeliveryRecoveryAuthority, submit_delivery_recovery};
+use crate::app::run::{PipelineSubmission, ROUTINE_DISPATCH_ORBIT_DIR_FIELD};
+use crate::app::task::pilot::{PilotRequestMode, TaskPilotSubmission, TaskPilotSubmitError};
+use crate::app::task::{TaskDispatchPort, ToolCaller};
+use crate::application::contracts::RetryKey;
+
+/// Why a managed run cannot resume a delivery, and what can.
+const RESUME_DELIVERY_REFUSAL: &str = concat!(
+    "managed runs cannot resume deliveries; an operator runs ",
+    "`orbit tool run orbit.task.resume_delivery`, or a resident cycle holding `recover` calls it",
+);
+
+impl TaskDispatchPort for TaskPort<'_> {
+    type PrForge = PrForgeCheck;
+
+    fn task_tool_availability_refusal(
+        &self,
+        tool_name: &str,
+    ) -> Result<Option<String>, OrbitError> {
+        super::granted_tool_refusal(self.0, tool_name)
+    }
+
+    fn implementer_activity_name(&self) -> &'static str {
+        super::IMPLEMENTING_ACTIVITY
+    }
+
+    fn required_tool_implementer_disallow_list(&self) -> Result<Option<Vec<String>>, OrbitError> {
+        super::implementing_activity_disallow_list(self.0)
+    }
+
+    fn unliftable_implementer_requirement(
+        &self,
+        disallow_list: &[String],
+        tool_name: &str,
+    ) -> Option<String> {
+        super::unliftable_required_tool_error(
+            super::IMPLEMENTING_ACTIVITY,
+            disallow_list,
+            tool_name,
+        )
+    }
+
+    fn candidate_validation_gates(&self) -> HostValidationGates {
+        crate::app::run::host_validation_gates(self.0)
+    }
+
+    fn pr_route_lacks_forge(&self, forge: &PrForgeCheck, tags: &[String], mode: ShipMode) -> bool {
+        tags_route_through_pr_pipeline(tags, mode) && forge.require(self.0).is_err()
+    }
+
+    fn submit_routine_run(
+        &self,
+        job_name: &str,
+        mut input: Value,
+        actor: &str,
+        retry_key: Option<RetryKey<'_>>,
+        trigger: JobRunTrigger,
+    ) -> Result<String, OrbitError> {
+        input[ROUTINE_DISPATCH_ORBIT_DIR_FIELD] = json!(self.0.shared_root().to_string_lossy());
+        let submission = PipelineSubmission {
+            retry_key,
+            trigger,
+            ..PipelineSubmission::catalog(job_name, input, Some(actor))
+        };
+        crate::app::run::submit_keyed_pipeline_run(self.0, submission)
+            .map(|(result, _)| result.run_id)
+    }
+
+    fn answer_script_grant_decision(
+        &self,
+        request: &DecisionRequest,
+        answer_id: &str,
+        actor_label: &str,
+        via: &str,
+    ) -> Result<(), OrbitError> {
+        crate::app::run::apply_script_grant_answer(self.0, request, answer_id, actor_label, via)
+    }
+
+    fn reserve_task_locks(
+        &self,
+        input: Value,
+        agent: Option<String>,
+        model: Option<String>,
+        reservation_owner: Option<ReservationOwnerContext>,
+    ) -> Result<Value, OrbitError> {
+        super::reserve_task_locks(self.0, input, agent, model, reservation_owner)
+    }
+
+    fn resume_delivery(
+        &self,
+        caller: ToolCaller<'_>,
+        input: &OperationInput,
+        resident_action_key: Option<&str>,
+        managed_agent: bool,
+    ) -> Result<(Value, Option<String>), OrbitError> {
+        let runtime = self.0;
+        let id = input.required_string("id")?;
+        let run_id = input.required_string("run_id")?;
+        let diagnosis = input.required_string("diagnosis")?;
+        let response = if let Some(key) = resident_action_key {
+            let actor = orbit_types::identity::require_canonical_agent_family(
+                caller.agent.as_deref(),
+                caller.model.as_deref(),
+            )?
+            .ok_or_else(|| {
+                OrbitError::CapabilityDenied(
+                    "delivery recovery requires the cycle run's agent identity".into(),
+                )
+            })?;
+            submit_delivery_recovery(
+                runtime,
+                &id,
+                &run_id,
+                &diagnosis,
+                DeliveryRecoveryAuthority::Resident {
+                    action_key: key,
+                    actor: &actor,
+                },
+            )?
+        } else {
+            // Without a resident cycle only an operator holding the
+            // override may resume; a managed run is refused even when
+            // its session was elevated.
+            if managed_agent {
+                return Err(OrbitError::CapabilityDenied(RESUME_DELIVERY_REFUSAL.into()));
+            }
+            let authority = runtime
+                .admit_operator_operation("orbit.task.resume_delivery", caller.session_context)?;
+            let actor = authority
+                .remote_caller_machine_id
+                .clone()
+                .map_or_else(|| runtime.actor().resolve_write_label(None, None), Ok)?;
+            submit_delivery_recovery(
+                runtime,
+                &id,
+                &run_id,
+                &diagnosis,
+                DeliveryRecoveryAuthority::Operator {
+                    actor: &actor,
+                    provenance: &authority.provenance.to_string(),
+                },
+            )?
+        };
+        Ok((response, Some(id)))
+    }
+
+    fn explicit_pilot_preflight(&self, task_id: &str) -> Result<(), TaskPilotSubmitError> {
+        check_explicit_task_pilot(self.0, task_id)
+    }
+
+    fn decision_pilot_preflight(&self, task_id: &str) -> Result<(), String> {
+        check_decision_task_pilot(self.0, task_id).map_err(|error| error.to_string())
+    }
+
+    fn request_explicit_task_pilot(
+        &self,
+        task_id: &str,
+        actor: Option<&str>,
+        trigger: JobRunTrigger,
+        mode: PilotRequestMode,
+    ) -> Result<TaskPilotSubmission, TaskPilotSubmitError> {
+        submit_explicit_task_pilot_in_mode(self.0, task_id, actor, trigger, mode)
+    }
+
+    fn resume_failed_run(
+        &self,
+        source_run_id: &str,
+        actor: Option<&str>,
+        claim_token: Option<&str>,
+    ) -> Result<String, OrbitError> {
+        crate::app::run::submit_resume_run(self.0, source_run_id, actor, claim_token)
+            .map(|invoke| invoke.run_id)
+    }
+
+    fn live_pilot_run(&self, task_id: &str) -> Result<Option<String>, OrbitError> {
+        crate::app::run::live_task_pilot_run(self.0, task_id)
+    }
+}

@@ -62,7 +62,7 @@ use super::land::{merge_delivery_pull_request, open_delivery_pull_request};
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::{
-    DeliveryCompletion, TaskJobPort, TaskRecordUpdateParams, TaskRecords, TaskReviewPort,
+    DeliveryCompletion, TaskRecordUpdateParams, TaskRecords, TaskReviewPort, TaskRunReadPort,
     TaskWorkspaceAutoPort,
 };
 

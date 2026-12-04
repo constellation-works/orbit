@@ -45,8 +45,8 @@ use super::screened::ScreenedTaskWrite;
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::{
-    PullRequestLinks, TaskAutomationPort, TaskJobPort, TaskOsReadout, TaskRow, task_record_json,
-    task_show_field_json_with_row,
+    PullRequestLinks, TaskAutomationPort, TaskOsReadout, TaskRow, TaskRunReadPort,
+    task_record_json, task_show_field_json_with_row,
 };
 use crate::app::task::{task_status_transition_allowed, task_status_transition_required_field};
 
