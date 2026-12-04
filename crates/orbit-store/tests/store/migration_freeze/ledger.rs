@@ -823,6 +823,10 @@ fn legacy_db_adopts_versioned_ledger() {
                 "migration.v0098".to_string(),
                 "audit_decision_provenance".to_string()
             ),
+            (
+                "migration.v0099".to_string(),
+                "friction_identity".to_string()
+            ),
         ]
     );
 }

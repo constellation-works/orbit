@@ -14,7 +14,7 @@ tags: [friction]
 
 # Friction — Design
 
-Sections 1–3 describe the workspace-scoped feature in use today. Section 4 defines the proposed shared identity. Its public surfaces include the CLI, agent tools, search and the Knowledge dashboard.
+Sections 1–3 describe the workspace-scoped feature in use today. Section 4 describes the stored hub identity and the proposed shared surfaces for the CLI, agent tools, search and the Knowledge dashboard.
 
 ## 1. Current identity and persistence
 
@@ -30,11 +30,15 @@ Rehome to a registered local workspace creates a destination record with its own
 
 The CLI lists reports, search can span local workspaces, and the dashboard lists and opens reports in a workspace context. The HTTP detail and mutation routes take a friction ID interpreted in that context. Stats include counts by status and reporter family, with rates per ten completed tasks. The tag breakdown uses the same task denominator for a family. A report with several tags can contribute to several tag counts. [Web routes](../../../crates/orbit-web/src/api/frictions.rs) · [User guide](../../../website/src/content/docs/how-to/friction.md#read-the-rates)
 
-## 4. Proposed shared report identity
+## 4. Shared report identity
 
-The shared ledger gives each new or migrated report an immutable ID such as `FR-0001`. One sequence per owner hub starts at 1 and continues across workspaces and months. Four digits are the minimum display width, so the sequence continues from `FR-9999` to `FR-10000`. New links use the canonical ID and include the owner context when crossing hubs.
+The owner store gives each new or migrated report an immutable ID such as `FR-0001`. One sequence per owner hub starts at 1 and continues across workspaces and months. Four digits are the minimum display width, so the sequence continues from `FR-9999` to `FR-10000`. The proposed shared links use this ID and include the owner context when crossing hubs.
 
-Each historical (workspace ID, monthly friction ID) pair stays valid as a permanent alias. Reading, updating or resolving a report through that alias acts on the same record as its canonical ID, subject to the same permissions. Reports with the same monthly ID in different workspaces get distinct canonical IDs. Migration preserves each occurrence and both ends of a rehome. Deduplication is deferred. The [shared reporting spec](./specs/shared-reporting.md) defines allocation, ambiguous lookups, cutover and recovery.
+Schema v99 stores each legacy pair of workspace ID and monthly friction ID alongside its canonical ID. A database trigger assigns that mapping in the same write as the report, including imports and writes from connections open during the schema change. Older binaries reopening the upgraded store can read scoped records. The current writer still assigns legacy monthly IDs for scoped clients.
+
+Run `orbit migrate --confirm` on the owner host to backfill all stored workspace partitions, including retired and pre-rename workspace IDs. It commits up to 256 mappings per transaction. Each committed mapping is a resume point. Rerun the same command after an interruption. Backfill leaves report rows and indexed tags intact, including task references and both ends of a rehome. A copy of the owner store carries the mapping and sequence with it.
+
+Reports with the same monthly ID in different workspaces get distinct canonical IDs. The [shared reporting spec](./specs/shared-reporting.md) defines how the proposed shared surfaces resolve aliases, apply existing permissions and reconcile the store before cutover.
 
 ## 5. Concerns & Honest Limitations
 

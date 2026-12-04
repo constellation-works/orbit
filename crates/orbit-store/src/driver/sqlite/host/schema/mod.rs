@@ -23,6 +23,7 @@ mod experiment_events;
 mod experiments;
 mod feature_ledgers;
 mod feature_schema_meta;
+mod friction_identity;
 mod friction_records;
 mod host_resource_minutes;
 mod hosts;
@@ -922,12 +923,20 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         compat: MigrationCompatibility::Additive,
         apply: audit_events::apply_audit_decision_provenance,
     },
+    Migration {
+        version: 99,
+        name: "friction_identity",
+        // Scoped reads remain valid. Reopened older binaries are read-only;
+        // the triggers also cover SQLite writers already connected at upgrade.
+        compat: MigrationCompatibility::ReadCompatible,
+        apply: friction_identity::apply_friction_identity,
+    },
 ];
 
 /// Highest schema version this binary knows how to produce. Public for
 /// the future `orbit migrate` surface (P3.4), alongside
 /// [`AppliedMigration`] and the `Store` version accessors.
-pub const SUPPORTED_SCHEMA_VERSION: u32 = 98;
+pub const SUPPORTED_SCHEMA_VERSION: u32 = 99;
 
 /// Registry metadata for one schema migration not yet recorded as applied,
 /// as surfaced by `orbit migrate --dry-run` (ORB-10012).
