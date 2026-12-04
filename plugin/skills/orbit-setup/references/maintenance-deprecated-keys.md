@@ -40,7 +40,6 @@ boolean value is rewritten in place and the key kept.
 | `workflow.validation_env.login_shell`, `workflow.validation_env.interactive` | Nothing; required validation always probes the interactive login shell, falling back to a login shell. | 2026-12-08 |
 | `commit.planned_by_trailer`, `commit.implemented_by_trailer` | Nothing; Orbit no longer writes `Planned-By` or `Implemented-By` trailers. | None stated |
 | `workflow.explore.*`, `workflow.purpose_crews.explorer` | Nothing; see the Explorer row in the removed-features table. | No date set |
-| `plugin.legacy_callback_identity` | Nothing; plugin callbacks need the host-issued session descriptor, not the environment token or process ancestry. | None stated |
 | `execution.env.inherit` | Nothing; inheritance is fixed off. Doctor reports it as an unknown setting with a did-you-mean hint. | None (unknown setting) |
 
 ### Deprecated `workflow.agent_corpus`

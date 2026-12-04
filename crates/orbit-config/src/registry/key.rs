@@ -6,13 +6,7 @@ use super::*;
 /// with the migration note instead of a did-you-mean, so the operator learns
 /// the key is gone rather than misspelled. Delete an entry together with its
 /// load warning once the release window has passed.
-// compat-until: 2026-11-17 (dbfbcc5b1550)
-pub(crate) const REMOVED_CONFIG_KEYS: &[(&str, &str)] = &[(
-    "plugin.legacy_callback_identity",
-    "plugin callbacks require the host-issued session descriptor; the environment token and \
-         process ancestry no longer authorize callbacks. Delete this key and keep file descriptor \
-         3 open across backend wrappers, exec and setsid",
-)];
+pub(crate) const REMOVED_CONFIG_KEYS: &[(&str, &str)] = &[];
 
 /// Keys retired from the registry that still load: loading translates each
 /// into its replacement ([`crate::alias`]) or, where its note says so,

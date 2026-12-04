@@ -236,12 +236,12 @@ the lock file so queued openers and new openers share the same inode; do not del
 
 `retired-config-keys` warns while the global or workspace `config.toml` still
 sets a registry key that load accepts only so an older file keeps working.
-Each warning names the key and the file. Examples are `workflow.system_crew`
-(deprecated, ignored) and `plugin.legacy_callback_identity` (removed, ignored).
-Diagnosis does not write either file. A section whose recognition window has
-closed, such as `[routines]`, `[duel]`, `[docs]` or `[scoring]`, is an unknown
-table: this check names it, and the repair removes it with the other unknown
-paths.
+Each warning names the key and the file. An example is `workflow.system_crew`
+(deprecated, ignored).
+Diagnosis does not write either file. `[routines]` is still accepted with its
+own warning and is not part of this check. A section whose recognition window
+has closed, such as `[duel]`, `[docs]` or `[scoring]`, is an unknown table:
+this check names it, and the repair removes it with the other unknown paths.
 
 ```sh
 orbit doctor --fix-retired-config-keys
