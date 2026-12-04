@@ -270,8 +270,7 @@ fn explicit_same_crew_does_not_count_as_experiment_treatment() {
                 tx,
                 &f.runtime.workspace_id().unwrap(),
                 &f.task,
-                true,
-                true,
+                orbit_core::app::experiment::AssignmentMode::AdmitEnabled,
                 &|records, _, _| {
                     let record = records
                         .iter()

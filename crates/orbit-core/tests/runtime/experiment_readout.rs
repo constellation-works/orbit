@@ -86,8 +86,7 @@ fn large_valid_arm_weights_produce_the_expected_sample_ratio() {
                     tx,
                     &workspace_id,
                     &task_id,
-                    true,
-                    true,
+                    orbit_core::app::experiment::AssignmentMode::AdmitEnabled,
                     &|records, _, _| {
                         let record = records
                             .iter()
@@ -433,8 +432,7 @@ fn enroll_arm_task(
                 tx,
                 &workspace_id,
                 &task.id,
-                true,
-                true,
+                orbit_core::app::experiment::AssignmentMode::AdmitEnabled,
                 &|records, _, _| {
                     let record = records
                         .iter()

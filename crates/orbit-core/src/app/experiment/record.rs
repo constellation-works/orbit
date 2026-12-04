@@ -21,19 +21,30 @@ pub type ExperimentAssignmentDecision<'a> = dyn Fn(
     ) -> Result<Vec<ExperimentAssignment>, OrbitError>
     + 'a;
 
-/// Write the assignments `decide` returns for one task and, when
-/// `mark_admitted`, mark the task admitted; returns the task's rows after.
+/// How `assign_experiments` treats the task's admission marker.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AssignmentMode {
+    /// Admission while experiments are enabled: runs `decide` only before the
+    /// task is admitted, then marks it admitted even when nothing was added.
+    AdmitEnabled,
+    /// Admission while experiments are disabled: writes nothing and returns
+    /// the existing rows, so the task stays open to a later enabled admission.
+    AdmitDisabled,
+    /// Forced assignment: always runs `decide` and never writes the marker.
+    /// The caller has already refused while experiments are disabled.
+    Forced,
+}
+
+/// Write the assignments `decide` returns for one task and return the task's
+/// rows after, writing the admission marker as `mode` says.
 ///
-/// `experiments_enabled` is the caller's current effective enablement. While
-/// it is false, a marked admission writes nothing and returns existing rows.
-/// Once an enabled marked admission has run, later marked admissions return
-/// the existing rows unchanged, even when that first admission matched none.
+/// Once an enabled admission has run, later admissions return the existing
+/// rows unchanged, even when that first admission matched none.
 pub fn assign_experiments(
     tx: &Tx<'_>,
     workspace_id: &str,
     task_id: &str,
-    mark_admitted: bool,
-    experiments_enabled: bool,
+    mode: AssignmentMode,
     decide: &ExperimentAssignmentDecision<'_>,
 ) -> Result<Vec<ExperimentAssignment>, OrbitError> {
     let assignments = tx.experiment_assignment();
@@ -44,12 +55,12 @@ pub fn assign_experiments(
     // Migration v70 is the one-time exception: it reopens every
     // admission-only row because stored rows cannot distinguish an enabled
     // no-match admission from one written while disabled.
-    if mark_admitted && admitted {
+    if mode != AssignmentMode::Forced && admitted {
         return Ok(existing);
     }
     // Disabled admission writes nothing, so it cannot mark the task admitted
     // and exclude it from a later enabled admission.
-    if mark_admitted && !experiments_enabled {
+    if mode == AssignmentMode::AdmitDisabled {
         return Ok(existing);
     }
     let records = tx.experiment().list(workspace_id, None)?;
@@ -65,7 +76,7 @@ pub fn assign_experiments(
             ));
         }
     }
-    if mark_admitted {
+    if mode == AssignmentMode::AdmitEnabled {
         assignments.put_admission(workspace_id, task_id)?;
     }
     assignments.list_for_task(workspace_id, task_id)
