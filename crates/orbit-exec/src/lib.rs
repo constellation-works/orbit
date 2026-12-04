@@ -98,17 +98,19 @@ pub use linux_sandbox::{
     LinuxBwrapMountAuthority, LinuxBwrapPlan, LinuxBwrapPostRunGuard, LinuxBwrapScratchRemoval,
     LinuxBwrapSpawnRequest, UnsatisfiedWriteGrant, WriteAnchorKind, bwrap_deferral_notice,
     bwrap_path, bwrap_program_for_audit, compile_linux_bwrap_argv,
-    compile_linux_bwrap_argv_with_authority, existing_glob_matches,
-    linux_bwrap_write_grant_diagnostic, linux_bwrap_write_grants, prepare_linux_bwrap_write_grants,
-    probe_bwrap, probe_bwrap_fresh, report_bwrap_deferral, spawn_under_linux_bwrap,
+    compile_linux_bwrap_argv_with_authority, compile_linux_bwrap_scoped_argv,
+    existing_glob_matches, linux_bwrap_write_grant_diagnostic, linux_bwrap_write_grants,
+    prepare_linux_bwrap_write_grants, probe_bwrap, probe_bwrap_fresh, report_bwrap_deferral,
+    spawn_under_linux_bwrap,
 };
 pub use macos_sandbox::{
     MacosLoginKeychainAccess, MacosNetworkAccess, MacosSandboxSpawnRequest, SandboxExecApplyProbe,
     append_macos_file_mask, append_macos_network_access, append_macos_read_boundary,
     append_macos_subpath_mask, claude_state_dir_from_env, compile_macos_sandbox_profile,
-    macos_login_keychain_access, macos_sandbox_test_guard, probe_sandbox_exec_apply,
-    sandbox_exec_available, sandbox_exec_path, sandbox_exec_program_for_audit,
-    sandbox_exec_unavailable_message, seatbelt_deferral_notice, spawn_under_macos_sandbox,
+    compile_macos_scoped_sandbox_profile, macos_login_keychain_access, macos_sandbox_test_guard,
+    probe_sandbox_exec_apply, sandbox_exec_available, sandbox_exec_path,
+    sandbox_exec_program_for_audit, sandbox_exec_unavailable_message, seatbelt_deferral_notice,
+    spawn_under_macos_sandbox,
 };
 // Compatibility paths; the definitions live in `orbit_common::fs::physical`.
 pub use orbit_common::fs::physical::{lexical_normalize, physical_with_missing_tail};
