@@ -4,9 +4,9 @@ use serde_json::{Map, Value, json};
 
 use super::query::{AlertQuery, HostDependabotQueries};
 use super::{OUTCOME_CAPABILITY_UNAVAILABLE, OUTCOME_NO_OPEN_ALERTS, OUTCOME_OPEN_ALERTS};
-use crate::executor::automation::ci::AuthStatus;
 use crate::executor::automation::ci::bounded_u64;
 use crate::executor::automation::ci::optional_input_string;
+use crate::executor::automation::github_host::AuthStatus;
 
 const SCHEMA_VERSION: u64 = 2;
 const DEFAULT_LIMIT: u64 = 100;

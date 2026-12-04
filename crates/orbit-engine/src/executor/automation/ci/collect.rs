@@ -41,13 +41,14 @@ use super::partition::{
     supersede_older_when_cancelled_run_is_actionable, superseded_cancellation_entry,
 };
 use super::pending::{Supersession, hold_for_in_flight_descendants};
-use super::query::{AuthStatus, CiQueries, RemoteBranchHeads};
+use super::query::{CiQueries, RemoteBranchHeads};
 use super::rate_limit::{ThrottleWatch, rate_limit_record, rate_limited_snapshot};
 use super::refs::{RefKind, ScannedRef, derive_refs, head_json, probe_branches};
 use super::{
     OUTCOME_CAPABILITY_UNAVAILABLE, OUTCOME_CURRENT_FAILURES, OUTCOME_NO_CURRENT_FAILURE,
     OUTCOME_RETRYABLE_ERROR, bounded_u64,
 };
+use crate::executor::automation::github_host::AuthStatus;
 
 /// Snapshot schema version. Bump when a consumer would misread an older
 /// snapshot; `file_ci_failure_tasks` reads this field before anything else.
