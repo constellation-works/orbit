@@ -104,7 +104,7 @@ const WORKFLOW_SECTIONS = [
   ['Steering', (k) => k.startsWith('workflow.mid_run_steering.')],
 ];
 
-function openDrawer(row, context, lockGlobal, sectionTitle) {
+export function openDrawer(row, context, lockGlobal, sectionTitle) {
   // The drawer rows stay reachable behind it, so an Edit on another row must
   // not replace a write still in flight: its result would be dropped.
   if (!context.canEdit || row.settable === false || drawer?.pending) return;
