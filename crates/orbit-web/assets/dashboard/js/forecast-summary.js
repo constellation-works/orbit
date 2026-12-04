@@ -483,10 +483,10 @@ export function backlogForecastSummary(payload) {
   const info = forecastUnavailableInfo(forecast, payload);
   if (info) {
     const figures = forecastBaselineFigures(forecast.pre_regression_baseline);
-    return { unavailable: true, reasonKind: info.kind, reason: info.label, detail: info.detail, reasons: info.reasons, baseline: figures, baselineText: baselineText(figures), baselineBars: figures ? backlogBarQuantiles(forecast.pre_regression_baseline) : null, scope, counts, freshness, drain: null, cost: null, exactCost: null, tokens: null };
+    return { unavailable: true, reasonKind: info.kind, reason: info.label, detail: info.detail, reasons: info.reasons, baseline: figures, baselineText: baselineText(figures), baselineBars: figures ? backlogBarQuantiles(forecast.pre_regression_baseline) : null, scope, counts, freshness, drain: null, cost: null, tokens: null };
   }
   if (num(forecast.tasks) === 0) {
-    return { unavailable: true, reasonKind: "empty", reason: "No backlog to forecast", detail: "No backlog or in-progress tasks in this workspace.", baseline: null, baselineText: "", scope, counts, freshness, drain: null, cost: null, exactCost: null, tokens: null };
+    return { unavailable: true, reasonKind: "empty", reason: "No backlog to forecast", detail: "No backlog or in-progress tasks in this workspace.", baseline: null, baselineText: "", scope, counts, freshness, drain: null, cost: null, tokens: null };
   }
   const hours = forecast.time_to_drain_hours;
   if (quantilePair(hours)) {
@@ -496,8 +496,7 @@ export function backlogForecastSummary(payload) {
       : formatForecastQuantileRange(hours, formatForecastHours);
     return {
       drain,
-      cost: costed ? formatForecastQuantileRange(forecast.usd, wholeUsd) : null,
-      exactCost: costed ? formatForecastQuantileRange(forecast.usd, formatForecastUsd) : null,
+      cost: costed ? formatForecastQuantileRange(forecast.usd, formatForecastUsd) : null,
       tokens: quantilePair(forecast.tokens) ? formatForecastQuantileRange(forecast.tokens, formatForecastTokens) : null,
       bars: backlogBarQuantiles(forecast),
       unknown: unknownMetricReasons(payload, forecast),
@@ -529,7 +528,7 @@ export function backlogForecastSummary(payload) {
   }
   else if (tasks != null && tasks > 0 && hasHorizonCensoringEvidence(forecast, coverage)) { reasonKind = "horizon"; reason = "Beyond the 90-day horizon"; detail = "The simulated backlog did not drain within the 90-day horizon."; }
   const figures = forecastBaselineFigures(forecast.pre_regression_baseline);
-  return { unavailable: true, reasonKind, reason, detail, baseline: figures, baselineText: baselineText(figures), baselineBars: figures ? backlogBarQuantiles(forecast.pre_regression_baseline) : null, scope, counts, freshness, drain: null, cost: null, exactCost: null, tokens: null };
+  return { unavailable: true, reasonKind, reason, detail, baseline: figures, baselineText: baselineText(figures), baselineBars: figures ? backlogBarQuantiles(forecast.pre_regression_baseline) : null, scope, counts, freshness, drain: null, cost: null, tokens: null };
 }
 
 // The compact forecast's rule: once time to drain is known, a Cost or Tokens
@@ -553,7 +552,7 @@ function unknownMetricReasons(payload, forecast) {
 }
 
 // The backlog card's bar rows: key, label, forecast field and figure format.
-// Cost is whole dollars so the row fits; the tooltip keeps the cents.
+// Cost is whole dollars so the row fits; the tooltip gives cents below $100.
 const BACKLOG_BAR_METRICS = [
   ["drain", "Time to drain", "time_to_drain_hours", formatForecastHours],
   ["cost", "Cost", "usd", wholeUsd],
@@ -653,7 +652,7 @@ function backlogBarList(bars, references, caveat, unknown = null) {
   return el("dl", { class: "drain-forecast-peaks drain-backlog-forecast-bars" }, rows);
 }
 
-// Whole dollars, so the dock line fits; the tooltip keeps the cents.
+// Whole dollars, so the dock line fits; the tooltip gives cents below $100.
 function wholeUsd(value) {
   const n = num(value);
   return n == null ? "—" : `$${Math.round(n).toLocaleString()}`;
@@ -661,11 +660,11 @@ function wholeUsd(value) {
 
 /// Compact link to Analytics › Forecast: time to drain, cost and tokens as
 /// rows (p50 marked on a flat line, shading out to p90, figures beside), with a
-/// freshness label for all the snapshot's figures. Counts and exact cost are
-/// in its tooltip and accessible text. When the adjusted forecast is
-/// unavailable the link shows that state and labels any muted rows as a
-/// pre-regression baseline. The reason, freshness and baseline caveat remain
-/// in the tooltip and accessible text.
+/// freshness label for all the snapshot's figures. Counts and cost are in its
+/// tooltip and accessible text, with cost to the cent below $100. When the
+/// adjusted forecast is unavailable the link shows that state and labels any
+/// muted rows as a pre-regression baseline. The reason, freshness and baseline
+/// caveat remain in the tooltip and accessible text.
 export function drainBacklogForecastLink(summary) {
   const unavailable = !summary || Boolean(summary.unavailable);
   const link = el("a", { class: unavailable ? "drain-backlog-forecast unavailable" : "drain-backlog-forecast" });
@@ -692,11 +691,11 @@ export function drainBacklogForecastLink(summary) {
     summary.freshness, summary.counts, ...(summary.scope?.lines || []),
     summary.boundedGap?.detail,
     summary.drain && `Time to drain ${summary.drain}`, summary.cost && `Cost ${summary.cost}`,
-    summary.tokens && `Tokens ${summary.tokens}`, summary.exactCost && `Exact cost ${summary.exactCost}`,
+    summary.tokens && `Tokens ${summary.tokens}`,
     summary.unknown?.drain && `Time to drain p90 unknown: ${summary.unknown.drain}`,
     summary.unknown?.cost && `Cost unknown: ${summary.unknown.cost}`, summary.unknown?.tokens && `Tokens unknown: ${summary.unknown.tokens}`,
   ].filter(Boolean).join(" · ");
-  const accessibleDetail = [summary.counts, summary.boundedGap?.summary, summary.exactCost && `Exact cost ${summary.exactCost}`, summary.unknown?.drain && `Time to drain p90 unknown: ${summary.unknown.drain}`].filter(Boolean).join(" · ");
+  const accessibleDetail = [summary.counts, summary.boundedGap?.summary, summary.cost && `Cost ${summary.cost}`, summary.unknown?.drain && `Time to drain p90 unknown: ${summary.unknown.drain}`].filter(Boolean).join(" · ");
   link.title = `p50 – p90 · ${detail}\nAnalytics › Forecast`;
   if (summary.boundedGap) link.dataset.boundedGap = "true";
   const bars = backlogBarList(summary.bars, summary.references, "", summary.unknown);
