@@ -4,7 +4,6 @@ type: runbook
 summary: Set up, migrate, run, and recover a single-owner distributed drain — follower pull with owner-only landing, no follower merges.
 tags: [operations, distributed-drain, multi-host, recovery]
 paths:
-  - "crates/orbit-tools/src/builtin/orbit/drain/**"
   - "crates/orbit-core/src/unit/distributed/**"
   - "crates/orbit-cli/src/command/task/lint.rs"
   - "crates/orbit-core/src/app/task/context_repair.rs"
