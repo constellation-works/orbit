@@ -342,10 +342,18 @@ becomes `steps.<id>.output` use `redact_secret_values_text`; recorded argv uses
 its JSON and Debug encodings are registered as literals before data leaves the
 host boundary. Both paths merge overlapping literal and credential-pattern spans
 on the original text and also match credential patterns against literal-masked
-text to catch newly exposed boundaries. A credential rule matches across a masked
-literal only when the literal's original bytes are characters that rule's value
-allows, and a `[REDACTED]` already in the text never bridges. All discovered spans
-are merged before rendering. So
+text to catch newly exposed boundaries. Only some rules constrain which masked
+literals they can cross, checking the original characters against their own
+value syntax. The `sk-` token rules allow token characters and use a literal-pass
+expression that hides an original `[REDACTED]`, so that marker cannot bridge
+those rules. API-key assignment rules allow non-whitespace value characters
+other than quotes, commas, semicolons, brackets, `)` and `}`; query `key=` rules
+also stop at `&`. Those rules match `[REDACTED...]` placeholders and do not hide
+an original `[REDACTED]`, which can be consumed as value text. Quoted JSON
+API-key rules have no bridge predicate, so their value expressions can span a
+masked literal without checking its original characters. Other rules see
+`[REDACTED]` as ordinary input in the second pass; whether it matches depends on
+their regex. All discovered spans are merged before rendering. So
 the audit entry, `orbit run show` and `orbit script history` never hold a passed value.
 Declared output files are kept byte for byte and are not redacted (§4). A secret file, such as a backup tool's credentials, is reachable only when
 it is listed in `read_roots` and isn't under a credential-deny path. A dedicated
