@@ -386,7 +386,7 @@ async function runAction(task, kind, detail, body, btnNode, context, opts = {}) 
   let accepted = false;
   try {
     try {
-      await postJson(requestPath, body || {});
+      await postJson(requestPath, body || {}, { ignoreSuccessBody: true });
     } catch (error) {
       // A typed refusal (the handoff approval's stale or uncertain-merge
       // conflicts) names what to do next; keep its remedy with the message.
