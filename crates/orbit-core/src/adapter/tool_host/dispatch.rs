@@ -29,6 +29,24 @@ struct MutationAudit {
     requested_target: Option<String>,
 }
 
+/// How a transport-successful task mutation settled: the task it wrote and,
+/// when the store refused it with a response the caller still receives, the
+/// status and reason to record instead of success.
+#[derive(Clone)]
+pub(in crate::adapter::tool_host) struct MutationOutcome {
+    pub(in crate::adapter::tool_host) target: Option<String>,
+    pub(in crate::adapter::tool_host) unapplied: Option<(AuditEventStatus, String)>,
+}
+
+impl MutationOutcome {
+    fn applied(target: Option<String>) -> Self {
+        Self {
+            target,
+            unapplied: None,
+        }
+    }
+}
+
 /// Provenance for a run this call submits [ORB-13016].
 ///
 /// The MCP adapter mints an origin session id for every session it serves;
@@ -71,14 +89,14 @@ fn session_write_provenance(
 }
 
 /// Run `run` under the session's write provenance and, when `audit` is set and
-/// the caller is a session, record its `task.mutation` row. `written_target`
-/// names the task a successful result wrote.
+/// the caller is a session, record its `task.mutation` row. `settle` names the
+/// task a transport-successful result wrote and whether the store applied it.
 fn run_audited_task_mutation<T>(
     core: &Core,
     session_context: &ToolSessionContext,
     (agent, model): (Option<&str>, Option<&str>),
     audit: Option<MutationAudit>,
-    written_target: impl FnOnce(&T) -> Option<String>,
+    settle: impl FnOnce(&T) -> MutationOutcome,
     run: impl FnOnce() -> Result<T, OrbitError>,
 ) -> Result<T, OrbitError> {
     let runtime = core.runtime();
@@ -94,11 +112,14 @@ fn run_audited_task_mutation<T>(
         && is_session
     {
         let (status, error_message, target_id) = match &result {
-            Ok(value) => (
-                AuditEventStatus::Success,
-                None,
-                written_target(value).or(audit.requested_target),
-            ),
+            Ok(value) => {
+                let outcome = settle(value);
+                let target = outcome.target.or(audit.requested_target);
+                match outcome.unapplied {
+                    Some((status, message)) => (status, Some(message), target),
+                    None => (AuditEventStatus::Success, None, target),
+                }
+            }
             Err(error) => (
                 audit_status_for_task_mutation_error(error),
                 Some(error.to_string()),
@@ -264,7 +285,7 @@ fn execute_admitted(
                 detail: json!({"tool": "orbit.desktop.task.write"}),
                 requested_target: None,
             }),
-            |(_, target_id): &(Value, Option<String>)| target_id.clone(),
+            |(_, outcome): &(Value, MutationOutcome)| outcome.clone(),
             || super::desktop::task::write(runtime, session_context, input, agent, model),
         )
         .map(|(value, _)| value),
@@ -318,10 +339,12 @@ fn execute_admitted(
                 requested_target: None,
             }),
             |value: &Value| {
-                value
-                    .get("task_id")
-                    .and_then(Value::as_str)
-                    .map(ToOwned::to_owned)
+                MutationOutcome::applied(
+                    value
+                        .get("task_id")
+                        .and_then(Value::as_str)
+                        .map(ToOwned::to_owned),
+                )
             },
             || {
                 super::decision_tools::dispatch(
@@ -407,7 +430,9 @@ fn execute_admitted(
                 session_context,
                 (agent_for_audit.as_deref(), model_for_audit.as_deref()),
                 audit,
-                |(_, written_id): &(Value, Option<String>)| written_id.clone(),
+                |(_, written_id): &(Value, Option<String>)| {
+                    MutationOutcome::applied(written_id.clone())
+                },
                 || {
                     super::task::dispatch(
                         core,

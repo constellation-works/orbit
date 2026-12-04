@@ -412,11 +412,13 @@ fn desktop_replays_pre_upgrade_redacted_resident_comment() {
 }
 
 // A session's guarded task write owes a `task.mutation` row naming the task it
-// wrote, whether the write applied or lost a revision race.
+// wrote. An applied write records success; a lost revision race or a
+// pre-mutation refusal answers normally but records an unapplied outcome.
 fn desktop_tool_write_audit_records_target_task() {
     use orbit_engine::HostEnvironment;
     use orbit_tools::ToolContext;
     use orbit_types::task::TaskWriteSurface;
+    use orbit_types::telemetry::AuditEventStatus;
     use orbit_types::tool::{McpCapability, ToolSessionContext};
 
     let (_root, runtime) = test_runtime();
@@ -453,6 +455,12 @@ fn desktop_tool_write_audit_records_target_task() {
             "id": id, "expected_revision": "stale-revision", "comment": "lost the race"}),
     );
     assert_eq!(stale["conflict"]["code"], "revision_conflict", "{stale}");
+    let refused = call(
+        "orbit.task.update",
+        json!({"workspace": workspace, "model": "codex", "request_id": "audit-refused",
+            "id": id, "expected_revision": created["snapshot"]["revision"], "comment": ""}),
+    );
+    assert_eq!(refused["mutation_applied"], false, "{refused}");
 
     let rows = orbit_core::app::audit::list_audit_events(
         &runtime,
@@ -467,9 +475,25 @@ fn desktop_tool_write_audit_records_target_task() {
         .iter()
         .filter(|row| row.subcommand.as_deref() == Some("desktop_write"))
         .collect();
-    assert_eq!(desktop.len(), 2, "{rows:?}");
-    for row in desktop {
+    assert_eq!(desktop.len(), 3, "{rows:?}");
+    for row in &desktop {
         assert_eq!(row.target_id.as_deref(), Some(id.as_str()), "{row:?}");
+    }
+    let statuses: Vec<_> = desktop.iter().map(|row| row.status).collect();
+    assert_eq!(
+        statuses
+            .iter()
+            .filter(|s| **s == AuditEventStatus::Success)
+            .count(),
+        1,
+        "{rows:?}"
+    );
+    for row in desktop
+        .iter()
+        .filter(|row| row.status != AuditEventStatus::Success)
+    {
+        assert_ne!(row.exit_code, 0, "{row:?}");
+        assert!(row.error_message.is_some(), "{row:?}");
     }
 }
 
