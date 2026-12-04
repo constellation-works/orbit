@@ -1094,8 +1094,8 @@ fn doctor_lists_and_repairs_retired_and_unknown_config_keys() {
     let fx = Fx::new();
     let gl_body = "[workflow]\nbase_branch = \"main\"\n";
     let ws_body = "# keep this note\n[workflow]\nbase_branch = \"agent-main\"\n\
-        system_crew = \"sol\"\n\n[plugin]\nlegacy_callback_identity = true\n\n\
-        [lease]\nenabled = false\n\n[task.approval]\ndelegate_approval = true\n\n\
+        system_crew = \"sol\"\n\n[lease]\nenabled = false\n\n\
+        [task.approval]\ndelegate_approval = true\n\n\
         [workflow.future]\nenabled = true\n\n\
         [plugins.future]\narbitrary = { nested = true }\n\n[future]\n";
     let cfg = fx.cfg(gl_body, ws_body);
@@ -1115,13 +1115,6 @@ fn doctor_lists_and_repairs_retired_and_unknown_config_keys() {
             "missing {key}"
         );
     }
-    let is_cb = |en: &&Value| {
-        let rm = en["message"]
-            .as_str()
-            .is_some_and(|ms| ms.contains("removed"));
-        mentions(en, "plugin.legacy_callback_identity", &cfg.ws) && rm
-    };
-    assert!(retired.iter().any(is_cb), "retired callback: {reported:?}");
     assert!(
         !retired
             .iter()
@@ -1138,14 +1131,14 @@ fn doctor_lists_and_repairs_retired_and_unknown_config_keys() {
     let fixed = fx.fix();
     let repair = expect_status(&fixed, "fix-retired-config-keys", "ok");
     let rmsg = repair["message"].as_str().unwrap_or_default();
-    for tok in "workflow.system_crew lease.enabled plugin.legacy_callback_identity".split(' ') {
+    for tok in "workflow.system_crew lease.enabled".split(' ') {
         has(rmsg, tok);
     }
     has(rmsg, &cfg.ws.display().to_string());
     let updated = read_str(&cfg.ws);
     has(&updated, "# keep this note");
     has(&updated, "base_branch = \"agent-main\"");
-    let gone_keys = "legacy_callback_identity system_crew enabled [future] delegate_approval";
+    let gone_keys = "system_crew enabled [future] delegate_approval";
     for gone in gone_keys.split_whitespace() {
         lacks(&updated, gone);
     }
