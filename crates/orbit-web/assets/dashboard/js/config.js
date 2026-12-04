@@ -557,8 +557,8 @@ function overrideTitle(row, override) {
   return `The workspace file sets ${row.key} to ${display(override.value)}; that value wins for this workspace's runtimes. The global value shown here applies to this host's topbar and admission.`;
 }
 
-/// Throttle keys are global-only; they edit in the same drawer as every other
-/// Settings key, with the global scope locked.
+/// The Machine page edits throttle keys in the global file; workspace values
+/// can still override them for that workspace.
 function editThrottleKey(row, ctx) {
   openDrawer(row, ctx, true);
 }
