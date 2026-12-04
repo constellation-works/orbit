@@ -142,29 +142,12 @@ impl Outcome {
     }
 }
 
-/// Why a codebase command failed.
-#[derive(Debug, thiserror::Error)]
-pub enum Error {
-    /// A flow, or the tool entry in front of it, refused or failed the
-    /// command.
-    #[error(transparent)]
-    Flow(#[from] OrbitError),
-}
-
-impl From<Error> for crate::Error {
-    fn from(error: Error) -> Self {
-        match error {
-            Error::Flow(error) => error,
-        }
-    }
-}
-
 struct CodebaseApp;
 
 impl App for CodebaseApp {
     type Command = Command;
     type Outcome = Outcome;
-    type Error = Error;
+    type Error = crate::Error;
 
     fn operation(command: &Command) -> Operation {
         match command {
@@ -184,7 +167,7 @@ impl App for CodebaseApp {
         }
     }
 
-    fn run(core: &Core, command: Command) -> Result<Outcome, Error> {
+    fn run(core: &Core, command: Command) -> Result<Outcome, crate::Error> {
         let runtime = core.runtime();
         Ok(match command {
             Command::Operation(verb, input) => Outcome::Value(tool_call::run(

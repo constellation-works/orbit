@@ -225,29 +225,12 @@ impl Outcome {
     }
 }
 
-/// Why a friction command failed.
-#[derive(Debug, thiserror::Error)]
-pub enum Error {
-    /// A flow, or the tool entry in front of it, refused or failed the
-    /// command. The friction code the flows call reports the shared error.
-    #[error(transparent)]
-    Flow(#[from] OrbitError),
-}
-
-impl From<Error> for crate::Error {
-    fn from(error: Error) -> Self {
-        match error {
-            Error::Flow(error) => error,
-        }
-    }
-}
-
 struct FrictionApp;
 
 impl App for FrictionApp {
     type Command = Command;
     type Outcome = Outcome;
-    type Error = Error;
+    type Error = crate::Error;
 
     fn operation(command: &Command) -> Operation {
         match (command.verb(), command.input()) {
@@ -256,7 +239,7 @@ impl App for FrictionApp {
         }
     }
 
-    fn run(core: &Core, command: Command) -> Result<Outcome, Error> {
+    fn run(core: &Core, command: Command) -> Result<Outcome, crate::Error> {
         let runtime = core.runtime();
         let Some((verb, Input { fields, reporter })) = command.into_verb_input() else {
             return Ok(Outcome::TagTaxonomy(runtime.friction_tag_taxonomy()?));

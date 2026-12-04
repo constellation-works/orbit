@@ -54,28 +54,12 @@ pub enum Outcome {
     Unlinked(UnlinkResult),
 }
 
-/// Why a skill command failed.
-#[derive(Debug, thiserror::Error)]
-pub enum Error {
-    /// The flow failed.
-    #[error(transparent)]
-    Flow(#[from] OrbitError),
-}
-
-impl From<Error> for crate::Error {
-    fn from(error: Error) -> Self {
-        match error {
-            Error::Flow(error) => error,
-        }
-    }
-}
-
 struct SkillApp;
 
 impl App for SkillApp {
     type Command = Command;
     type Outcome = Outcome;
-    type Error = Error;
+    type Error = crate::Error;
 
     fn operation(command: &Self::Command) -> Operation {
         let (subcommand, target) = match command {
@@ -88,7 +72,7 @@ impl App for SkillApp {
         Operation::command("skill", subcommand).target(Some("skill"), target)
     }
 
-    fn run(core: &Core, command: Self::Command) -> Result<Outcome, Error> {
+    fn run(core: &Core, command: Self::Command) -> Result<Outcome, crate::Error> {
         let runtime = core.runtime();
         Ok(match command {
             Command::List => Outcome::Listed(doctor::list_file_skills(runtime)?),
@@ -105,8 +89,7 @@ impl App for SkillApp {
                     if selected.is_empty() {
                         return Err(OrbitError::InvalidInput(format!(
                             "no skill diagnostic named '{name}'"
-                        ))
-                        .into());
+                        )));
                     }
                     return Ok(Outcome::Diagnosed(selected));
                 }
