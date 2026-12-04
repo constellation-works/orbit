@@ -7,8 +7,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use orbit_common::OrbitError;
 use orbit_common::fs::git::{
-    GIT_FETCH_CAS_ATTEMPTS, GitAncestry, git_ancestry, git_fetch_cas_retry_delay, run_git,
-    run_git_within, should_retry_git_ref_cas, try_with_git_fetch_lock,
+    GitAncestry, git_ancestry, git_fetch_cas_retry_delay, run_git, run_git_within,
+    should_retry_git_ref_cas, try_with_git_fetch_lock,
 };
 use orbit_engine::DispatchError;
 use orbit_types::plugin::is_full_commit_id;
@@ -84,17 +84,20 @@ pub(super) fn has_origin_remote(action: &str, workspace: &Path) -> Result<bool, 
 /// remote-tracking ref, tag or `FETCH_HEAD`. Nothing it writes is shared with
 /// another Orbit fetch, so it takes no lock and a slow remote never holds up
 /// another workspace fetch; a stalled remote is still killed at the deadline.
+/// A timed-out fetch is retried once more with the same per-attempt deadline;
+/// non-timeout failures still fail immediately without retrying.
 pub(in crate::app::task::pilot) fn fetch_origin_branch(
     action: &str,
     workspace: &Path,
     branch: &str,
     deadline: Duration,
 ) -> Result<String, DispatchError> {
-    let private_ref = private_source_ref();
-    let spec = format!("+refs/heads/{branch}:{private_ref}");
-    let mut last_stderr = String::new();
-    for attempt in 0..GIT_FETCH_CAS_ATTEMPTS {
-        let output = run_git_within(
+    let mut timeout_retried = false;
+    let mut cas_attempts = 0;
+    loop {
+        let private_ref = private_source_ref();
+        let spec = format!("+refs/heads/{branch}:{private_ref}");
+        match run_git_within(
             &orbit_common::Env::capture(),
             workspace,
             &[
@@ -109,44 +112,55 @@ pub(in crate::app::task::pilot) fn fetch_origin_branch(
                 &spec,
             ],
             deadline,
-        )
-        .map_err(|error| {
-            let failure = match error {
-                OrbitError::ProcessTimeout { .. } => "remote failure: timed out fetching",
-                _ => "failed to fetch",
-            };
-            DispatchError::action_failed(
-                action,
-                format!(
-                    "{failure} origin/{branch} in '{}': {error}",
-                    workspace.display()
-                ),
-            )
-        })?;
-        if output.success {
-            let revision = rev_parse_commit(action, workspace, &private_ref);
-            delete_private_source_ref(workspace, &private_ref, revision.as_deref().ok());
-            return revision;
+        ) {
+            Ok(output) => {
+                if output.success {
+                    let revision = rev_parse_commit(action, workspace, &private_ref);
+                    delete_private_source_ref(workspace, &private_ref, revision.as_deref().ok());
+                    return revision;
+                }
+                let last_stderr = output.stderr.trim();
+                if should_retry_git_ref_cas(cas_attempts, last_stderr) {
+                    tracing::warn!(
+                        attempt = cas_attempts,
+                        branch,
+                        "retrying origin fetch after git ref update contention"
+                    );
+                    cas_attempts += 1;
+                    std::thread::sleep(git_fetch_cas_retry_delay());
+                    continue;
+                }
+                return Err(DispatchError::action_failed(
+                    action,
+                    format!(
+                        "remote failure: could not fetch origin/{branch} in '{}': {last_stderr}",
+                        workspace.display(),
+                    ),
+                ));
+            }
+            Err(OrbitError::ProcessTimeout { .. }) if !timeout_retried => {
+                timeout_retried = true;
+                tracing::warn!(
+                    branch,
+                    deadline_ms = deadline.as_millis() as u64,
+                    "retrying origin fetch once after timeout"
+                );
+            }
+            Err(error) => {
+                let failure = match error {
+                    OrbitError::ProcessTimeout { .. } => "remote failure: timed out fetching",
+                    _ => "failed to fetch",
+                };
+                return Err(DispatchError::action_failed(
+                    action,
+                    format!(
+                        "{failure} origin/{branch} in '{}': {error}",
+                        workspace.display()
+                    ),
+                ));
+            }
         }
-        last_stderr = output.stderr.trim().to_string();
-        if should_retry_git_ref_cas(attempt, &last_stderr) {
-            tracing::warn!(
-                attempt,
-                branch,
-                "retrying origin fetch after git ref update contention"
-            );
-            std::thread::sleep(git_fetch_cas_retry_delay());
-            continue;
-        }
-        break;
     }
-    Err(DispatchError::action_failed(
-        action,
-        format!(
-            "remote failure: could not fetch origin/{branch} in '{}': {last_stderr}",
-            workspace.display(),
-        ),
-    ))
 }
 
 /// A ref name no other fetch, in this process or another, uses at once.
