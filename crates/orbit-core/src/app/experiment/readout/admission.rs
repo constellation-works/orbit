@@ -64,20 +64,7 @@ pub(super) fn latest_claim_experiment_treatments(
         });
         let captured_memory = entry
             .and_then(|entry| entry.memory.as_ref())
-            .filter(|memory| memory.enabled)
-            .and_then(|memory| memory.deliveries.first())
-            .map(|delivery| super::model::TaskMemoryDelivery {
-                week: delivery
-                    .revised_at
-                    .as_deref()
-                    .and_then(|at| DateTime::parse_from_rfc3339(at).ok())
-                    .map(|at| at.format("%G-W%V").to_string()),
-                digest: delivery.digest.clone(),
-                model: delivery.model.clone(),
-                model_revision: delivery.block.revision.model,
-                global_revision: delivery.block.revision.global,
-                renderer_version: delivery.renderer_version,
-            });
+            .and_then(super::model::captured_memory_delivery);
         let delivered = match entry {
             Some(entry) if !entry.live => Some(false),
             Some(entry) => {

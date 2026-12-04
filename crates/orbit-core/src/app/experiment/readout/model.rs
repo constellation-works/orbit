@@ -1,10 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, Utc};
+use orbit_types::workflow::{CapturedExperimentMemory, TagInstructionRole};
 use serde::Serialize;
 
 use crate::app::experiment::readout::stats::Interval;
-use orbit_types::workflow::TagInstructionRole;
 
 /// The readout shape's version; bump it on any breaking change.
 pub(crate) const EXPERIMENT_READOUT_SCHEMA_VERSION: u32 = 1;
@@ -513,4 +513,28 @@ pub(super) struct Observed {
     /// Assigned tasks worked in an interactive session rather than by a
     /// job: not treated by any arm, so left out of every estimate.
     pub(super) interactive_excluded: usize,
+}
+
+/// Normalize the first delivery of an enabled capture, regardless of its source.
+pub(super) fn captured_memory_delivery(
+    memory: &CapturedExperimentMemory,
+) -> Option<TaskMemoryDelivery> {
+    let delivery = memory
+        .enabled
+        .then(|| memory.deliveries.first())
+        .flatten()?;
+    Some(TaskMemoryDelivery {
+        week: revision_week(delivery.revised_at.as_deref()),
+        digest: delivery.digest.clone(),
+        model: delivery.model.clone(),
+        model_revision: delivery.block.revision.model,
+        global_revision: delivery.block.revision.global,
+        renderer_version: delivery.renderer_version,
+    })
+}
+
+pub(super) fn revision_week(revised_at: Option<&str>) -> Option<String> {
+    revised_at
+        .and_then(|at| DateTime::parse_from_rfc3339(at).ok())
+        .map(|at| at.format("%G-W%V").to_string())
 }

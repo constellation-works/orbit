@@ -26,6 +26,7 @@ use super::model::{
     GuardrailReadout, Lagging, MemoryRevisionStratum, MemoryTaskCapture, PerProtocolReadout,
     PrimaryObservation, ReadoutArm, ReadoutEnrollment, ReadoutExperiment, ReadoutMetric,
     ReadoutWarning, SAMPLE_RATIO_ALPHA, SampleRatio, SampleRatioSegment, SegmentCount,
+    TaskMemoryDelivery,
 };
 use super::{metrics, stats, verdict};
 
@@ -716,11 +717,11 @@ fn arm_readout(
         Vec::new()
     };
     let memory_capture_strata = if shadow {
-        captured_memory_strata(&mine)
+        memory_strata(mine.iter().filter_map(|task| task.captured_memory.as_ref()))
     } else {
         Vec::new()
     };
-    let memory_strata = memory_strata(&mine);
+    let memory_strata = memory_strata(mine.iter().filter_map(|task| task.memory.as_ref()));
     let task_ids = mine.iter().map(|task| task.task_id.clone()).collect();
     let drifted = assignment_digests.len() > 1 || run_digests.len() > 1;
 
@@ -750,35 +751,12 @@ fn arm_readout(
     }
 }
 
-/// An arm's captured tasks by revision week (shadow mode); distinct
-/// captured digests per week. Captured, not delivered.
-fn captured_memory_strata(tasks: &[&TaskOutcome]) -> Vec<MemoryRevisionStratum> {
+/// Group each participating task's chosen memory by revision week.
+fn memory_strata<'a>(
+    memories: impl IntoIterator<Item = &'a TaskMemoryDelivery>,
+) -> Vec<MemoryRevisionStratum> {
     let mut strata: BTreeMap<String, (usize, BTreeSet<String>)> = BTreeMap::new();
-    for memory in tasks
-        .iter()
-        .filter_map(|task| task.captured_memory.as_ref())
-    {
-        let stratum = strata
-            .entry(memory.week.clone().unwrap_or_else(|| "empty".into()))
-            .or_default();
-        stratum.0 += 1;
-        stratum.1.insert(memory.digest.clone());
-    }
-    strata
-        .into_iter()
-        .map(|(week, (tasks, digests))| MemoryRevisionStratum {
-            week,
-            tasks,
-            digests: digests.into_iter().collect(),
-        })
-        .collect()
-}
-
-/// An arm's tasks by the week of the crew memory revision they first
-/// received; empty for an arm whose tasks received no memory.
-fn memory_strata(tasks: &[&TaskOutcome]) -> Vec<MemoryRevisionStratum> {
-    let mut strata: BTreeMap<String, (usize, BTreeSet<String>)> = BTreeMap::new();
-    for memory in tasks.iter().filter_map(|task| task.memory.as_ref()) {
+    for memory in memories {
         let stratum = strata
             .entry(memory.week.clone().unwrap_or_else(|| "empty".into()))
             .or_default();

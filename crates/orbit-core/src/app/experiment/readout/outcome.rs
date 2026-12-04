@@ -510,30 +510,14 @@ fn captured_memory_from_runs(
             else {
                 continue;
             };
-            let Some(memory) = &entry.memory else {
+            let Some(memory) = entry
+                .memory
+                .as_ref()
+                .and_then(super::model::captured_memory_delivery)
+            else {
                 continue;
             };
-            if !memory.enabled {
-                continue;
-            }
-            let Some(delivery) = memory.deliveries.first() else {
-                continue;
-            };
-            captured.insert(
-                id.clone(),
-                TaskMemoryDelivery {
-                    week: delivery
-                        .revised_at
-                        .as_deref()
-                        .and_then(|at| DateTime::parse_from_rfc3339(at).ok())
-                        .map(|at| at.format("%G-W%V").to_string()),
-                    digest: delivery.digest.clone(),
-                    model: delivery.model.clone(),
-                    model_revision: delivery.block.revision.model,
-                    global_revision: delivery.block.revision.global,
-                    renderer_version: delivery.renderer_version,
-                },
-            );
+            captured.insert(id.clone(), memory);
             break;
         }
     }
@@ -792,11 +776,9 @@ fn run_audit(
                             if let Some(received) = &overlay.memory {
                                 memory.entry(task_id.clone()).or_insert_with(|| {
                                     TaskMemoryDelivery {
-                                        week: received
-                                            .revised_at
-                                            .as_deref()
-                                            .and_then(|at| DateTime::parse_from_rfc3339(at).ok())
-                                            .map(|at| at.format("%G-W%V").to_string()),
+                                        week: super::model::revision_week(
+                                            received.revised_at.as_deref(),
+                                        ),
                                         digest: received.digest.clone(),
                                         model: received.model.clone(),
                                         model_revision: received.model_revision,
