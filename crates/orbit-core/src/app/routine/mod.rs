@@ -218,6 +218,8 @@ pub enum DashboardWritten {
     /// A definition edit: what it changed, why it was refused without
     /// writing, or the error its write failed with.
     Edited(Result<Result<RoutineEditOutcome, RoutineEditRefusal>, OrbitError>),
+    /// A toggle and its task-pilot transition.
+    Toggled(Result<Result<RoutineEnabledOutcome, RoutineEditRefusal>, OrbitError>),
     /// The session may edit triggers; the undecoded body was not applied.
     TriggerAdmitted,
     /// What a clock control did.

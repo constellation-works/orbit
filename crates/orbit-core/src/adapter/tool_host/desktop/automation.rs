@@ -228,7 +228,11 @@ pub(in crate::adapter::tool_host) fn control(
             let enabled = boolean(&input, "enabled")?;
             let target = required_string(&input, &["target"], "target")?;
             let outcome = toggle_checkout_routine(runtime, &name, &target, expected, enabled)?;
-            json!({"enabled":enabled,"changed":outcome.changed})
+            let mut result = json!({"enabled":enabled,"changed":outcome.changed});
+            if let Some(pilot) = outcome.pilot {
+                result["task_pilot"] = json!(pilot.as_str());
+            }
+            result
         }
         ("routine", "set_trigger") => {
             let expected = trigger_field(&input, "expected_trigger")?;

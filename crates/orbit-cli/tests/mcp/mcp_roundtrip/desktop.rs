@@ -313,6 +313,22 @@ fn domain_automation_stdio_preserves_observed_routine_state_and_refuses_dispatch
     let toggle = json!({"workspace":selector,"action":"toggle","name":"stdio-routine","target":"job:stdio-maintenance","expected_enabled":true,"enabled":false});
     let toggled = client.call_tool_ok("orbit_routine_control", toggle.clone());
     assert_eq!(toggled["changed"], true, "{toggled}");
+    assert!(toggled.get("task_pilot").is_none(), "{toggled}");
+    let pilot = "task-pilot-mcp-roundtrip";
+    let change_pilot = |client: &mut McpClient, expected, enabled| {
+        client.call_tool_ok(
+            "orbit_routine_control",
+            json!({"workspace": selector, "action": "toggle", "name": pilot,
+                "target": "job:task_pilot_pipeline", "expected_enabled": expected,
+                "enabled": enabled}),
+        )
+    };
+    let off = change_pilot(&mut client, true, false);
+    assert_eq!(off["task_pilot"], "off", "{off}");
+    let same = change_pilot(&mut client, false, false);
+    assert!(same.get("task_pilot").is_none(), "{same}");
+    let on = change_pilot(&mut client, false, true);
+    assert_eq!(on["task_pilot"], "on", "{on}");
     let after_toggle = std::fs::read(&routine_path).unwrap();
     let conflict = client.call_tool_err("orbit_routine_control", toggle);
     assert_eq!(conflict["code"], "invalid_input", "{conflict}");
