@@ -27,7 +27,7 @@ use crate::OrbitRuntime;
 pub use orbit_store::maintenance::task_registry::DanglingRelationTarget;
 pub use orbit_store::migrate::task::{
     ExportOutcome, ExportSelection, ImportAction, ImportConflictPolicy, ImportOutcome,
-    ImportedTask, ReindexOutcome,
+    ImportedTask, ReindexOutcome, RelationAudit,
 };
 
 impl OrbitRuntime {
@@ -176,7 +176,8 @@ impl OrbitRuntime {
     /// rebuild fail its validator (ORB-10305). The canonical bundles are the
     /// authority, so an edge the generated index lost is still reported.
     /// Pass `Some(workspace_id)` to scope the sweep to one workspace, or
-    /// `None` to audit the whole coordination registry.
+    /// `None` to audit the whole coordination registry. A bundle a concurrent
+    /// writer holds is named in [`RelationAudit::skipped`], not audited.
     ///
     /// Observational: the registry is opened read-only, so auditing never
     /// creates, hardens or migrates it. A missing or older registry is an
@@ -184,7 +185,7 @@ impl OrbitRuntime {
     pub fn audit_dangling_relations(
         &self,
         workspace_id: Option<&str>,
-    ) -> Result<Vec<DanglingRelationTarget>, OrbitError> {
+    ) -> Result<RelationAudit, OrbitError> {
         let path = task_registry_path(&self.global_root());
         if !path.exists() {
             return Err(OrbitError::Store(format!(

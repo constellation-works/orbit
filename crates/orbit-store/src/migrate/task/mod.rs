@@ -113,7 +113,7 @@ pub use publish::{
     PublicationCallerRole, PublicationLastSuccess, PublicationPublishOutcome,
     PublicationPublishRequest, PublicationPublishStatus, publish_task_snapshot,
 };
-pub use relation_audit::audit_relation_targets;
+pub use relation_audit::{RelationAudit, audit_relation_targets};
 pub use restore::{
     PublicationRecoveryCompleteness, PublicationRestoreMode, PublicationRestoreOutcome,
     PublicationRestoreRequest, restore_publication,
