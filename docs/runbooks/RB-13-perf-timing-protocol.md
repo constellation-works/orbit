@@ -185,9 +185,12 @@ everything for debugging.
   `python3 -I scripts/perf/test_build_pair_worktree.py` when `build-pair.sh` itself
   changes). Do not pass the same commit twice to get past the refusal, and do not
   delete the check: the candidate would silently measure the baseline.
-- The fixture's store schema must not be newer than the baseline binary understands.
-  Snapshot a store the baseline can open; each arm migrates a copy that the harness
-  resets from the pristine root before its observation or round.
+- The fixture's store schema and task bundle files (including fields in `task.yaml`)
+  must be readable by the baseline binary. Snapshot a store the baseline can open;
+  each arm migrates a copy that the harness resets from the pristine root before its
+  observation or round. A historical bisect needs a snapshot from a revision whose
+  store schema and task bundles both binaries can read; otherwise a prepare failure
+  can reflect fixture incompatibility rather than behavior from the revision under test.
 
 ### Per-command time budget
 
@@ -368,9 +371,11 @@ repository root of the checkout that holds these scripts.
      round, the arm's own binary runs `fixture.py`'s `PREPARE_COMMANDS` on the root,
      untimed and under the same bounds as a sample: `orbit workspace sync`, then
      `orbit task list --json`. A nonzero exit or a bound hit refuses the run naming the arm
-     and command. See [Restored fixtures: envelope proofs and global
-     defaults](#restored-fixtures-envelope-proofs-and-global-defaults). Each run is recorded
-     under `prepare` in `parity.json` and `paired-summary.json`.
+     and command, with a redacted tail of the bounded combined output. The failed run is
+     recorded in `prepare.runs`; successful runs have no output field. See [Restored
+     fixtures: envelope proofs and global defaults](#restored-fixtures-envelope-proofs-and-global-defaults).
+     Successful runs appear under `prepare` in both reports; when preparation fails,
+     `parity.json` preserves the attempted run.
    - **CLI mode** times `<binary> <orbit args>` in the restored root.
    - **Bounds.** Every parity and CLI sample command runs as the leader of its own
      process group, with its stdout drained while it runs. One that runs past
@@ -596,7 +601,9 @@ a bound has `exit` null, `stopped` (the reason, naming the flag) and `bound` (`n
 without `--parity` has `command: null` and arm records holding `http` alone. Each output is
 `{format: json|text, value}` after masking. `match` is true only when `observation_failures`
 and `differing_arms` are both empty. `prepare` holds the prepare `commands` and one `runs`
-entry per prepared root (`arm`, `label`, `command`, `exit`, `ms`).
+entry per attempted prepared root (`arm`, `label`, `command`, `exit`, `ms`). A failed
+entry may also carry its redacted `output` tail; a timeout or output-limit entry has
+`exit: null`, `stopped` and the corresponding `bound`. Successful entries omit `output`.
 
 **`raw.json`** (`kind: orbit-perf-raw`): `surface` and `samples`, one entry per sample
 including warmups: `arm`, `round`, `index`, `warmup`, `ms`, `exit`.

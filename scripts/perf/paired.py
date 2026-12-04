@@ -616,13 +616,28 @@ def mask_value(value, masks: list[str], row_masks: list[RowMask],
 
 def normalize_output(raw: bytes, masks: list[str], row_masks: list[RowMask],
                      root: str) -> tuple[dict, set[int]]:
-    text = raw.decode("utf-8", "replace").replace(root, "<root>")
+    text = redact_root_path(raw.decode("utf-8", "replace"), root)
     try:
         parsed = json.loads(text)
     except ValueError:
         return {"format": "text", "value": text}, set()
     hits: set[int] = set()
     return {"format": "json", "value": mask_value(parsed, masks, row_masks, hits)}, hits
+
+
+def redact_root_path(text: str, root: str) -> str:
+    """Hide the restored fixture's location, as normalized probe output does."""
+    return text.replace(root, "<root>")
+
+
+def redacted_output_tail(raw: bytes, root: str, output_limit: int) -> str:
+    """Return a bounded tail with the restored fixture's location hidden."""
+    text = redact_root_path(raw.decode("utf-8", "replace"), root).strip()
+    tail = "\n".join(text.splitlines()[-5:])
+    encoded = tail.encode("utf-8")
+    if len(encoded) > output_limit:
+        tail = encoded[-output_limit:].decode("utf-8", "ignore")
+    return tail
 
 
 def row_mask_miss_reason(hits: set[int], row_masks: list[RowMask]) -> str | None:
@@ -694,6 +709,9 @@ class Harness:
         self.qualifying_task_counts = dict(args.qualifying_task_count or [])
         self.reset_info = None
         self.prepared: list[dict] = []
+        self.prepare_failure: str | None = None
+        self.prepare_failure_arm: str | None = None
+        self.parity_report: dict | None = None
 
     def prepare(self, created: common.CreatedDirs) -> None:
         provenance = json.loads((self.builds / "provenance.json").read_text())
@@ -760,18 +778,49 @@ class Harness:
         measures a state no live host is in (ORB-26617).
         """
         for argv in fixture.PREPARE_COMMANDS:
-            result = self.supervised_arm(arm, info, env, list(argv))
+            result = self.supervised_arm(arm, info, env, list(argv), capture_stderr=True)
             command = " ".join(argv)
+            output = redacted_output_tail(
+                result.stdout, str(info["root"]), self.args.output_limit_bytes)
             if result.ended != "exit":
-                raise common.PerfRefusal(
-                    f"{arm} prepare `orbit {command}` for {label} {self.bound_reason(result)}; "
-                    "failing the run")
+                reason = self.bound_reason(result)
+                if result.ended == "timeout":
+                    bound = {"name": "command_timeout_seconds",
+                             "value": self.args.command_timeout}
+                else:
+                    bound = {"name": "output_limit_bytes",
+                             "value": self.args.output_limit_bytes}
+                entry = {"arm": arm, "label": label, "command": command,
+                         "exit": None, "ms": round(result.elapsed_ms, 1),
+                         "stopped": reason, "bound": bound}
+                if output:
+                    entry["output"] = output
+                self.prepared.append(entry)
+                message = (f"{arm} prepare `orbit {command}` for {label} {reason}; "
+                           "failing the run")
+                self.fail_prepare(arm, message, output)
             if result.returncode != 0:
-                raise common.PerfRefusal(
+                entry = {"arm": arm, "label": label, "command": command,
+                         "exit": result.returncode, "ms": round(result.elapsed_ms, 1)}
+                if output:
+                    entry["output"] = output
+                self.prepared.append(entry)
+                message = (
                     f"{arm} prepare `orbit {command}` for {label} exited {result.returncode}; "
-                    "failing the run (reproduce with fixture.py restore, then fixture.py prepare)")
+                    "failing the run (reproduce with fixture.py restore, then fixture.py prepare)"
+                )
+                self.fail_prepare(arm, message, output)
             self.prepared.append({"arm": arm, "label": label, "command": command,
                                   "exit": 0, "ms": round(result.elapsed_ms, 1)})
+
+    def fail_prepare(self, arm: str, message: str, output: str) -> None:
+        """Keep a prepare failure in the report before refusing the run."""
+        self.prepare_failure = message + (f"; output tail: {output}" if output else "")
+        self.prepare_failure_arm = arm
+        if self.parity_report is not None:
+            self.parity_report["prepare"]["runs"] = list(self.prepared)
+            common.write_json(self.out / "parity.json", self.parity_report)
+        raise common.PerfRefusal(self.prepare_failure)
 
     def drop(self, info: dict) -> None:
         # A successful observation reuses the root; an interrupted one cleans it
@@ -783,11 +832,13 @@ class Harness:
         return {"command_timeout_seconds": self.args.command_timeout,
                 "output_limit_bytes": self.args.output_limit_bytes}
 
-    def supervised_arm(self, arm: str, info: dict, env: dict, argv: list[str]) -> SupervisedResult:
+    def supervised_arm(self, arm: str, info: dict, env: dict, argv: list[str], *,
+                       capture_stderr: bool = False) -> SupervisedResult:
         return run_supervised(
             [*self.net_prefix, str(self.binaries[arm]), *argv],
             cwd=info["cwd"], env=env,
             timeout=self.args.command_timeout, output_limit=self.args.output_limit_bytes,
+            capture_stderr=capture_stderr,
         )
 
     @staticmethod
@@ -825,15 +876,21 @@ class Harness:
     def parity(self) -> dict:
         self.row_mask_hits = {}
         arms = {}
+        prepare_failed = False
         for arm in ARMS:
             info = self.restore(f"parity-{arm}")
             env = fixture.isolated_env(info)
             record: dict = {}
             try:
-                self.prepare_arm(arm, info, env, f"parity-{arm}")
-                if self.args.parity is not None:
+                try:
+                    self.prepare_arm(arm, info, env, f"parity-{arm}")
+                except common.PerfRefusal:
+                    if self.prepare_failure_arm != arm:
+                        raise
+                    prepare_failed = True
+                if not prepare_failed and self.args.parity is not None:
                     record["command"] = self.parity_command(arm, info, env)
-                if self.http_path:
+                if not prepare_failed and self.http_path:
                     server = Server(self.binaries[arm], info, env)
                     try:
                         server.start()
@@ -856,9 +913,16 @@ class Harness:
             finally:
                 self.drop(info)
             arms[arm] = record
+            if prepare_failed:
+                break
+        for arm in ARMS:
+            arms.setdefault(arm, {})
         failures = {}
         for arm in ARMS:
-            reason = arm_observation_failure(arms[arm])
+            if arm == self.prepare_failure_arm:
+                reason = self.prepare_failure
+            else:
+                reason = arm_observation_failure(arms[arm])
             if reason is None and self.row_masks:
                 reason = row_mask_miss_reason(
                     self.row_mask_hits.get(arm, set()), self.row_masks)
@@ -954,7 +1018,10 @@ class Harness:
                 "Shorten the --qualifying-task-count names to fit")
         manifest_summary_path.write_text(manifest_summary_text)
         parity = self.parity()
+        self.parity_report = parity
         common.write_json(self.out / "parity.json", parity)
+        if self.prepare_failure is not None:
+            raise common.PerfRefusal(self.prepare_failure)
         if not parity["match"]:
             raise common.PerfRefusal(
                 "parity mismatch between arms "

@@ -331,6 +331,18 @@ esac
 case "$mode" in
   workspace|task)
     # fixture.py PREPARE_COMMANDS, run untimed on every fresh root.
+    if [ "$role" = candidate ] && [ "$mode" = task ]; then
+      case "${{PAIRED_TEST_PREPARE_MODE:-}}" in
+        fail)
+          printf 'known prepare diagnostic at %s\\n' "$PWD" >&2
+          exit 7
+          ;;
+        flood)
+          head -c 200000 /dev/zero
+          exit 0
+          ;;
+      esac
+    fi
     exit 0
     ;;
   stall|probe-stall)
@@ -699,7 +711,11 @@ class PairedCliTestCase(unittest.TestCase):
         env["PAIRED_TEST_PASSWD_HOME"] = str(self.home)
         env["ORBIT_ROOT"] = str(self.home / ".orbit")
         env["ORBIT_PERF_LANE_LOCK"] = str(self.lane_lock)
+        if not getattr(self, "test_real_disk_gate", False):
+            env["ORBIT_PERF_SIMULATE_DISK_PCENT"] = "10"
         env["PAIRED_TEST_MARKS"] = str(self.marks)
+        if hasattr(self, "prepare_mode"):
+            env["PAIRED_TEST_PREPARE_MODE"] = self.prepare_mode
         return env
 
     def run_paired(self, *extra: str, surface: tuple[str, ...] = ("--cli", "timed"),
@@ -1064,6 +1080,7 @@ else
 fi
 ''')
         df.chmod(0o755)
+        self.test_real_disk_gate = True
         with mock.patch.dict(os.environ, {"PATH": f"{bindir}{os.pathsep}{os.environ['PATH']}"}):
             result, out = self.run_paired("--parity", "probe-same")
         self.assertEqual(result.returncode, 2, result.stderr + result.stdout)
@@ -1430,6 +1447,33 @@ class PairedCliSupervisionTest(PairedCliTestCase):
         self.assertIn("wrote more than 1024 bytes of stdout", result.stderr)
         self.assertIn("--output-limit-bytes", result.stderr)
         self.assert_lane_released()
+
+    def test_failed_prepare_keeps_redacted_output_in_refusal_and_report(self) -> None:
+        self.prepare_mode = "fail"
+        result, out = self.run_paired("--parity", "probe-same")
+        self.assertEqual(result.returncode, 2, result.stderr + result.stdout)
+        self.assertIn("candidate prepare `orbit task list --json`", result.stderr)
+        self.assertIn("known prepare diagnostic at <root>/checkout", result.stderr)
+        self.assertNotIn(self.temp.name, result.stderr)
+
+        report = json.loads((out / "parity.json").read_text())
+        runs = report["prepare"]["runs"]
+        failed = next(run for run in runs if run["arm"] == "candidate" and run["exit"] == 7)
+        self.assertEqual(failed["output"], "known prepare diagnostic at <root>/checkout")
+        self.assertTrue(all("output" not in run for run in runs if run["exit"] == 0))
+
+    def test_oversized_prepare_output_records_the_output_limit(self) -> None:
+        self.prepare_mode = "flood"
+        result, out = self.run_paired(
+            "--parity", "probe-same", "--output-limit-bytes", "1024")
+        self.assertEqual(result.returncode, 2, result.stderr + result.stdout)
+        self.assertIn("wrote more than 1024 bytes of stdout", result.stderr)
+        report = json.loads((out / "parity.json").read_text())
+        failed = next(run for run in report["prepare"]["runs"]
+                      if run["arm"] == "candidate" and "stopped" in run)
+        self.assertEqual(
+            failed["bound"], {"name": "output_limit_bytes", "value": 1024})
+        self.assertLessEqual(len(failed["output"].encode("utf-8")), 1024)
 
     def assert_bounded_parity_report(self, result: subprocess.CompletedProcess[str], out: Path,
                                      bound_flag: str, bound_name: str, bound_value: float) -> None:
