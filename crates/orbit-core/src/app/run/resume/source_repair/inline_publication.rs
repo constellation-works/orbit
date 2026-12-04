@@ -1,7 +1,9 @@
 //! Fresh operator authority over a kept inline publication, never completion reuse.
 
 use orbit_types::workflow::activity_job::V2AuditEventKind;
-use orbit_types::workflow::{SourceRepairRetainedPatch, SourceRepairSuccessor};
+use orbit_types::workflow::{
+    FailureHandoffDecision, SourceRepairRetainedPatch, SourceRepairSuccessor,
+};
 
 use super::observation::authenticated_checkpoint;
 use super::*;
@@ -575,10 +577,8 @@ pub(super) fn kept_inline_publication(state: &PipelineState) -> bool {
         .failure_activity_checkpoint
         .as_ref()
         .is_some_and(|receipt| {
-            matches!(
-                receipt.output["decision"].as_str(),
-                Some("review_completion_failure" | "landing_review_failure")
-            )
+            FailureHandoffDecision::from_output(&receipt.output)
+                .is_some_and(FailureHandoffDecision::keeps_pipeline_publication)
         })
 }
 
@@ -641,17 +641,7 @@ pub(super) fn authenticate_kept_inline_receipt(
         .iter()
         .position(|step| step.id == "pr_open")
         .ok_or_else(|| refuse("kept publication lacks original PR step"))?;
-    if definition.failure_activity.as_deref() != Some("pr_failure_handoff")
-        || !definition
-            .resolved_failure_activity
-            .as_ref()
-            .is_some_and(|activity| {
-                matches!(
-                    &activity.spec,
-                    ActivityV2Spec::Deterministic(spec) if spec.action == "pr_failure_handoff"
-                )
-            })
-        || receipt.activity_name != "pr_failure_handoff"
+    if !super::handoff::routes_failure_handoff(definition, receipt)
         || !kept_inline_publication(state)
         || field(output, "phase")? != "failure_handoff"
         || field(output, "failed_step_id")? != receipt.failed_step_id
