@@ -8,7 +8,7 @@
 //! 3. COMMIT POINT: durable `task.yaml` publish (temp `fsync`, rename, parent
 //!    `fsync`). After this, the envelope is the new truth.
 //! 4. Remove the pending record (best-effort). A leftover pending file after
-//!    a changed envelope digest means commit succeeded.
+//!    a changed envelope digest requires recovery before it can be read.
 //!
 //! Failure before commit, in-process or on crash: abort restores documents,
 //! truncates jsonl to the recorded lengths, and removes pending. The bundle
@@ -166,7 +166,10 @@ fn active_pending_write(bundle_dir: &Path) -> Result<Option<PendingWrite>, Orbit
         return Ok(None);
     };
     if envelope_sha256(bundle_dir)? != pending.envelope_sha256 {
-        return Ok(None);
+        return Err(OrbitError::Store(format!(
+            "pending-write recovery required for {} before reading the changed envelope",
+            bundle_dir.display()
+        )));
     }
     Ok(Some(pending))
 }
