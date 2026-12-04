@@ -1,4 +1,14 @@
-use super::*;
+use orbit_common::OrbitError;
+use orbit_types::policy::{ResolvedFsProfile, WorkspaceWriteScope};
+use std::fs::{File, OpenOptions};
+#[cfg(unix)]
+use std::os::fd::AsRawFd;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use super::spawn::prepare_mount_source;
+use super::types::{LINUX_STABLE_BUILD_MOUNT, LINUX_STABLE_WORKSPACE_MOUNT, LinuxBwrapPlan};
+use super::write_grants::CompiledModifyRules;
 
 /// Subdirectories of `$CARGO_HOME` a sandboxed build must be able to write.
 const CARGO_WRITABLE_CACHE_SUBDIRS: &[&str] = &["registry", "git"];

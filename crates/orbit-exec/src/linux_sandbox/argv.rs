@@ -1,4 +1,31 @@
-use super::*;
+use orbit_common::OrbitError;
+use orbit_types::policy::{ResolvedFsProfile, WorkspaceWriteScope};
+use std::collections::BTreeSet;
+#[cfg(unix)]
+use std::os::fd::AsRawFd;
+use std::path::Path;
+use std::sync::Arc;
+
+use super::credentials::{append_credential_masks, host_credential_denies};
+use super::git::append_git_metadata_mounts;
+use super::mask::{MountEntry, append_mask_mounts, read_host_mountinfo};
+use super::mounts::{
+    append_cargo_download_cache_mounts, append_stable_toolchain_mounts, cargo_home_dir,
+    cwd_is_writable_root, profile_grants_write, push_mount,
+};
+use super::probe::bwrap_program_for_audit;
+use super::rules::{
+    canonical_existing, exact_or_subtree_root, expand_each_rule, is_exact_or_subtree,
+    is_narrow_reallow, mount_paths_for_rule, overlaps_writable_root, positive_mount_roots,
+    validate_workspace_write_prefixes,
+};
+use super::spawn::prepare_mount_source;
+use super::types::{
+    LINUX_STABLE_BUILD_MOUNT, LinuxBwrapCommand, LinuxBwrapMask, LinuxBwrapMountAuthority,
+    LinuxBwrapMountEvidence, LinuxBwrapPlan, LinuxBwrapPostRunGuard,
+};
+use super::write_grants::{CompiledModifyRules, UnsatisfiedWriteGrant};
+use crate::credential_paths::CredentialReadDeny;
 
 /// Compile a deterministic Bubblewrap argv. Broad writable roots are emitted
 /// before every deny mount. A positive exact/subtree rule that is strictly
@@ -52,7 +79,7 @@ fn compile_plan(
         command,
         mask,
         &host_credential_denies(env),
-        host_mounts,
+        || read_host_mountinfo("credential locations"),
         scope,
     )
 }
