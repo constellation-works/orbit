@@ -421,6 +421,72 @@ fn stdio_run_list_views_share_one_state_vocabulary() {
 }
 
 #[test]
+fn stdio_run_list_task_filter_matches_both_views_and_bounds_total() {
+    let workspace = McpWorkspace::init();
+    let selector = workspace.work.to_str().unwrap();
+    for (id, input) in [
+        ("jrun-task-filter-array", json!({"task_ids": ["TST-31425"]})),
+        (
+            "jrun-task-filter-top-level",
+            json!({"task_id": "TST-31425"}),
+        ),
+        (
+            "jrun-task-filter-other",
+            json!({"task_ids": ["TST-elsewhere"]}),
+        ),
+        (
+            "jrun-task-filter-nested",
+            json!({"metadata": {"task_id": "TST-31425"}}),
+        ),
+    ] {
+        seeded_run(&workspace, id, "task_pr_pipeline", "success", input);
+    }
+    let mut client = workspace.serve_with_args(&["--operator"]);
+    let default = client.call_tool_ok(
+        "orbit_run",
+        json!({"action":"list", "workspace":selector, "task_id":"TST-31425"}),
+    );
+    let mut default_ids = default["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["run_id"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    default_ids.sort_unstable();
+    assert_eq!(
+        default_ids,
+        ["jrun-task-filter-array", "jrun-task-filter-top-level"]
+    );
+
+    let bounded = client.call_tool_ok(
+        "orbit_run",
+        json!({
+            "action": "list",
+            "workspace": selector,
+            "view": "bounded",
+            "task_id": "TST-31425",
+            "limit": 1,
+            "include_catalog": true,
+        }),
+    );
+    assert_eq!(bounded["runs"]["total"], 2, "{bounded}");
+    assert_eq!(bounded["runs"]["items"].as_array().unwrap().len(), 1);
+    let next_page = client.call_tool_ok(
+        "orbit_run",
+        json!({
+            "action": "list",
+            "workspace": selector,
+            "view": "bounded",
+            "task_id": "TST-31425",
+            "limit": 1,
+            "offset": 1,
+        }),
+    );
+    assert_eq!(next_page["total"], 2, "{next_page}");
+    assert_eq!(next_page["items"].as_array().unwrap().len(), 1);
+}
+
+#[test]
 fn stdio_workers_changes_one_running_record_and_preserves_it_on_stale_or_unauthorized_calls() {
     if crate::isolated_test::run_in_child(
         "mcp_roundtrip::transport_operations::stdio_workers_changes_one_running_record_and_preserves_it_on_stale_or_unauthorized_calls",

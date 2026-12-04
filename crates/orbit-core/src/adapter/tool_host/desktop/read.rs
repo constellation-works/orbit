@@ -210,6 +210,7 @@ fn runs(runtime: &OrbitRuntime, input: &Value, limit: usize) -> Result<Value, Or
         include_steps: false,
         ..job_run_query(RunListProfile::Workflow.params(RunListFilter {
             states,
+            task_id: optional_string(input, "task_id")?,
             limit: Some(offset.saturating_add(limit).min(MAX_RUN_PREFIX)),
             ..RunListFilter::default()
         }))

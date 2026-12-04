@@ -2598,6 +2598,12 @@
         "required": false
       },
       {
+        "name": "task_id",
+        "description": "list: Task ID filter: input.task_ids membership or top-level input.task_id match.",
+        "param_type": "string",
+        "required": false
+      },
+      {
         "name": "state",
         "description": "list: Run-state filter, or `terminal`.",
         "param_type": "string",
