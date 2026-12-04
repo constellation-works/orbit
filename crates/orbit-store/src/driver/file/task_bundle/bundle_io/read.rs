@@ -117,7 +117,8 @@ pub(crate) fn read_events_at(bundle_dir: &Path) -> Result<Option<Vec<TaskEventRo
 /// Unlike [`read_events_at`], which returns `None` when a pending write is
 /// recorded so settled sidecar readers recover first, this reads the committed
 /// prefix recorded by `.pending-write.yaml` while the envelope is unchanged, or
-/// the full log once the envelope changed or no pending write applies. Missing
+/// the full log when no pending write applies. A changed envelope requires
+/// recovery before its log is visible. Missing
 /// envelopes, unreadable logs, and corrupt pending records still fail.
 pub(crate) fn read_committed_events_at(
     bundle_dir: &Path,

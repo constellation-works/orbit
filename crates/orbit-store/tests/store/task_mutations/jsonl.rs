@@ -358,22 +358,27 @@ fn envelope_sync_failure_preserves_committed_status_and_retry() {
             ..Default::default()
         };
         assert!(store.history.update_task_history(&id, update()).is_err());
-        let task = store.task.get_task(&id).unwrap().unwrap();
-        let history = store.history.get_task_history(&id).unwrap().unwrap();
-        assert_eq!(
-            task.status,
-            if after_rename {
-                TaskStatus::Backlog
-            } else {
-                TaskStatus::Proposed
+        if after_rename {
+            assert!(dir.join(".pending-write.yaml").exists());
+            for error in [
+                store.task.get_task(&id).unwrap_err().to_string(),
+                store.history.get_task_history(&id).unwrap_err().to_string(),
+            ] {
+                assert!(error.contains("recovery required"), "{error}");
             }
-        );
-        assert_eq!(history.len(), before.len() + usize::from(after_rename));
-        if !after_rename {
-            store.history.update_task_history(&id, update()).unwrap();
+        } else {
+            assert!(!dir.join(".pending-write.yaml").exists());
+            assert_eq!(
+                store.task.get_task(&id).unwrap().unwrap().status,
+                TaskStatus::Proposed
+            );
+            assert_eq!(
+                store.history.get_task_history(&id).unwrap().unwrap().len(),
+                before.len()
+            );
         }
-        // The next write recovers the pending record, and retrying an observed
-        // transition must not append a second status event.
+        // A writer recovers the pending record before retrying the transition.
+        store.history.update_task_history(&id, update()).unwrap();
         store.history.update_task_history(&id, update()).unwrap();
         let task = store.task.get_task(&id).unwrap().unwrap();
         let history = store.history.get_task_history(&id).unwrap().unwrap();
@@ -403,15 +408,15 @@ fn envelope_sync_failure_preserves_committed_status_and_retry() {
                 .update_task_document(&id, update_document())
                 .is_err()
         );
-        let visible = store.task.get_task(&id).unwrap().unwrap();
-        assert_eq!(
-            visible.description,
-            if after_rename {
-                "changed document"
-            } else {
-                &original
-            }
-        );
+        if after_rename {
+            let error = store.task.get_task(&id).unwrap_err().to_string();
+            assert!(error.contains("recovery required"), "{error}");
+        } else {
+            assert_eq!(
+                store.task.get_task(&id).unwrap().unwrap().description,
+                original
+            );
+        }
         store
             .document
             .update_task_document(&id, update_document())

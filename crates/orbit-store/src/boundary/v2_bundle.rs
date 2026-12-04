@@ -616,7 +616,11 @@ impl TaskBundleStoreV2 {
         task_id: &str,
     ) -> Result<Option<TaskEnvelopeV2>, OrbitError> {
         let bundle_dir = self.bundle_path(task_id)?;
-        match hold_step(ENVELOPE_READ_STEP, || read_envelope_at(&bundle_dir)) {
+        match hold_step(ENVELOPE_READ_STEP, || {
+            let envelope = read_envelope_at(&bundle_dir)?;
+            crate::driver::file::task_bundle::bundle_io::pending_committed_events_len(&bundle_dir)?;
+            Ok(envelope)
+        }) {
             Ok(envelope) => Ok(Some(envelope)),
             Err(err) => skip_if_in_flight(&bundle_dir, err),
         }
