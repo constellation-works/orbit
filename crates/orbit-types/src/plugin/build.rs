@@ -241,7 +241,9 @@ fn validate_argv(argv: &[String], field: &str) -> Result<(), PluginManifestError
             ));
         }
         // An unterminated `{{` would otherwise run as a literal argument.
-        if arg.matches("{{").count() != arg.matches("}}").count() {
+        // Delimiter counts cannot detect ordering, and a stray `}}` can be
+        // ordinary literal text.
+        if scan_template(arg).any(|segment| matches!(segment, TemplateSegment::Unclosed(_))) {
             return Err(PluginManifestError::new(
                 format!("{field}[{index}]"),
                 format!("'{arg}' has an unterminated template reference"),

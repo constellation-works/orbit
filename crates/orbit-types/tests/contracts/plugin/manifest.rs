@@ -212,7 +212,7 @@ fn spec_build_parses_and_refuses_unknown_fields() {
 fn spec_build_substitutes_padded_build_dir() {
     let manifest_yaml = BUILD_MANIFEST.replace(
         "\"{{build_dir}}/target\"]",
-        "\"{{ build_dir }}/target\", \"--extra={{  build_dir  }}\"]",
+        "\"{{ build_dir }}/target\", \"--extra={{  build_dir  }}\", \"}}-literal\"]",
     );
     let manifest: PluginManifest =
         serde_yaml::from_str(&manifest_yaml).expect("parse padded build_dir");
@@ -223,6 +223,7 @@ fn spec_build_substitutes_padded_build_dir() {
     let rendered = orbit_types::plugin::render_build_argv(&build.command, "/b");
     assert_eq!(rendered[6], "/b/target");
     assert_eq!(rendered[7], "--extra=/b");
+    assert_eq!(rendered[8], "}}-literal");
 }
 
 /// Each structural refusal names the offending key, so `orbit plugin
@@ -237,9 +238,19 @@ fn spec_build_refusals_name_their_field() {
             "spec.build.command[6]",
         ),
         (
+            "\"{{build_dir}}/target\"]",
+            "\"}}/{{build_dir/target\"]",
+            "spec.build.command[6]",
+        ),
+        (
             "fetch: [cargo, fetch, --locked]",
             "fetch: [\"{{build_dir}}/cargo\"]",
             "spec.build.fetch[0]",
+        ),
+        (
+            "fetch: [cargo, fetch, --locked]",
+            "fetch: [cargo, fetch, --locked, \"}}/{{build_dir/cargo\"]",
+            "spec.build.fetch[3]",
         ),
         (
             "to: bin/orbit-graph",
