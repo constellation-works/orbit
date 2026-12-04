@@ -810,8 +810,7 @@ impl Fixture {
                         "observation": {"classification": {"value": "blocked"}},
                     })
                     .to_string(),
-                    repairable: false,
-                    requeue: false,
+                    disposition: orbit_store::contract::LandingStopDisposition::Hold,
                 },
             );
         }

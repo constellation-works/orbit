@@ -177,47 +177,34 @@ pub struct TaskCommitBoundary {
     /// Deadlines and holder diagnostics for the host and partition locks.
     lock_options: orbit_common::fs::io::FileLockOptions,
 }
-/// A workspace's task coordination, including legacy composition without a
-/// commit boundary.
-#[derive(Clone, Default)]
+
+/// A workspace's task coordination over its commit boundary.
+#[derive(Clone)]
 pub struct TaskCoordination {
-    boundary: Option<Arc<TaskCommitBoundary>>,
+    boundary: Arc<TaskCommitBoundary>,
 }
+
 impl TaskCoordination {
     pub(crate) fn new(boundary: Arc<TaskCommitBoundary>) -> Self {
-        Self {
-            boundary: Some(boundary),
-        }
+        Self { boundary }
     }
 
-    /// Admit the owner's drain wave in order. A legacy composition without
-    /// coordination admits every candidate and publishes no footprint.
+    /// Admit the owner's drain wave in order.
     pub fn admit_owner_wave(
         &self,
         candidates: &[OwnerWaveCandidate],
         owner_machine_id: Option<&str>,
     ) -> Result<Vec<OwnerWaveAdmission>, OrbitError> {
-        match &self.boundary {
-            Some(boundary) => boundary.admit_owner_wave(candidates, owner_machine_id),
-            None => Ok(candidates
-                .iter()
-                .map(|candidate| OwnerWaveAdmission::admitted(&candidate.task_id))
-                .collect()),
-        }
+        self.boundary.admit_owner_wave(candidates, owner_machine_id)
     }
 
     /// Settle an interrupted commit, then read execution claims.
     pub fn resolve_execution_claims(&self) -> Result<Vec<ClaimInspection>, OrbitError> {
-        require_claim_boundary(self.boundary.as_deref())?.resolve_execution_claims()
+        self.boundary.resolve_execution_claims()
     }
 
     /// Refuse a worker invocation whose claim lost its authority.
     pub fn verify_worker_claim(&self, invocation: &ClaimInvocation) -> Result<(), OrbitError> {
-        require_claim_boundary(self.boundary.as_deref())?.verify_worker_claim(invocation)
+        self.boundary.verify_worker_claim(invocation)
     }
-}
-pub(in crate::boundary) fn require_claim_boundary(
-    boundary: Option<&TaskCommitBoundary>,
-) -> Result<&TaskCommitBoundary, OrbitError> {
-    boundary.ok_or_else(|| OrbitError::Store("claim lifecycle unavailable".into()))
 }

@@ -7,7 +7,7 @@ use orbit_common::{Env, OrbitError};
 use orbit_types::policy::{DEFAULT_POLICY_NAME, FsOperation};
 
 use super::report::{provider_limit_findings, run_doctor_report};
-use super::{DoctorCommands, Host, Outcome, Providers, Repaired, Repairs};
+use super::{Host, Outcome, Providers, Repaired, Repairs};
 use crate::Core;
 
 /// One `orbit doctor` run's inputs.
@@ -52,29 +52,24 @@ pub(super) fn report(core: &Core, report: Report<'_, '_>) -> Result<Outcome, Orb
         crate::app::review::repair_missing_handoff_pr_refs(runtime).map(Repaired::MissingPrRefs)
     })?;
     run(repairs.state_directory_permissions, &|| {
-        runtime
-            .repair_state_directory_permissions()
+        super::permission::repair_state_directory_permissions(runtime)
             .map(Repaired::StateDirectoryPermissions)
     })?;
     run(repairs.stale_locks, &|| {
-        runtime.remove_stale_lock_files().map(Repaired::StaleLocks)
+        super::remove_stale_lock_files(runtime.paths()).map(Repaired::StaleLocks)
     })?;
     run(repairs.stale_task_locks, &|| {
-        runtime
-            .clear_stale_task_reservations()
-            .map(Repaired::StaleTaskLocks)
+        crate::app::run::release_stale_task_reservations(runtime).map(Repaired::StaleTaskLocks)
     })?;
     run(repairs.graph, &|| {
-        runtime.remove_retired_graph_state().map(Repaired::Graph)
+        super::remove_retired_graph_state(&runtime.local_root(), &runtime.shared_root())
+            .map(Repaired::Graph)
     })?;
     run(repairs.stale_artifacts, &|| {
-        runtime
-            .remove_stale_definition_artifacts()
-            .map(Repaired::StaleArtifacts)
+        super::remove_stale_definition_artifacts(runtime).map(Repaired::StaleArtifacts)
     })?;
     run(repairs.orphan_task_stores, &|| {
-        runtime
-            .remove_orphan_task_stores(host)
+        host.remove_unclaimed_task_stores(&runtime.global_root())
             .map(Repaired::OrphanTaskStores)
     })?;
     run(repairs.automation_pins, &|| {
@@ -82,9 +77,7 @@ pub(super) fn report(core: &Core, report: Report<'_, '_>) -> Result<Outcome, Orb
             .map(Repaired::AutomationPins)
     })?;
     run(repairs.retired_config_keys, &|| {
-        runtime
-            .remove_retired_config_keys()
-            .map(Repaired::RetiredConfigKeys)
+        super::retired_config::remove_retired_config_keys(runtime).map(Repaired::RetiredConfigKeys)
     })?;
     Ok(Outcome::Report {
         cpu_source,
@@ -123,7 +116,7 @@ pub(super) fn providers(core: &Core) -> Result<Providers, OrbitError> {
             def.sandbox
                 .is_some_and(|kind| kind.as_str() == "linux-bwrap")
         })
-        .then(crate::bootstrap::linux_sandbox_host::probe_bwrap_fresh);
+        .then(orbit_exec::probe_bwrap_fresh);
     // [ORB-14698] The same provider-limit rows `orbit doctor` reports, under
     // the executor of the provider each concerns.
     let limit_findings = provider_limit_findings(runtime);

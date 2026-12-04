@@ -393,7 +393,7 @@ fn find_task_owner(
     id: &str,
 ) -> Result<TaskOwner, orbit_common::OrbitError> {
     let pinned = state.pin();
-    let home = orbit_common::fs::path::home_dir(&orbit_core::app::host::composition_env()).ok();
+    let home = orbit_common::fs::path::home_dir(state.env()).ok();
     let mut skipped: Option<orbit_common::OrbitError> = None;
     for entry in pinned
         .entries()

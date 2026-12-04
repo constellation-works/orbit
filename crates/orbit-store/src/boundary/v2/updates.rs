@@ -324,9 +324,8 @@ impl TaskV2Store {
                 Some(files) => files.to_vec(),
                 None => bundle.envelope.context_files.clone(),
             };
-            if let Some(boundary) = &self.coordination {
-                boundary.guard_ordinary_footprint(target_status, &effective_files)?;
-            }
+            self.coordination
+                .guard_ordinary_footprint(target_status, &effective_files)?;
             Ok(())
         })
     }
@@ -344,6 +343,15 @@ impl TaskV2Store {
         id: &str,
         fields: &TaskHistoryUpdateParams,
     ) -> Result<crate::contract::TaskRow, OrbitError> {
+        self.update_task_history_with_status_followup(id, fields, None)
+    }
+
+    pub(crate) fn update_task_history_with_status_followup(
+        &self,
+        id: &str,
+        fields: &TaskHistoryUpdateParams,
+        status_followup: Option<&TaskHistoryEntry>,
+    ) -> Result<crate::contract::TaskRow, OrbitError> {
         orbit_types::task::validate_orb_task_id(id)?;
         if fields.actor.trim().is_empty() {
             return Err(OrbitError::InvalidInput(
@@ -352,10 +360,22 @@ impl TaskV2Store {
         }
 
         reject_forged_grant(&fields.append_history)?;
-        if is_operator_comment_only(fields) {
-            self.with_task_comment_lock(id, |claimed| self.write_task_history(id, fields, claimed))
+        if let Some(entry) = status_followup {
+            if fields.status_event.is_none() {
+                return Err(OrbitError::InvalidInput(
+                    "task status follow-up requires an explicit status event".to_string(),
+                ));
+            }
+            reject_forged_grant(std::slice::from_ref(entry))?;
+        }
+        if status_followup.is_none() && is_operator_comment_only(fields) {
+            self.with_task_comment_lock(id, |claimed| {
+                self.write_task_history(id, fields, None, claimed)
+            })
         } else {
-            self.with_task_lock(id, || self.write_task_history(id, fields, false))
+            self.with_task_lock(id, || {
+                self.write_task_history(id, fields, status_followup, false)
+            })
         }
     }
 
@@ -399,6 +419,7 @@ impl TaskV2Store {
         &self,
         id: &str,
         fields: &TaskHistoryUpdateParams,
+        status_followup: Option<&TaskHistoryEntry>,
         claimed: bool,
     ) -> Result<crate::contract::TaskRow, OrbitError> {
         let mut bundle = self.read_existing_bundle(id)?;
@@ -433,7 +454,12 @@ impl TaskV2Store {
             &mut bundle,
             fields,
             status_transition,
-            now,
+            status_followup.map_or(now, |entry| entry.at),
+            &mut pending_events,
+        );
+        append_history_entries(
+            &mut bundle,
+            status_followup.into_iter(),
             &mut pending_events,
         );
 
@@ -490,11 +516,9 @@ impl TaskV2Store {
         target_status: TaskStatus,
         status_event: Option<&str>,
     ) -> Result<(), OrbitError> {
-        if target_status == TaskStatus::InProgress
-            && starts_ordinary_work(status_event)
-            && let Some(boundary) = &self.coordination
-        {
-            boundary.guard_ordinary_footprint(target_status, &bundle.envelope.context_files)?;
+        if target_status == TaskStatus::InProgress && starts_ordinary_work(status_event) {
+            self.coordination
+                .guard_ordinary_footprint(target_status, &bundle.envelope.context_files)?;
         }
         Ok(())
     }
@@ -627,7 +651,7 @@ fn record_agent_attribution(
 }
 
 /// The retry-resolution entries owed by a transition into done.
-fn pending_done_resolves(
+pub(crate) fn pending_done_resolves(
     bundle: &TaskBundleV2,
     actor: &str,
     now: chrono::DateTime<Utc>,

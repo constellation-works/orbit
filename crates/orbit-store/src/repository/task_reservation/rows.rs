@@ -11,9 +11,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::notices::{self, LeaseOverlapNotice};
 use crate::contract::TaskReservationKind;
+use crate::store::Tx;
 use crate::{
-    ActiveTaskReservation, ExpiredTaskReservation, ReleasedTaskReservation, TaskLockConflict,
-    TaskLockHolder, TaskReservationReleaseReason, TaskReservationReserveParams,
+    ActiveTaskReservation, ExpiredTaskReservation, ReleasedTaskReservation, Store,
+    TaskLockConflict, TaskLockHolder, TaskReservationReleaseReason, TaskReservationReserveParams,
     TaskReservationReserveResult, TaskReservationScope,
 };
 
@@ -86,6 +87,17 @@ impl ReservationRow {
     }
 }
 
+impl Store {
+    /// Run a read-only query on one [`Store::read`] snapshot.
+    pub(super) fn read_snapshot<T>(
+        &self,
+        op: impl FnOnce(&rusqlite::Connection) -> Result<T, OrbitError>,
+    ) -> Result<T, OrbitError> {
+        let snapshot = self.read()?;
+        op(snapshot.connection())
+    }
+}
+
 /// Mint a reservation or claim row id that cannot collide with another
 /// caller's. The wall clock alone is not enough: two agents reserving in the
 /// same nanosecond tick (or on a clock that fails and reads as 0) would both
@@ -110,7 +122,7 @@ pub(super) fn unique_row_id(prefix: &str) -> String {
 /// transition it authorizes are one durable decision rather than two
 /// independently committed writes.
 pub(crate) fn reserve_files_in_tx(
-    tx: &crate::StoreTx<'_>,
+    tx: &Tx<'_>,
     params: &TaskReservationReserveParams,
 ) -> Result<TaskReservationReserveResult, OrbitError> {
     let now = crate::now_string();
@@ -150,7 +162,7 @@ pub(crate) fn reserve_files_in_tx(
         .map(serialize_owner_metadata)
         .transpose()?;
 
-    tx.tx
+    tx.connection()
         .execute(
             "INSERT INTO task_reservations(
                 reservation_id,
@@ -214,7 +226,7 @@ pub(crate) fn reserve_files_in_tx(
 /// this returns. For the same reason a `files` call expires task reservations
 /// only; leases expire through [`expire_leases`].
 pub(super) fn expire_reservations_in_scope(
-    tx: &crate::StoreTx<'_>,
+    tx: &Tx<'_>,
     workspace_orbit_dir: &str,
     workspace_id: Option<&str>,
     now: &str,
@@ -232,7 +244,7 @@ pub(super) fn expire_reservations_in_scope(
 
 /// Mark every TTL-expired lease released, returning what was expired.
 pub(super) fn expire_leases(
-    tx: &mut crate::StoreTx<'_>,
+    tx: &Tx<'_>,
     workspace_orbit_dir: &str,
     workspace_id: Option<&str>,
     now: &str,
@@ -256,7 +268,7 @@ pub(super) fn expire_leases(
 
 /// `filter` binds ?1 and ?2 as [`reservation_scope_clause`] does.
 fn expire_rows(
-    tx: &crate::StoreTx<'_>,
+    tx: &Tx<'_>,
     workspace_orbit_dir: &str,
     workspace_id: Option<&str>,
     now: &str,
@@ -270,7 +282,7 @@ fn expire_rows(
            AND expires_at <= ?3
          ORDER BY expires_at ASC, reservation_id ASC"
     );
-    let mut stmt = tx.tx.prepare(&sql).map_err(sqlite_store_error)?;
+    let mut stmt = tx.connection().prepare(&sql).map_err(sqlite_store_error)?;
     let rows = stmt
         .query_map(params![workspace_id, workspace_orbit_dir, now], |row| {
             Ok(ExpiredTaskReservation {
@@ -292,7 +304,7 @@ fn expire_rows(
                AND released_at IS NULL
                AND expires_at <= ?3"
         );
-        tx.tx
+        tx.connection()
             .execute(
                 &sql,
                 params![
@@ -311,7 +323,7 @@ fn expire_rows(
 /// The task reservations and hard leases whose paths block `requested_files`.
 /// Advisory leases never conflict.
 pub(super) fn find_reservation_conflicts(
-    tx: &crate::StoreTx<'_>,
+    tx: &Tx<'_>,
     workspace_orbit_dir: &str,
     workspace_id: Option<&str>,
     now: &str,
@@ -338,7 +350,7 @@ pub(super) fn find_reservation_conflicts(
 /// `visit`, oldest holder first, without collecting them: a lease answer keeps
 /// only the prefix it can show.
 pub(super) fn visit_reservation_conflicts(
-    tx: &crate::StoreTx<'_>,
+    tx: &Tx<'_>,
     workspace_orbit_dir: &str,
     workspace_id: Option<&str>,
     now: &str,
@@ -360,8 +372,8 @@ pub(super) fn visit_reservation_conflicts(
          ORDER BY created_at ASC, reservation_id ASC",
         reservation_scope_clause(TaskReservationScope::Files, workspace_id),
     );
-    let lock_modes = tx.lock_modes.clone();
-    let mut stmt = tx.tx.prepare(&sql).map_err(sqlite_store_error)?;
+    let lock_modes = tx.lock_modes().clone();
+    let mut stmt = tx.connection().prepare(&sql).map_err(sqlite_store_error)?;
     let rows = stmt
         .query_map(params![workspace_id, workspace_orbit_dir, now], |row| {
             Ok((
@@ -449,7 +461,7 @@ pub(super) fn reservation_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Reser
 }
 
 pub(super) fn load_reservation_row(
-    tx: &mut crate::StoreTx<'_>,
+    tx: &Tx<'_>,
     workspace_orbit_dir: &str,
     workspace_id: Option<&str>,
     reservation_id: &str,
@@ -463,7 +475,7 @@ pub(super) fn load_reservation_row(
         select_reservation_columns(),
         reservation_scope_clause(TaskReservationScope::Files, workspace_id),
     );
-    tx.tx
+    tx.connection()
         .query_row(
             &sql,
             params![workspace_id, workspace_orbit_dir, reservation_id],
@@ -474,7 +486,7 @@ pub(super) fn load_reservation_row(
 }
 
 pub(super) fn load_active_reservations_by_owner(
-    tx: &mut crate::StoreTx<'_>,
+    tx: &Tx<'_>,
     workspace_orbit_dir: &str,
     workspace_id: Option<&str>,
     owner_run_id: &str,
@@ -489,7 +501,7 @@ pub(super) fn load_active_reservations_by_owner(
         select_reservation_columns(),
         reservation_scope_clause(TaskReservationScope::Files, workspace_id),
     );
-    let mut stmt = tx.tx.prepare(&sql).map_err(sqlite_store_error)?;
+    let mut stmt = tx.connection().prepare(&sql).map_err(sqlite_store_error)?;
     let rows = stmt
         .query_map(
             params![workspace_id, workspace_orbit_dir, owner_run_id],
@@ -501,7 +513,7 @@ pub(super) fn load_active_reservations_by_owner(
 }
 
 pub(super) fn find_owned_reservation_conflicts(
-    tx: &mut crate::StoreTx<'_>,
+    tx: &Tx<'_>,
     workspace_orbit_dir: &str,
     workspace_id: Option<&str>,
     now: &str,
@@ -524,8 +536,8 @@ pub(super) fn find_owned_reservation_conflicts(
         select_reservation_columns(),
         reservation_scope_clause(TaskReservationScope::Files, workspace_id),
     );
-    let lock_modes = tx.lock_modes.clone();
-    let mut stmt = tx.tx.prepare(&sql).map_err(sqlite_store_error)?;
+    let lock_modes = tx.lock_modes().clone();
+    let mut stmt = tx.connection().prepare(&sql).map_err(sqlite_store_error)?;
     let rows = stmt
         .query_map(
             params![workspace_id, workspace_orbit_dir, now],

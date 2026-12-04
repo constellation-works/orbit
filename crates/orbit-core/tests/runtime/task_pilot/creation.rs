@@ -696,7 +696,7 @@ fn verify_pipeline_delivers_current_creation_selectors(
 
     use chrono::Utc;
     use orbit_types::resource::ExecutorResource;
-    use orbit_types::workflow::{ExecutorDef, ExecutorSandboxKind, JobRunState, PipelineState};
+    use orbit_types::workflow::{ExecutorSandboxKind, JobRunState, PipelineState};
 
     let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
     let provider = workspace.root.path().join("codex");
@@ -765,12 +765,7 @@ sys.stdout.write(json.dumps({{
     executor.spec.sandbox = Some(ExecutorSandboxKind::Off);
     workspace
         .runtime
-        .upsert_executor_def(&ExecutorDef::from_resource_spec(
-            executor.metadata.name,
-            executor.spec,
-            None,
-            None,
-        ))
+        .upsert_executor_def(&executor.spec.into_executor_def(executor.metadata.name))
         .unwrap();
     workspace.install_pilot_job();
     let run = workspace

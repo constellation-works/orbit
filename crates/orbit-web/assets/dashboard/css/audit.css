@@ -478,33 +478,6 @@ td.codebase-empty { padding: var(--space-16) var(--space-14); }
 #audit-summary-body .summary-table td { padding-inline: var(--space-12); }
 #audit-summary-body .summary-table td[data-column="tool"] { overflow-wrap: normal; }
 
-@media (min-width: 1184px) {
-  /* This is the completion-by-complexity card, rendered first in this panel.
-     Keep its five status columns inside the card instead of inheriting the
-     wider implement-one table's content sizing. */
-  #diag-implement-one-body > .audit-summary-card:first-child .summary-table {
-    table-layout: fixed;
-  }
-  #diag-implement-one-body > .audit-summary-card:first-child .summary-table th,
-  #diag-implement-one-body > .audit-summary-card:first-child .summary-table td {
-    padding-inline: var(--space-4);
-    font-size: var(--text-2xs);
-  }
-  #diag-implement-one-body > .audit-summary-card:first-child .summary-table th {
-    white-space: nowrap;
-    overflow-wrap: normal;
-    word-break: keep-all;
-  }
-  #diag-implement-one-body > .audit-summary-card:first-child .summary-table th:first-child { width: 32%; }
-  #diag-implement-one-body > .audit-summary-card:first-child .summary-table th:nth-child(2) { width: 8%; }
-  #diag-implement-one-body > .audit-summary-card:first-child .summary-table th:nth-child(n + 3) { width: 20%; }
-  #diag-implement-one-body > .audit-summary-card:first-child .summary-table td:not(.num) {
-    min-width: 0;
-    white-space: nowrap;
-    overflow-wrap: normal;
-  }
-}
-
 .summary-narrow-only,
 .summary-narrow-model,
 .summary-secondary-meta { display: none; }

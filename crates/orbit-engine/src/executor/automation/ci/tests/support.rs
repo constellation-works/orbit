@@ -8,7 +8,8 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
-use super::super::query::{AuthStatus, CiQueries, LogScope, RemoteBranchHeads, RunLog};
+use crate::executor::automation::ci::query::{CiQueries, LogScope, RemoteBranchHeads, RunLog};
+use crate::executor::automation::github_host::AuthStatus;
 
 pub(super) const HEAD: &str = "1111111111111111111111111111111111111111";
 

@@ -1522,7 +1522,7 @@ export function listItems(payload) {
 // whose unprefixed path must not be rewritten for a later host selection.
 // Expired visits cannot begin another request. An independent card may also
 // provide writeRefusal for its captured host instead of the rail's host.
-export function requestJson(path, method, body, visit) {
+export function requestJson(path, method, body, visit, { ignoreSuccessBody = false } = {}) {
   if (visit && !visit.isCurrent()) {
     const error = new Error("The host or workspace changed before the request began");
     error.code = "stale_workspace_visit";
@@ -1546,6 +1546,9 @@ export function requestJson(path, method, body, visit) {
     return Promise.reject(error);
   }
   return fetch(target, opts).then(async (res) => {
+    // Some writes need only the status: once accepted, a broken response body
+    // must not turn a committed mutation into an apparent failure.
+    if (res.ok && ignoreSuccessBody) return {};
     const text = await res.text();
     let body = {};
     if (text) {
@@ -1572,8 +1575,8 @@ export function requestJson(path, method, body, visit) {
   });
 }
 
-export function postJson(path, body) {
-  return requestJson(path, "POST", body);
+export function postJson(path, body, options) {
+  return requestJson(path, "POST", body, undefined, options);
 }
 
 // A run's captured review layer before landing and what decided it: `run-option`
@@ -1909,6 +1912,14 @@ export function truncate(text, max) {
   if (text == null) return "";
   if (text.length <= max) return text;
   return text.slice(0, max) + "\u2026";
+}
+
+/// A count for a narrow badge: plain below 10,000, then thousands to one
+/// decimal (`12.3k`). A missing value is `-`.
+export function formatBigInt(n) {
+  if (n == null) return "-";
+  if (n >= 10000) return `${(n / 1000).toFixed(1)}k`;
+  return String(n);
 }
 
 // ---------------------------------------------------------------------------

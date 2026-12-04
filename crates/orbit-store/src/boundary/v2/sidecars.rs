@@ -77,39 +77,20 @@ impl TaskV2Store {
         if ids.is_empty() {
             return Vec::new();
         }
-        let Some(boundary) = &self.coordination else {
-            return ids.iter().map(|id| self.read_task_history(id)).collect();
-        };
-        if !matches!(boundary.has_nothing_to_recover(), Ok(true)) {
+        if !matches!(self.coordination.has_nothing_to_recover(), Ok(true)) {
             return ids.iter().map(|id| self.read_task_history(id)).collect();
         }
-        let threads = std::thread::available_parallelism()
-            .map_or(1, |parallelism| parallelism.get())
-            .min(MAX_HISTORY_READ_THREADS);
-        let slots = if !boundary.is_active_on_current_thread()
-            && ids.len() >= PARALLEL_HISTORY_READ_MIN_TASKS
-            && threads >= 2
-        {
-            std::thread::scope(|scope| {
-                let chunks = ids
-                    .chunks(ids.len().div_ceil(threads))
-                    .map(|chunk| {
-                        let handle = std::thread::Builder::new()
-                            .spawn_scoped(scope, move || self.read_settled_events_slice(chunk))
-                            .ok();
-                        (chunk, handle)
-                    })
-                    .collect::<Vec<_>>();
-                chunks
-                    .into_iter()
-                    .flat_map(|(chunk, handle)| match handle {
-                        Some(handle) => handle
-                            .join()
-                            .unwrap_or_else(|_| self.read_settled_events_slice(chunk)),
-                        None => self.read_settled_events_slice(chunk),
-                    })
-                    .collect::<Vec<_>>()
-            })
+        let slots = if !self.coordination.is_active_on_current_thread() {
+            parallel_chunks(
+                ids,
+                PARALLEL_HISTORY_READ_MIN_TASKS,
+                MAX_HISTORY_READ_THREADS,
+                |chunk| self.read_settled_events_slice(chunk),
+                |chunk| self.read_settled_events_slice(chunk),
+            )
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
         } else {
             self.read_settled_events_slice(ids)
         };
@@ -139,17 +120,13 @@ impl TaskV2Store {
 
     /// One sidecar read without entering the boundary: `Some` with the rows,
     /// or `Some(None)` for a missing task, when the partition and the bundle
-    /// are settled; `None` when the caller must settle them first. A legacy
-    /// composition has no journal to consult and keeps its locked read.
+    /// are settled; `None` when the caller must settle them first.
     fn read_sidecar_outside_boundary<T>(
         &self,
         id: &str,
         read: SettledSidecarRead<T>,
     ) -> Result<Option<Option<Vec<T>>>, OrbitError> {
-        let Some(boundary) = &self.coordination else {
-            return Ok(None);
-        };
-        if !boundary.has_nothing_to_recover()? {
+        if !self.coordination.has_nothing_to_recover()? {
             return Ok(None);
         }
         self.read_settled_sidecar(id, read)
@@ -215,18 +192,14 @@ impl TaskV2Store {
     /// read saw or something older, never newer: a racing write costs the
     /// caller one more read later. A task is absent when no stamp can
     /// vouch for its logs: the partition or the bundle has a write to
-    /// settle, the task is missing, there is no commit boundary, or the
-    /// platform reports no file identity; every task is absent when there
-    /// is no commit boundary or the partition has a commit to recover.
+    /// settle, the task is missing, or the platform reports no file identity;
+    /// every task is absent when the partition has a commit to recover.
     pub(crate) fn task_history_stamps(
         &self,
         ids: &[String],
     ) -> Result<BTreeMap<String, String>, OrbitError> {
         let mut stamps = BTreeMap::new();
-        let Some(boundary) = &self.coordination else {
-            return Ok(stamps);
-        };
-        if !boundary.has_nothing_to_recover()? {
+        if !self.coordination.has_nothing_to_recover()? {
             return Ok(stamps);
         }
         for id in ids {
@@ -265,51 +238,27 @@ impl TaskV2Store {
     /// The partition is checked once for a commit to recover; a task is
     /// absent when nothing can vouch for its bundle (a write to settle, a
     /// missing task, a platform without file identity), and every task is
-    /// when there is no commit boundary or the partition has a commit to
-    /// recover.
+    /// when the partition has a commit to recover.
     pub(crate) fn task_bundle_stamps(
         &self,
         ids: &[String],
     ) -> Result<BTreeMap<String, String>, OrbitError> {
-        let Some(boundary) = &self.coordination else {
-            return Ok(BTreeMap::new());
-        };
-        if !boundary.has_nothing_to_recover()? {
+        if !self.coordination.has_nothing_to_recover()? {
             return Ok(BTreeMap::new());
         }
-        let threads = std::thread::available_parallelism()
-            .map_or(1, |parallelism| parallelism.get())
-            .min(MAX_BUNDLE_STAMP_THREADS);
-        if ids.len() < PARALLEL_BUNDLE_STAMP_MIN_TASKS || threads < 2 {
-            return self.stamp_settled_task_bundles(ids);
+        // Join all helpers before propagating an error; a panic supplies no proof.
+        let batches = parallel_chunks(
+            ids,
+            PARALLEL_BUNDLE_STAMP_MIN_TASKS,
+            MAX_BUNDLE_STAMP_THREADS,
+            |chunk| self.stamp_settled_task_bundles(chunk),
+            |_| Ok(BTreeMap::new()),
+        );
+        let mut stamps = BTreeMap::new();
+        for batch in batches {
+            stamps.extend(batch?);
         }
-        // Only metadata and non-blocking commit-lease probes run on helpers:
-        // no boundary entry, recovery or bundle read with thread-local locks.
-        std::thread::scope(|scope| {
-            let chunks = ids
-                .chunks(ids.len().div_ceil(threads))
-                .map(|chunk| {
-                    let handle = std::thread::Builder::new()
-                        .spawn_scoped(scope, move || self.stamp_settled_task_bundles(chunk))
-                        .ok();
-                    (chunk, handle)
-                })
-                .collect::<Vec<_>>();
-            // Join every helper before propagating errors. A lost helper
-            // supplies no proof, so those tasks get strict bundle reads.
-            let batches = chunks
-                .into_iter()
-                .map(|(chunk, handle)| match handle {
-                    Some(handle) => handle.join().unwrap_or_else(|_| Ok(BTreeMap::new())),
-                    None => self.stamp_settled_task_bundles(chunk),
-                })
-                .collect::<Vec<_>>();
-            let mut stamps = BTreeMap::new();
-            for batch in batches {
-                stamps.extend(batch?);
-            }
-            Ok(stamps)
-        })
+        Ok(stamps)
     }
 
     /// Stamp a slice after the caller checked partition settledness once.

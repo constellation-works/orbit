@@ -79,7 +79,7 @@ impl McpAction<'_> {
 
 /// Which clients a run targets.
 pub enum ProviderSelection {
-    /// Every client [`auto_detected_clients`] finds.
+    /// Every client `auto_detected_clients` finds.
     Auto,
     Explicit(Vec<McpClient>),
 }
@@ -318,7 +318,7 @@ pub fn run_action(
 
 /// The clients whose own config files show they are installed for this
 /// checkout or home directory, in [`McpClient::ALL`] order.
-pub fn auto_detected_clients(repo_root: Option<&Path>, home_dir: Option<&Path>) -> Vec<McpClient> {
+fn auto_detected_clients(repo_root: Option<&Path>, home_dir: Option<&Path>) -> Vec<McpClient> {
     let mut clients = Vec::new();
     let claude_repo = repo_root.is_some_and(|root| root.join(".claude").is_dir());
     // A bare `~/.claude` directory is not evidence that Claude Code is

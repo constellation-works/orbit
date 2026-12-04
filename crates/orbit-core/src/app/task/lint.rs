@@ -1,5 +1,6 @@
 use orbit_common::OrbitError;
-use orbit_common::fs::selector::{anchor_path, canonicalize_existing_prefix};
+use orbit_common::fs::physical::canonicalize_existing_prefix;
+use orbit_common::fs::selector::anchor_path;
 use orbit_types::task::Task;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;

@@ -15,7 +15,7 @@ pub struct TaskSidecarSearchText {
     pub artifact_paths: Vec<String>,
 }
 
-pub fn task_fields_with_sidecars(
+pub(super) fn task_fields_with_sidecars(
     task: &Task,
     sidecars: &TaskSidecarSearchText,
 ) -> Vec<SearchField> {

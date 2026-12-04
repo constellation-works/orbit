@@ -20,8 +20,7 @@ impl AuthorityDb {
     /// Open (creating on first use) and migrate the recovery authority database
     /// at `path`, keeping WAL sidecars persistent for read-only workers.
     pub(crate) fn open(path: &Path) -> Result<Self, OrbitError> {
-        let connection = Connection::open(path)
-            .map_err(|error| authority_error("open recovery authority database", error))?;
+        let connection = orbit_common::storage::sqlite::open_private(path)?.connection;
 
         // This is a connection-local flag, not a schema write. Set it before
         // compatibility evaluation so a query-only open or a refused newer

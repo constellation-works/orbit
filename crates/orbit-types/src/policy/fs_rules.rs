@@ -1,16 +1,8 @@
 //! Compiled evaluation of a resolved profile's filesystem rules.
 //!
-//! Two layers ask the same question about a path: [`PolicyDef::check_path`]
-//! answers it for a single request, and the process-boundary sandbox in
-//! `orbit-exec` answers it for every path in a workspace while compiling a
-//! kernel ruleset. Both go through this type, so last-match-wins precedence
-//! and the reported `matched_rule` are defined once instead of drifting
-//! between the request-time deny and the enforced grant.
-//!
-//! Compiling is also what makes the sandbox's whole-tree walk affordable:
-//! matching a rule set through [`match_glob`](crate::policy::match_glob)
-//! rebuilds a regex per call, which is fine for one path and quadratic-feeling
-//! for thousands.
+//! [`PolicyDef::check_path`] and other multi-path policy consumers use this
+//! type to apply the same last-match-wins precedence and `matched_rule`
+//! explanation without recompiling each rule for every path.
 
 use regex::Regex;
 
@@ -64,11 +56,6 @@ impl CompiledFsRules {
     }
 
     /// The exclusion patterns, normalized and in declaration order.
-    ///
-    /// [`Self::allows`] decides a path that exists. A caller compiling these
-    /// rules into a kernel ruleset also has to reason about paths that do not
-    /// exist yet, which needs the patterns themselves — see
-    /// [`GlobReach`](crate::policy::GlobReach).
     pub fn exclusions(&self) -> impl Iterator<Item = &str> {
         self.rules
             .iter()

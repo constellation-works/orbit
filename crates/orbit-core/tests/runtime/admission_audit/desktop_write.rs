@@ -424,43 +424,75 @@ fn desktop_tool_write_audit_records_target_task() {
     let (_root, runtime) = test_runtime();
     let workspace = runtime.paths().repo_root.display().to_string();
     let call = |name: &str, input: Value| {
-        orbit_core::test_support::EngineHost::new(&runtime)
-            .run_tool_with_context(
-                name,
-                input,
-                ToolContext {
-                    session_context: ToolSessionContext {
-                        effective_capabilities: [McpCapability::Operator].into(),
-                        write_surface: Some(TaskWriteSurface::Mcp),
-                        ..ToolSessionContext::default()
-                    },
-                    ..ToolContext::default()
+        orbit_core::test_support::EngineHost::new(&runtime).run_tool_with_context(
+            name,
+            input,
+            ToolContext {
+                session_context: ToolSessionContext {
+                    effective_capabilities: [McpCapability::Operator].into(),
+                    write_surface: Some(TaskWriteSurface::Mcp),
+                    ..ToolSessionContext::default()
                 },
-            )
-            .unwrap()
+                ..ToolContext::default()
+            },
+        )
     };
     let created = call(
         "orbit.task.add",
         json!({"workspace": workspace, "model": "codex", "request_id": "audit-create",
             "title": "Audit target", "description": "bounded",
             "acceptance_criteria": ["verified behavior"]}),
-    );
+    )
+    .unwrap();
     let id = created["snapshot"]["task"]["id"]
         .as_str()
         .unwrap()
         .to_string();
+    let applied = call(
+        "orbit.task.update",
+        json!({"workspace": workspace, "model": "codex", "request_id": "audit-applied",
+            "id": id, "expected_revision": created["snapshot"]["revision"],
+            "comment": "applied guarded comment"}),
+    )
+    .unwrap();
+    assert_eq!(applied["snapshot"]["task"]["id"], id, "{applied}");
+    assert_ne!(
+        applied["snapshot"]["revision"], created["snapshot"]["revision"],
+        "{applied}"
+    );
     let stale = call(
         "orbit.task.update",
         json!({"workspace": workspace, "model": "codex", "request_id": "audit-stale",
             "id": id, "expected_revision": "stale-revision", "comment": "lost the race"}),
-    );
+    )
+    .unwrap();
     assert_eq!(stale["conflict"]["code"], "revision_conflict", "{stale}");
     let refused = call(
         "orbit.task.update",
         json!({"workspace": workspace, "model": "codex", "request_id": "audit-refused",
-            "id": id, "expected_revision": created["snapshot"]["revision"], "comment": ""}),
-    );
+            "id": id, "expected_revision": applied["snapshot"]["revision"], "comment": ""}),
+    )
+    .unwrap();
     assert_eq!(refused["mutation_applied"], false, "{refused}");
+    let missing_id = "ZZZZ-99999";
+    let missing = call(
+        "orbit.task.update",
+        json!({"workspace": workspace, "model": "codex", "request_id": "audit-missing",
+            "id": missing_id, "expected_revision": "missing-task-revision",
+            "comment": "comment on missing task"}),
+    )
+    .unwrap_err();
+    assert!(
+        matches!(
+            &missing,
+            orbit_common::OrbitError::NotFound {
+                kind: orbit_common::NotFoundKind::Task,
+                id,
+                ..
+            } if id == missing_id
+        ),
+        "{missing:?}"
+    );
 
     let rows = orbit_core::app::audit::list_audit_events(
         &runtime,
@@ -475,9 +507,19 @@ fn desktop_tool_write_audit_records_target_task() {
         .iter()
         .filter(|row| row.subcommand.as_deref() == Some("desktop_write"))
         .collect();
-    assert_eq!(desktop.len(), 3, "{rows:?}");
+    assert_eq!(desktop.len(), 5, "{rows:?}");
     for row in &desktop {
-        assert_eq!(row.target_id.as_deref(), Some(id.as_str()), "{row:?}");
+        if row
+            .error_message
+            .as_deref()
+            .is_some_and(|message| message.contains(missing_id))
+        {
+            assert_eq!(row.target_id.as_deref(), Some(missing_id), "{row:?}");
+            assert_eq!(row.status, AuditEventStatus::Failure, "{row:?}");
+            assert_ne!(row.exit_code, 0, "{row:?}");
+        } else {
+            assert_eq!(row.target_id.as_deref(), Some(id.as_str()), "{row:?}");
+        }
     }
     let statuses: Vec<_> = desktop.iter().map(|row| row.status).collect();
     assert_eq!(
@@ -485,7 +527,7 @@ fn desktop_tool_write_audit_records_target_task() {
             .iter()
             .filter(|s| **s == AuditEventStatus::Success)
             .count(),
-        1,
+        2,
         "{rows:?}"
     );
     for row in desktop

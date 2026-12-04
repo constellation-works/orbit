@@ -2534,7 +2534,7 @@ or run the built CLI where it already sets up the state:
 - `workspace` (`agent_rules`, `layout_version`, `doctor_runtime`) calls
   `inject_agent_rules`, `OrbitRuntime::from_roots` with `migrate_dry_run_at`,
   the `task-relations` probe from `doctor_report_probes`, and the graph and
-  stale-lock repairs on `DoctorCommands`.
+  stale-lock repair functions in the doctor app.
 - `task` (`task_registry_recovery`) calls `inspect_task_store_partitions` and
   `remove_unclaimed_task_stores` after the built-CLI fixture loses the task
   registry. The workspace catalog now claims a registered checkout's

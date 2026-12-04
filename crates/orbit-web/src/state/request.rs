@@ -1,8 +1,6 @@
 use orbit_cmd::registry_runtime::RegisteredRuntimeFactory;
 use orbit_core::Core;
 use orbit_core::app::Session;
-use orbit_core::app::agent::AgentFacts;
-use orbit_core::app::codebase::CodebaseFacts;
 use orbit_core::app::run;
 
 use super::*;
@@ -256,25 +254,22 @@ impl FromRequestParts<DashboardState> for WsCore {
     }
 }
 
-/// A panel request's opaque Core and the cache identity of its selected runtime.
-pub(crate) struct PluginPanelWs {
+/// A request's opaque [`Core`] and the cached workspace runtime it was derived
+/// from.
+///
+/// The per-request `core` runs an app's `exec`; the shared `runtime` is the
+/// identity a [`RuntimeMemo`](crate::runtime_memo::RuntimeMemo) or page-call
+/// table keys on, so one workspace never serves another's cached answer. The
+/// workspace is selected exactly as [`Ws`] does.
+pub(crate) struct CachedWs {
     pub(crate) core: Arc<Core>,
     runtime: Arc<Core>,
 }
 
-impl PluginPanelWs {
-    /// Reuse cached panel output for this runtime generation.
-    pub(crate) async fn read_cached(
-        &self,
-        state: &DashboardState,
-        key: (String, String),
-        ttl: std::time::Duration,
-        read: impl FnOnce() -> Result<serde_json::Value, orbit_core::Error> + Send + 'static,
-    ) -> Result<crate::runtime_memo::Served<serde_json::Value>, orbit_core::Error> {
-        state
-            .plugin_panel_memo()
-            .get_or_compute(&self.runtime, key, ttl, read)
-            .await
+impl CachedWs {
+    /// The cached workspace runtime a memo keys on.
+    pub(crate) fn runtime(&self) -> &Arc<Core> {
+        &self.runtime
     }
 
     /// Identity of the selected runtime, so page calls share an execution
@@ -284,143 +279,7 @@ impl PluginPanelWs {
     }
 }
 
-impl FromRequestParts<DashboardState> for PluginPanelWs {
-    type Rejection = WsRejection;
-
-    async fn from_request_parts(
-        parts: &mut Parts,
-        state: &DashboardState,
-    ) -> Result<Self, Self::Rejection> {
-        let Ws(runtime) = Ws::from_request_parts(parts, state).await?;
-        let WsCore(core) = WsCore::over(&runtime, state.session());
-        Ok(Self { core, runtime })
-    }
-}
-
-/// An agent scorecard request's opaque [`Core`] and the cache identity of its
-/// selected runtime.
-pub(crate) struct AgentsWs {
-    pub(crate) core: Arc<Core>,
-    runtime: Arc<Core>,
-}
-
-impl AgentsWs {
-    /// The cached agent scan for this runtime generation, served stale while
-    /// one background `scan` replaces it.
-    pub(crate) async fn cached_scan(
-        &self,
-        state: &DashboardState,
-        scan: impl FnOnce() -> Result<AgentFacts, orbit_core::Error> + Send + 'static,
-    ) -> Result<crate::runtime_memo::Served<AgentFacts>, orbit_core::Error> {
-        state
-            .agent_memo()
-            .get_or_refresh(
-                &self.runtime,
-                (),
-                crate::runtime_memo::AGENT_SCAN_TTL,
-                crate::runtime_memo::AGENT_SCAN_STALE_LIMIT,
-                scan,
-            )
-            .await
-    }
-}
-
-impl FromRequestParts<DashboardState> for AgentsWs {
-    type Rejection = WsRejection;
-
-    async fn from_request_parts(
-        parts: &mut Parts,
-        state: &DashboardState,
-    ) -> Result<Self, Self::Rejection> {
-        let Ws(runtime) = Ws::from_request_parts(parts, state).await?;
-        let WsCore(core) = WsCore::over(&runtime, state.session());
-        Ok(Self { core, runtime })
-    }
-}
-
-/// A codebase analytics request's opaque [`Core`] and the cache identity of
-/// its selected runtime.
-pub(crate) struct CodebaseWs {
-    pub(crate) core: Arc<Core>,
-    runtime: Arc<Core>,
-}
-
-impl CodebaseWs {
-    /// The cached history-only scan for this runtime generation, served stale
-    /// while one background `scan` replaces it.
-    pub(crate) async fn cached_scan(
-        &self,
-        state: &DashboardState,
-        scan: impl FnOnce() -> Result<CodebaseFacts, orbit_core::Error> + Send + 'static,
-    ) -> Result<crate::runtime_memo::Served<CodebaseFacts>, orbit_core::Error> {
-        state
-            .codebase_memo()
-            .get_or_refresh(
-                &self.runtime,
-                None,
-                crate::runtime_memo::CODEBASE_ANALYTICS_TTL,
-                crate::runtime_memo::CODEBASE_ANALYTICS_STALE_LIMIT,
-                scan,
-            )
-            .await
-    }
-
-    /// The cached related-file scan of one resolved `window`.
-    pub(crate) async fn cached_related_scan(
-        &self,
-        state: &DashboardState,
-        window: String,
-        scan: impl FnOnce() -> Result<CodebaseFacts, orbit_core::Error> + Send + 'static,
-    ) -> Result<crate::runtime_memo::Served<CodebaseFacts>, orbit_core::Error> {
-        state
-            .codebase_memo()
-            .get_or_compute(
-                &self.runtime,
-                Some(window),
-                crate::runtime_memo::CODEBASE_ANALYTICS_TTL,
-                scan,
-            )
-            .await
-    }
-}
-
-impl FromRequestParts<DashboardState> for CodebaseWs {
-    type Rejection = WsRejection;
-
-    async fn from_request_parts(
-        parts: &mut Parts,
-        state: &DashboardState,
-    ) -> Result<Self, Self::Rejection> {
-        let Ws(runtime) = Ws::from_request_parts(parts, state).await?;
-        let WsCore(core) = WsCore::over(&runtime, state.session());
-        Ok(Self { core, runtime })
-    }
-}
-
-/// An audit-summary request's opaque [`Core`] and the cache identity of its
-/// selected runtime.
-pub(crate) struct AuditSummaryWs {
-    pub(crate) core: Arc<Core>,
-    runtime: Arc<Core>,
-}
-
-impl AuditSummaryWs {
-    /// Reuse a cached audit summary payload for this runtime generation.
-    pub(crate) async fn read_cached(
-        &self,
-        state: &DashboardState,
-        key: String,
-        ttl: std::time::Duration,
-        read: impl FnOnce() -> Result<serde_json::Value, orbit_core::Error> + Send + 'static,
-    ) -> Result<crate::runtime_memo::Served<serde_json::Value>, orbit_core::Error> {
-        state
-            .audit_summary_memo()
-            .get_or_compute(&self.runtime, key, ttl, read)
-            .await
-    }
-}
-
-impl FromRequestParts<DashboardState> for AuditSummaryWs {
+impl FromRequestParts<DashboardState> for CachedWs {
     type Rejection = WsRejection;
 
     async fn from_request_parts(

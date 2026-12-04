@@ -7,9 +7,9 @@
 //! in a gap, so a week of downtime against a minutely cron costs the same
 //! as one minute.
 //!
-//! Two different questions live here and must not be conflated. [`due_decision`]
+//! Two different questions live here and must not be conflated. `due_decision`
 //! answers *catch-up eligibility*: "is there an unconsumed slot this sweep may
-//! fire?", and under `catch_up_once` that answer is a slot already in the past.
+//! fire?", using `catch_up_once` and the default natural-slot grace.
 //! [`next_occurrence`] answers *the next scheduled occurrence*: "when does this
 //! cron next come around?", always strictly ahead of `now`. Operator surfaces
 //! render the second; the scheduler acts on the first. They disagree exactly
@@ -167,7 +167,7 @@ fn find_previous<Tz: TimeZone>(
 ///
 /// This projects the schedule forward; it is not a due decision. A routine
 /// carrying a missed slot is still due for that earlier slot under
-/// `catch_up_once` ([`due_decision`]) while this reports the upcoming one, so
+/// `catch_up_once` (`due_decision`) while this reports the upcoming one, so
 /// callers rendering both must not expect them to agree.
 pub fn next_occurrence<Tz: TimeZone>(
     cron: &Cron,
@@ -212,21 +212,21 @@ pub fn minimum_cron_interval(cron: &Cron, origin: DateTime<Utc>) -> Result<Durat
         .ok_or_else(|| OrbitError::InvalidInput("cron interval could not be measured".to_string()))
 }
 
-/// Decide whether a routine is due.
+/// Decide whether a routine is due using `catch_up_once` and the default
+/// natural-slot grace.
 ///
 /// `lower_bound` is the exclusive floor slots must be after: the cursor's
 /// `last_slot` when one exists, otherwise the baseline (first observation) —
 /// a routine never fires for slots that predate its registration on this
 /// host.
-pub fn due_decision<Tz: TimeZone>(
+pub(crate) fn due_decision<Tz: TimeZone>(
     cron: &Cron,
-    missed_run: MissedRunPolicy,
     lower_bound: &DateTime<Tz>,
     now: &DateTime<Tz>,
 ) -> Result<DueDecision<Tz>, OrbitError> {
     due_decision_with_grace(
         cron,
-        missed_run,
+        MissedRunPolicy::CatchUpOnce,
         lower_bound,
         now,
         Duration::seconds(NATURAL_SLOT_GRACE_SECONDS),
@@ -234,8 +234,7 @@ pub fn due_decision<Tz: TimeZone>(
 }
 
 /// Decide whether a routine is due with the natural-slot grace supplied by
-/// the host sweep clock. Non-routine callers retain [`due_decision`]'s
-/// default cadence behavior.
+/// the host sweep clock. `due_decision` uses the default natural-slot grace.
 pub fn due_decision_with_grace<Tz: TimeZone>(
     cron: &Cron,
     missed_run: MissedRunPolicy,

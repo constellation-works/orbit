@@ -119,8 +119,7 @@ fn unscoped_task_commits_follow_every_protecting_claim_phase() {
             &ClaimMutation::StopLanding {
                 handoff_id: accepted.handoff_id,
                 reason: "candidate needs a repair".into(),
-                repairable: true,
-                requeue: false,
+                disposition: orbit_store::contract::LandingStopDisposition::Repair,
             },
         )
         .expect("repairable landing stop");
@@ -358,8 +357,7 @@ fn unscoped_task_update_names_phase_recovery() {
             &ClaimMutation::StopLanding {
                 handoff_id: accepted.handoff_id,
                 reason: "candidate needs a repair".into(),
-                repairable: true,
-                requeue: false,
+                disposition: orbit_store::contract::LandingStopDisposition::Repair,
             },
         )
         .expect("repairable landing stop");

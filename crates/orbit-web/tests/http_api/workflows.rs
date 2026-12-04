@@ -757,9 +757,9 @@ wf_test!(
         perr!(operator.send("POST", &path, json!({"claim_token": 1})) => "invalid type");
         let grant = fixture
             .runtime
-            .sqlite_store()
-            .unwrap()
-            .acquire_workspace_claim(&fixture_store::contract::WorkspaceClaimAcquireParams {
+            .stores()
+            .task_reservations()
+            .acquire_workspace_claim(fixture_store::contract::WorkspaceClaimAcquireParams {
                 workspace_orbit_dir: fixture
                     .runtime
                     .paths()

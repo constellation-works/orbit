@@ -570,6 +570,18 @@ fn a_candidate_only_failure_yields_base_passes_and_completed_result_is_cached() 
             Some("unknown failure"),
             "reproduced",
         ),
+        (
+            "complete-truncated-diagnostic",
+            "error: release archive is truncated",
+            Some("error: release archive is truncated"),
+            "reproduced",
+        ),
+        (
+            "output-omission-marker",
+            "[stderr truncated: 120 bytes omitted]",
+            Some("[stderr truncated: 120 bytes omitted]"),
+            "inconclusive",
+        ),
     ] {
         let root = tempfile::tempdir_in(canonical_temp_dir()).unwrap();
         let repo = root.path().join("repo");
@@ -634,12 +646,18 @@ fn a_candidate_only_failure_yields_base_passes_and_completed_result_is_cached() 
                     },
                     "{case}"
                 ),
-                "inconclusive" => assert!(
-                    matches!(&check.verdict, BaseFailureVerdict::Inconclusive(reason)
-                    if reason.contains("failure identities are missing")),
-                    "{case}: {:?}",
-                    check.verdict
-                ),
+                "inconclusive" => {
+                    assert!(
+                        matches!(&check.verdict, BaseFailureVerdict::Inconclusive(reason)
+                        if reason.contains("failure identities are missing")),
+                        "{case}: {:?}",
+                        check.verdict
+                    );
+                    if case == "output-omission-marker" {
+                        assert!(check.candidate_log["diagnostic_fingerprint"].is_null());
+                        assert!(check.base_log["diagnostic_fingerprint"].is_null());
+                    }
+                }
                 "reproduced" => {
                     let BaseFailureVerdict::Reproduced { failures } = &check.verdict else {
                         panic!("{case}: {:?}", check.verdict);
@@ -656,6 +674,12 @@ fn a_candidate_only_failure_yields_base_passes_and_completed_result_is_cached() 
                         check.candidate_log["diagnostic_fingerprint"],
                         check.base_log["diagnostic_fingerprint"]
                     );
+                    if case == "complete-truncated-diagnostic" {
+                        assert_eq!(
+                            check.candidate_log["exit_code"], check.base_log["exit_code"],
+                            "the identity-less diagnostic reproduces at equal exit status"
+                        );
+                    }
                 }
                 "contradicted" => assert!(
                     matches!(check.verdict, BaseFailureVerdict::Contradicted(_)),

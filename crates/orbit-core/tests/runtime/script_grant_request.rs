@@ -309,8 +309,58 @@ fn script_grant_request_scenarios() {
     a_requested_timeout_above_the_default_ceiling_is_granted_by_answer_and_dashboard();
     an_unrepresentable_timeout_is_refused_by_answer_and_dashboard_and_grants_nothing();
     a_registered_channel_answer_writes_the_grant_with_channel_provenance();
+    granted_bytes_come_from_the_verified_witness_snapshot();
+    a_symlinked_witness_is_refused_by_the_verified_read();
     agents_and_plugin_callbacks_cannot_answer_or_grant();
 }
+
+fn granted_bytes_come_from_the_verified_witness_snapshot() {
+    let fx = fixture();
+    let grant = fx
+        .runtime
+        .grant_script(SCRIPT, &ScriptGrantOptions::default())
+        .unwrap();
+    let granted = fx.runtime.granted_script_bytes(SCRIPT).unwrap().unwrap();
+    let snapshot =
+        scripts::read_verified_script_grant_witness(&fx.runtime.global_root(), &grant).unwrap();
+
+    // A concurrent re-grant replaces the witness after verification. Its
+    // integrity still matches the grant, so only the recorded bytes differ.
+    scripts::record_script_grant_witness(
+        &fx.runtime.global_root(),
+        &grant,
+        b"kind: Other\n",
+        b"#!/bin/sh\nexit 9\n",
+    )
+    .unwrap();
+
+    let bytes = snapshot.granted_bytes().unwrap();
+    assert_eq!(bytes.manifest, granted.manifest);
+    assert_eq!(bytes.entry, granted.entry);
+    let replaced = fx.runtime.granted_script_bytes(SCRIPT).unwrap().unwrap();
+    assert_eq!(replaced.manifest, b"kind: Other\n");
+}
+
+#[cfg(unix)]
+fn a_symlinked_witness_is_refused_by_the_verified_read() {
+    let fx = fixture();
+    let grant = fx
+        .runtime
+        .grant_script(SCRIPT, &ScriptGrantOptions::default())
+        .unwrap();
+    let global = fx.runtime.global_root();
+    let path = scripts::script_grant_witness_path(&global, &grant.workspace_id, SCRIPT);
+    let planted = global.join("planted-witness.json");
+    std::fs::rename(&path, &planted).unwrap();
+    std::os::unix::fs::symlink(&planted, &path).unwrap();
+
+    let refused = scripts::read_verified_script_grant_witness(&global, &grant).unwrap_err();
+    assert!(refused.contains("unreadable"), "{refused}");
+    fx.runtime.granted_script_bytes(SCRIPT).unwrap_err();
+}
+
+#[cfg(not(unix))]
+fn a_symlinked_witness_is_refused_by_the_verified_read() {}
 
 fn a_missing_grant_raises_one_request_and_a_repeat_refusal_reuses_it() {
     let fx = fixture();

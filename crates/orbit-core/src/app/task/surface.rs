@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::flow::{FlowPoint, compute_flow};
 use super::{
-    Archive, Command, Outcome, Publication, Read, Rechecked, SettleMerged, Shown, TaskJobPort,
+    Archive, Command, Outcome, Publication, Read, Rechecked, SettleMerged, Shown, TaskRunReadPort,
     Written,
 };
 use crate::app::exec::Caller;

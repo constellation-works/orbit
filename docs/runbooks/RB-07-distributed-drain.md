@@ -4,7 +4,6 @@ type: runbook
 summary: Set up, migrate, run, and recover a single-owner distributed drain — follower pull with owner-only landing, no follower merges.
 tags: [operations, distributed-drain, multi-host, recovery]
 paths:
-  - "crates/orbit-tools/src/builtin/orbit/drain/**"
   - "crates/orbit-core/src/unit/distributed/**"
   - "crates/orbit-cli/src/command/task/lint.rs"
   - "crates/orbit-core/src/app/task/context_repair.rs"
@@ -1879,7 +1878,14 @@ one. From then on:
   intent resolves as unmerged before the hold. The waiting-gate sweep keeps
   the gate closed while the host's quota record still shows `core` or
   `graphql` exhausted; the next attempt rechecks the accepted head and every
-  gate before its one merge. Other
+  gate before its one merge. If the owner's task store stays locked past its
+  deadline while the hold's stop is written, no stopped attempt or typed
+  waiting gate exists. The run still holds with the candidate in review and
+  nothing merged, but its diagnostic says no stop or waiting gate was recorded
+  and does not promise the sweep's re-observation. The attempt stays
+  `dispatched` behind a terminal job, which the owner's landing outbox reopens
+  as the next attempt without the waiting-gate probe or retry backoff; use
+  **Retry landing** or `orbit task retry-handoff` to retry sooner. Other
   failures record the attempt `stopped` with the error, so the dashboard and
   `orbit.drain.claims` show the stop instead of an attempt left `dispatched`
   behind a finished job. A failure after the merge request was sent is never

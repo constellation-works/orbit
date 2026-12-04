@@ -5,6 +5,8 @@
 //! under its port name and asserts at compile time that it satisfies the trait.
 
 use orbit_engine::WorktreeGcResult;
+use orbit_types::workflow::handoff::LandingRetryRequest;
+use serde_json::Value;
 
 use crate::app::automation::{
     AutomationAutoTaskPort, AutomationBoardPort, AutomationNoticePort, AutomationResidentPort,
@@ -21,9 +23,10 @@ use crate::app::run::{
     JobDrainPort, JobExperimentPort, JobGcPort, JobPullSettlementPort, ReviewAdmissionHook,
 };
 use crate::app::task::{
-    TaskAgentPort, TaskAutomationPort, TaskCodebasePort, TaskDistributedPort, TaskEvolutionPort,
-    TaskExperimentPort, TaskNoticePort, TaskPluginApplyPort, TaskResidentPort, TaskResidentTicket,
-    TaskReviewPort, TaskRiskinessEstimator, TaskSweepFilingPort, TaskWorkspaceAutoPort,
+    TaskAgentPort, TaskAutomationPort, TaskCodebasePort, TaskCrewPoolPort, TaskDispatchPort,
+    TaskDistributedPort, TaskEvolutionPort, TaskExperimentPort, TaskNoticePort,
+    TaskPluginApplyPort, TaskPublicationPort, TaskResidentPort, TaskResidentTicket, TaskReviewPort,
+    TaskRiskinessEstimator, TaskRunReadPort, TaskSweepFilingPort, TaskWorkspaceAutoPort,
 };
 use crate::app::{codebase, gc};
 use crate::application::tag_instructions::TagInstructionExperimentPort;
@@ -92,11 +95,14 @@ const _: () = {
     const fn binds_task_automation<T: TaskAutomationPort>() {}
     const fn binds_task_distributed<T: TaskDistributedPort>() {}
     const fn binds_task_evolution<T: TaskEvolutionPort>() {}
-    const fn binds_task_job<T: crate::app::task::TaskJobPort>() {}
+    const fn binds_task_crew_pool<T: TaskCrewPoolPort>() {}
+    const fn binds_task_dispatch<T: TaskDispatchPort>() {}
     const fn binds_task_notice<T: TaskNoticePort>() {}
     const fn binds_task_plugin_apply<T: TaskPluginApplyPort>() {}
+    const fn binds_task_publication<T: TaskPublicationPort>() {}
     const fn binds_task_resident<T: TaskResidentPort>() {}
     const fn binds_task_review<T: TaskReviewPort>() {}
+    const fn binds_task_run_read<T: TaskRunReadPort>() {}
     const fn binds_task_sweep_filing<T: TaskSweepFilingPort>() {}
     const fn binds_task_workspace_auto<T: TaskWorkspaceAutoPort>() {}
 
@@ -104,11 +110,14 @@ const _: () = {
     binds_task_automation::<TaskAutomation<'_>>();
     binds_task_distributed::<TaskDistributed<'_>>();
     binds_task_evolution::<TaskEvolution<'_>>();
-    binds_task_job::<TaskJob<'_>>();
+    binds_task_crew_pool::<TaskJob<'_>>();
+    binds_task_dispatch::<TaskJob<'_>>();
     binds_task_notice::<TaskNotice<'_>>();
     binds_task_plugin_apply::<TaskPluginApply<'_>>();
+    binds_task_publication::<TaskJob<'_>>();
     binds_task_resident::<TaskResident<'_>>();
     binds_task_review::<TaskReview<'_>>();
+    binds_task_run_read::<TaskJob<'_>>();
     binds_task_sweep_filing::<TaskSweepFiling<'_>>();
     binds_task_workspace_auto::<TaskWorkspaceAuto<'_>>();
 };
@@ -191,6 +200,20 @@ impl ResidentRoutineStatusPort for ResidentRoutineStatus<'_> {
 impl ReviewLandingDispatchPort for ReviewLandingDispatch<'_> {
     fn dispatch_recorded_landing_authority(&self) {
         landing::dispatch_recorded_authority(self.0);
+    }
+
+    fn retry_handoff_as_operator(
+        &self,
+        owner_workspace_id: &str,
+        request: &LandingRetryRequest,
+        actor: &str,
+    ) -> Result<(Value, String), OrbitError> {
+        let dispatch =
+            landing::retry_handoff_as_operator(self.0, owner_workspace_id, request, actor)?;
+        let response = serde_json::to_value(&dispatch).map_err(
+            super::tool_fields::serialize_error("serialize landing retry"),
+        )?;
+        Ok((response, dispatch.task_id))
     }
 }
 

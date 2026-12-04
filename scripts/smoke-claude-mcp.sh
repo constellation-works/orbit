@@ -9,9 +9,10 @@
 # row from another client, an older row, or a failed call does not qualify.
 set -euo pipefail
 
+# Resolve before the cd: a relative $0 is relative to the caller's cwd.
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 source "$SCRIPT_DIR/smoke-claude-mcp-audit.sh"
 
 if [[ ! -f .mcp.json ]]; then

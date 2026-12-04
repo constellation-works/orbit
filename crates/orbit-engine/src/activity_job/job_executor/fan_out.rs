@@ -155,8 +155,7 @@ pub(super) fn run_fan_out(
     let mut failed_count = 0u32;
     let mut first_error: Option<DispatchError> = None;
     let mut first_git_hold: Option<DispatchError> = None;
-    let mut first_failure: Option<String> = None;
-    let mut first_failure_code: Option<orbit_types::workflow::StepFailureCode> = None;
+    let mut failure_diagnostic = FailedOutcomeDiagnostic::default();
     let mut sorted = results
         .into_inner()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -178,16 +177,7 @@ pub(super) fn run_fan_out(
             Ok(o) => {
                 failed_count += 1;
                 collected.push(Value::Null);
-                let provider_failure = |message: Option<&str>| {
-                    orbit_types::workflow::ProviderFailureClass::of(None, message).is_some()
-                };
-                if first_failure.is_none()
-                    || (provider_failure(o.message.as_deref())
-                        && !provider_failure(first_failure.as_deref()))
-                {
-                    first_failure.clone_from(&o.message);
-                    first_failure_code.clone_from(&o.failure_code);
-                }
+                failure_diagnostic.consider(&o);
                 errors.push(Value::String(o.message.unwrap_or_else(|| {
                     format!("worker {idx} completed with success=false")
                 })));
@@ -252,8 +242,10 @@ pub(super) fn run_fan_out(
     Ok(StepOutcome {
         success: block_ok,
         output: collected_value,
-        message: (!block_ok).then_some(first_failure).flatten(),
-        failure_code: (!block_ok).then_some(first_failure_code).flatten(),
+        message: (!block_ok).then_some(failure_diagnostic.message).flatten(),
+        failure_code: (!block_ok)
+            .then_some(failure_diagnostic.failure_code)
+            .flatten(),
     })
 }
 

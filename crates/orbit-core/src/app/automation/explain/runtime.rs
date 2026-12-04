@@ -1,9 +1,5 @@
-use std::collections::BTreeSet;
-
 use chrono::{Duration, Utc};
-use orbit_automation::condition::{
-    CheckedCondition, ConditionEvaluator, TaskFacts, own_task_ids, self_facts,
-};
+use orbit_automation::condition::{CheckedCondition, ConditionEvaluator, TaskFacts};
 use orbit_common::{NotFoundKind, OrbitError};
 use orbit_types::workflow::automation::{CONDITION_SUBJECTS_PER_PASS, ConditionScope};
 
@@ -15,9 +11,9 @@ use super::report::{
 };
 use super::subjects::{Report, SubjectState, subject_tree};
 use crate::OrbitRuntime;
-use crate::app::automation::condition::facts::{self, FactInputs};
+use crate::app::automation::condition::facts;
 use crate::app::automation::condition::{
-    Target, condition_consumer, condition_definition_for, condition_status,
+    Host, condition_consumer, condition_definition_for, condition_status,
 };
 
 /// Explain `definition`: `job:<name>` reports that job's auto-task
@@ -69,35 +65,14 @@ fn explain_automation_condition(
         .sqlite_store()?
         .read()
         .and_then(|snapshot| snapshot.condition().state(&consumer))?;
-    // Explain sees what the next pass would: the definition's own minted
-    // tasks are neither subjects nor, unless `board_includes_own`, board.
-    let own = match condition.target {
-        Target::Mint(_) => own_task_ids(state.as_ref()),
-        Target::Job(_) => BTreeSet::new(),
+    let host = Host {
+        runtime: rt,
+        checked: &checked,
+        condition: condition.condition,
+        target: condition.target,
+        consumer: &consumer,
     };
-    let own_tag = match condition.target {
-        Target::Mint(definition) => Some(orbit_types::workflow::auto_task_tag(&definition.name)),
-        Target::Job(_) => None,
-    };
-    let inputs = FactInputs {
-        own_tasks: if condition.condition.board_includes_own {
-            BTreeSet::new()
-        } else {
-            own.clone()
-        },
-        self_facts: {
-            let facts = self_facts(state.as_ref(), now);
-            if checked.reads.self_last_succeeded {
-                facts::with_accepted_history(rt, condition.target.auto_task(), facts)
-            } else {
-                facts
-            }
-        },
-    };
-    let mut gathered = facts::gather(rt, &checked.reads, now, &inputs)?;
-    gathered
-        .unavailable
-        .extend(facts::unreadable_history_note(&inputs.self_facts));
+    let (own, gathered) = host.prepare_facts(state.as_ref(), now)?;
     let evaluator = ConditionEvaluator::new(&gathered.facts);
     let tracking = condition_status(rt, &condition, now)?;
     let subject_state = SubjectState {
@@ -112,10 +87,7 @@ fn explain_automation_condition(
         ConditionScope::Task => {
             let prefiltered = facts::prefiltered(&gathered.tasks, &checked.prefilter)
                 .into_iter()
-                .filter(|task| {
-                    !own.contains(&task.id)
-                        && own_tag.as_ref().is_none_or(|tag| !task.tags.contains(tag))
-                })
+                .filter(|task| !host.is_own(task, &own))
                 .collect::<Vec<_>>();
             selected = prefiltered.len();
             for task in prefiltered.into_iter().take(CONDITION_SUBJECTS_PER_PASS) {

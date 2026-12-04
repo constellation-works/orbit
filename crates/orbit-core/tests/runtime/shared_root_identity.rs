@@ -1,8 +1,8 @@
 //! Shared-root identity and coordination through the composed runtime boundary.
 
 use chrono::Utc;
-use orbit_core::adapter::HubCoordinationExecutor;
 use orbit_core::app::run::ShipMode;
+use orbit_core::app::workspace::HubCoordinationExecutor;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::WorkspaceRuntimeBinding;
 use orbit_engine::HostEnvironment;

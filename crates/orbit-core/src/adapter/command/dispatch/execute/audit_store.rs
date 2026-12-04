@@ -260,6 +260,10 @@ where
             name,
             &refused_input,
             resident_cycle_liveness.unwrap_or(false),
+            matches!(
+                result,
+                Err(OrbitError::CapabilityDenied(_) | OrbitError::PolicyDenied(_))
+            ),
         )),
         _ => None,
     };
@@ -418,12 +422,15 @@ fn denied_registered_tool_arguments(
     name: &str,
     input: &Value,
     resident_cycle_liveness: bool,
+    authorization_refusal: bool,
 ) -> String {
     let (action, mode) = requested_family_action_and_mode(name, input);
     serde_json::json!({
         "action": action,
         "mode": mode,
         "resident_cycle_liveness": resident_cycle_liveness,
+        "denial_correlation_version": 1,
+        "authorization_refusal": authorization_refusal,
     })
     .to_string()
 }

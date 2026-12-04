@@ -3,8 +3,9 @@
 // history, and every check with its definition behind Details.
 
 import {
-  el, forecastView, forecastCard, pinnedInfoHint, forecastMoreSection, reportsReviewMode,
+  el, forecastView, forecastCard, forecastMoreSection, reportsReviewMode,
 } from './forecast-shared.js';
+import { pinnedInfoHint } from './common.js';
 import {
   forecastBaselineFigures, forecastBoundedGap, forecastCount, forecastSubsetReason, forecastUnavailableInfo, formatForecastHours, formatForecastQuantileRange, formatForecastTokens, formatForecastUsd,
   hasUnsupportedReturnTail, num, quantilePair, recordedPoolsContainGaps,

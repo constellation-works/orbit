@@ -33,8 +33,8 @@ use orbit_types::task::{
 };
 use orbit_types::task::{Task, TaskComplexity, TaskStatus};
 use orbit_types::workflow::{
-    ChildDispatch, DeliveryEvidenceGap, ExecutorDef, JobRunState, JobRunTrigger, JobTargetType,
-    LandingMethod, LandingObservationStatus, PipelineState,
+    ChildDispatch, DeliveryEvidenceGap, JobRunState, JobRunTrigger, JobTargetType, LandingMethod,
+    LandingObservationStatus, PipelineState,
 };
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};

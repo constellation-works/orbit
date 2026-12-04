@@ -12,6 +12,10 @@ export function initTaskCreate({ getWorkspaces }) {
   let saved = null;
   let pending = false;
   let storageError = '';
+  // The Workspace the user last picked by hand in this form. The scope's
+  // default is written in code and never lands here, so a fresh form opened in
+  // one workspace does not carry that default into All workspaces.
+  let picked = '';
   try { saved = JSON.parse(sessionStorage.getItem(STORAGE) || 'null'); }
   catch { storageError = 'Saved submission is unavailable. Restore browser storage before creating a task.'; }
   const host = () => getHost() || getServingHost()?.name || null;
@@ -54,9 +58,9 @@ export function initTaskCreate({ getWorkspaces }) {
     if (pending) feedback('Creating proposed task…');
     else if (!saved.receipt) feedback('The saved submission may already exist. Retry to recover its original receipt.');
   };
+  $('workspace').addEventListener('change', () => { picked = $('workspace').value; });
   $('open').addEventListener('click', () => {
     const select = $('workspace');
-    const chosen = $('title').value ? select.value : '';
     select.replaceChildren();
     const placeholder = document.createElement('option');
     placeholder.value = ''; placeholder.textContent = 'Select a workspace';
@@ -66,8 +70,10 @@ export function initTaskCreate({ getWorkspaces }) {
       option.value = workspace.id; option.textContent = workspace.name;
       select.append(option);
     }
-    // An aggregate-scope pick survives only with a dismissed, unsent draft.
-    select.value = getWorkspace() || chosen;
+    // Escape keeps a dismissed draft's Workspace that the user picked, whatever
+    // Title holds. A scope default is not a pick, so it never carries over; the
+    // header esc control resets the form first and clears the pick.
+    select.value = getWorkspace() || picked;
     feedback('');
     fill(); paint();
     if (!$('panel').open) $('panel').showModal();
@@ -83,7 +89,7 @@ export function initTaskCreate({ getWorkspaces }) {
   });
   $('panel').addEventListener('keydown', event => trapDialogFocus($('panel'), event));
   $('cancel').addEventListener('click', () => {
-    if (!saved) $('form').reset();
+    if (!saved) { $('form').reset(); picked = ''; }
     close();
   });
   // Following the success link, or leaving Tasks, must not leave a modal over
@@ -95,7 +101,7 @@ export function initTaskCreate({ getWorkspaces }) {
   $('new').addEventListener('click', () => {
     if (!saved?.receipt) return;
     try { persist(null); } catch (error) { feedback(error.message); return; }
-    $('form').reset(); $('workspace').value = getWorkspace() || '';
+    $('form').reset(); $('workspace').value = getWorkspace() || ''; picked = '';
     feedback(''); paint(); $('title').focus();
   });
   $('form').addEventListener('submit', async event => {

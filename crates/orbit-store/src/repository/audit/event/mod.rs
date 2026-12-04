@@ -141,8 +141,9 @@ impl<Access> AuditEventRepository<'_, Access> {
     pub fn denials_by_operation(
         &self,
         since: Option<&DateTime<Utc>>,
+        excluded_tools: &[&str],
     ) -> Result<Vec<(String, i64)>, OrbitError> {
-        aggregates::denials_by_operation(self.conn, since)
+        aggregates::denials_by_operation(self.conn, since, excluded_tools)
     }
 
     /// Audited tool invocations classified by how each row's identity was established.

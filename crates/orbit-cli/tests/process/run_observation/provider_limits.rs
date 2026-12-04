@@ -156,12 +156,16 @@ fn every_surface_reads_the_seeded_provider_limit_store() {
     }
     let fixture = Fixture::init();
     configure_crews(&fixture);
-    orbit_registry::ensure_machine_identity(&fixture.home.join(".orbit"), || {
-        Ok(orbit_registry::NewMachineIdentity {
-            name: "provider-limits-host".into(),
-            task_prefix: "PL".into(),
-        })
-    })
+    orbit_registry::ensure_machine_identity(
+        &orbit_common::Env::capture(),
+        &fixture.home.join(".orbit"),
+        || {
+            Ok(orbit_registry::NewMachineIdentity {
+                name: "provider-limits-host".into(),
+                task_prefix: "PL".into(),
+            })
+        },
+    )
     .unwrap();
     let runtime =
         orbit_cmd::test_support::open_resolved_roots(orbit_core::runtime::OrbitRuntimeRoots {

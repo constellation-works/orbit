@@ -636,41 +636,35 @@ fn persist_provider_limit_reassignment(
             }
         }
         let now = chrono::Utc::now();
+        let note = format!(
+            "assigned crew `{replacement}` from pool:{} (provider-limit reassignment from `{}`: {})",
+            plan.complexity.as_str(),
+            plan.original,
+            plan.limit,
+        );
         rt.stores().task_records().update(
             task_id,
             TaskRecordUpdateParams {
                 actor: SYSTEM_ACTOR_LABEL.to_string(),
                 crew: Some(Some(replacement.to_string())),
                 crew_source: Some(Some(CrewSource::Pool(plan.complexity))),
-                append_history: vec![TaskHistoryEntry {
-                    at: now,
-                    by: SYSTEM_ACTOR_LABEL.to_string(),
-                    event: CREW_ASSIGNED_EVENT.to_string(),
-                    note: Some(format!(
-                        "assigned crew `{replacement}` from pool:{} (provider-limit reassignment from `{}`: {})",
-                        plan.complexity.as_str(),
-                        plan.original,
-                        plan.limit,
-                    )),
-                    from_status: None,
-                    to_status: None,
-                    operation_id: None,
-                    decision: Some(TaskDecision::CrewAssignment(
-                        RecordedCrewAssignment::new(
-                            CrewAssignmentState::new(
-                                current.crew.clone(),
-                                current.crew_source.clone(),
-                            ),
-                            CrewAssignmentState::new(
-                                Some(replacement.to_string()),
-                                Some(CrewSource::Pool(plan.complexity)),
-                            ),
-                        )
-                        .with_cause(CrewAssignmentCause::ProviderLimitReassignment),
-                    )),
-                    surface: None,
-                    caller: None,
-                }],
+                append_history: vec![
+                    TaskHistoryEntry::new(now, SYSTEM_ACTOR_LABEL, CREW_ASSIGNED_EVENT)
+                        .with_note(Some(note))
+                        .with_decision(Some(TaskDecision::CrewAssignment(
+                            RecordedCrewAssignment::new(
+                                CrewAssignmentState::new(
+                                    current.crew.clone(),
+                                    current.crew_source.clone(),
+                                ),
+                                CrewAssignmentState::new(
+                                    Some(replacement.to_string()),
+                                    Some(CrewSource::Pool(plan.complexity)),
+                                ),
+                            )
+                            .with_cause(CrewAssignmentCause::ProviderLimitReassignment),
+                        ))),
+                ],
                 append_comments: vec![TaskComment {
                     at: now,
                     by: SYSTEM_ACTOR_LABEL.to_string(),
@@ -763,26 +757,24 @@ fn persist_usage_pressure_redraw(
                 actor: SYSTEM_ACTOR_LABEL.to_string(),
                 crew: Some(Some(replacement.to_string())),
                 crew_source: Some(Some(source.clone())),
-                append_history: vec![TaskHistoryEntry {
-                    at: now,
-                    by: SYSTEM_ACTOR_LABEL.to_string(),
-                    event: CREW_REDRAWN_EVENT.to_string(),
-                    note: Some(note.to_string()),
-                    from_status: None,
-                    to_status: None,
-                    operation_id: None,
-                    // The redraw keeps the source the guard above
-                    // read; only the crew moves.
-                    decision: Some(TaskDecision::CrewAssignment(RecordedCrewAssignment::new(
-                        CrewAssignmentState::new(Some(original.to_string()), Some(source.clone())),
-                        CrewAssignmentState::new(
-                            Some(replacement.to_string()),
-                            Some(source.clone()),
-                        ),
-                    ))),
-                    surface: None,
-                    caller: None,
-                }],
+                append_history: vec![
+                    TaskHistoryEntry::new(now, SYSTEM_ACTOR_LABEL, CREW_REDRAWN_EVENT)
+                        .with_note(Some(note.to_string()))
+                        // The redraw keeps the source the guard above
+                        // read; only the crew moves.
+                        .with_decision(Some(TaskDecision::CrewAssignment(
+                            RecordedCrewAssignment::new(
+                                CrewAssignmentState::new(
+                                    Some(original.to_string()),
+                                    Some(source.clone()),
+                                ),
+                                CrewAssignmentState::new(
+                                    Some(replacement.to_string()),
+                                    Some(source.clone()),
+                                ),
+                            ),
+                        ))),
+                ],
                 expected_status: Some(vec![current.status]),
                 ..Default::default()
             },

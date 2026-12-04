@@ -1,7 +1,8 @@
 use chrono::Utc;
 use orbit_common::OrbitError;
+use orbit_common::fs::physical::canonicalize_existing_prefix;
 use orbit_common::fs::selector::{
-    anchor_path, canonical_selector_in_workspace, canonicalize_existing_prefix, exists_in_workspace,
+    anchor_path, canonical_selector_in_workspace, exists_in_workspace,
 };
 use orbit_types::task::{
     CONTEXT_FILES_PRUNED_EVENT, ContextCreationState, MAX_CONTEXT_CREATION_SELECTORS,
@@ -348,21 +349,12 @@ pub(super) fn context_files_restored_history_entry(
     actor: &str,
     restored: &[String],
 ) -> TaskHistoryEntry {
-    TaskHistoryEntry {
-        at: Utc::now(),
-        by: actor.to_string(),
-        event: CONTEXT_FILES_RESTORED_EVENT.to_string(),
-        note: Some(format!(
+    TaskHistoryEntry::new(Utc::now(), actor.to_string(), CONTEXT_FILES_RESTORED_EVENT).with_note(
+        Some(format!(
             "restored: {} (recorded by an earlier `{CONTEXT_FILES_PRUNED_EVENT}` entry)",
             restored.join(", ")
         )),
-        from_status: None,
-        to_status: None,
-        operation_id: None,
-        decision: None,
-        surface: None,
-        caller: None,
-    }
+    )
 }
 
 /// Canonicalize context selectors for a task write, leaving selectors that do

@@ -9,7 +9,11 @@
 //! instead of started with an incomplete mask: both the plan's own alias binds
 //! and every host mount the read-only bind of `/` carries are checked.
 
-use super::*;
+use orbit_common::OrbitError;
+use std::path::{Path, PathBuf};
+
+use super::rules::canonical_existing;
+use super::types::LinuxBwrapMask;
 
 /// Mountinfo of the process compiling the plan: the host view that the
 /// recursive `--ro-bind / /` hands to the child.
@@ -26,6 +30,17 @@ pub(super) struct MountEntry {
     pub(super) mount_point: PathBuf,
 }
 
+/// Parse the host mount table of the process compiling the plan. `purpose`
+/// names the check in the error raised when the table cannot be read.
+pub(super) fn read_host_mountinfo(purpose: &str) -> Result<Vec<MountEntry>, OrbitError> {
+    let text = std::fs::read_to_string(MOUNTINFO).map_err(|error| {
+        OrbitError::Execution(format!(
+            "read {MOUNTINFO} to check {purpose} for aliases: {error}"
+        ))
+    })?;
+    Ok(parse_mountinfo(&text))
+}
+
 pub(super) fn append_mask_mounts(
     out: &mut Vec<String>,
     mask: &LinuxBwrapMask,
@@ -37,12 +52,7 @@ pub(super) fn append_mask_mounts(
             sentinel.display()
         )));
     }
-    let mountinfo = std::fs::read_to_string(MOUNTINFO).map_err(|error| {
-        OrbitError::Execution(format!(
-            "read {MOUNTINFO} to check masked directories for aliases: {error}"
-        ))
-    })?;
-    let mounts = parse_mountinfo(&mountinfo);
+    let mounts = read_host_mountinfo("masked directories")?;
     let mut masked_dirs = Vec::new();
     for target in &mask.targets {
         let target = canonical_existing(target, "masked directory")?;

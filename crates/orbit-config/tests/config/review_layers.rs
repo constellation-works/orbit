@@ -503,7 +503,7 @@ fn machine_auto_concurrency_global_values_are_admitted() {
     assert_eq!(
         configured.auto_concurrency,
         AutoConcurrencySettings {
-            mode: "shadow".to_string(),
+            mode: orbit_types::workflow::AutoConcurrencyMode::Shadow,
             admit_cpu_percent: 100,
             min_profile_deliveries: 10,
         }
@@ -622,4 +622,48 @@ fn build_output_bindings_default_empty_and_workspace_replaces_global() {
             "invalid locator {name}"
         );
     }
+}
+
+#[test]
+fn typed_snapshot_modes_keep_config_json_spellings() {
+    let global = tempfile::tempdir().expect("global tempdir");
+    let workspace = tempfile::tempdir().expect("workspace tempdir");
+    let roots = ConfigRoots::new(global.path(), workspace.path());
+    review_layers_write_config(
+        global.path(),
+        r#"
+[machine]
+worker_containment = "strict"
+[machine.auto_concurrency]
+mode = "enforce"
+[machine.mcp]
+role = "operator"
+[review]
+timing = "before-landing"
+[pr]
+missing_required_section = "refuse"
+[workflow]
+provider_limit_explicit_crews = "pool"
+crew_selection = "usage_pressure"
+"#,
+    );
+    let config = ResolvedConfig::load(&orbit_common::Env::capture(), &roots).expect("admit modes");
+    for (key, value) in [
+        ("machine.worker_containment", "strict"),
+        ("machine.auto_concurrency.mode", "enforce"),
+        ("machine.mcp.role", "operator"),
+        ("review.timing", "before_landing"),
+        ("pr.missing_required_section", "refuse"),
+        ("workflow.provider_limit_explicit_crews", "pool"),
+        ("workflow.crew_selection", "usage_pressure"),
+    ] {
+        assert_eq!(
+            config.snapshot.value_for(key),
+            Some(serde_json::json!(value)),
+            "{key}"
+        );
+    }
+    let containment = config.snapshot.worker_containment();
+    assert!(containment.is_enabled());
+    assert!(containment.is_strict());
 }

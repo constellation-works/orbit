@@ -53,7 +53,7 @@ use std::path::Path as FsPath;
 use super::routines::{action_capability, authorization_denied, authorized_caller};
 use super::{blocking, not_found, validate_id};
 use crate::plugin_page::{ActionBinding, CallRefused, ConfirmationRefused};
-use crate::state::{DashboardState, PluginPanelWs, WsCore};
+use crate::state::{CachedWs, DashboardState, WsCore};
 
 /// Maximum serialized tool output retained or returned for one panel.
 pub(crate) const PANEL_OUTPUT_LIMIT_BYTES: usize = 256 * 1024;
@@ -65,8 +65,7 @@ pub(super) async fn list_plugins(
     let operator = state.operator_session();
     match blocking("list plugins", move || exec(&core, Command::List)).await {
         Ok(Outcome::Listed(plugins)) => Json(Value::Array({
-            let home =
-                orbit_common::fs::path::home_dir(&orbit_core::app::host::composition_env()).ok();
+            let home = orbit_common::fs::path::home_dir(state.env()).ok();
             plugins
                 .iter()
                 .map(|plugin| {
@@ -80,7 +79,7 @@ pub(super) async fn list_plugins(
                 .collect()
         }))
         .into_response(),
-        Ok(_) => unreachable!("list plugins returned an unrelated outcome"),
+        Ok(_) => super::map_runtime_error(unexpected_outcome("list plugins")),
         Err(response) => *response,
     }
 }
@@ -134,14 +133,13 @@ async fn mutate_plugin(
         tokio::task::spawn_blocking(move || exec(&core, Command::DashboardToggle(toggle))).await;
     match result {
         Ok(Ok(Outcome::DashboardToggled(Some(summary)))) => {
-            let home =
-                orbit_common::fs::path::home_dir(&orbit_core::app::host::composition_env()).ok();
+            let home = orbit_common::fs::path::home_dir(state.env()).ok();
             Json(json!({"plugin": plugin_to_json(&summary, home.as_deref())})).into_response()
         }
         Ok(Ok(Outcome::DashboardToggled(None))) => {
             not_found(format!("plugin not found: {namespace}"))
         }
-        Ok(Ok(_)) => unreachable!("dashboard plugin write returned an unrelated outcome"),
+        Ok(Ok(_)) => plugin_write_error(unexpected_outcome("dashboard plugin write")),
         Ok(Err(error)) => plugin_write_error(error),
         Err(error) => plugin_write_error(OrbitError::Execution(format!(
             "plugin write panicked: {error}"
@@ -175,7 +173,7 @@ fn plugin_write_error(error: orbit_common::OrbitError) -> Response {
 
 pub(super) async fn read_panel(
     State(state): State<DashboardState>,
-    workspace: PluginPanelWs,
+    workspace: CachedWs,
     Path((namespace, panel)): Path<(String, String)>,
 ) -> Response {
     // Both are manifest-shaped identifiers; rejecting anything else keeps a
@@ -197,14 +195,18 @@ pub(super) async fn read_panel(
         },
     ) {
         Ok(Outcome::Panel(read)) => read,
-        Ok(_) => unreachable!("read plugin panel returned an unrelated outcome"),
+        Ok(_) => return super::map_runtime_error(unexpected_outcome("read plugin panel")),
         Err(OrbitError::NotFound { id, .. }) => return not_found(id),
         Err(error) => return super::map_runtime_error(error),
     };
-    match workspace
-        .read_cached(&state, (namespace, panel), read.ttl(), move || {
-            read.read().map(bounded_panel_response)
-        })
+    match state
+        .plugin_panel_memo()
+        .get_or_compute(
+            workspace.runtime(),
+            (namespace, panel),
+            read.ttl(),
+            move || read.read().map(bounded_panel_response),
+        )
         .await
     {
         Ok(served) => Json((*served.body).clone()).into_response(),
@@ -215,7 +217,7 @@ pub(super) async fn read_panel(
 
 pub(super) async fn read_page(
     State(state): State<DashboardState>,
-    workspace: PluginPanelWs,
+    workspace: CachedWs,
     headers: HeaderMap,
     Path((namespace, page)): Path<(String, String)>,
 ) -> Response {
@@ -235,7 +237,7 @@ pub(super) async fn read_page(
 /// data here; only the dashboard that writes the document runs them, under
 /// its own policy.
 pub(super) async fn read_page_parts(
-    workspace: PluginPanelWs,
+    workspace: CachedWs,
     Path((namespace, page)): Path<(String, String)>,
 ) -> Response {
     let source = match active_page(&workspace, namespace, page).await {
@@ -253,7 +255,7 @@ pub(super) async fn read_page_parts(
 /// is not served: a malformed id, or a 404 for an unknown page or a plugin
 /// that is inactive or disabled in this workspace.
 async fn active_page(
-    workspace: &PluginPanelWs,
+    workspace: &CachedWs,
     namespace: String,
     page: String,
 ) -> Result<orbit_core::app::plugin::PageSource, Box<Response>> {
@@ -267,7 +269,9 @@ async fn active_page(
         .await
     {
         Ok(Ok(Outcome::Page(source))) => Ok(*source),
-        Ok(Ok(_)) => unreachable!("read plugin page returned an unrelated outcome"),
+        Ok(Ok(_)) => Err(Box::new(page_error(&unexpected_outcome(
+            "read plugin page",
+        )))),
         Ok(Err(error)) => Err(Box::new(page_error(&error))),
         Err(error) => Err(Box::new(page_panicked(error))),
     }
@@ -316,7 +320,7 @@ pub(super) fn page_document_response(document: &crate::plugin_page::PageDocument
 
 pub(super) async fn call_page(
     State(state): State<DashboardState>,
-    workspace: PluginPanelWs,
+    workspace: CachedWs,
     Path((namespace, page)): Path<(String, String)>,
     Json(body): Json<Value>,
 ) -> Response {
@@ -354,7 +358,7 @@ pub(super) async fn call_page(
     };
     let call = match checked {
         Ok(Ok(Outcome::PageCall(call))) => *call,
-        Ok(Ok(_)) => unreachable!("plugin page call returned an unrelated outcome"),
+        Ok(Ok(_)) => return page_error(&unexpected_outcome("plugin page call")),
         Ok(Err(error)) => return page_error(&error),
         Err(error) => return page_panicked(error),
     };
@@ -403,7 +407,7 @@ fn action_request(body: &Value) -> Result<(String, Value), Box<Response>> {
 
 pub(super) async fn confirm_page_action(
     State(state): State<DashboardState>,
-    workspace: PluginPanelWs,
+    workspace: CachedWs,
     Path((namespace, page)): Path<(String, String)>,
     Json(body): Json<Value>,
 ) -> Response {
@@ -435,7 +439,7 @@ pub(super) async fn confirm_page_action(
     };
     let action = match checked {
         Ok(Ok(Outcome::PageAction(action))) => *action,
-        Ok(Ok(_)) => unreachable!("plugin page action check returned an unrelated outcome"),
+        Ok(Ok(_)) => return page_error(&unexpected_outcome("plugin page action check")),
         Ok(Err(OrbitError::AuthorizationDenied(denial))) => return authorization_denied(*denial),
         Ok(Err(error)) => return page_error(&error),
         Err(error) => return page_panicked(error),
@@ -481,7 +485,7 @@ pub(super) async fn confirm_page_action(
 /// is written, as for the check that issued it.
 pub(super) async fn cancel_page_action(
     State(state): State<DashboardState>,
-    workspace: PluginPanelWs,
+    workspace: CachedWs,
     Path((namespace, page)): Path<(String, String)>,
     Json(body): Json<Value>,
 ) -> Response {
@@ -519,7 +523,7 @@ pub(super) async fn cancel_page_action(
 
 pub(super) async fn run_page_action(
     State(state): State<DashboardState>,
-    workspace: PluginPanelWs,
+    workspace: CachedWs,
     Path((namespace, page)): Path<(String, String)>,
     Json(body): Json<Value>,
 ) -> Response {
@@ -567,7 +571,7 @@ pub(super) async fn run_page_action(
             .await;
     match result {
         Ok(Ok(Outcome::ToolOutput(output))) => Json(bounded_panel_response(output)).into_response(),
-        Ok(Ok(_)) => unreachable!("plugin page action returned an unrelated outcome"),
+        Ok(Ok(_)) => page_error(&unexpected_outcome("plugin page action")),
         Ok(Err(OrbitError::AuthorizationDenied(denial))) => authorization_denied(*denial),
         Ok(Err(OrbitError::PolicyDenied(message))) if !confirmed => {
             page_refusal(StatusCode::FORBIDDEN, "confirmation_refused", message)
@@ -575,6 +579,11 @@ pub(super) async fn run_page_action(
         Ok(Err(error)) => page_error(&error),
         Err(error) => page_panicked(error),
     }
+}
+
+/// An app answered one command with another command's outcome.
+fn unexpected_outcome(action: &str) -> OrbitError {
+    OrbitError::Execution(format!("{action} answered with another command's outcome"))
 }
 
 fn page_panicked(error: tokio::task::JoinError) -> Response {

@@ -10,8 +10,8 @@ use serde::Serialize;
 
 use super::readout::{blocking_run_id, current_block, is_escalation};
 use crate::OrbitRuntime;
-use crate::app::task::TaskJobPort;
 use crate::app::task::requeue::backlog_return_refused_locally;
+use crate::app::task::{TaskPublicationPort, TaskRunReadPort};
 
 /// The status events a run failure records when it blocks a task.
 const RUN_BLOCK_EVENTS: [&str; 2] = ["workflow_run_failed", "workflow_run_interrupted"];

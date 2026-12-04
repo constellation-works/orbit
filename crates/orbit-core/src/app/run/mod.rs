@@ -20,6 +20,7 @@ mod drain_port;
 mod exec;
 mod experiment_port;
 mod final_recovery;
+mod forecast_delivery;
 mod forge_hold_resume;
 mod gc_port;
 mod orphan_adoption;
@@ -30,7 +31,11 @@ mod run_stage;
 mod run_worktree;
 mod script_step;
 mod standing_drain_keeper;
+mod task_crew_port;
+mod task_dispatch_port;
 mod task_port;
+mod task_publication_port;
+mod task_run_read_port;
 mod triage_submit;
 mod upgrade_resume;
 mod why_stuck;
@@ -164,6 +169,7 @@ pub(crate) use exec::{replay_job_run_with_claim, submit_replay_run};
 pub(crate) use experiment_port::JobExperimentPort;
 pub(crate) use failure::failure_root_line;
 pub(crate) use final_recovery::{admit_run_final_recovery, apply_run_final_recovery};
+pub(crate) use forecast_delivery::is_forecast_delivery_run;
 pub(crate) use forge_hold_resume::auto_resume_forge_held_runs;
 pub(crate) use gc_port::JobGcPort;
 pub use history::{
@@ -342,7 +348,6 @@ pub use crate::application::contracts::{
 };
 pub use crate::application::workflow::{CompletionPolicy, ShipMode, resolved_ship_mode};
 pub use crate::unit::crew_pool::TaskCrewBackfill;
-pub use orbit_runtime::HostLifetime;
 pub use orbit_runtime::audit::run::{
     AuditStepOutcome, RunAuditEvent, RunAuditStep, RunProviderProcess, RunScriptExecution,
 };

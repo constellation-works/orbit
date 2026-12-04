@@ -19,7 +19,7 @@ use crate::app::task::{
 };
 use crate::app::task::{PullRequestLinks, TaskOsReadout, TaskRow};
 use crate::app::task::{TASK_RISKINESS_ESTIMATOR_VERSION, TaskRiskinessEstimator};
-use crate::app::task::{TaskAgentPort, TaskAutomationPort, TaskJobPort};
+use crate::app::task::{TaskAgentPort, TaskAutomationPort, TaskRunReadPort};
 use crate::runtime::engine::ConfiguredCrewRegistryProjection;
 use crate::{OrbitError, OrbitRuntime, ResolvedCrewProjection, Task, TaskStatus};
 

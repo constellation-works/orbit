@@ -3,7 +3,7 @@
 //!
 //! The CLI and the dashboard's Doctor panel both run [`doctor_report_probes`],
 //! so the two surfaces report the same checks with the same fields. Every
-//! probe here is read-only; repairs stay separate `DoctorCommands` methods
+//! probe here is read-only; repairs stay separate functions
 //! that only the `orbit doctor` repair flags run.
 
 use crate::OrbitRuntime;

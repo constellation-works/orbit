@@ -1,6 +1,6 @@
 //! Concrete repository for host automation records.
 
-mod checkpoint;
+pub(super) mod checkpoint;
 pub(super) mod codec;
 
 use orbit_common::OrbitError;
@@ -89,39 +89,22 @@ impl<Access> AutomationRepository<'_, Access> {
         after: Option<&str>,
         limit: usize,
     ) -> Result<Vec<AutomationState>, OrbitError> {
-        if limit == 0 {
-            return Err(OrbitError::InvalidInput(
-                "automation state page limit must be nonzero".into(),
-            ));
-        }
-        {
-            let mut stmt = self
-                .conn
-                .prepare(
-                    "SELECT consumer,state_json FROM automation_consumers \
-                     WHERE consumer >= ?1 AND consumer > ?2 \
-                     AND substr(consumer,1,length(?1)) = ?1 \
-                     ORDER BY consumer LIMIT ?3",
-                )
-                .map_err(sqlite_store_error)?;
-            let rows = stmt
-                .query_map(
-                    params![prefix, after.unwrap_or(""), limit.min(100)],
-                    |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
-                )
-                .map_err(sqlite_store_error)?;
-            rows.map(|row| {
-                let (consumer, raw) = row.map_err(sqlite_store_error)?;
-                let state: AutomationState = decode(&raw)?;
+        checkpoint::states_page(
+            self.conn,
+            checkpoint::StateTable::Automation,
+            prefix,
+            after,
+            limit,
+            |consumer, raw| {
+                let state: AutomationState = decode(raw)?;
                 if state.consumer != consumer {
                     return Err(OrbitError::Store(
                         "persisted automation consumer key does not match its state".into(),
                     ));
                 }
                 Ok(state)
-            })
-            .collect()
-        }
+            },
+        )
     }
 
     pub fn receipts(

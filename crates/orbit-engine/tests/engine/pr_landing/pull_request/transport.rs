@@ -14,6 +14,8 @@
 mod quota;
 
 use orbit_engine::HandoffLandingStep;
+use orbit_types::workflow::DeliveryRefusal;
+use orbit_types::workflow::handoff::{LandingStopEvidence, LandingWaitGate};
 
 use super::absent_context::{AcceptedLanding, NEW, accepted_landing, setup};
 use super::*;
@@ -365,6 +367,89 @@ fn faulty_landing(
         fs::write(fx.forge.join("fault-repeat"), "repeat").unwrap();
     }
     (fx, host)
+}
+
+/// The owner's task store stayed locked past its deadline.
+fn task_store_busy() -> OrbitError {
+    OrbitError::StorageLockBusy {
+        layer: orbit_common::StorageLayer::Store,
+        message: "timed out after 30000ms acquiring task commit boundary".into(),
+    }
+}
+
+#[test]
+fn a_held_landing_promises_the_waiting_gate_only_when_its_stop_was_recorded() {
+    isolated(
+        "landing_transport::a_held_landing_promises_the_waiting_gate_only_when_its_stop_was_recorded",
+        |sandbox| {
+            // The stop persists: its typed waiting gate is what the owner
+            // sweep reads, so the hold may promise the re-observation.
+            in_fresh_row(sandbox, |row| {
+                let (fx, host) = faulty_landing(row, STATUS_READ, TLS, true);
+
+                let (outcome, _) = land(&host);
+
+                let held = outcome.expect_err("an unreachable forge holds the landing");
+                let message = held.to_string();
+                assert!(
+                    matches!(
+                        held,
+                        OrbitError::DeliveryRefused {
+                            refusal: DeliveryRefusal::ForgeObservationUnavailable,
+                            ..
+                        }
+                    ) && message.contains("owner waiting-gate sweep will re-observe the forge")
+                        && !message.contains("no stop or waiting gate was recorded"),
+                    "{message}"
+                );
+                assert_eq!(
+                    steps(&host),
+                    [HandoffLandingStep::Stop { repairable: false }]
+                );
+                let evidence = host.updates.lock().unwrap()[0].evidence.clone();
+                let LandingStopEvidence::OwnerRefusal(refusal) =
+                    LandingStopEvidence::parse(&evidence)
+                else {
+                    panic!("the hold records an owner landing refusal: {evidence}");
+                };
+                assert_eq!(
+                    refusal.waiting_gate,
+                    Some(LandingWaitGate::ForgeObservationUnavailable),
+                    "{evidence}"
+                );
+                assert!(mutations(&fx).is_empty(), "nothing merged");
+            });
+
+            // The stop write loses to the same lock: no stopped attempt or
+            // typed gate exists, so the hold names the owner outbox and the
+            // explicit retry instead, keeps the candidate and merges nothing.
+            in_fresh_row(sandbox, |row| {
+                let (fx, host) = faulty_landing(row, STATUS_READ, TLS, true);
+                host.fail_next_stop_with(task_store_busy());
+
+                let (outcome, _) = land(&host);
+
+                let held = outcome.expect_err("the unrecorded stop still holds the landing");
+                let message = held.to_string();
+                assert!(
+                    matches!(
+                        held,
+                        OrbitError::DeliveryRefused {
+                            refusal: DeliveryRefusal::ForgeObservationUnavailable,
+                            ..
+                        }
+                    ) && message.contains("the candidate stays in review")
+                        && message.contains("no stop or waiting gate was recorded")
+                        && message.contains("owner's landing outbox reopens the handoff")
+                        && message.contains("`orbit task retry-handoff`")
+                        && !message.contains("will re-observe the forge"),
+                    "{message}"
+                );
+                assert!(steps(&host).is_empty(), "no stop was recorded");
+                assert!(mutations(&fx).is_empty(), "nothing merged");
+            });
+        },
+    );
 }
 
 #[test]

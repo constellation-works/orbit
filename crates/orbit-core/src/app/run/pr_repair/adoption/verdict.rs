@@ -4,9 +4,9 @@ use orbit_types::task::{
     NO_AUTO_APPROVE_TAG, TaskHistoryEntry, TaskStatus, names_task_delivery_pull_request,
 };
 use orbit_types::workflow::{
-    COMPLETION_HOLD_KEY, DEFAULT_BRANCH_PREFIX, DeliveryRefusal, JobRun, JobRunState,
-    PR_AUTO_FIX_PUSHED_EVENT, PipelineState, PrAutoFixBlocker, current_completion_hold,
-    pr_auto_fix_pushes,
+    COMPLETION_HOLD_KEY, DEFAULT_BRANCH_PREFIX, DeliveryRefusal, FailureHandoffDecision, JobRun,
+    JobRunState, PR_AUTO_FIX_PUSHED_EVENT, PipelineState, PrAutoFixBlocker,
+    current_completion_hold, pr_auto_fix_pushes,
 };
 use serde_json::{Value, json};
 use std::time::Instant;
@@ -825,10 +825,9 @@ fn run_published_failure_handoff_pr(state: &PipelineState, task_id: &str, pr_num
         return false;
     }
     let output = &checkpoint.output;
-    if !matches!(
-        output.get("decision").and_then(Value::as_str),
-        Some("blocked_failure_pr" | "blocked_conflict_pr")
-    ) {
+    if !FailureHandoffDecision::from_output(output)
+        .is_some_and(FailureHandoffDecision::is_blocked_pull_request)
+    {
         return false;
     }
     if output.get("task_id").and_then(Value::as_str) != Some(task_id) {

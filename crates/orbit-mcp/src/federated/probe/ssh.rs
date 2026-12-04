@@ -5,7 +5,7 @@
 //! [`RoutedSessionPool`], or opens one, and parks it again after an intact
 //! answer; see [`super::pool`] for what that reuse may and may not carry.
 
-use orbit_common::OrbitError;
+use orbit_common::{Env, OrbitError};
 use orbit_types::tool::{ToolSessionContext, mcp_advertised_tool_name};
 use serde_json::{Value, json};
 use std::process::{Child, Stdio};
@@ -25,6 +25,9 @@ pub struct SshDestinationProbe {
     #[cfg(feature = "test-support")]
     fixture_line_cap: Option<u64>,
     caller_machine_id: String,
+    /// Startup environment the SSH transport and authority guard read, so the
+    /// probe never captures the ambient process environment itself.
+    env: Env,
     probe_timeout: Duration,
     delivery_timeout: Duration,
     internal_drain_deadline: Option<Instant>,
@@ -47,6 +50,7 @@ impl SshDestinationProbe {
     /// `tools/call` is re-stamped with `delivery_timeout` at dispatch, so the
     /// two are independent rather than shares of one session budget.
     pub fn new(
+        env: &Env,
         caller_machine_id: String,
         probe_timeout: Duration,
         delivery_timeout: Duration,
@@ -57,6 +61,7 @@ impl SshDestinationProbe {
             #[cfg(feature = "test-support")]
             fixture_line_cap: None,
             caller_machine_id,
+            env: env.clone(),
             probe_timeout,
             delivery_timeout,
             internal_drain_deadline: None,
@@ -95,6 +100,7 @@ impl SshDestinationProbe {
         &self,
         destination: &Destination,
         child: Child,
+        connection: SshConnection,
     ) -> Result<DestinationSession, OrbitError> {
         #[cfg(feature = "test-support")]
         if let Some(cap) = self.fixture_line_cap {
@@ -103,9 +109,15 @@ impl SshDestinationProbe {
                 child,
                 self.probe_timeout,
                 cap,
+                connection,
             );
         }
-        DestinationSession::start(destination.clone(), child, self.probe_timeout)
+        DestinationSession::start_for_connection(
+            destination.clone(),
+            child,
+            self.probe_timeout,
+            connection,
+        )
     }
 }
 
@@ -264,20 +276,22 @@ impl SshDestinationProbe {
                 "the owner probe deadline expired before connecting".into(),
             ));
         }
+        let connection = if deadline.is_some() {
+            SshConnection::Dedicated
+        } else {
+            SshConnection::Shared
+        };
         let child = spawn_destination_session(
+            &self.env,
             destination,
             &self.caller_machine_id,
             self.orchestrator.as_deref(),
             shape,
-            if deadline.is_some() {
-                SshConnection::Dedicated
-            } else {
-                SshConnection::Shared
-            },
+            connection,
         )?;
-        // The session is one process; the guard ends it on every path,
-        // including the timeout path where the child is still mid-answer.
-        let mut session = self.session_from_child(destination, child)?;
+        // Dedicated connections spawn in their own process group; shared ones
+        // may attach to a multiplexed ControlMaster and own only this child.
+        let mut session = self.session_from_child(destination, child, connection)?;
         if let Some(deadline) = deadline {
             session.bound_owner_probe(deadline);
         }
@@ -534,6 +548,7 @@ impl RoutedSession for SshRoutedSession {
 /// proxy inherits it for byte transparency, while the mux is itself the client
 /// and must own both ends.
 fn spawn_destination_session(
+    env: &Env,
     destination: &Destination,
     caller_machine_id: &str,
     orchestrator: Option<&str>,
@@ -547,14 +562,14 @@ fn spawn_destination_session(
         ))
     })?;
     let mut remote =
-        crate::remote::remote_serve_command(caller_machine_id, orchestrator, shape.authority);
+        crate::remote::remote_serve_command(env, caller_machine_id, orchestrator, shape.authority);
     if shape.internal {
         remote.push_str(" --internal-drain");
     }
     if shape.host_call {
         remote.push_str(" --worker-host");
     }
-    crate::remote::ssh_command(ssh, connection)?
+    crate::remote::ssh_command(env, ssh, connection)?
         .arg(remote)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

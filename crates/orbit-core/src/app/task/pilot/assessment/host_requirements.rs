@@ -551,13 +551,16 @@ fn mentions_deployed_build_as_subject(tokens: &[String]) -> bool {
         "baseline",
         "baselines",
     ];
+    // Look four tokens either side of `deployed`: a trailing `baseline` as far out as
+    // `with the deployed release as the baseline` counts like a leading `against`.
+    const WINDOW: usize = 4;
     tokens
         .iter()
         .enumerate()
         .filter(|(_, token)| token.as_str() == "deployed")
         .any(|(index, _)| {
-            let after = &tokens[index + 1..tokens.len().min(index + 4)];
-            let before = &tokens[index.saturating_sub(4)..index];
+            let after = &tokens[index + 1..tokens.len().min(index + 1 + WINDOW)];
+            let before = &tokens[index.saturating_sub(WINDOW)..index];
             let referenced = has_any_token(before, COMPARISON_MARKERS)
                 || has_any_token(after, &["baseline", "baselines"]);
             !referenced
@@ -566,7 +569,22 @@ fn mentions_deployed_build_as_subject(tokens: &[String]) -> bool {
 
 fn clause_requires_owner_host(clause: &str) -> bool {
     let tokens = tokenize_owner_prose(clause);
-    let positions = owner_host_positions(&tokens);
+    // The object of a test's assertion describes product behavior, not where
+    // the test itself must execute. Retain any host named before that object.
+    let assertion = tokens
+        .iter()
+        .position(|token| token == "that")
+        .filter(|&index| {
+            has_any_token(&tokens[..index], &["test", "tests"])
+                && has_any_token(
+                    &tokens[..index],
+                    &["verify", "verifies", "check", "checks", "assert", "asserts"],
+                )
+        });
+    let positions: Vec<_> = owner_host_positions(&tokens)
+        .into_iter()
+        .filter(|pos| assertion.is_none_or(|start| *pos < start))
+        .collect();
     if positions.is_empty() {
         return false;
     }

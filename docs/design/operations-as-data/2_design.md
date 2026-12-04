@@ -2,15 +2,15 @@
 title: Operations as Data — Design
 owner: claude
 created_date: 2026-07-26
-updated_date: 2026-12-03
-last_validated: 2026-12-03
+updated_date: 2026-12-04
+last_validated: 2026-12-04
 status: Accepted
 feature: operations-as-data
 doc_role: design
 type: design
 summary: The operation spec kernel v2, generic MCP/CLI adapters, and tool-entry validation are implemented for friction, auto-task, drain, workspace claim, task, workflow-run, search, codebase, agent scorecard, resident checkpoint and evolution operations. The original migration phases are complete, with explicit verdicts for the remaining single-surface or wider CLI contracts.
 tags: [operations-as-data, architecture]
-paths: ["crates/orbit-common/src/governance/operation/**", "crates/orbit-common/src/governance/drain.rs", "crates/orbit-common/src/governance/workspace_claim.rs", "crates/orbit-common/src/governance/friction/**", "crates/orbit-common/src/governance/codebase.rs", "crates/orbit-tools/src/builtin/orbit/operation.rs", "crates/orbit-cli/src/command/operation/args.rs", "crates/orbit-cli/src/command/operation/spec.rs", "crates/orbit-cli/src/command/friction/**", "crates/orbit-common/src/governance/auto_task/**", "crates/orbit-tools/src/builtin/orbit/auto_task.rs", "crates/orbit-tools/src/builtin/orbit/codebase.rs", "crates/orbit-cli/src/command/auto_task/**", "crates/orbit-cli/src/command/codebase.rs", "crates/orbit-core/src/adapter/tool_host/auto_task_tools.rs", "crates/orbit-core/src/adapter/tool_host/codebase_tools.rs", "crates/orbit-core/src/app/codebase/**", "crates/orbit-core/src/adapter/tool_host/artifact_redaction/policy.rs", "crates/orbit-core/src/adapter/tool_host/worker_tools.rs", "crates/orbit-common/src/protocol/tool_input.rs", "crates/orbit-core/src/adapter/tool_host/friction_tools.rs", "crates/orbit-web/src/api/frictions.rs", "crates/orbit-common/src/governance/task/**", "crates/orbit-tools/src/builtin/orbit/task/operation.rs", "crates/orbit-core/src/app/task/**", "crates/orbit-tools/src/builtin/orbit/task/guarded.rs", "crates/orbit-cli/src/command/task/operation.rs", "crates/orbit-common/src/governance/workflow.rs", "crates/orbit-tools/src/builtin/orbit/workflow.rs", "crates/orbit-core/src/adapter/tool_host/workflow_tools.rs", "crates/orbit-common/src/governance/search.rs", "crates/orbit-common/src/governance/agents.rs", "crates/orbit-tools/src/builtin/orbit/agents.rs", "crates/orbit-cli/src/command/agents/**", "crates/orbit-core/src/adapter/tool_host/agents_tools.rs", "crates/orbit-core/src/application/agents/**"]
+paths: ["crates/orbit-common/src/governance/operation/**", "crates/orbit-common/src/governance/drain.rs", "crates/orbit-common/src/governance/workspace_claim.rs", "crates/orbit-common/src/governance/friction/**", "crates/orbit-common/src/governance/codebase.rs", "crates/orbit-tools/src/builtin/orbit/operation.rs", "crates/orbit-cli/src/command/operation/args.rs", "crates/orbit-cli/src/command/operation/spec.rs", "crates/orbit-cli/src/command/friction/**", "crates/orbit-common/src/governance/auto_task/**", "crates/orbit-tools/src/builtin/orbit/auto_task.rs", "crates/orbit-cli/src/command/auto_task/**", "crates/orbit-cli/src/command/codebase.rs", "crates/orbit-core/src/adapter/tool_host/dispatch.rs", "crates/orbit-core/src/app/codebase/**", "crates/orbit-core/src/adapter/tool_host/artifact_redaction/policy.rs", "crates/orbit-core/src/adapter/tool_host/worker_tools.rs", "crates/orbit-common/src/protocol/tool_input.rs", "crates/orbit-web/src/api/frictions.rs", "crates/orbit-common/src/governance/task/**", "crates/orbit-tools/src/builtin/orbit/task/operation.rs", "crates/orbit-core/src/app/task/**", "crates/orbit-tools/src/builtin/orbit/task/guarded.rs", "crates/orbit-cli/src/command/task/operation.rs", "crates/orbit-common/src/governance/workflow.rs", "crates/orbit-tools/src/builtin/orbit/workflow.rs", "crates/orbit-common/src/governance/search.rs", "crates/orbit-common/src/governance/agents.rs", "crates/orbit-cli/src/command/agents/**", "crates/orbit-core/src/app/agent/**"]
 related_features: [operations-as-data, orbit-core]
 related_artifacts: [ORB-10358, ORB-15932, ORB-15933, ORB-15935, ORB-15936, ORB-15937, ORB-15938, ORB-15939, ORB-15940, ORB-15941, ORB-15942, ORB-16787, ORB-16957, ORB-23582, ORB-21243, ORB-21248]
 ---
@@ -49,7 +49,7 @@ verb fails to compile in every surface table that has not decided what to do
 with it. A wildcard arm (`_ =>`) in a surface table defeats that and is not
 allowed for a migrated noun. Friction's tables in `app/friction/mod.rs`,
 `worker_tools.rs`, `artifact_redaction/policy.rs` and `command/friction/command.rs` follow it,
-as do auto-task's in `auto_task_tools.rs`, the same two core tables,
+as do auto-task's in `dispatch.rs`, the same two core tables,
 `builtin/orbit/auto_task.rs` (MCP guarded modes) and `command/auto_task/`.
 The task read verbs' tables are `app/task/operation.rs` (the handler
 table; `list` and `eligible` are in `app/task/listing.rs`, `show` in
@@ -484,7 +484,7 @@ exhaustive match on `AutoTaskVerb` that `OperationTool::execute` consults after
 host action instead of the handler: `list` with `view: "bounded"` (bounded
 read), `update` with `expected_enabled` (operator-checked toggle) and `mint`
 with `acknowledge_unconditional` (operator-acknowledged mint). Every other verb,
-every friction verb, and every drain/workspace-claim verb return no mode.
+every friction verb, and every drain/workspace-claim verb keep the default of no mode.
 The task table in
 [task/operation.rs](../../../crates/orbit-tools/src/builtin/orbit/task/operation.rs)
 does the same for `show` (`view: "bounded"`, and `snapshot: true` for the
@@ -908,7 +908,7 @@ added tool would move the all-tools authorization golden.
 `orbit.run` action `resume` and `orbit.workflow` action `auto` are declared in
 [governance/workflow.rs](../../../crates/orbit-common/src/governance/workflow.rs)
 and served by `OperationTool<WorkflowVerb>`. The handler table in
-[workflow_tools.rs](../../../crates/orbit-core/src/adapter/tool_host/workflow_tools.rs)
+[dispatch.rs](../../../crates/orbit-core/src/adapter/tool_host/dispatch.rs)
 matches exhaustively on the verb; `auto` delegates to the drain control it
 always reached. The noun is tool-only, like drain: every operation has an
 empty `cli_path`, and no CLI or dashboard surface is derived from it. Run list
@@ -973,13 +973,13 @@ the registry pattern ([ORB-16787], [ORB-16957]). The `codebase` operations `anal
 rendered by the CLI adapter in
 [command/codebase.rs](../../../crates/orbit-cli/src/command/codebase.rs), and
 dispatched by Orbit Core in
-[codebase_tools.rs](../../../crates/orbit-core/src/adapter/tool_host/codebase_tools.rs).
+[dispatch.rs](../../../crates/orbit-core/src/adapter/tool_host/dispatch.rs).
 Each operation has `Effect::Read` and a workspace-required MCP scope. The
 `agents` operations `scorecard` and `show` use `AgentsVerb` in
 [governance/agents.rs](../../../crates/orbit-common/src/governance/agents.rs),
 the CLI renderer in [command/agents/](../../../crates/orbit-cli/src/command/agents/),
 and the handler table in
-[agents_tools.rs](../../../crates/orbit-core/src/adapter/tool_host/agents_tools.rs).
+[dispatch.rs](../../../crates/orbit-core/src/adapter/tool_host/dispatch.rs).
 They are read-only and workspace-scoped over MCP. The deprecated
 `orchestrator` `scorecard` and `show` aliases that once shared this registry
 were removed with the orchestrators role ([ORB-23582]). The resident

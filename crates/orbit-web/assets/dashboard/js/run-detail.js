@@ -8,14 +8,15 @@
 // Fetch orchestrators (fetchAndRenderRun*) and refresh wiring remain in app.js as the
 // cross-domain shell. Gantt retry data is independent of the Events table page.
 //
-// Receives one-time context via initRunDetail(runDetailContext()) with state accessors
-// (re-exported by app's routerContext), run-action builders (from runs.js),
-// and setRunDetailSubtab (from router.js) for the Gantt click-to-steps behavior.
+// Receives one-time context via initRunDetail(runDetailContext()): the router
+// callbacks (return and back label, setActiveTab, setRunDetailSubtab for the
+// Gantt click-to-steps behavior) and fetchAndRenderRunEvents for event paging.
+// The run-action builders come straight from runs.js.
 
 import { el, syncNodes, stateCell, positiveIntParam, makeToggleRow, getWorkspace, getWorkspaceRevision, onWorkspaceChange, fmtDuration, formatDate, formatDateTime, formatClock, elapsedDurationInfo, bindRunLink, bindTaskLink, reviewLayerText, infoHint } from './common.js';
 import { buildExecutionProvenance } from './distributed.js';
 import { drainWaitBadge } from './drain-waits.js';
-import { runTaskLinks } from './runs.js';
+import { buildCancelRunButton, buildReplayRunButton, runIsCancellable, runTaskLinks } from './runs.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -76,24 +77,17 @@ function setActiveTab(tab) {
   }
 }
 
-function runIsCancellable(run) {
-  return hasCtx("runIsCancellable") ? _runDetailCtx.runIsCancellable(run) : false;
-}
-
-function buildCancelRunButton(run, host) {
-  return hasCtx("buildCancelRunButton") ? _runDetailCtx.buildCancelRunButton(run, host) : null;
-}
-
-function buildReplayRunButton(run, host) {
-  const button = hasCtx("buildReplayRunButton") ? _runDetailCtx.buildReplayRunButton(run, host) : null;
-  if (button && !TERMINAL_RUN_STATES.has(run.state)) {
+// Replay is offered on every run but only works once the run has finished.
+function buildFinishedReplayButton(run, host) {
+  const button = buildReplayRunButton(run, host);
+  if (!TERMINAL_RUN_STATES.has(run.state)) {
     button.disabled = true;
     button.setAttribute("aria-description", "Replay is available after this run finishes.");
   }
   return button;
 }
 
-// --- public state accessors (re-exported by app.js routerContext + runDetailContext) ---
+// --- public state accessors (re-exported by app.js routerContext) ---
 
 // One generation per fetch channel. Navigation and a newer fetch of the same
 // channel both move it, so a response is applied only when the run, workspace,
@@ -173,11 +167,9 @@ export function setActiveRunId(v) {
 
 onWorkspaceChange(retireRunDetailView);
 
-export function getActiveRunDetail() { return activeRunDetail; }
-
 /// Whether the loaded detail is the terminal record of the given run.
 /// Joined child state and provider liveness can still change after this.
-export function loadedRunDetailIsTerminal(runId) {
+function loadedRunDetailIsTerminal(runId) {
   const run = activeRunDetail?.run;
   return Boolean(runId) && run?.run_id === runId && TERMINAL_RUN_STATES.has(run.state);
 }
@@ -203,7 +195,6 @@ export function setActiveRunDetailError(v) {
   if (v) terminalRunReads.clear();
 }
 
-export function getActiveRunEvents() { return activeRunEvents; }
 export function setActiveRunEvents(v) {
   activeRunEvents = Array.isArray(v) ? v : (v?.events || []);
   activeRunEventsTotal = Array.isArray(v) ? v.length : (v?.total || 0);
@@ -230,7 +221,6 @@ export function setActiveRunRetriesError(message) {
   activeRunRetriesError = message;
 }
 
-export function getActiveRunLogs() { return activeRunLogs; }
 export function setActiveRunLogs(v) {
   activeRunLogs = v || [];
   activeRunLogsError = null;
@@ -248,12 +238,6 @@ export function setExpandedStepIndices(v) {
   } else {
     expandedStepIndices = new Set(v || []);
   }
-}
-export function clearExpandedStepIndices() { expandedStepIndices.clear(); }
-export function toggleExpandedStepIndex(idx) {
-  const n = Number(idx);
-  if (expandedStepIndices.has(n)) expandedStepIndices.delete(n);
-  else expandedStepIndices.add(n);
 }
 
 export function initRunDetail(ctx) {
@@ -379,7 +363,7 @@ export function renderRunDetailMeta() {
   // A run recorded under a workspace this host no longer registers is
   // read-only history: no runtime there could replay or cancel it.
   const recorded = detail.recorded_workspace || null;
-  const replay = run.run_id && !recorded ? buildReplayRunButton(run, feedback) : null;
+  const replay = run.run_id && !recorded ? buildFinishedReplayButton(run, feedback) : null;
   if (replay) actions.appendChild(replay);
   // The claim rides beside the run in the detail payload; the cancel
   // confirmation reads it off the run it is handed.

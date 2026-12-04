@@ -6,8 +6,10 @@ use rusqlite::{Connection, OptionalExtension, Statement, Transaction, params};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use super::util::{path_to_string, relation_type_name, terminal_month};
+use super::binding::path_to_string;
+use super::relations::relation_type_name;
 use crate::contract::{TaskBundleBinding, WorkspaceBinding, WorkspaceCheckoutBinding};
+use crate::parse_timestamp_column;
 
 pub(super) struct TaskIndexWriter<'tx> {
     index: Statement<'tx>,
@@ -214,10 +216,13 @@ fn indexed_complexity(complexity: Option<TaskComplexity>) -> String {
         .unwrap_or_default()
 }
 
-fn parse_timestamp(raw: &str) -> rusqlite::Result<DateTime<Utc>> {
-    DateTime::parse_from_rfc3339(raw)
-        .map(|parsed| parsed.with_timezone(&Utc))
-        .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))
+fn terminal_month(
+    status: orbit_types::task::TaskStatus,
+    updated_at: DateTime<Utc>,
+) -> Option<String> {
+    status
+        .is_terminal()
+        .then(|| updated_at.format("%Y-%m").to_string())
 }
 
 pub(super) fn decode_workspace_binding(
@@ -227,8 +232,8 @@ pub(super) fn decode_workspace_binding(
         partition_id: row.get(0)?,
         slug: row.get(1)?,
         repo_fingerprint: row.get(2)?,
-        created_at: parse_timestamp(&row.get::<_, String>(3)?)?,
-        updated_at: parse_timestamp(&row.get::<_, String>(4)?)?,
+        created_at: parse_timestamp_column(&row.get::<_, String>(3)?, 3)?,
+        updated_at: parse_timestamp_column(&row.get::<_, String>(4)?, 4)?,
     })
 }
 
@@ -240,8 +245,8 @@ pub(super) fn decode_workspace_checkout_binding(
         repo_root: PathBuf::from(row.get::<_, String>(1)?),
         workspace_path: PathBuf::from(row.get::<_, String>(2)?),
         orbit_dir: PathBuf::from(row.get::<_, String>(3)?),
-        created_at: parse_timestamp(&row.get::<_, String>(4)?)?,
-        updated_at: parse_timestamp(&row.get::<_, String>(5)?)?,
+        created_at: parse_timestamp_column(&row.get::<_, String>(4)?, 4)?,
+        updated_at: parse_timestamp_column(&row.get::<_, String>(5)?, 5)?,
     })
 }
 
@@ -252,7 +257,7 @@ pub(super) fn decode_task_bundle_binding(
         task_id: row.get(0)?,
         partition_id: row.get(1)?,
         canonical_path: PathBuf::from(row.get::<_, String>(2)?),
-        created_at: parse_timestamp(&row.get::<_, String>(3)?)?,
-        updated_at: parse_timestamp(&row.get::<_, String>(4)?)?,
+        created_at: parse_timestamp_column(&row.get::<_, String>(3)?, 3)?,
+        updated_at: parse_timestamp_column(&row.get::<_, String>(4)?, 4)?,
     })
 }

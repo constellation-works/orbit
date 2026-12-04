@@ -149,6 +149,17 @@ impl FailureHandoffDecision {
     pub const fn is_blocked_pull_request(self) -> bool {
         matches!(self, Self::BlockedFailurePr | Self::BlockedConflictPr)
     }
+
+    /// Whether this decision kept a pull request the run had already
+    /// published through its own pipeline (`review_completion_failure` or
+    /// `landing_review_failure`).
+    #[must_use]
+    pub const fn keeps_pipeline_publication(self) -> bool {
+        matches!(
+            self,
+            Self::ReviewCompletionFailure | Self::LandingReviewFailure
+        )
+    }
 }
 
 /// One weighted member of the pool an activity crew draw ran on.

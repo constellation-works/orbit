@@ -1808,10 +1808,10 @@ fn task_locks_matches_shared_listing_and_excludes_non_holding_contenders() {
             let reserve = |task_ids: Vec<String>, file: &str| {
                 json!(
                     runtime
-                        .sqlite_store()
-                        .unwrap()
+                        .stores()
+                        .task_reservations()
                         .reserve_task_reservation(
-                            &fixture_store::contract::TaskReservationReserveParams {
+                            fixture_store::contract::TaskReservationReserveParams {
                                 workspace_orbit_dir: runtime
                                     .paths()
                                     .orbit_dir
@@ -1888,8 +1888,8 @@ fn task_locks_matches_shared_listing_and_excludes_non_holding_contenders() {
             );
             assert!(
                 runtime
-                    .sqlite_store()
-                    .unwrap()
+                    .stores()
+                    .task_reservations()
                     .list_task_reservation_history(
                         &fixture.work.display().to_string(),
                         Some("ws_http_fixture")
@@ -2373,9 +2373,9 @@ fn task_locks_paced_history_probe() {
             .replace_task_indexes("ws_http_fixture", &envelopes)
             .unwrap();
         let reserved = runtime
-            .sqlite_store()
-            .unwrap()
-            .reserve_task_reservation(&fixture_store::contract::TaskReservationReserveParams {
+            .stores()
+            .task_reservations()
+            .reserve_task_reservation(fixture_store::contract::TaskReservationReserveParams {
                 workspace_orbit_dir: fixture.work.display().to_string(),
                 workspace_id: Some("ws_http_fixture".into()),
                 task_ids: vec![holder.id],

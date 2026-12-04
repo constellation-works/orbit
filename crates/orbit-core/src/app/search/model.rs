@@ -55,12 +55,6 @@ impl FromStr for GlobalSearchKind {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum GlobalSearchMode {
-    Lexical,
-}
-
 #[derive(Debug, Clone, Default)]
 pub struct GlobalSearchParams {
     pub query: Option<String>,
@@ -110,7 +104,7 @@ impl GlobalSearchParams {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct GlobalSearchResponse {
-    pub mode: GlobalSearchMode,
+    pub mode: &'static str,
     pub kind: GlobalSearchKind,
     pub results: Vec<GlobalSearchHit>,
     pub notes: Vec<String>,
@@ -166,21 +160,13 @@ pub struct GlobalSearchHit {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub canonical_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub path: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub summary: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub best_field: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub snippet: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub score: Option<f32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub score_breakdown: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub matched_by: Option<Vec<String>>,
     /// Set only on a federated query. `None` on the single-workspace path

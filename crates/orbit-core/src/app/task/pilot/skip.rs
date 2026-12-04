@@ -123,18 +123,10 @@ pub(crate) fn pilot_skip_history(
         "assessed_requirements": target.assessed_requirements,
         "pending_pilot_runs": target.pending_runs,
     });
-    Ok(Some(TaskHistoryEntry {
-        at: chrono::Utc::now(),
-        by: actor.to_string(),
-        event: PILOT_SKIPPED_EVENT.to_string(),
-        note: Some(note.to_string()),
-        from_status: None,
-        to_status: None,
-        operation_id: None,
-        decision: None,
-        surface: None,
-        caller: None,
-    }))
+    Ok(Some(
+        TaskHistoryEntry::new(chrono::Utc::now(), actor.to_string(), PILOT_SKIPPED_EVENT)
+            .with_note(Some(note.to_string())),
+    ))
 }
 
 /// The tag that exempts a task from every pilot started for it alone: a

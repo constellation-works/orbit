@@ -79,16 +79,6 @@ pub struct CoordinatedWorkspaceBackends {
     pub commit_boundary: Arc<TaskCommitBoundary>,
 }
 
-pub fn workspace_task_backends(
-    registry: TaskRegistryStore,
-    workspace_id: String,
-) -> WorkspaceTaskBackends {
-    WorkspaceTaskBackends::new(
-        TaskV2Store::new(registry, workspace_id),
-        TaskCoordination::default(),
-    )
-}
-
 /// Run the explicit, idempotent legacy friction import. A read-only store
 /// skips the import; the next writable open performs it. Once this store
 /// handle has observed a completed import for `(workspace_id, files_root)`,

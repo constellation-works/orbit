@@ -8,17 +8,18 @@ use rusqlite::params;
 use std::collections::BTreeSet;
 use std::path::Path;
 
+use super::binding::path_to_string;
 use super::partition_id::{next_partition_id_candidate, sanitize_slug, validate_partition_id};
 use super::queries::{
     decode_workspace_checkout_binding, workspace_by_id, workspace_by_orbit_dir,
     workspace_checkout_by_id, workspace_checkout_by_paths,
 };
 use super::store::TaskRegistryStore;
-use super::util::{now_string, path_to_string};
 use crate::contract::{
     BindWorkspaceParams, RegisterWorkspaceParams, WorkspaceBinding, WorkspaceCheckoutBinding,
 };
 use crate::fs::path_safety::normalize_path;
+use crate::now_string;
 
 impl TaskRegistryStore {
     /// Bind one checkout to its task-store partition, minting the partition id

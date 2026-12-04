@@ -19,7 +19,7 @@
 //!   [`Command::Record`].
 //!
 //! Decision commands call the flows in `decision` and `decision_channel`.
-//! The tool dispatch shares the tool host's input and JSON helpers.
+//! Its tool-field parsers and JSON projections live in `input.rs` and `json.rs`.
 //!
 //! Tier: core. Names: none.
 
@@ -81,7 +81,12 @@ mod grant;
 mod handoff_claim;
 mod helpers;
 mod human_format;
-mod job_port;
+mod input;
+mod job_crew_port;
+mod job_dispatch_port;
+mod job_publication_port;
+mod job_run_read_port;
+mod json;
 mod legacy_decision;
 mod light_delivery;
 mod lint;
@@ -142,8 +147,7 @@ use crate::application::task_bundle::publication::PublicationRestoreOutcome;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use crate::runtime::base::path::declared_context::DeclaredContextFiles;
 #[cfg(not(feature = "test-support"))]
-pub(crate) use add::{add_task, validate_required_tools};
-pub(crate) use add::{add_task_admitted, add_task_admitted_guarded};
+pub(crate) use add::{TaskAddOptions, add_task, add_task_with_options, validate_required_tools};
 pub(crate) use agent_port::TaskAgentPort;
 pub(crate) use automation_port::{SourceGit, TaskAutomationPort};
 pub(crate) use base_revision::{commit_at, read_blob_at};
@@ -277,9 +281,12 @@ pub(crate) use helpers::{
     implementation_label, is_automation_actor,
 };
 pub(crate) use human_format::human_task_format_warnings;
-pub(crate) use job_port::{
-    CrewPools, DeliveryCompletion, NativePublicationIdentity, TaskJobPort, TaskPageRunReads,
-};
+pub(crate) use input::parse_artifacts;
+pub(crate) use job_crew_port::{CrewPools, TaskCrewPoolPort};
+pub(crate) use job_dispatch_port::TaskDispatchPort;
+pub(crate) use job_publication_port::{NativePublicationIdentity, TaskPublicationPort};
+pub(crate) use job_run_read_port::{DeliveryCompletion, TaskPageRunReads, TaskRunReadPort};
+pub(crate) use json::serialize_task;
 pub(crate) use light_delivery::owner_light_delivery;
 pub(crate) use light_delivery::{
     carries, light_delivery_decision, record_light_delivery, review_skip_decisions,
@@ -505,7 +512,6 @@ pub use crate::application::task_bundle::publication::{
     PublicationPublishOutcome, PublicationPublishStatus, PublicationRecoveryCompleteness,
     PublicationRenderAuthority, ScannerFailureBehavior,
 };
-pub use crate::unit::backlog_forecast::BacklogForecastHistory;
 pub use artifact_export::TaskArtifactRead;
 pub use contention::LockContentionReport;
 pub use external_merge::{ExternalMergeSettlement, ExternalMergeSettlementProfile};
@@ -519,7 +525,7 @@ pub use transient_infra::TransientInfraBlockedTask;
 
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
-pub use add::{add_task, add_task_with_identity, validate_required_tools};
+pub use add::{TaskAddOptions, add_task, add_task_with_options, validate_required_tools};
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use blocked_recovery::{

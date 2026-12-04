@@ -25,7 +25,7 @@ use serde::Serialize;
 use super::gate::ProviderLimitGate;
 use super::gate::first_local_limit_reset;
 use crate::OrbitRuntime;
-use crate::app::task::{CrewPools, TaskJobPort};
+use crate::app::task::{CrewPools, TaskCrewPoolPort};
 
 /// One task's provider-limit wait.
 #[derive(Debug, Clone, PartialEq, Serialize)]

@@ -147,9 +147,8 @@ impl TaskV2Store {
             params.requires_labels.clone(),
             orbit_types::task::REQUIRES_LABELS_FIELD,
         )?;
-        if let Some(boundary) = &self.coordination {
-            boundary.guard_ordinary_footprint(params.status, &params.context_files)?;
-        }
+        self.coordination
+            .guard_ordinary_footprint(params.status, &params.context_files)?;
         let relations = relations_from_create_params(&params)?;
         self.registry
             .validate_new_task_relation_targets(&self.workspace_id, &relations)?;
@@ -579,9 +578,7 @@ impl TaskV2Store {
     pub fn delete_task(&self, id: &str) -> Result<bool, OrbitError> {
         orbit_types::task::validate_orb_task_id(id)?;
         self.in_boundary(|| {
-            if let Some(boundary) = &self.coordination {
-                boundary.refuse_unscoped_claim_write(id)?;
-            }
+            self.coordination.refuse_unscoped_claim_write(id)?;
             self.bundle_store.delete_bundle(id)
         })
     }

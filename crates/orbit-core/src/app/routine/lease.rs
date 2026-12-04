@@ -4,7 +4,6 @@ use std::collections::BTreeSet;
 use std::time::Instant;
 
 use super::loader::DiscoveredWorkspaces;
-use crate::runtime::stored::locks::lease;
 
 pub(super) fn sweep_owner_lease_lifetimes(
     discovered: &DiscoveredWorkspaces,
@@ -16,7 +15,7 @@ pub(super) fn sweep_owner_lease_lifetimes(
             skipped_workspaces.insert(workspace.name.clone());
             continue;
         }
-        if let Err(error) = lease::sweep_lease_lifetimes(runtime, deadline) {
+        if let Err(error) = orbit_runtime::task_pr_forge::sweep_lease_lifetimes(runtime, deadline) {
             tracing::warn!(workspace = %workspace.name, %error, "sweep.lease_lifetimes_failed");
         }
     }

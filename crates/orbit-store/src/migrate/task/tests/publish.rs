@@ -184,6 +184,7 @@ fn concurrent_losing_push_preserves_landed_evidence_across_failed_saves() {
                 fs::read(fixture.pending_path(&landed_commit)).expect("durable winning evidence");
             let mut losing_request = request.clone();
             losing_request.published_at += chrono::Duration::seconds(1);
+            losing_request.cache_dir = fixture.cache.with_file_name("other-cache");
             let losing_commit = RefCell::new(String::new());
             let error = publish_task_snapshot_inner(
                 &orbit_common::Env::capture(), &fixture.registry, losing_request, &policy(),
@@ -215,7 +216,15 @@ fn concurrent_losing_push_preserves_landed_evidence_across_failed_saves() {
         });
         assert_eq!(fixture.tip(), winner.commit_id);
         let losing: serde_yaml::Value = serde_yaml::from_slice(
-            &fs::read(fixture.pending_path(&losing_commit)).expect("losing evidence"),
+            &fs::read(
+                fixture
+                    .cache
+                    .with_file_name("other-cache")
+                    .join(PUBLICATION_ID)
+                    .join("publish/pending-publications")
+                    .join(format!("{losing_commit}.yaml")),
+            )
+            .expect("losing evidence"),
         )
         .expect("parse losing evidence");
         assert_eq!(losing["generation"].as_u64(), Some(winner.generation));
@@ -226,6 +235,7 @@ fn concurrent_losing_push_preserves_landed_evidence_across_failed_saves() {
         if let Some(parent) = &winner.previous_publication {
             let git_dir = fixture
                 .cache
+                .with_file_name("other-cache")
                 .join(PUBLICATION_ID)
                 .join("publish/origin.git");
             assert_eq!(
@@ -272,7 +282,15 @@ fn concurrent_losing_push_preserves_landed_evidence_across_failed_saves() {
             );
             assert_eq!(fixture.tip(), foreign);
             assert!(fixture.pending_path(&winner.commit_id).is_file());
-            assert!(fixture.pending_path(&losing_commit).is_file());
+            assert!(
+                fixture
+                    .cache
+                    .with_file_name("other-cache")
+                    .join(PUBLICATION_ID)
+                    .join("publish/pending-publications")
+                    .join(format!("{losing_commit}.yaml"))
+                    .is_file()
+            );
         }
     }
 }

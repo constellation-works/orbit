@@ -211,9 +211,20 @@ fn an_owner_scan_still_requires_an_independent_operator_handoff() {
 }
 
 fn explicit_owner_host_criterion_cannot_admit_follower_with_empty_required_machine() {
+    // A deployed release named as the comparison baseline, with or without a
+    // comparison keyword before `deployed`, both hold the follower.
+    owner_criterion_cannot_admit_follower_with_empty_required_machine(
+        "Run the candidate timing protocol on the workspace owner host \
+        against the deployed release as the baseline.",
+    );
+    owner_criterion_cannot_admit_follower_with_empty_required_machine(
+        "Run the candidate timing protocol on the workspace owner host \
+        with the deployed release as the baseline.",
+    );
+}
+
+fn owner_criterion_cannot_admit_follower_with_empty_required_machine(owner_criterion: &str) {
     let mut pair = Pair::new(0);
-    let owner_criterion = "Run the candidate timing protocol on the workspace owner host \
-        against the deployed release as the baseline.";
     let owner_task = backlog_task_with_input(
         &pair.wire.owner,
         &pair.owner_repo,
@@ -433,10 +444,29 @@ fn explicit_owner_host_criterion_cannot_admit_follower_with_empty_required_machi
     assert_eq!(post_deploy_pair.claimed_task(&leaf), post_deploy_task);
 }
 
+fn a_test_of_owner_placement_can_be_claimed_by_a_follower() {
+    let mut pair = Pair::new(0);
+    let criterion =
+        "A unit test verifies that task reconciliation runs on the workspace owner host.";
+    let task = backlog_task_with_input(
+        &pair.wire.owner,
+        &pair.owner_repo,
+        "src/f0.rs",
+        None,
+        json!({"title": "Test reconciliation placement", "acceptance_criteria": [criterion]}),
+    );
+    pair.tasks.push(task.clone());
+    apply_assessment(&pair, criterion, json!({"required_machine": []}));
+    let drain = pair.start_drain();
+    let leaf = pair.queued_leaf(&drain, 1);
+    assert_eq!(pair.claimed_task(&leaf), task);
+}
+
 crate::scenario_table!(
     owner_evidence_admission_scenarios,
     owner_evidence_requires_a_typed_finding_despite_supported_tool_names,
     owner_evidence_applied_after_selection_is_rechecked_before_claim,
     an_owner_scan_still_requires_an_independent_operator_handoff,
-    explicit_owner_host_criterion_cannot_admit_follower_with_empty_required_machine
+    explicit_owner_host_criterion_cannot_admit_follower_with_empty_required_machine,
+    a_test_of_owner_placement_can_be_claimed_by_a_follower
 );

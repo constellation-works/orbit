@@ -10,11 +10,8 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use thiserror::Error;
 
+use super::physical::canonicalize_existing_prefix;
 use crate::OrbitError;
-
-/// Compatibility path; the definition lives with its siblings in
-/// [`crate::fs::physical`].
-pub use super::physical::canonicalize_existing_prefix;
 
 /// Error returned when a selector or legacy path-like scope cannot be parsed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Error)]

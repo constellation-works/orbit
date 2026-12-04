@@ -1,3 +1,4 @@
+use crate::app::run::pipeline::admission::SubmissionAuditOutcome;
 use crate::app::run::pipeline::*;
 use crate::application::contracts::RetryKey;
 
@@ -126,7 +127,12 @@ pub fn submit_job_run(
         },
     );
     crate::app::run::pipeline::admission::record_submission_audit(
-        rt, &job_name, &input, actor, &result,
+        rt,
+        &job_name,
+        &input,
+        None,
+        actor,
+        SubmissionAuditOutcome::Pipeline(&result),
     );
     result
 }
@@ -207,8 +213,9 @@ pub(crate) fn submit_automation_pipeline_run(
         rt,
         job_name,
         &input,
+        None,
         Some("automation"),
-        &result,
+        SubmissionAuditOutcome::Pipeline(&result),
     );
     result
 }
@@ -236,31 +243,13 @@ pub(crate) fn submit_pipeline_run_with_trigger(
         PipelineSubmission::catalog(job_name, input.clone(), actor).with_trigger(trigger),
     );
 
-    log_best_effort(
-        "record pipeline submission audit",
-        result
-            .as_ref()
-            .ok()
-            .map(|value| value.run_id.as_str())
-            .unwrap_or_default(),
-        crate::app::run::record_pipeline_audit(
-            rt,
-            "pipeline.invoke",
-            result.as_ref().ok().map(|value| value.run_id.as_str()),
-            actor,
-            match &result {
-                Ok(_) => AuditEventStatus::Success,
-                Err(_) => AuditEventStatus::Failure,
-            },
-            json!({
-                "actor": actor,
-                "job_name": job_name,
-                "priority": priority,
-                "run_id": result.as_ref().ok().map(|value| value.run_id.clone()),
-                "input_hash": input_hash(&input),
-            }),
-            result.as_ref().err().map(|error| error.to_string()),
-        ),
+    crate::app::run::pipeline::admission::record_submission_audit(
+        rt,
+        job_name,
+        &input,
+        priority,
+        actor,
+        SubmissionAuditOutcome::Pipeline(&result),
     );
 
     result
@@ -287,36 +276,16 @@ pub(crate) fn submit_child_pipeline_run(
         Some(admission),
     );
 
-    log_best_effort(
-        "record child submission audit",
-        result
-            .as_ref()
-            .ok()
-            .and_then(ChildSubmission::run_id)
-            .unwrap_or_default(),
-        crate::app::run::record_pipeline_audit(
-            rt,
-            "pipeline.invoke",
-            result.as_ref().ok().and_then(ChildSubmission::run_id),
-            actor,
-            match &result {
-                Ok(_) => AuditEventStatus::Success,
-                Err(_) => AuditEventStatus::Failure,
-            },
-            json!({
-                "actor": actor,
-                "job_name": job_name,
-                "priority": priority,
-                "parent_run_id": admission.parent_run_id,
-                "outcome": match &result {
-                    Ok(ChildSubmission::Skipped(reason)) => reason.as_str(),
-                    _ => "submitted",
-                },
-                "run_id": result.as_ref().ok().and_then(ChildSubmission::run_id),
-                "input_hash": input_hash(&input),
-            }),
-            result.as_ref().err().map(|error| error.to_string()),
-        ),
+    crate::app::run::pipeline::admission::record_submission_audit(
+        rt,
+        job_name,
+        &input,
+        priority,
+        actor,
+        SubmissionAuditOutcome::Child {
+            admission,
+            result: &result,
+        },
     );
 
     result

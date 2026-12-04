@@ -10,11 +10,16 @@
 //! window, so an event is never dropped before the window it is reported for
 //! has passed, and is kept at most one bucket width longer.
 
+use axum::body::{Body, Bytes};
+use axum::response::Response;
 use chrono::{DateTime, Utc};
+use hyper::body::Frame;
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::net::{IpAddr, SocketAddr};
+use std::pin::Pin;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
 use super::TrustedHosts;
@@ -569,6 +574,46 @@ pub(crate) struct RefusalSnapshot {
     pub(crate) last_at: DateTime<Utc>,
 }
 
+/// A response body that holds a permit guard until the body ends.
+///
+/// The guard has no pin-sensitive operations and is never projected as
+/// pinned; it is dropped when the stream completes, fails, or reports
+/// end-of-stream. Generic over the guard so both the dashboard origin gate
+/// (remote-access streams) and the lease listener (rate-limit allowances)
+/// share one implementation with no lease-specific code.
+struct AllowanceBody<G> {
+    body: Body,
+    guard: Option<G>,
+}
+
+// The guard has no pin-sensitive operations and is never projected as pinned.
+impl<G> Unpin for AllowanceBody<G> {}
+
+impl<G: Send + 'static> hyper::body::Body for AllowanceBody<G> {
+    type Data = Bytes;
+    type Error = axum::Error;
+
+    fn poll_frame(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, Self::Error>>> {
+        let this = self.get_mut();
+        let frame = Pin::new(&mut this.body).poll_frame(cx);
+        if matches!(&frame, Poll::Ready(None | Some(Err(_)))) || this.body.is_end_stream() {
+            this.guard.take();
+        }
+        frame
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.body.is_end_stream()
+    }
+
+    fn size_hint(&self) -> hyper::body::SizeHint {
+        self.body.size_hint()
+    }
+}
+
 /// The connections table key: the device's tailnet IP, or `unknown` when
 /// Serve's `X-Forwarded-For` is absent or unreadable.
 fn device_key(device: Option<IpAddr>) -> String {
@@ -624,4 +669,17 @@ fn merge_buckets(
 
 fn total(buckets: &VecDeque<(i64, u64)>) -> u64 {
     buckets.iter().map(|(_, count)| count).sum()
+}
+
+/// Hold `guard` until `response`'s body ends, then drop it.
+pub(crate) fn retain_response_allowance<G: Send + 'static>(
+    response: Response,
+    guard: G,
+) -> Response {
+    response.map(|body| {
+        Body::new(AllowanceBody {
+            body,
+            guard: Some(guard),
+        })
+    })
 }

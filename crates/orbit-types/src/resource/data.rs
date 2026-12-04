@@ -5,7 +5,7 @@ use crate::policy::{FsProfile, PolicyTimestamp};
 use crate::resource::ResourceError;
 use crate::timestamp::UtcTimestamp;
 use crate::workflow::{
-    AuthProbe, ExecutorSandboxKind, ExecutorType, ModelPairOverride, StdoutFormat,
+    AuthProbe, ExecutorDef, ExecutorSandboxKind, ExecutorType, ModelPairOverride, StdoutFormat,
     deserialize_executor_host_os,
 };
 
@@ -169,6 +169,51 @@ pub struct ExecutorResourceSpec {
     pub created_at: Option<UtcTimestamp>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updated_at: Option<UtcTimestamp>,
+}
+
+impl ExecutorResourceSpec {
+    /// Convert this persisted spec into the runtime definition named `name`.
+    /// Both timestamps carry over unchanged, including their absence.
+    pub fn into_executor_def(self, name: String) -> ExecutorDef {
+        let Self {
+            executor_type,
+            command,
+            args,
+            inspection_args,
+            image_input,
+            stdout_format,
+            model_pair_override,
+            model_flag,
+            timeout_seconds,
+            auth_probe,
+            env,
+            sandbox,
+            allow_fallback,
+            host_os,
+            created_at,
+            updated_at,
+        } = self;
+
+        ExecutorDef {
+            name,
+            executor_type,
+            command,
+            args,
+            inspection_args,
+            image_input,
+            stdout_format,
+            model_pair_override,
+            model_flag,
+            timeout_seconds,
+            auth_probe,
+            env,
+            sandbox,
+            allow_fallback,
+            host_os,
+            created_at,
+            updated_at,
+        }
+    }
 }
 
 pub type PolicyResource = ResourceEnvelope<PolicyResourceSpec>;

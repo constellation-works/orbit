@@ -50,7 +50,10 @@ pub(super) fn bound_store_at(
             repo_fingerprint: None,
         })
         .expect("bind workspace");
-    workspace_task_backends(registry.clone(), binding.partition_id)
+    let store = Store::open(&root.join("orbit.db")).expect("open store");
+    workspace_coordinated_backends(registry.clone(), binding.partition_id, store)
+        .expect("compose coordinated backends")
+        .task
 }
 
 /// The live ORB-14171 shape: a done task in this workspace keeps

@@ -5,7 +5,7 @@ use orbit_common::governance::operation::OperationInput;
 use orbit_types::task::{ArtifactManifestFileV2, Task};
 use orbit_types::tool::ToolSessionContext;
 use orbit_types::workflow::ReviewAdmission;
-use orbit_types::workflow::handoff::AcceptedHandoff;
+use orbit_types::workflow::handoff::{AcceptedHandoff, LandingRetryRequest};
 use serde_json::Value;
 
 use orbit_automation::review::{combined_task_meaning_digest, task_meaning_digest};
@@ -14,10 +14,12 @@ use orbit_types::workflow::{REVIEW_GATE_ARTIFACT, ReviewCertificate};
 
 use super::{
     ClaimingHostRun, ExpectedCandidate, ObservedClaim, RESIDENT_RECOVER_REPLAY_SCOPE,
-    abandoned_claim_evidence, current_claim, evidence, reconciliation, recover_claim_as_operator,
-    resident_recovery_target, revoke_handoff_as_operator, task_review_projection,
+    ReviewLandingDispatchPort, abandoned_claim_evidence, current_claim, evidence, reconciliation,
+    recover_claim_as_operator, resident_recovery_target, revoke_handoff_as_operator,
+    task_review_projection,
 };
 use crate::OrbitRuntime;
+use crate::app::port::ReviewLandingDispatch;
 use crate::app::task;
 use crate::app::task::{HandoffPullRequest, parse_task_status};
 use crate::app::task::{OwnerQuestionEvidence, TaskReviewPort, ToolCall, ToolCaller};
@@ -138,6 +140,50 @@ impl TaskReviewPort for TaskPort<'_> {
                 .or_else(|| Some(claim_id.clone()));
             Ok((response, persisted))
         }
+    }
+
+    fn retry_handoff(
+        &self,
+        caller: ToolCaller<'_>,
+        input: &OperationInput,
+    ) -> Result<(Value, Option<String>), OrbitError> {
+        let runtime = self.0;
+        if orbit_common::governance::authorization::agent_context_declared(
+            runtime.execution_env_policy().process_env(),
+        ) {
+            return Err(OrbitError::CapabilityDenied(
+                "managed agents cannot retry owner handoffs".into(),
+            ));
+        }
+        let authority =
+            runtime.admit_operator_operation("orbit.task.retry_handoff", caller.session_context)?;
+        let actor = authority
+            .remote_caller_machine_id
+            .map_or_else(|| runtime.actor().resolve_write_label(None, None), Ok)?;
+        let workspace = input.required_string("workspace")?;
+        let owner = runtime.workspace_id()?;
+        // The host adapter has selected the runtime. Direct runtime tool
+        // callers must also explicitly name this partition or checkout.
+        if workspace != owner
+            && std::path::Path::new(&workspace)
+                .canonicalize()
+                .ok()
+                .as_deref()
+                != Some(runtime.paths().repo_root.as_path())
+        {
+            return Err(OrbitError::CapabilityDenied(
+                "retry must name this owner workspace explicitly".into(),
+            ));
+        }
+        let mut request = input.as_value().clone();
+        if let Some(object) = request.as_object_mut() {
+            object.remove("workspace");
+        }
+        let request: LandingRetryRequest = serde_json::from_value(request)
+            .map_err(|error| OrbitError::InvalidInput(format!("invalid retry request: {error}")))?;
+        let (response, task_id) =
+            ReviewLandingDispatch(runtime).retry_handoff_as_operator(&owner, &request, &actor)?;
+        Ok((response, Some(task_id)))
     }
 
     fn revoke_handoff(

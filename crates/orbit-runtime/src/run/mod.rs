@@ -3,7 +3,6 @@
 
 pub mod cost;
 pub mod engine;
-mod identity;
 pub mod recovery_decision;
 pub mod run_input;
 pub mod task_coupling;
@@ -25,7 +24,6 @@ pub struct Run {
     /// Absent on a standalone runtime, whose pull drain then refuses rather
     /// than reaching for a local store.
     pub(crate) drain_owner_transport: Option<Arc<dyn orbit_tools::DrainOwnerTransport>>,
-    pub(crate) automation_execution_location: Option<Arc<orbit_types::task::ExecutionLocation>>,
     // Declared last so what the run holds is dropped before the host below.
     host: Host,
 }
@@ -35,7 +33,6 @@ impl Run {
     pub(crate) fn new(host: Host) -> Self {
         Self {
             drain_owner_transport: None,
-            automation_execution_location: None,
             host,
         }
     }

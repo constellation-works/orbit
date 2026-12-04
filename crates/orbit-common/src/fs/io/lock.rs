@@ -112,23 +112,9 @@ where
 }
 
 /// [`with_exclusive_file_lock`] with an explicit, testable acquisition policy.
-pub fn with_exclusive_file_lock_options<T, E, F>(
-    target_path: &Path,
-    label: &str,
-    options: FileLockOptions,
-    op: F,
-) -> Result<T, E>
-where
-    F: FnOnce() -> Result<T, E>,
-    E: From<io::Error>,
-{
-    with_exclusive_file_lock_named_options(target_path, label, options, op)
-}
-
-/// [`with_exclusive_file_lock`] with an explicit, testable acquisition policy.
 ///
 /// The sibling lock file is always `.{file_name}.lock`.
-pub fn with_exclusive_file_lock_named_options<T, E, F>(
+pub fn with_exclusive_file_lock_options<T, E, F>(
     target_path: &Path,
     label: &str,
     options: FileLockOptions,

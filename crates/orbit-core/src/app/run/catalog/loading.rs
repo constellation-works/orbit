@@ -115,6 +115,12 @@ pub(super) enum V2JobCatalogDirKind {
     Global,
 }
 
+#[derive(Clone, Copy)]
+enum HardDirectoryErrorPolicy {
+    Stop,
+    Continue,
+}
+
 /// Capture integration identity at named submission, before the worker
 /// merges job defaults. Both collection and pilot admission then consume
 /// the same durable input, independent of GitHub's release default.
@@ -305,7 +311,12 @@ pub(crate) fn load_v2_job_assets(rt: &OrbitRuntime) -> Result<V2JobCatalog, Orbi
 /// layer that could not be loaded. The named execution path remains strict
 /// and will re-read its eligible directories before dispatch.
 pub(crate) fn load_v2_job_execution_membership(rt: &OrbitRuntime) -> V2JobExecutionMembership {
-    let (catalog, errors) = load_v2_job_catalog_best_effort(rt, v2_job_membership_dirs(rt));
+    let (catalog, diagnostics, _) = load_v2_job_catalog_layers(
+        rt,
+        v2_job_membership_dirs(rt),
+        HardDirectoryErrorPolicy::Continue,
+    );
+    let errors = diagnostics.into_iter().map(|d| d.error).collect();
     let jobs_dir = &rt.paths().jobs_dir;
     let global_jobs_dir = rt.paths().global_dir.join("resources/jobs");
     let workspace_dir_is_distinct = *jobs_dir != global_jobs_dir;
@@ -335,6 +346,31 @@ pub(super) fn load_v2_job_catalog_with_diagnostics(
     dirs: Vec<CatalogDirectory<V2JobCatalogDirKind>>,
 ) -> Result<(V2JobCatalog, Vec<V2JobCatalogDiagnostic>), OrbitError> {
     tracing::debug!(job_catalog_load = true);
+    let (catalog, diagnostics, hard_error) =
+        load_v2_job_catalog_layers(rt, dirs, HardDirectoryErrorPolicy::Stop);
+    if let Some(error) = hard_error {
+        return Err(error);
+    }
+    for diagnostic in &diagnostics {
+        tracing::warn!(
+            target: "orbit.core.jobs",
+            path = %diagnostic.path.display(),
+            error = %diagnostic.error,
+            "skipping malformed job catalog file"
+        );
+    }
+    Ok((catalog, diagnostics))
+}
+
+fn load_v2_job_catalog_layers(
+    rt: &OrbitRuntime,
+    dirs: Vec<CatalogDirectory<V2JobCatalogDirKind>>,
+    policy: HardDirectoryErrorPolicy,
+) -> (
+    V2JobCatalog,
+    Vec<V2JobCatalogDiagnostic>,
+    Option<OrbitError>,
+) {
     let mut catalog = V2JobCatalog::new();
     let mut diagnostics = Vec::new();
     let dir_paths = dirs
@@ -342,28 +378,37 @@ pub(super) fn load_v2_job_catalog_with_diagnostics(
         .map(|dir| dir.path().to_path_buf())
         .collect::<Vec<_>>();
     for (directory_index, dir) in dirs.into_iter().enumerate() {
-        if dir.path().is_dir() {
-            match catalog.load_dir_prefer_existing_best_effort(dir.path()) {
-                Ok(parse_errors) => {
-                    diagnostics.extend(
-                        parse_errors
-                            .into_iter()
-                            .map(|error| {
-                                let path = match &error {
-                                    CatalogError::Parse { path, .. } => path.clone(),
-                                    _ => return Err(catalog_error_to_orbit(error)),
-                                };
-                                Ok(V2JobCatalogDiagnostic {
-                                    directory_index,
-                                    path,
-                                    error: catalog_error_to_orbit(error),
-                                })
-                            })
-                            .collect::<Result<Vec<_>, _>>()?,
-                    );
+        if !dir.path().is_dir() {
+            continue;
+        }
+        let errors = match catalog.load_dir_prefer_existing_best_effort(dir.path()) {
+            Ok(errors) => errors,
+            Err(error) => {
+                let error = catalog_error_to_orbit(error);
+                if matches!(policy, HardDirectoryErrorPolicy::Stop) {
+                    return (catalog, diagnostics, Some(error));
                 }
-                Err(error) => return Err(catalog_error_to_orbit(error)),
+                diagnostics.push(V2JobCatalogDiagnostic {
+                    directory_index,
+                    path: PathBuf::new(),
+                    error,
+                });
+                continue;
             }
+        };
+        for error in errors {
+            let path = match &error {
+                CatalogError::Parse { path, .. } => path.clone(),
+                _ if matches!(policy, HardDirectoryErrorPolicy::Stop) => {
+                    return (catalog, diagnostics, Some(catalog_error_to_orbit(error)));
+                }
+                _ => PathBuf::new(),
+            };
+            diagnostics.push(V2JobCatalogDiagnostic {
+                directory_index,
+                path,
+                error: catalog_error_to_orbit(error),
+            });
         }
     }
     load_plugin_job_files(rt, &mut catalog, &mut |error| {
@@ -383,40 +428,7 @@ pub(super) fn load_v2_job_catalog_with_diagnostics(
             error,
         });
     }
-    for diagnostic in &diagnostics {
-        tracing::warn!(
-            target: "orbit.core.jobs",
-            path = %diagnostic.path.display(),
-            error = %diagnostic.error,
-            "skipping malformed job catalog file"
-        );
-    }
-    Ok((catalog, diagnostics))
-}
-
-pub(super) fn load_v2_job_catalog_best_effort(
-    rt: &OrbitRuntime,
-    dirs: Vec<CatalogDirectory<V2JobCatalogDirKind>>,
-) -> (V2JobCatalog, Vec<OrbitError>) {
-    let mut catalog = V2JobCatalog::new();
-    let mut errors = Vec::new();
-    for dir in dirs {
-        if dir.path().is_dir() {
-            match catalog.load_dir_prefer_existing_best_effort(dir.path()) {
-                Ok(parse_errors) => {
-                    errors.extend(parse_errors.into_iter().map(catalog_error_to_orbit));
-                }
-                Err(error) => errors.push(catalog_error_to_orbit(error)),
-            }
-        }
-    }
-    load_plugin_job_files(rt, &mut catalog, &mut |error| errors.push(error));
-    errors.extend(
-        refuse_unchecked_auto_task_jobs(&mut catalog)
-            .into_iter()
-            .map(|(_, error)| error),
-    );
-    (catalog, errors)
+    (catalog, diagnostics, None)
 }
 
 /// Load the `plugin:<ns>` job layer.

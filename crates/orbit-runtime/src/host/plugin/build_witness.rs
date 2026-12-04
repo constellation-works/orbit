@@ -14,7 +14,7 @@ use orbit_types::plugin::{InstalledPlugin, PluginBuildRecord, is_valid_namespace
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-use super::grants::plugin_grant_witness_path;
+use super::grants::{plugin_grant_witness_path, read_witness_text};
 
 const BUILD_WITNESS_SCHEMA_VERSION: u32 = 1;
 
@@ -92,7 +92,7 @@ pub fn verify_build_record(global_root: &Path, installed: &InstalledPlugin) -> R
         ));
     }
     let path = plugin_build_witness_path(global_root, name);
-    let witness = match std::fs::read_to_string(&path) {
+    let witness = match read_witness_text(&path) {
         Ok(raw) => Some(
             serde_json::from_str::<BuildWitness>(&raw)
                 .ok()

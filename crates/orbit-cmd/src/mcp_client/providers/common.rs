@@ -3,7 +3,7 @@ use std::path::Path;
 
 use crate::mcp_client::ORBIT_MCP_SERVER_ID;
 
-pub const ORBIT_FEDERATED_MCP_SERVER_ID: &str = "orbit-federated";
+pub(in crate::mcp_client) const ORBIT_FEDERATED_MCP_SERVER_ID: &str = "orbit-federated";
 
 /// The launch identity a generated client config is written for.
 ///

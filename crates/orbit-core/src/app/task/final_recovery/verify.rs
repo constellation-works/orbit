@@ -1,11 +1,10 @@
 //! Prove an evidence commit is reachable from the base, refreshing its remote-tracking ref.
 
 use orbit_common::fs::git::{
-    GIT_REMOTE_TIMEOUT, GitAncestry, git_ancestry, run_git, with_git_fetch_lock,
+    GIT_REMOTE_TIMEOUT, GitAncestry, git_ancestry, git_command, run_git, with_git_fetch_lock,
 };
 use orbit_common::process::run_bounded_capped;
 use std::path::Path;
-use std::process::Command;
 
 const REMOTE_REF_REFRESH_OUTPUT_LIMIT: usize = 16 * 1024;
 
@@ -13,6 +12,7 @@ const REMOTE_REF_REFRESH_OUTPUT_LIMIT: usize = 16 * 1024;
 /// full SHA. The decision parser already admitted `commit` as hexadecimal, so
 /// neither value can be read as a Git option.
 pub(super) fn verify_on_base(
+    env: &orbit_common::Env,
     repo_root: &Path,
     base_ref: &str,
     commit: &str,
@@ -25,12 +25,8 @@ pub(super) fn verify_on_base(
     }
     let resolve = |rev: &str, what: &str| -> Result<String, String> {
         let spec = format!("{rev}^{{commit}}");
-        let output = run_git(
-            &orbit_common::Env::capture(),
-            repo_root,
-            &["rev-parse", "--verify", "--quiet", &spec],
-        )
-        .map_err(|error| error.to_string())?;
+        let output = run_git(env, repo_root, &["rev-parse", "--verify", "--quiet", &spec])
+            .map_err(|error| error.to_string())?;
         let sha = output.stdout.trim();
         if output.success && !sha.is_empty() {
             Ok(sha.to_string())
@@ -42,14 +38,14 @@ pub(super) fn verify_on_base(
         .map_err(|error| format!("{error}; no refresh fetch was performed"))?;
     let base = resolve(base_ref, "base ref")
         .map_err(|error| format!("{error}; no refresh fetch was performed"))?;
-    let ancestor = git_ancestry(&orbit_common::Env::capture(), repo_root, &commit, &base)
+    let ancestor = git_ancestry(env, repo_root, &commit, &base)
         .map_err(|error| format!("{error}; no refresh fetch was performed"))?;
     if ancestor == GitAncestry::Ancestor {
         Ok(commit)
     } else {
         let unreachable =
             || format!("evidence commit {commit} is not reachable from '{base_ref}' ({base})");
-        let target = match remote_tracking_target(repo_root, base_ref) {
+        let target = match remote_tracking_target(env, repo_root, base_ref) {
             Ok(Some(target)) => target,
             Ok(None) => {
                 return Err(format!(
@@ -65,14 +61,14 @@ pub(super) fn verify_on_base(
             }
         };
         let (remote, branch) = target;
-        let fetch = refresh_remote_tracking_ref(repo_root, &remote, &branch);
+        let fetch = refresh_remote_tracking_ref(env, repo_root, &remote, &branch);
         let refreshed_base = resolve(base_ref, "base ref").map_err(|error| {
             format!(
                 "{}; one refresh fetch was attempted for '{base_ref}' but the base ref did not resolve afterward: {error}",
                 unreachable()
             )
         })?;
-        let retried = git_ancestry(&orbit_common::Env::capture(), repo_root, &commit, &refreshed_base).map_err(|error| {
+        let retried = git_ancestry(env, repo_root, &commit, &refreshed_base).map_err(|error| {
             format!(
                 "{}; one refresh fetch was attempted for '{base_ref}' but the ancestry retry failed: {error}",
                 unreachable()
@@ -97,12 +93,12 @@ pub(super) fn verify_on_base(
 /// remote-tracking ref directly. Revision expressions are deliberately not
 /// treated as fetch targets.
 fn remote_tracking_target(
+    env: &orbit_common::Env,
     repo_root: &Path,
     base_ref: &str,
 ) -> Result<Option<(String, String)>, String> {
     let ref_name = base_ref.strip_prefix("refs/remotes/").unwrap_or(base_ref);
-    let remotes = run_git(&orbit_common::Env::capture(), repo_root, &["remote"])
-        .map_err(|error| error.to_string())?;
+    let remotes = run_git(env, repo_root, &["remote"]).map_err(|error| error.to_string())?;
     if !remotes.success {
         return Ok(None);
     }
@@ -122,13 +118,13 @@ fn remote_tracking_target(
         if branch == "HEAD" {
             let full_ref = format!("refs/remotes/{remote}/HEAD");
             let symbolic = run_git(
-                &orbit_common::Env::capture(),
+                env,
                 repo_root,
                 &["symbolic-ref", "--quiet", "--short", &full_ref],
             )
             .map_err(|error| error.to_string())?;
             if symbolic.success {
-                return remote_tracking_target(repo_root, symbolic.stdout.trim());
+                return remote_tracking_target(env, repo_root, symbolic.stdout.trim());
             }
             return Ok(None);
         }
@@ -158,20 +154,26 @@ fn is_fetchable_remote_branch(branch: &str) -> bool {
 
 /// Refresh just one remote-tracking branch while holding Orbit's shared fetch
 /// lock. The process runner bounds both the wait and captured output.
-fn refresh_remote_tracking_ref(repo_root: &Path, remote: &str, branch: &str) -> Result<(), String> {
+fn refresh_remote_tracking_ref(
+    env: &orbit_common::Env,
+    repo_root: &Path,
+    remote: &str,
+    branch: &str,
+) -> Result<(), String> {
     let refspec = format!("+refs/heads/{branch}:refs/remotes/{remote}/{branch}");
-    with_git_fetch_lock(&orbit_common::Env::capture(), repo_root, || {
-        let mut command = Command::new("git");
-        command
-            .current_dir(repo_root)
-            .args([
+    with_git_fetch_lock(env, repo_root, || {
+        let mut command = git_command(
+            env,
+            repo_root,
+            &[
                 "fetch",
                 "--no-tags",
                 "--no-recurse-submodules",
                 remote,
                 &refspec,
-            ])
-            .env("GIT_TERMINAL_PROMPT", "0");
+            ],
+        )
+        .map_err(|error| std::io::Error::other(error.to_string()))?;
         let output = run_bounded_capped(
             &mut command,
             GIT_REMOTE_TIMEOUT,

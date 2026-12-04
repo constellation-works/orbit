@@ -13,19 +13,22 @@ use orbit_types::task::{
     TASK_COMMENTS_FILE_NAME, TASK_EVENTS_FILE_NAME, validate_orb_task_id,
     validate_relative_artifact_path,
 };
-use orbit_types::workspace::{validate_git_commit_id, validate_source_repository_fingerprint};
+use orbit_types::workspace::{
+    redact_git_remote, validate_git_commit_id, validate_source_repository_fingerprint,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use super::git::{field_mismatch, remotes_match};
 use crate::driver::file::task_bundle::{
     PENDING_WRITE_FILE_NAME, TaskBundleV2, bundle_lock_target, read_bundle_at,
     recover_pending_bundle_at, write_bundle_at, write_bundle_with_artifacts_at,
 };
 use crate::fs::path_safety::read_contained_artifact_blob;
 use crate::fs::yaml::write_yaml_atomic_with;
-use crate::repository::task_index::TaskRegistryStore;
+use crate::repository::task_index::{TaskRegistryStore, WorkspaceBinding};
 
 /// Version of the publication envelope and tree contract.
 pub const TASK_PUBLICATION_FORMAT_VERSION: u32 = 1;
@@ -240,6 +243,14 @@ pub struct PublicationSnapshotOutcome {
     pub omitted_attachment_bytes: u64,
 }
 
+/// Expected pairing identity verified against a remote publication envelope.
+pub(super) struct PublicationPairing<'a> {
+    pub(super) workspace_id: &'a str,
+    pub(super) source_repository_fingerprint: &'a str,
+    pub(super) publication_id: &'a str,
+    pub(super) authority_machine_id: &'a str,
+}
+
 /// Build a validated publication tree into a caller-supplied empty destination,
 /// carrying logical publication metadata from a distinct canonical
 /// task-registry partition.
@@ -275,19 +286,7 @@ pub(crate) fn build_publication_snapshot_from_task_workspace(
     })?;
     create_private_dir_all(parent).map_err(|error| OrbitError::from_write_io(parent, error))?;
 
-    let binding = registry
-        .find_workspace_binding(task_workspace_id)?
-        .ok_or_else(|| {
-            OrbitError::InvalidInput(format!(
-                "task workspace '{task_workspace_id}' is not registered in the coordination registry"
-            ))
-        })?;
-    if binding.partition_id != task_workspace_id {
-        return Err(OrbitError::InvalidInput(format!(
-            "task workspace selector '{task_workspace_id}' resolved to unexpected workspace '{}'",
-            binding.partition_id
-        )));
-    }
+    let _binding = find_exact_workspace_binding(registry, task_workspace_id, "task publication")?;
 
     let mut task_ids: Vec<String> = registry
         .tasks_for_workspace(task_workspace_id)?
@@ -298,16 +297,7 @@ pub(crate) fn build_publication_snapshot_from_task_workspace(
     task_ids.dedup();
     validate_sorted_unique_task_ids(&task_ids)?;
 
-    let mut staging_builder = tempfile::Builder::new();
-    staging_builder.prefix(".orbit-task-publication-");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        staging_builder.permissions(fs::Permissions::from_mode(0o700));
-    }
-    let staging = staging_builder
-        .tempdir_in(parent)
-        .map_err(|error| OrbitError::from_write_io(parent, error))?;
+    let staging = crate::fs::create_private_tempdir_in(parent, ".orbit-task-publication-")?;
     let tasks_root = staging.path().join(PUBLICATION_TASKS_DIR_NAME);
     create_private_dir(&tasks_root)
         .map_err(|error| OrbitError::from_write_io(&tasks_root, error))?;
@@ -595,7 +585,7 @@ fn scan_captured_attachments(
                 )));
             }
             Err(error) => {
-                return Err(match error {
+                return Err(match OrbitError::from(error) {
                     OrbitError::Io(detail) => OrbitError::Store(format!(
                         "task publication could not read attachment for task '{task_id}' at '{}': {detail}",
                         file.path
@@ -613,6 +603,81 @@ fn scan_captured_attachments(
         }
     }
     Ok(())
+}
+
+/// Verify that a remote publication `envelope` matches `expected`.
+pub(super) fn assert_publication_pairing(
+    label: &str,
+    expected: PublicationPairing<'_>,
+    envelope: &PublicationEnvelope,
+) -> Result<(), OrbitError> {
+    field_mismatch(
+        label,
+        "workspace",
+        expected.workspace_id,
+        &envelope.workspace_id,
+    )?;
+    field_mismatch(
+        label,
+        "source repository fingerprint",
+        expected.source_repository_fingerprint,
+        &envelope.source_repository_fingerprint,
+    )?;
+    field_mismatch(
+        label,
+        "publication id",
+        expected.publication_id,
+        &envelope.publication_id,
+    )?;
+    field_mismatch(
+        label,
+        "authority",
+        expected.authority_machine_id,
+        &envelope.authority_machine_id,
+    )
+}
+
+fn find_exact_workspace_binding(
+    registry: &TaskRegistryStore,
+    task_workspace_id: &str,
+    label: &str,
+) -> Result<WorkspaceBinding, OrbitError> {
+    let binding = registry
+        .find_workspace_binding(task_workspace_id)?
+        .ok_or_else(|| {
+            OrbitError::InvalidInput(format!(
+                "{label}: task workspace '{task_workspace_id}' is not registered in the coordination registry"
+            ))
+        })?;
+    if binding.partition_id != task_workspace_id {
+        return Err(OrbitError::InvalidInput(format!(
+            "{label}: task workspace selector '{task_workspace_id}' resolved to unexpected workspace '{}'",
+            binding.partition_id
+        )));
+    }
+    Ok(binding)
+}
+
+/// Verify that `task_workspace_id` is registered with an exact partition
+/// binding and a source-repository fingerprint matching `expected_fingerprint`.
+pub(super) fn assert_registered_workspace_pairing(
+    label: &str,
+    registry: &TaskRegistryStore,
+    task_workspace_id: &str,
+    expected_fingerprint: &str,
+) -> Result<(), OrbitError> {
+    let binding = find_exact_workspace_binding(registry, task_workspace_id, label)?;
+    match binding.repo_fingerprint.as_deref() {
+        Some(fingerprint) if remotes_match(fingerprint, expected_fingerprint) => Ok(()),
+        Some(fingerprint) => Err(OrbitError::InvalidInput(format!(
+            "{label}: task workspace '{task_workspace_id}' source repository fingerprint '{}' does not match expected '{}'",
+            redact_git_remote(fingerprint),
+            redact_git_remote(expected_fingerprint)
+        ))),
+        None => Err(OrbitError::InvalidInput(format!(
+            "{label}: task workspace '{task_workspace_id}' has no registered source-repository identity"
+        ))),
+    }
 }
 
 /// The Git parent is the commit-graph authority; `previous_publication`

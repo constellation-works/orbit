@@ -111,12 +111,7 @@ fn dispatched_deny_list(runtime: &OrbitRuntime, root: &Path, activity: &str) -> 
     executor.spec.command = Some(bin.display().to_string());
     executor.spec.sandbox = Some(orbit_types::workflow::ExecutorSandboxKind::Off);
     runtime
-        .upsert_executor_def(&orbit_types::workflow::ExecutorDef::from_resource_spec(
-            executor.metadata.name,
-            executor.spec,
-            None,
-            None,
-        ))
+        .upsert_executor_def(&executor.spec.into_executor_def(executor.metadata.name))
         .unwrap();
     let yaml = std::fs::read_to_string(assets.join(format!("activities/{activity}.yaml"))).unwrap();
     let asset = orbit_engine::activity_job::load_activity_asset(&yaml).unwrap();

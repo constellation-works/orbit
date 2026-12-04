@@ -10,7 +10,7 @@ use orbit_common::security::operator_env::{
 };
 use orbit_common::security::redaction::{
     is_high_confidence_single_token_credential, redact_all, redact_all_json_with_keys,
-    redact_sensitive_env_text,
+    redact_secret_values_text, redact_sensitive_env_text,
 };
 use orbit_common::security::release::{TrustedReleaseKey, verify_checksum_signature};
 use orbit_common::test_env::scoped;
@@ -384,6 +384,61 @@ fn env_redaction_preserves_session_metadata_and_small_counters() {
             "credential still scrubbed: {name}"
         );
     }
+}
+
+#[test]
+fn explicit_values_cover_overlapping_original_spans() {
+    for values in [vec!["abcd", "cdef"], vec!["cdef", "abcd", "abcd"]] {
+        let secrets: Vec<String> = values.into_iter().map(str::to_owned).collect();
+        assert_eq!(
+            redact_secret_values_text("before abcdef after", &secrets),
+            "before [REDACTED] after"
+        );
+    }
+
+    assert_eq!(
+        redact_secret_values_text("before éééé after", &["ééé".to_owned()]),
+        "before [REDACTED] after"
+    );
+
+    let value = "line\nquote\"\u{7}";
+    let json = serde_json::to_string(value).unwrap();
+    let debug = format!("{value:?}");
+    for form in [value, &json[1..json.len() - 1], &debug[1..debug.len() - 1]] {
+        assert_eq!(
+            redact_secret_values_text(&format!("before {form} after"), &[value.to_owned()]),
+            "before [REDACTED] after"
+        );
+    }
+}
+
+#[test]
+fn explicit_values_keep_adjacent_matches_as_separate_markers() {
+    let secrets = ["abc".to_owned(), "def".to_owned()];
+    assert_eq!(
+        redact_secret_values_text("abcdef", &secrets),
+        "[REDACTED][REDACTED]"
+    );
+    assert_eq!(
+        redact_secret_values_text("xabcdefy", &secrets),
+        "x[REDACTED][REDACTED]y"
+    );
+}
+
+#[test]
+fn explicit_values_collapse_dense_overlaps_across_variants() {
+    // Every offset in the run starts an occurrence of each variant.
+    let text = format!("x{}y", "a".repeat(64));
+    let secrets: Vec<String> = ["a", "aa", "aaaa"].into_iter().map(str::to_owned).collect();
+    assert_eq!(redact_secret_values_text(&text, &secrets), "x[REDACTED]y");
+}
+
+#[test]
+fn explicit_values_advance_past_multibyte_characters_when_overlapping() {
+    assert_eq!(
+        redact_secret_values_text("a€€€b", &["€€".to_owned()]),
+        "a[REDACTED]b"
+    );
 }
 
 #[test]

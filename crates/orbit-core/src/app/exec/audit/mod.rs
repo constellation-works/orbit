@@ -18,13 +18,15 @@ use orbit_common::OrbitError;
 use orbit_store::AuditEventInsertParams;
 use orbit_types::telemetry::AuditEventStatus;
 
-pub(crate) use dashboard::{DashboardRow, GlobalDashboardAudit};
-pub(in crate::app) use invocation::{AuditGuard, StreamAudit};
-
 use self::dashboard::DashboardAudit;
+use self::invocation::defer_or_finish;
 use super::{App, Caller, Operation};
-use crate::app::invocation::defer_or_finish;
 use crate::{Core, Error};
+
+pub(crate) use dashboard::{DashboardRow, GlobalDashboardAudit};
+pub(in crate::app) use invocation::{
+    AuditGuard, DeferredAudit, StreamAudit, enter_deferral, take_deferred,
+};
 
 /// The writer an app supplies for a session's command: it records the
 /// command's one row once the outcome is known.

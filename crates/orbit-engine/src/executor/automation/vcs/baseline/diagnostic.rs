@@ -89,11 +89,8 @@ pub(in crate::executor::automation::vcs) fn guard_fingerprint(
 /// Hash complete, normalized diagnostic lines. Keep this separate from parsed
 /// failures: a fingerprint can establish a hold, never test-only known red.
 pub(in super::super) fn diagnostic_fingerprint(output: &str, root: &Path) -> Option<String> {
-    if output.to_ascii_lowercase().contains("truncated") {
-        return None;
-    }
-    static PATTERNS: OnceLock<Option<[Regex; 3]>> = OnceLock::new();
-    let [temporary, elapsed, progress] = PATTERNS
+    static PATTERNS: OnceLock<Option<[Regex; 4]>> = OnceLock::new();
+    let [temporary, elapsed, progress, omission] = PATTERNS
         .get_or_init(|| {
             Some([
                 Regex::new(r#"(?:/private)?/(?:tmp|var/tmp)/[^\s"'`():,;]+|(?:/private)?/var/folders/[^/\s]+/[^/\s]+/T/[^\s"'`():,;]+"#).ok()?,
@@ -109,9 +106,19 @@ pub(in super::super) fn diagnostic_fingerprint(output: &str, root: &Path) -> Opt
                     r"|Finished (?:`[^`]+` profile|\S+) \[[^\]]*\] target\(s\)(?: in .+)?)$",
                 ))
                 .ok()?,
+                Regex::new(concat!(
+                    r"^\[(?:stdout|stderr) truncated: ",
+                    r"(?:kept \d+\+\d+ of \d+ bytes, \d+ omitted",
+                    r"|selected \d+ of \d+ nextest failure blocks",
+                    r"|\d+ bytes omitted)\]$",
+                ))
+                .ok()?,
             ])
         })
         .as_ref()?;
+    if output.lines().any(|line| omission.is_match(line)) {
+        return None;
+    }
     let canonical = std::fs::canonicalize(root)
         .ok()
         .map(|path| path.to_string_lossy().into_owned());

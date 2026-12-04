@@ -30,7 +30,6 @@ use self::actor::ActorIdentity;
 use self::binding::WorkspaceRuntimeBinding;
 use self::config::OrbitRuntimeSettings;
 use self::policy::OrbitPolicyContext;
-use crate::builder;
 
 /// Configuration reload supplied by the composition root. Runtime policy
 /// refreshes may call it after config files change, but runtime never opens
@@ -82,7 +81,7 @@ pub struct Base {
     pub(crate) ci_failure_time: Option<chrono::DateTime<chrono::Utc>>,
     /// Keeps an in-memory runtime's roots alive. Declared last so every path
     /// above is dropped before the directory is removed.
-    _temp_dir: Option<Arc<builder::TempDir>>,
+    _temp_dir: Option<Arc<tempfile::TempDir>>,
 }
 
 impl Base {
@@ -95,7 +94,7 @@ impl Base {
         config_loader: RuntimeConfigLoader,
         workspace_binding: Option<Arc<WorkspaceRuntimeBinding>>,
         worker_invocation: Option<Arc<orbit_types::tool::WorkerInvocation>>,
-        temp_dir: Option<Arc<builder::TempDir>>,
+        temp_dir: Option<Arc<tempfile::TempDir>>,
     ) -> Self {
         let role = role::Role::resolve(workspace_binding.as_deref(), worker_invocation);
         Self {

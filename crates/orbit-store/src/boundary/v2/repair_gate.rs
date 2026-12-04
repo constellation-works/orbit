@@ -22,7 +22,7 @@
 //! lock: a reader holds no registry or bundle lock while it consults it,
 //! and the repair itself keeps the registry's own transaction.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -53,10 +53,19 @@ struct Failure {
     suppressed_reads: u64,
 }
 
+struct TaskFailure {
+    stamp: Option<EnvelopeStamp>,
+    unresolved_targets: BTreeSet<String>,
+    retry_at: Instant,
+    suppressed_reads: u64,
+}
+
 #[derive(Default)]
 struct GateState {
     in_flight: bool,
     failure: Option<Failure>,
+    in_flight_tasks: HashSet<String>,
+    task_failures: HashMap<String, TaskFailure>,
     #[cfg(test)]
     attempts: u64,
 }
@@ -76,9 +85,26 @@ impl RepairGate {
     /// The targets the recorded failure found unresolved, for the caller to
     /// check against the registry before [`Self::admit`].
     pub(super) fn unresolved_targets(&self) -> BTreeSet<String> {
+        let gates = gates();
+        let Some(state) = gates.get(&self.key) else {
+            return BTreeSet::new();
+        };
+        let mut targets = state
+            .failure
+            .as_ref()
+            .map(|failure| failure.unresolved_targets.clone())
+            .unwrap_or_default();
+        for failure in state.task_failures.values() {
+            targets.extend(failure.unresolved_targets.iter().cloned());
+        }
+        targets
+    }
+
+    /// The targets a recorded per-task stale repair failure found unresolved.
+    pub(super) fn unresolved_targets_for_task(&self, task_id: &str) -> BTreeSet<String> {
         gates()
             .get(&self.key)
-            .and_then(|state| state.failure.as_ref())
+            .and_then(|state| state.task_failures.get(task_id))
             .map(|failure| failure.unresolved_targets.clone())
             .unwrap_or_default()
     }
@@ -115,6 +141,35 @@ impl RepairGate {
         })
     }
 
+    /// Admit one partial stale-row repair for `task_id`, or `None` when a
+    /// whole-workspace rebuild or another repair for `task_id` is in flight,
+    /// or when a recorded per-task failure still holds.
+    pub(super) fn admit_task(
+        &self,
+        task_id: &str,
+        stamp: Option<EnvelopeStamp>,
+        target_restored: bool,
+    ) -> Option<TaskRepairTicket> {
+        let mut gates = gates();
+        let state = gates.entry(self.key.clone()).or_default();
+        if state.in_flight || state.in_flight_tasks.contains(task_id) {
+            return None;
+        }
+        if let Some(failure) = state.task_failures.get_mut(task_id)
+            && failure.stamp == stamp
+            && !target_restored
+            && Instant::now() < failure.retry_at
+        {
+            failure.suppressed_reads += 1;
+            return None;
+        }
+        state.in_flight_tasks.insert(task_id.to_string());
+        Some(TaskRepairTicket {
+            key: self.key.clone(),
+            task_id: Some(task_id.to_string()),
+        })
+    }
+
     #[cfg(test)]
     pub(super) fn attempts(&self) -> u64 {
         gates().get(&self.key).map_or(0, |state| state.attempts)
@@ -130,11 +185,14 @@ impl RepairGate {
 
     #[cfg(test)]
     pub(super) fn expire_failure(&self) {
-        if let Some(failure) = gates()
-            .get_mut(&self.key)
-            .and_then(|state| state.failure.as_mut())
-        {
-            failure.retry_at = Instant::now();
+        let now = Instant::now();
+        if let Some(state) = gates().get_mut(&self.key) {
+            if let Some(failure) = state.failure.as_mut() {
+                failure.retry_at = now;
+            }
+            for failure in state.task_failures.values_mut() {
+                failure.retry_at = now;
+            }
         }
     }
 }
@@ -154,6 +212,7 @@ impl RepairTicket {
         if let Some(state) = gates().get_mut(&self.key) {
             state.in_flight = false;
             state.failure = None;
+            state.task_failures.clear();
         }
     }
 
@@ -163,11 +222,6 @@ impl RepairTicket {
     pub(super) fn failed(mut self, rejected: bool, unresolved_targets: BTreeSet<String>) -> u64 {
         let Some(evidence) = self.evidence.take() else {
             return 0;
-        };
-        let interval = if rejected {
-            REJECTED_RETRY_INTERVAL
-        } else {
-            STORE_RETRY_INTERVAL
         };
         let mut gates = gates();
         let state = gates.entry(self.key.clone()).or_default();
@@ -179,7 +233,7 @@ impl RepairTicket {
         state.failure = Some(Failure {
             evidence,
             unresolved_targets,
-            retry_at: Instant::now() + interval,
+            retry_at: Instant::now() + retry_interval(rejected),
             suppressed_reads: 0,
         });
         suppressed
@@ -194,6 +248,75 @@ impl Drop for RepairTicket {
         if let Some(state) = gates().get_mut(&self.key) {
             state.in_flight = false;
         }
+    }
+}
+
+/// The right to run one per-task stale-row repair. Dropping it unsettled
+/// releases the task without recording a failure.
+pub(super) struct TaskRepairTicket {
+    key: GateKey,
+    task_id: Option<String>,
+}
+
+impl TaskRepairTicket {
+    /// The per-task repair published: forget any recorded failure for it.
+    pub(super) fn succeeded(mut self) {
+        let Some(task_id) = self.task_id.take() else {
+            return;
+        };
+        if let Some(state) = gates().get_mut(&self.key) {
+            state.in_flight_tasks.remove(&task_id);
+            state.task_failures.remove(&task_id);
+        }
+    }
+
+    /// The per-task repair was refused. Returns how many reads the previous
+    /// record suppressed for this task, for the warning.
+    pub(super) fn failed(
+        mut self,
+        stamp: Option<EnvelopeStamp>,
+        rejected: bool,
+        unresolved_targets: BTreeSet<String>,
+    ) -> u64 {
+        let Some(task_id) = self.task_id.take() else {
+            return 0;
+        };
+        let mut gates = gates();
+        let state = gates.entry(self.key.clone()).or_default();
+        state.in_flight_tasks.remove(&task_id);
+        let suppressed = state
+            .task_failures
+            .get(&task_id)
+            .map_or(0, |failure| failure.suppressed_reads);
+        state.task_failures.insert(
+            task_id,
+            TaskFailure {
+                stamp,
+                unresolved_targets,
+                retry_at: Instant::now() + retry_interval(rejected),
+                suppressed_reads: 0,
+            },
+        );
+        suppressed
+    }
+}
+
+impl Drop for TaskRepairTicket {
+    fn drop(&mut self) {
+        let Some(task_id) = self.task_id.take() else {
+            return;
+        };
+        if let Some(state) = gates().get_mut(&self.key) {
+            state.in_flight_tasks.remove(&task_id);
+        }
+    }
+}
+
+fn retry_interval(rejected: bool) -> Duration {
+    if rejected {
+        REJECTED_RETRY_INTERVAL
+    } else {
+        STORE_RETRY_INTERVAL
     }
 }
 

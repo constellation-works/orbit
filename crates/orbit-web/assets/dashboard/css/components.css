@@ -87,7 +87,6 @@ th,
   background: transparent;
 }
 
-.panel > header .panel-title { margin: 0; font: inherit; }
 .panel > header .count {
   color: var(--fg-dim);
   background: transparent;
@@ -758,7 +757,7 @@ table.scoreboard-table th.num {
 }
 table.scoreboard-table td.num { font-family: var(--font-mono); }
 
-table.scoreboard-table td.zero { color: var(--border); }
+table.scoreboard-table td.zero { color: var(--fg-mute); }
 
 table.scoreboard-table tbody tr {
   transition: background-color 0.2s ease;

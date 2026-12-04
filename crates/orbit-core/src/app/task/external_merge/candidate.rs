@@ -1,4 +1,5 @@
 use orbit_common::OrbitError;
+use orbit_store::TaskV2Store;
 use orbit_store::contract::{
     AdmissionIdentity, AdmissionLookup, ClaimInspection, ExecutionClaimPhase,
 };
@@ -7,7 +8,8 @@ use orbit_types::task::{
 };
 use orbit_types::workflow::ConventionTemplate;
 use orbit_types::workflow::handoff::{
-    HandoffDelivery, LandingAttemptState, LandingStartState, LandingStopEvidence,
+    AcceptedHandoff, HandoffDelivery, LandingAttempt, LandingAttemptState, LandingStartState,
+    LandingStopEvidence,
 };
 use serde_json::Value;
 use std::cell::OnceCell;
@@ -20,7 +22,7 @@ use super::persistence::owner_publication_revision;
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::unsettled_claim_reason;
-use crate::app::task::{TaskJobPort, TaskReviewPort};
+use crate::app::task::{TaskPublicationPort, TaskReviewPort};
 use crate::runtime::task_pr_forge::{ForgePullRequest, MergedPullRequest};
 
 /// A task that may settle, with the PRs that may have delivered it.
@@ -113,6 +115,14 @@ impl DeliveryLanding {
     }
 }
 
+/// The reads a handed-off unsettled claim's refresh and revoke paths share.
+struct UnsettledHandoffState {
+    accepted: AcceptedHandoff,
+    /// The handoff's landing start request state, `None` when it has none.
+    authority: Option<LandingStartState>,
+    attempt: Option<LandingAttempt>,
+}
+
 /// Lazily-read claim ledger shared by one settlement pass: the outer
 /// `None` means not read yet, the inner `None` means the read failed.
 pub(super) type SettlementClaimsCache = Option<Option<Vec<ClaimInspection>>>;
@@ -182,12 +192,25 @@ pub(super) fn refresh_candidate(
     let mut claims_cache = None;
     let claims = settlement_claims(rt, &mut claims_cache);
     let handoff = refresh_handoff_with_claims(rt, &task, claims)?;
-    let follower_prs = match &handoff {
-        Some(handoff) => BTreeMap::from([(handoff.pull_request, handoff.landing_branch.clone())]),
+    build_candidate(rt.stores().tasks(), task, claims, None, handoff)
+}
+
+/// Assembles a candidate for `task` with its follower PRs: the single
+/// revoked handoff's PR when there is one, else the released and accepted
+/// claim PRs. Refuses a candidate that has no delivery PR at all.
+fn build_candidate(
+    tasks: &TaskV2Store,
+    task: Task,
+    claims: Option<&[ClaimInspection]>,
+    backlog_delivery: Option<BacklogDelivery>,
+    revoked: Option<RevokedHandoff>,
+) -> Result<Candidate, String> {
+    let follower_prs = match &revoked {
+        Some(revoked) => BTreeMap::from([(revoked.pull_request, revoked.landing_branch.clone())]),
         None => {
-            let mut prs = released_claim_pull_requests_with_claims(rt, &task.id, claims);
+            let mut prs = released_claim_pull_requests_with_claims(tasks, &task.id, claims);
             prs.extend(task::accepted_handoff_pull_requests_with_claims(
-                rt, &task.id, claims,
+                tasks, &task.id, claims,
             ));
             prs
         }
@@ -195,8 +218,8 @@ pub(super) fn refresh_candidate(
     let candidate = Candidate {
         task,
         follower_prs,
-        backlog_delivery: None,
-        revoked: handoff,
+        backlog_delivery,
+        revoked,
     };
     if candidate.pr_numbers().is_empty() {
         return Err("Orbit recorded no delivery pull request for it".to_string());
@@ -204,24 +227,14 @@ pub(super) fn refresh_candidate(
     Ok(candidate)
 }
 
-/// The task's unsettled claim when it is a held/stopped/revoked or
-/// unapproved handoff with no live landing job owning it; `None` when it
-/// has no unsettled claim; or why a live claim refuses refresh.
-fn refresh_handoff_with_claims(
-    rt: &OrbitRuntime,
-    task: &Task,
-    claims: Option<&[ClaimInspection]>,
-) -> Result<Option<RevokedHandoff>, String> {
-    let Some(claim) = task::unsettled_task_claim_with_claims(task, claims)? else {
-        return Ok(None);
-    };
-    let unsettled = unsettled_claim_reason(&claim);
-    if claim.claim.phase != ExecutionClaimPhase::HandedOff {
-        return Err(format!(
-            "{unsettled}; that live claim owns the delivery pull request"
-        ));
-    }
-    let tasks = rt.stores().tasks();
+/// Reads the accepted handoff and its landing authority and attempt for an
+/// unsettled `claim`, refusing an unresolved merge intent. The caller has
+/// already admitted the claim's phase and applies its own authority checks.
+fn load_unsettled_handoff_state(
+    tasks: &TaskV2Store,
+    claim: &ClaimInspection,
+    unsettled: &str,
+) -> Result<UnsettledHandoffState, String> {
     let unreadable = |_| format!("{unsettled}, and its handoff cannot be read");
     let accepted = tasks
         .find_accepted_handoff(&claim.claim.claim_id)
@@ -243,6 +256,35 @@ fn refresh_handoff_with_claims(
         .map_err(unreadable)?
         .into_iter()
         .find(|attempt| attempt.handoff_id == accepted.handoff_id);
+    Ok(UnsettledHandoffState {
+        accepted,
+        authority,
+        attempt,
+    })
+}
+
+/// The task's unsettled claim when it is a held/stopped/revoked or
+/// unapproved handoff with no live landing job owning it; `None` when it
+/// has no unsettled claim; or why a live claim refuses refresh.
+fn refresh_handoff_with_claims(
+    rt: &OrbitRuntime,
+    task: &Task,
+    claims: Option<&[ClaimInspection]>,
+) -> Result<Option<RevokedHandoff>, String> {
+    let Some(claim) = task::unsettled_task_claim_with_claims(task, claims)? else {
+        return Ok(None);
+    };
+    let unsettled = unsettled_claim_reason(&claim);
+    if claim.claim.phase != ExecutionClaimPhase::HandedOff {
+        return Err(format!(
+            "{unsettled}; that live claim owns the delivery pull request"
+        ));
+    }
+    let UnsettledHandoffState {
+        accepted,
+        authority,
+        attempt,
+    } = load_unsettled_handoff_state(rt.stores().tasks(), &claim, &unsettled)?;
     if attempt
         .as_ref()
         .is_some_and(|attempt| attempt.state == LandingAttemptState::Dispatched)
@@ -321,26 +363,7 @@ pub(super) fn settlement_candidate_with_claims(
     if let Some(owed) = owed_settlement_hold(rt, &task.id) {
         return Err(owed);
     }
-    let follower_prs = match &revoked {
-        Some(revoked) => BTreeMap::from([(revoked.pull_request, revoked.landing_branch.clone())]),
-        None => {
-            let mut prs = released_claim_pull_requests_with_claims(rt, &task.id, claims);
-            prs.extend(task::accepted_handoff_pull_requests_with_claims(
-                rt, &task.id, claims,
-            ));
-            prs
-        }
-    };
-    let candidate = Candidate {
-        task,
-        follower_prs,
-        backlog_delivery,
-        revoked,
-    };
-    if candidate.pr_numbers().is_empty() {
-        return Err("Orbit recorded no delivery pull request for it".to_string());
-    }
-    Ok(candidate)
+    build_candidate(rt.stores().tasks(), task, claims, backlog_delivery, revoked)
 }
 
 /// The task's unsettled claim as a stopped or revoked handoff that may
@@ -363,28 +386,11 @@ fn revoked_handoff_with_claims(
             claim.claim.claim_id
         ));
     }
-    let tasks = rt.stores().tasks();
-    let unreadable = |_| format!("{unsettled}, and its handoff cannot be read");
-    let accepted = tasks
-        .find_accepted_handoff(&claim.claim.claim_id)
-        .map_err(unreadable)?
-        .ok_or_else(|| format!("{unsettled}, and it has no accepted handoff"))?;
-    if claim.unresolved_merge_intent.is_some() {
-        return Err(format!(
-            "{unsettled}, and its merge intent is unresolved; reconcile that merge first"
-        ));
-    }
-    let authority = tasks
-        .landing_start_requests()
-        .map_err(unreadable)?
-        .into_iter()
-        .find(|request| request.handoff_id == accepted.handoff_id)
-        .map(|request| request.state);
-    let attempt = tasks
-        .landing_attempts()
-        .map_err(unreadable)?
-        .into_iter()
-        .find(|attempt| attempt.handoff_id == accepted.handoff_id);
+    let UnsettledHandoffState {
+        accepted,
+        authority,
+        attempt,
+    } = load_unsettled_handoff_state(rt.stores().tasks(), &claim, &unsettled)?;
     match authority {
         Some(LandingStartState::Revoked) => {}
         None => {
@@ -454,14 +460,13 @@ fn revoked_handoff_with_claims(
 /// original admission must still prove which branch each claim targeted;
 /// missing, expired or unreadable receipts contribute no authority.
 fn released_claim_pull_requests_with_claims(
-    rt: &OrbitRuntime,
+    tasks: &TaskV2Store,
     task_id: &str,
     claims: Option<&[ClaimInspection]>,
 ) -> BTreeMap<u64, String> {
     let Some(claims) = claims else {
         return BTreeMap::new();
     };
-    let tasks = rt.stores().tasks();
     claims
         .iter()
         .filter(|state| {
@@ -530,12 +535,15 @@ pub(super) fn recorded_pull_requests(rt: &OrbitRuntime, task: &Task) -> BTreeSet
         .inspect_task_execution_claims(&task.id)
         .ok();
     let claims = claims.as_deref();
+    let tasks = rt.stores().tasks();
     task.external_refs
         .iter()
         .filter(|reference| reference.system == GITHUB_PR_EXTERNAL_REF_SYSTEM)
         .filter_map(|reference| reference.id.parse::<u64>().ok())
-        .chain(released_claim_pull_requests_with_claims(rt, &task.id, claims).into_keys())
-        .chain(task::accepted_handoff_pull_requests_with_claims(rt, &task.id, claims).into_keys())
+        .chain(released_claim_pull_requests_with_claims(tasks, &task.id, claims).into_keys())
+        .chain(
+            task::accepted_handoff_pull_requests_with_claims(tasks, &task.id, claims).into_keys(),
+        )
         .collect()
 }
 

@@ -135,7 +135,7 @@ fn unpublished_held_run_cannot_authorize_repair() {
 }
 
 fn setup_fake_codex_implement_pipeline(f: &mut Fixture, captured_prompt: &std::path::Path) {
-    use orbit_types::workflow::{ExecutorDef, ExecutorSandboxKind};
+    use orbit_types::workflow::ExecutorSandboxKind;
     use std::os::unix::fs::PermissionsExt;
 
     let global = f._root.path().join("global");
@@ -187,12 +187,7 @@ fn setup_fake_codex_implement_pipeline(f: &mut Fixture, captured_prompt: &std::p
     executor.spec.command = Some(codex_path.display().to_string());
     executor.spec.sandbox = Some(ExecutorSandboxKind::Off);
     f.runtime
-        .upsert_executor_def(&ExecutorDef::from_resource_spec(
-            executor.metadata.name,
-            executor.spec,
-            None,
-            None,
-        ))
+        .upsert_executor_def(&executor.spec.into_executor_def(executor.metadata.name))
         .unwrap();
 
     let repair_yaml = "schemaVersion: 2\nkind: Job\nmetadata:\n  name: task_pr_pipeline\nspec:\n  state: enabled\n  task_delivery: {}\n  steps:\n    - {id: worktree, target: 'activity:worktree_setup', default_input: {task_ids: '{{ input.task_ids }}', base: '{{ input.base_branch }}', base_sync: '{{ input.base_sync }}'}}\n    - {id: resume_candidate, target: 'activity:candidate_resume', default_input: {job_run_id: '{{ steps.worktree.output.job_run_id }}', task_ids: '{{ input.task_ids }}', workspace_path: '{{ steps.worktree.output.workspace_path }}', base_sha: '{{ steps.worktree.output.base_sha }}', prior_job_run_id: '{{ steps.worktree.output.prior_job_run_id }}'}}\n    - id: implement_bundle\n      when: \"{{ steps.resume_candidate.output.implement }} == true\"\n      loop:\n        items: \"{{ input.task_ids }}\"\n        max_iterations: 1\n        steps:\n          - id: implement_one\n            target: activity:agent_implement\n            default_input:\n              task_id: \"{{ item }}\"\n              workspace_path: \"{{ steps.worktree.output.workspace_path }}\"\n              repo_root: \"{{ steps.worktree.output.workspace_path }}\"\n              base_sha: \"{{ steps.worktree.output.base_sha }}\"\n              resume_candidate: \"{{ steps.resume_candidate.output.repair }}\"\n";

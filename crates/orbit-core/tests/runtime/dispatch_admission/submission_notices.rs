@@ -494,6 +494,60 @@ fn tool_receipt_reports_notice_only_limit_failure_and_still_succeeds() {
     owned.release_and_wait(std::slice::from_ref(&invoke.run_id));
 }
 
+/// [ORB-31111] The CLI receipt's recorded-slot lookup that fails after
+/// admission stays best-effort (STD-02 R31): the start still succeeds, the
+/// failure is observable as a receipt warning (R32), and the CLI JSON carries
+/// that warning.
+fn cli_receipt_reports_recorded_slot_failure_and_still_succeeds() {
+    let (root, runtime, repo) = super::runtime();
+    let root = std::sync::Arc::new(root);
+    let jobs = root.path().join("home/.orbit/resources/jobs");
+    orbit_common::fs::io::create_private_dir_all(&jobs).unwrap();
+    let catalog_path = jobs.join("workspace_auto_pipeline.yaml");
+    orbit_common::fs::io::atomic_write_text(
+        &catalog_path,
+        include_str!("../../../assets/jobs/workspace_auto_pipeline.yaml"),
+    )
+    .unwrap();
+    let mut owned =
+        crate::worker_fixture::install_owned_workers(&root.path().join("release-workers"), repo);
+    owned.retain_workspace(root.clone());
+
+    let invoke = admit_local_drain_for_receipt_rebuild(&runtime, None);
+
+    std::fs::write(&catalog_path, "::: not yaml :::\n\t: : :\n").unwrap();
+    assert!(
+        orbit_core::app::run::show_job_catalog_entry(&runtime, "workspace_auto_pipeline").is_err(),
+        "catalog must be unreadable for the receipt rebuild"
+    );
+
+    let receipt = orbit_core::test_support::auto_drain_submission_receipt(
+        &runtime,
+        &invoke,
+        AutoDrainSubmissionSource::Local,
+        AutoDrainSubmissionProfile::Cli,
+    )
+    .expect("CLI receipt stays successful when the slot lookup fails");
+    assert_eq!(receipt.run_id, invoke.run_id);
+    assert!(
+        receipt
+            .warnings()
+            .iter()
+            .any(|warning| warning.contains("could not read recorded drain limit")),
+        "catalog failure must be observable: {receipt:#?}"
+    );
+    let rendered = receipt.to_json();
+    assert_eq!(rendered["run_id"], serde_json::json!(invoke.run_id));
+    assert!(
+        rendered["warning"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("could not read recorded drain limit"),
+        "CLI JSON must surface the lookup failure: {rendered:#}"
+    );
+    owned.release_and_wait(std::slice::from_ref(&invoke.run_id));
+}
+
 /// [ORB-31112] An omitted concurrency override inherits the catalog ceiling
 /// for the Tool pilot-off note, whether the catalog quotes it or not. An
 /// explicit integer override still wins over the catalog.
@@ -602,5 +656,6 @@ crate::scenario_table!(
     a_failed_receipt_assertion_settles_the_worker_before_the_workspace_goes,
     tool_receipt_keeps_run_id_when_catalog_unreadable_after_admission,
     tool_receipt_reports_notice_only_limit_failure_and_still_succeeds,
+    cli_receipt_reports_recorded_slot_failure_and_still_succeeds,
     omitted_override_inherits_catalog_ceiling_for_tool_pilot_note
 );

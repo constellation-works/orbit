@@ -50,6 +50,12 @@ SCAN_DIRECTORIES = (
     "crates/orbit-core/src/app/task/transition",
     "crates/orbit-core/src/app/task/update",
     "crates/orbit-core/src/app/auto_task",
+    # [ORB-31699] The app/skill-to-bootstrap guard fails closed without this root.
+    "crates/orbit-core/src/app/skill",
+    # [ORB-31663] The adapter-free app loop of check-dependency-direction.sh
+    # requires these roots to exist, as it does for task and auto_task above.
+    "crates/orbit-core/src/app/workspace",
+    "crates/orbit-core/src/app/attention",
     "crates/orbit-core/src/app/automation",
     "crates/orbit-core/src/unit/crew_pool",
     "crates/orbit-core/src/unit/distributed",
@@ -85,6 +91,7 @@ SCAN_DIRECTORIES = (
     "crates/orbit-runtime/src/stored",
     "crates/orbit-runtime/src/host",
     "crates/orbit-automation/src",
+    "crates/orbit-store/src/boundary",
     "crates/orbit-store/src/contract",
     "crates/orbit-store/src/driver/file",
     "crates/orbit-store/src/driver/sqlite",

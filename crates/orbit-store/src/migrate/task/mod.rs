@@ -92,18 +92,18 @@ mod publish;
 mod relation_audit;
 mod restore;
 
-#[cfg(test)]
-mod tests;
-
 pub use crate::boundary::reindex::{ReindexOutcome, reindex_workspace};
+pub use crate::contract::{
+    ImportAction, ImportConflictPolicy, ImportOutcome, ImportedTask, TaskMigrationManifest,
+};
 pub use export::{ExportOutcome, ExportSelection, export_tasks};
-pub use import::{ImportAction, ImportConflictPolicy, ImportOutcome, ImportedTask, import_tasks};
+pub use import::import_tasks;
 pub use inspect::{
     InspectedPublicationTask, PublicationFreshness, PublicationInspectLabel,
     PublicationInspectRequest, PublicationInspection, PublicationRenderAuthority,
     inspect_publication,
 };
-pub use manifest::{MIGRATION_FORMAT_VERSION, TaskMigrationManifest};
+pub use manifest::MIGRATION_FORMAT_VERSION;
 pub use publication::{
     AttachmentPolicy, AttachmentPolicyKind, OmittedAttachment, PUBLICATION_ENVELOPE_FILE_NAME,
     PUBLICATION_TASKS_DIR_NAME, PublicationEnvelope, PublicationSnapshotMetadata,
@@ -118,3 +118,6 @@ pub use restore::{
     PublicationRecoveryCompleteness, PublicationRestoreMode, PublicationRestoreOutcome,
     PublicationRestoreRequest, restore_publication,
 };
+
+#[cfg(test)]
+mod tests;

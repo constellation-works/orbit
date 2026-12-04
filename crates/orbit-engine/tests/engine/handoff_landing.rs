@@ -89,6 +89,8 @@ struct LandingHost {
     /// Errors the owner's journal returns, in order, for the next recorded
     /// step each predicate matches; the step is not recorded.
     record_errors: Mutex<VecDeque<RecordError>>,
+    /// Errors the owner returns, in order, for the next context reads.
+    context_errors: Mutex<VecDeque<OrbitError>>,
 }
 
 impl LandingHost {
@@ -129,6 +131,9 @@ impl_test_host! {
 impl_test_host! {
     impl ReviewGate for LandingHost {
         fn handoff_landing_context(&self, _: &str) -> Result<HandoffLandingContext, OrbitError> {
+            if let Some(error) = self.context_errors.lock().unwrap().pop_front() {
+                return Err(error);
+            }
             Ok(self.context.clone())
         }
 
@@ -1091,6 +1096,7 @@ fn owner_checkout(repo: &Path) -> LandingHost {
         steps: Mutex::default(),
         intents: Mutex::default(),
         record_errors: Mutex::default(),
+        context_errors: Mutex::default(),
     }
 }
 
@@ -1399,6 +1405,10 @@ fn is_publish(step: &HandoffLandingStep) -> bool {
     matches!(step, PublishIntent { .. })
 }
 
+fn is_stop(step: &HandoffLandingStep) -> bool {
+    matches!(step, Stop { .. })
+}
+
 fn is_resolve(step: &HandoffLandingStep) -> bool {
     matches!(step, ResolveIntent { .. })
 }
@@ -1463,6 +1473,97 @@ fn an_unrelated_record_error_still_fails_the_landing() {
     assert_eq!(host.last_step(), Some(STOP));
 }
 
+/// A held landing records no intent and moves nothing; the retry then lands once.
+fn assert_held_then_retry_lands_once(host: &LandingHost, held: &OrbitError, base: &str) {
+    assert!(
+        matches!(
+            held,
+            OrbitError::DeliveryRefused {
+                refusal: DeliveryRefusal::ForgeObservationUnavailable,
+                message,
+            } if message.contains("stays in review")
+        ),
+        "held, not failed: {held}"
+    );
+    assert_eq!(git_rev(&host.repo, "main"), base, "nothing landed");
+    assert!(
+        !host.steps.lock().unwrap().iter().any(is_publish),
+        "no intent published"
+    );
+
+    land(host).expect("the retry lands once the boundary is free");
+
+    let candidate = host.context.candidate.candidate.commit.clone();
+    assert_eq!(git_rev(&host.repo, "main"), candidate);
+    let steps = host.steps.lock().unwrap().clone();
+    assert_eq!(
+        steps.iter().filter(|s| is_publish(s)).count(),
+        1,
+        "{steps:?}"
+    );
+    assert_eq!(steps.last(), Some(&Complete));
+}
+
+fn a_task_boundary_timeout_while_loading_the_context_holds_the_landing() {
+    let (_sb, host) = owner_fixture();
+    let base = git_rev(&host.repo, "main");
+    host.context_errors
+        .lock()
+        .unwrap()
+        .push_back(task_boundary_busy());
+
+    let held = land(&host).expect_err("the busy boundary stops the context read");
+
+    assert!(
+        matches!(&held, OrbitError::DeliveryRefused { message, .. }
+            if message.contains("acquiring task commit boundary")),
+        "{held}"
+    );
+    assert!(host.steps.lock().unwrap().is_empty(), "no stop to record");
+    assert!(host.intents.lock().unwrap().is_empty(), "no mutation");
+    assert_held_then_retry_lands_once(&host, &held, &base);
+}
+
+fn a_task_boundary_that_stays_busy_through_the_stop_still_holds_the_landing() {
+    let (_sb, host) = owner_fixture();
+    let base = git_rev(&host.repo, "main");
+    {
+        let mut injected = host.record_errors.lock().unwrap();
+        injected.push_back((is_publish, task_boundary_busy()));
+        injected.push_back((is_stop, task_boundary_busy()));
+    }
+
+    let held = land(&host).expect_err("the busy boundary stops the attempt and its stop");
+
+    assert!(
+        host.record_errors.lock().unwrap().is_empty(),
+        "both injected errors were consumed"
+    );
+    let message = held.to_string();
+    assert!(
+        message.contains("no stop or waiting gate was recorded")
+            && message.contains("`orbit task retry-handoff`"),
+        "the hold names the recovery that exists without a stop: {message}"
+    );
+    assert!(
+        host.steps.lock().unwrap().is_empty(),
+        "no stop was recorded"
+    );
+    assert_held_then_retry_lands_once(&host, &held, &base);
+}
+
+fn a_permanent_context_error_still_fails_the_landing() {
+    let (_sb, host) = owner_fixture();
+    host.context_errors
+        .lock()
+        .unwrap()
+        .push_back(OrbitError::Store("handoff record is corrupt".into()));
+
+    let failed = land(&host).expect_err("a permanent store error fails the run");
+
+    assert!(matches!(&failed, OrbitError::Store(_)), "{failed}");
+}
+
 fn a_task_boundary_timeout_after_a_write_reconciles_the_intent_before_any_mutation() {
     let (_sb, host) = owner_fixture();
     let candidate = host.context.candidate.candidate.commit.clone();
@@ -1491,6 +1592,7 @@ fn a_task_boundary_timeout_after_a_write_reconciles_the_intent_before_any_mutati
         steps: Mutex::default(),
         intents: Mutex::default(),
         record_errors: Mutex::default(),
+        context_errors: Mutex::default(),
     };
     land(&next).expect("the next attempt reconciles the landed candidate");
 
@@ -3310,6 +3412,9 @@ scenario_family! {
         a_task_boundary_timeout_before_any_write_holds_the_landing_and_retries_once,
         an_unrelated_record_error_still_fails_the_landing,
         a_task_boundary_timeout_after_a_write_reconciles_the_intent_before_any_mutation,
+        a_task_boundary_timeout_while_loading_the_context_holds_the_landing,
+        a_task_boundary_that_stays_busy_through_the_stop_still_holds_the_landing,
+        a_permanent_context_error_still_fails_the_landing,
         only_a_conflicting_or_stale_base_stops_a_pull_request_for_repair,
         an_owed_hosted_check_must_pass_before_the_owner_merges,
 }

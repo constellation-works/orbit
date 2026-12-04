@@ -386,7 +386,7 @@ async function runAction(task, kind, detail, body, btnNode, context, opts = {}) 
   let accepted = false;
   try {
     try {
-      await postJson(requestPath, body || {});
+      await postJson(requestPath, body || {}, { ignoreSuccessBody: true });
     } catch (error) {
       // A typed refusal (the handoff approval's stale or uncertain-merge
       // conflicts) names what to do next; keep its remedy with the message.
@@ -415,27 +415,32 @@ async function runAction(task, kind, detail, body, btnNode, context, opts = {}) 
 
 const reviewApprovalKey = (task, visit) => `${visit.revision}:${task.id}`;
 
-/// True while an approval of this review task is being admitted (its claim
-/// state read). Both the detail's Approve and a row's Approve check it.
+/// True while an approval of this review task is in progress, from its claim
+/// read through the POST and the refresh. Both the detail's Approve and a row's
+/// Approve check it.
 export function reviewApprovalInFlight(task, visit) {
   return reviewApprovalsInFlight.has(reviewApprovalKey(task, visit));
 }
 
-/// Read the claim state that decides how a review task is approved, holding the
-/// admission guard while it reads. `button`, when given, is disabled for the
-/// read. Resolves null when no claim is readable: the ordinary path then
-/// reports the owner's answer.
-export async function readReviewClaim(task, visit, button) {
-  const admission = reviewApprovalKey(task, visit);
-  reviewApprovalsInFlight.add(admission);
-  if (button) button.disabled = true;
+/// Take the shared approval guard for this review task and visit. Returns the
+/// release function, or null when an approval already holds it. The holder
+/// releases it once its approval settles, so the other control stays refused
+/// for the whole claim read, POST and refresh.
+export function holdReviewApproval(task, visit) {
+  const key = reviewApprovalKey(task, visit);
+  if (reviewApprovalsInFlight.has(key)) return null;
+  reviewApprovalsInFlight.add(key);
+  return () => { reviewApprovalsInFlight.delete(key); };
+}
+
+/// Read the claim state that decides how a review task is approved. Resolves
+/// null when no claim is readable: the ordinary path then reports the owner's
+/// answer. The caller holds the approval guard (`holdReviewApproval`).
+export async function readReviewClaim(task) {
   try {
     return await claimedReviewApproval(task.id);
   } catch (_) {
     return null;
-  } finally {
-    reviewApprovalsInFlight.delete(admission);
-    if (button) button.disabled = false;
   }
 }
 
@@ -455,22 +460,33 @@ export function handoffApproval(task, claimed) {
 async function approveReviewTask(task, detail, btnNode, context) {
   if (isAggregateView() || !canMutateTask(task)) return;
   const visit = captureWorkspaceVisit();
-  if (reviewApprovalInFlight(task, visit)) return;
-  const claimed = await readReviewClaim(task, visit, btnNode);
-  // Admission is asynchronous; a task detail from an earlier workspace visit
-  // must not approve a same-named task through the new ambient workspace.
-  if (!visit.isCurrent()) return;
-  if (!claimed) return runAction(task, "approve", detail, null, btnNode, context, { visit });
-  if (claimed.refusal) {
-    const prior = detail.querySelector(".action-error");
-    if (prior) prior.remove();
-    detail.prepend(actionErrorNode(`approve: ${claimed.refusal}`));
-    return undefined;
+  const release = holdReviewApproval(task, visit);
+  if (!release) return;
+  try {
+    if (btnNode) btnNode.disabled = true;
+    let claimed;
+    try {
+      claimed = await readReviewClaim(task);
+    } finally {
+      if (btnNode) btnNode.disabled = false;
+    }
+    // Admission is asynchronous; a task detail from an earlier workspace visit
+    // must not approve a same-named task through the new ambient workspace.
+    if (!visit.isCurrent()) return;
+    if (!claimed) return await runAction(task, "approve", detail, null, btnNode, context, { visit });
+    if (claimed.refusal) {
+      const prior = detail.querySelector(".action-error");
+      if (prior) prior.remove();
+      detail.prepend(actionErrorNode(`approve: ${claimed.refusal}`));
+      return undefined;
+    }
+    const handoff = handoffApproval(task, claimed);
+    return await runAction(task, "approve", detail, handoff.body, btnNode, context, {
+      visit,
+      path: handoff.path,
+      successNotice: handoff.notice,
+    });
+  } finally {
+    release();
   }
-  const handoff = handoffApproval(task, claimed);
-  return runAction(task, "approve", detail, handoff.body, btnNode, context, {
-    visit,
-    path: handoff.path,
-    successNotice: handoff.notice,
-  });
 }

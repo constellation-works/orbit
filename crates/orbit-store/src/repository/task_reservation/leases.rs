@@ -12,7 +12,7 @@
 use chrono::{Duration, Utc};
 use orbit_common::OrbitError;
 use orbit_common::storage::sqlite::sqlite_store_error;
-use rusqlite::{OptionalExtension, TransactionBehavior, params};
+use rusqlite::{OptionalExtension, params};
 use serde_json::json;
 
 use super::holder_list::HolderList;
@@ -29,6 +29,7 @@ use crate::contract::{
     LeasePriority, LeaseQueueKind, LeaseRecord, LeaseReleaseParams, LeaseReleaseResult,
     LeaseRenewParams, LeaseRenewResult, TaskReservationReleaseReason, TaskReservationScope,
 };
+use crate::store::Tx;
 
 const LEASE_ID_PREFIX: &str = "lease-";
 
@@ -41,11 +42,11 @@ impl Store {
     /// Record a lease. A hard lease is checked against active task
     /// reservations, hard leases and the queue in the inserting transaction,
     /// so two hard requests racing for one path cannot both be granted.
-    pub fn insert_lease(
+    pub(crate) fn insert_lease(
         &self,
         params: &LeaseInsertParams,
     ) -> Result<LeaseInsertResult, OrbitError> {
-        self.with_transaction_behavior(TransactionBehavior::Immediate, |tx| {
+        self.write(|tx| {
             let now = crate::now_string();
             let workspace_id = params.workspace_id.as_deref();
             let expired_leases =
@@ -133,7 +134,7 @@ impl Store {
             } else {
                 (params.selectors.clone(), None, None, None)
             };
-            tx.tx
+            tx.connection()
                 .execute(
                     "INSERT INTO task_reservations(
                         reservation_id, workspace_orbit_dir, workspace_id, task_ids_json,
@@ -214,8 +215,11 @@ impl Store {
 
     /// Move an active lease's `expires_at` forward and stamp its heartbeat.
     /// A released or expired lease is not revived.
-    pub fn renew_lease(&self, params: &LeaseRenewParams) -> Result<LeaseRenewResult, OrbitError> {
-        self.with_transaction_behavior(TransactionBehavior::Immediate, |tx| {
+    pub(crate) fn renew_lease(
+        &self,
+        params: &LeaseRenewParams,
+    ) -> Result<LeaseRenewResult, OrbitError> {
+        self.write(|tx| {
             let now = crate::now_string();
             let workspace_id = params.workspace_id.as_deref();
             let expired_leases =
@@ -232,7 +236,7 @@ impl Store {
                 reservation_scope_clause(TaskReservationScope::Files, workspace_id),
             );
             let renewed = tx
-                .tx
+                .connection()
                 .execute(
                     &sql,
                     params![
@@ -262,11 +266,11 @@ impl Store {
     }
 
     /// End an active lease.
-    pub fn release_lease(
+    pub(crate) fn release_lease(
         &self,
         params: &LeaseReleaseParams,
     ) -> Result<LeaseReleaseResult, OrbitError> {
-        self.with_transaction_behavior(TransactionBehavior::Immediate, |tx| {
+        self.write(|tx| {
             let now = crate::now_string();
             let workspace_id = params.workspace_id.as_deref();
             let expired_leases =
@@ -283,7 +287,7 @@ impl Store {
                 reservation_scope_clause(TaskReservationScope::Files, workspace_id),
             );
             let released = tx
-                .tx
+                .connection()
                 .execute(
                     &sql,
                     params![
@@ -325,13 +329,13 @@ impl Store {
     /// Read one lease by id in any state, without expiring or otherwise
     /// mutating rows. `None` when it is unknown or belongs to another
     /// workspace.
-    pub fn get_lease(
+    pub(crate) fn get_lease(
         &self,
         workspace_orbit_dir: &str,
         workspace_id: Option<&str>,
         lease_id: &str,
     ) -> Result<Option<LeaseRecord>, OrbitError> {
-        self.with_read_connection(|conn| {
+        self.read_snapshot(|conn| {
             let sql = format!(
                 "SELECT {LEASE_COLUMNS}
                  FROM task_reservations
@@ -355,12 +359,12 @@ impl Store {
     /// The workspace's active leases, advisory and hard, oldest first,
     /// without expiring or otherwise mutating rows: a lease past its TTL that
     /// lazy expiry has not yet ended is left out rather than ended.
-    pub fn inspect_active_leases(
+    pub(crate) fn inspect_active_leases(
         &self,
         workspace_orbit_dir: &str,
         workspace_id: Option<&str>,
     ) -> Result<Vec<LeaseRecord>, OrbitError> {
-        self.with_read_connection(|conn| {
+        self.read_snapshot(|conn| {
             let now = crate::now_string();
             let mut stmt = conn
                 .prepare(&active_leases_sql(workspace_id))
@@ -378,16 +382,16 @@ impl Store {
 
     /// The workspace's active leases, oldest first, after expiring the ones
     /// whose TTL has passed.
-    pub fn list_active_leases(
+    pub(crate) fn list_active_leases(
         &self,
         workspace_orbit_dir: &str,
         workspace_id: Option<&str>,
     ) -> Result<LeaseListResult, OrbitError> {
-        self.with_transaction_behavior(TransactionBehavior::Immediate, |tx| {
+        self.write(|tx| {
             let now = crate::now_string();
             let expired_leases = expire_leases(tx, workspace_orbit_dir, workspace_id, &now)?;
             let mut stmt = tx
-                .tx
+                .connection()
                 .prepare(&active_leases_sql(workspace_id))
                 .map_err(sqlite_store_error)?;
             let rows = stmt
@@ -406,17 +410,17 @@ impl Store {
 
     /// Owner-clock maintenance. Expiry and warning writes are independent of
     /// the forge, and warnings are deduplicated for each grant/renewal period.
-    pub fn sweep_lease_lifetimes(
+    pub(crate) fn sweep_lease_lifetimes(
         &self,
         workspace_orbit_dir: &str,
         workspace_id: Option<&str>,
     ) -> Result<LeaseListResult, OrbitError> {
-        self.with_transaction_behavior(TransactionBehavior::Immediate, |tx| {
+        self.write(|tx| {
             let now = Utc::now();
             let now_text = now.to_rfc3339();
             let expired_leases = expire_leases(tx, workspace_orbit_dir, workspace_id, &now_text)?;
             let mut stmt = tx
-                .tx
+                .connection()
                 .prepare(&active_leases_sql(workspace_id))
                 .map_err(sqlite_store_error)?;
             let rows = stmt.query_map(params![workspace_id, workspace_orbit_dir, now_text], lease_row)
@@ -535,7 +539,7 @@ impl LeaseRow {
 /// counted in the caller's transaction so concurrent requests cannot both
 /// pass a limit.
 fn active_principal_leases(
-    tx: &crate::StoreTx<'_>,
+    tx: &Tx<'_>,
     workspace_orbit_dir: &str,
     workspace_id: Option<&str>,
     principal: &str,
@@ -550,7 +554,7 @@ fn active_principal_leases(
            AND expires_at > ?4",
         reservation_scope_clause(TaskReservationScope::Files, workspace_id),
     );
-    tx.tx
+    tx.connection()
         .query_row(
             &sql,
             params![workspace_id, workspace_orbit_dir, principal, now],
@@ -602,7 +606,7 @@ pub(super) fn lease_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<LeaseRow> {
 }
 
 pub(super) fn load_lease(
-    tx: &mut crate::StoreTx<'_>,
+    tx: &Tx<'_>,
     workspace_orbit_dir: &str,
     workspace_id: Option<&str>,
     lease_id: &str,
@@ -615,7 +619,7 @@ pub(super) fn load_lease(
            AND reservation_id = ?3",
         reservation_scope_clause(TaskReservationScope::Files, workspace_id),
     );
-    tx.tx
+    tx.connection()
         .query_row(
             &sql,
             params![workspace_id, workspace_orbit_dir, lease_id],

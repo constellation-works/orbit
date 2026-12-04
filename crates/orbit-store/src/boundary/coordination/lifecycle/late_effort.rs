@@ -209,12 +209,8 @@ impl TaskCommitBoundary {
                 && event
                     .note
                     .as_deref()
-                    .and_then(|note| serde_json::from_str::<serde_json::Value>(note).ok())
-                    .and_then(|note| {
-                        note.get("claim_id")
-                            .and_then(serde_json::Value::as_str)
-                            .map(|id| id == claim.claim_id)
-                    })
+                    .and_then(|note| super::decode_pulled_by(note).ok().flatten())
+                    .map(|id| id == claim.claim_id)
                     .unwrap_or(false)
         }))
     }

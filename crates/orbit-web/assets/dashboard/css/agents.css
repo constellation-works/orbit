@@ -358,10 +358,10 @@ a.agents-strip-entry:focus-visible { outline: 2px solid var(--accent); outline-o
   /* The role window and execution controls need the full row at phone width,
      so their labels sit above the segments. Rank keeps its compact labels in
      the control row and may wrap them when the other controls need space. */
-  #agents-window-selector,
   #agents-rank-window-selector,
-  #agents-settle-selector,
-  #agents-execution-selector { flex-wrap: wrap; max-width: 100%; }
+  #agents-settle-selector { flex-wrap: wrap; max-width: 100%; }
+  #agents-window-selector,
+  #agents-execution-selector { max-width: 100%; }
   #agents-window-control,
   #agents-execution-control {
     align-items: flex-start;
@@ -372,7 +372,6 @@ a.agents-strip-entry:focus-visible { outline: 2px solid var(--accent); outline-o
   #agents-execution-selector { flex-wrap: nowrap; }
   #agents-window-selector .scoreboard-window-seg,
   #agents-execution-selector .scoreboard-window-seg { white-space: nowrap; }
-  #agents-tier { height: 44px; }
 }
 
 /* Pilots: one assessed-by-observed tier matrix per row. */
@@ -397,6 +396,9 @@ a.agents-strip-entry:focus-visible { outline: 2px solid var(--accent); outline-o
 /* A role's own controls: `hidden` must beat the group's inline-flex. */
 #agents-controls [hidden] { display: none; }
 #agents-tier { height: 28px; color: var(--fg); background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-xs); padding: 0 var(--space-6); font-size: var(--text-sm); }
+@media (max-width: 640px) {
+  #agents-tier { height: 44px; }
+}
 #agents-tier-unavailable { margin: 0; }
 
 /* Rank is one column: its sections are not the scorecard's ranking/detail grid. */
@@ -510,11 +512,6 @@ a.agents-strip-entry:focus-visible { outline: 2px solid var(--accent); outline-o
 .agents-rank-whisker-clip.is-low { left: 0; }
 .agents-rank-whisker-clip.is-high { right: 0; }
 .agents-rank-score.is-offscale { text-decoration: underline dotted; text-underline-offset: 3px; }
-
-/* Contribution values in the breakdown: blue helps, amber hurts. */
-.agents-rank-contrib { color: var(--fg-mute); font-variant-numeric: tabular-nums; }
-.agents-rank-contrib.is-up { color: var(--accent); }
-.agents-rank-contrib.is-down { color: var(--status-proposed); }
 
 /* Cost per task with its ratio to the fleet. Below 1× is the accent in a
    lighter tint; above 1× is warm and darker, so the two never rely on hue
@@ -667,7 +664,7 @@ a.agents-strip-entry:focus-visible { outline: 2px solid var(--accent); outline-o
 .agents-rank-tier-grid { display: grid; grid-template-columns: 1fr 52px 60px 64px; gap: 0 var(--space-10); align-items: center; font-size: var(--text-sm); font-variant-numeric: tabular-nums; min-height: 24px; border-top: 1px solid var(--hair); }
 .agents-rank-tier-grid .agents-num { text-align: right; }
 .agents-rank-tier-head { border-top: 0; min-height: 0; font-size: var(--text-xs); letter-spacing: 0.06em; text-transform: uppercase; color: var(--fg-mute); padding-bottom: var(--space-4); }
-.agents-rank-tier-grid.is-thin { opacity: 0.45; }
+.agents-rank-tier-grid.is-thin { color: var(--fg-mute); }
 .agents-rank-tier-name { display: flex; align-items: center; gap: var(--space-8); }
 .agents-rank-delivery { display: flex; flex-direction: column; gap: var(--space-6); font-size: var(--text-sm); color: var(--fg-dim); }
 .agents-rank-delivery-row { display: flex; justify-content: space-between; gap: var(--space-12); }

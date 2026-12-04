@@ -23,12 +23,12 @@
 // the counted views with history.
 
 import {
-  syncNodes, fetchJson, requestPanel, panelCanRender, getWorkspaceRevision,
+  syncNodes, fetchJson, requestPanel, panelCanRender, pinnedInfoHint, getWorkspaceRevision,
   onWorkspaceChange, renderPanelPlaceholder, isAggregateView, formatDate, formatDateTime,
   bindTaskLink, relativeTime, statusPill,
 } from './common.js';
 import {
-  el, forecastView as view, forecastCard, forecastTable, forecastMoreSection, pinnedInfoHint,
+  el, forecastView as view, forecastCard, forecastTable, forecastMoreSection,
   COMPLEXITY_LABELS, scheduleShowsReview,
 } from './forecast-shared.js';
 import {

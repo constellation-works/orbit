@@ -11,5 +11,6 @@ pub use machine::{
     ResourceThrottleSettings, WorkerContainmentSettings,
 };
 pub(crate) use resolve::resolve_bounded_range;
+pub(crate) use snapshot::{AdmissionOptions, AdmissionScope, AutoConcurrencyMemoryThreshold};
 pub use snapshot::{ExperimentSettings, MidRunSteeringSettings, StandingDrainSettings};
 pub use table::{CONFIG_KEY_REGISTRY, ConfigSnapshot};

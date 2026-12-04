@@ -4,7 +4,9 @@
 mod accessors;
 pub mod audit;
 mod authorization;
+mod cwd;
 pub mod friction;
+mod identity;
 pub mod job_runs;
 pub mod locks;
 mod persistence;
@@ -26,6 +28,7 @@ use crate::base::role::Role;
 #[derive(Clone)]
 pub struct Stored {
     pub(crate) stores: OrbitStores,
+    automation_execution_location: Option<Arc<orbit_types::task::ExecutionLocation>>,
     /// Task read routing, projection visibility and coordination write access.
     /// Chosen once from the base's role; see
     /// [`Self::set_role`] for the builders that re-resolve it.
@@ -57,6 +60,7 @@ impl Stored {
     ) -> Self {
         Self {
             stores,
+            automation_execution_location: None,
             task_route: TaskRoute::for_role(base.role(), None),
             write_free: false,
             workspace_catalog: None,
@@ -112,6 +116,35 @@ impl Stored {
         &mut self,
         location: Option<orbit_types::task::ExecutionLocation>,
     ) {
-        self.stores.job_run = self.stores.job_run.with_execution_location(location);
+        self.stores.job_run = self
+            .stores
+            .job_run
+            .with_execution_location(location.clone());
+        self.automation_execution_location = location.map(Arc::new);
+    }
+}
+
+impl crate::RuntimeKernel {
+    /// Attach or clear the declared remote owner for a replica checkout.
+    /// Supplied by the registry-owning composition layer or fixtures; never
+    /// inferred by Core.
+    pub fn with_coordination_write_owner(mut self, owner_machine_id: Option<String>) -> Self {
+        let role = self.base().role().with_replica_owner_override(
+            self.base().workspace_binding.as_deref(),
+            owner_machine_id,
+        );
+        self.stored_mut().set_role(role);
+        self
+    }
+}
+
+impl crate::RuntimeKernel {
+    /// Whether this runtime opened Orbit's state without write access, for
+    /// observational routine status or a live generation it cannot record into.
+    /// Reads work; operations that would repair or finalize stored state must
+    /// be skipped rather than attempted. Tool audit appends use a separate
+    /// connection without granting writes to these runtime state handles.
+    pub fn is_write_free(&self) -> bool {
+        self.stored().write_free
     }
 }

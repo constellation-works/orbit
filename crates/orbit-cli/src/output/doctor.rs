@@ -2,7 +2,7 @@
 //! `admission-receipts`, and workspace diagnostics), including severity-ordered
 //! findings shown after the terminal table.
 
-use comfy_table::{Cell, ColumnConstraint, ContentArrangement, Table as Grid, Width, presets};
+use comfy_table::Cell;
 use orbit_common::OrbitError;
 use orbit_core::app::doctor::{
     AttemptPinCleanup, OrphanTaskStoreRemoval, Outcome, Providers, Repaired,
@@ -17,6 +17,7 @@ use crate::output::common::color::{Domain, Role};
 use crate::output::common::payload::{Block, CommandOutput, Payload};
 use crate::output::common::sink::OutputMode;
 use crate::output::common::table::{Column, Table};
+use crate::output::common::wrap::{Overflow, display_width, wrap_hanging, wrap_prose_lines};
 
 /// Which diagnostic rows `orbit doctor` renders.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -508,73 +509,21 @@ fn wrap_finding_message(message: &str, width: u16) -> String {
 /// lines on a four-space hanging indent so the remedy reads as part of its
 /// finding.
 fn wrap_action(fix: &str, width: u16) -> String {
-    let indent = "  ";
-    let hanging = "    ";
-    let prefix = format!("{indent}Fix: ");
-    let single_line = format!("{indent}Fix: {fix}");
-    if width == 0 || single_line.chars().count() <= width as usize {
+    let prefix = "  Fix: ";
+    let single_line = format!("{prefix}{fix}");
+    if width == 0 || display_width(&single_line) <= usize::from(width) {
         return single_line;
     }
-    let first_available = width.saturating_sub(prefix.chars().count() as u16).max(1) as usize;
-    let rest_available = width.saturating_sub(hanging.len() as u16).max(1) as usize;
-
-    let mut lines = Vec::new();
-    let mut current_line = String::new();
-    let mut current_max = first_available;
-
-    for word in fix.split_whitespace() {
-        if current_line.is_empty() {
-            current_line.push_str(word);
-        } else if current_line.chars().count() + 1 + word.chars().count() <= current_max {
-            current_line.push(' ');
-            current_line.push_str(word);
-        } else {
-            lines.push(current_line);
-            current_line = word.to_string();
-            current_max = rest_available;
-        }
-    }
-    if !current_line.is_empty() {
-        lines.push(current_line);
-    }
-
-    let mut out = String::new();
-    let mut iter = lines.into_iter();
-    if let Some(first) = iter.next() {
-        if format!("{indent}Fix: {first}").chars().count() <= width as usize {
-            out.push_str(&format!("{indent}Fix: {first}"));
-        } else {
-            out.push_str(&format!("{indent}Fix:\n{hanging}{first}"));
-        }
-    }
-    for line in iter {
-        out.push('\n');
-        out.push_str(hanging);
-        out.push_str(&line);
-    }
-    out
+    wrap_hanging(prefix, fix, 4, usize::from(width), Overflow::Move)
 }
 
-/// Use the table library's display-width-aware wrapping without the list's
-/// one-line cap. No message text is truncated.
+/// Use display-width-aware wrapping without the list's one-line cap. No
+/// message text is truncated.
 fn wrap_message(message: &str, width: u16) -> String {
     if width == 0 {
         return message.to_string();
     }
-    let mut prose = Grid::new();
-    prose.load_style(presets::NOTHING);
-    prose.force_no_tty();
-    prose.set_content_arrangement(ContentArrangement::Disabled);
-    prose.add_row(vec![Cell::new(message)]);
-    if let Some(column) = prose.column_mut(0) {
-        column.set_padding((0, 0));
-        column.set_constraint(ColumnConstraint::Absolute(Width::Fixed(width)));
-    }
-    prose
-        .lines()
-        .map(|line| line.trim_end().to_string())
-        .collect::<Vec<_>>()
-        .join("\n")
+    wrap_prose_lines(message, usize::from(width), 0).join("\n")
 }
 
 fn status_label(status: WorkspaceDoctorStatus) -> &'static str {

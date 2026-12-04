@@ -84,8 +84,9 @@ enum Purpose {
 }
 
 /// `machine.worker_containment`: how detached pipeline workers are bounded.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum WorkerContainmentMode {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WorkerContainmentMode {
     /// Launch workers in the caller's cgroup.
     Off,
     /// Launch each worker in its own scope, or in the caller's cgroup with a

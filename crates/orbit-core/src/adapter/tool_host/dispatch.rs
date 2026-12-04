@@ -11,7 +11,6 @@ use serde_json::{Value, json};
 use std::time::Instant;
 
 use crate::Core;
-use crate::app::attention;
 use crate::app::resident::{self, ResidentActionTicket, ResidentCallAdmission};
 use crate::app::task;
 use crate::app::task::{
@@ -19,6 +18,10 @@ use crate::app::task::{
 };
 use crate::app::task::{TaskResidentTicket, ToolCall, ToolCaller};
 use crate::app::tool_call;
+use crate::app::{
+    agent, attention, auto_task, automation, codebase, crew_memory, drain, evolution, experiment,
+    friction, notice, remote_command, run, search, workspace,
+};
 use crate::runtime::authorization::resolved_caller_capabilities;
 
 /// The `task.mutation` row a call owes beyond its outcome.
@@ -191,7 +194,7 @@ pub(super) fn execute(
         runtime,
         task_scope.run_id.as_deref(),
         brokered_resident,
-        super::resident_guard::resident_guard_tool_name(action),
+        action.tool_name(),
         super::resident_guard::resident_guard_class(action, &input),
         &input,
     )? {
@@ -264,9 +267,14 @@ fn execute_admitted(
     let model_for_audit = model.clone();
     let mut persisted_task_id = None;
     let mut response = match action {
-        OrbitBuiltinAction::AutoTask(verb) => {
-            super::auto_task_tools::dispatch(core, verb, input, tool_call::Caller::default())
-        }
+        OrbitBuiltinAction::AutoTask(verb) => auto_task::exec(
+            core,
+            auto_task::Command::Operation(
+                verb,
+                auto_task::Input::from_tool_entry(input, tool_call::Caller::default()),
+            ),
+        )
+        .map(auto_task::Outcome::into_value),
         OrbitBuiltinAction::DesktopAutomation => {
             super::desktop::automation::control(runtime, input, submission_trigger(session_context))
         }
@@ -283,21 +291,30 @@ fn execute_admitted(
             Some(MutationAudit {
                 verb: "desktop_write",
                 detail: json!({"tool": "orbit.desktop.task.write"}),
-                requested_target: None,
+                requested_target: input
+                    .get("operation")
+                    .and_then(|operation| operation.get("id"))
+                    .and_then(Value::as_str)
+                    .map(ToOwned::to_owned),
             }),
             |(_, outcome): &(Value, MutationOutcome)| outcome.clone(),
             || super::desktop::task::write(runtime, session_context, input, agent, model),
         )
         .map(|(value, _)| value),
-        OrbitBuiltinAction::Agents(verb) => super::agents_tools::dispatch(
+        OrbitBuiltinAction::Agents(verb) => agent::exec(
             core,
-            verb,
-            input,
-            tool_call::Caller {
-                session: session_context.clone(),
-                ..tool_call::Caller::default()
-            },
-        ),
+            agent::Command::Operation(
+                verb,
+                agent::Input::from_tool_entry(
+                    input,
+                    tool_call::Caller {
+                        session: session_context.clone(),
+                        ..tool_call::Caller::default()
+                    },
+                ),
+            ),
+        )?
+        .into_value(),
         OrbitBuiltinAction::Attention(_) => attention::exec(
             core,
             attention::Command::Query(attention::Input::from_tool_entry(
@@ -315,12 +332,22 @@ fn execute_admitted(
                 "the attention read answered with a wait".to_string(),
             )),
         }),
-        OrbitBuiltinAction::Codebase(verb) => {
-            super::codebase_tools::dispatch(core, verb, input, tool_call::Caller::default())
-        }
-        OrbitBuiltinAction::Automation(verb) => {
-            super::automation_tools::dispatch(core, verb, input, tool_call::Caller::default())
-        }
+        OrbitBuiltinAction::Codebase(verb) => codebase::exec(
+            core,
+            codebase::Command::Operation(
+                verb,
+                codebase::Input::from_tool_entry(input, tool_call::Caller::default()),
+            ),
+        )?
+        .into_value(),
+        OrbitBuiltinAction::Automation(verb) => automation::exec(
+            core,
+            automation::Command::Operation(
+                verb,
+                automation::Input::from_tool_entry(input, tool_call::Caller::default()),
+            ),
+        )
+        .map(automation::Outcome::into_value),
         OrbitBuiltinAction::Decision(verb) => run_audited_task_mutation(
             core,
             session_context,
@@ -347,57 +374,93 @@ fn execute_admitted(
                 )
             },
             || {
-                super::decision_tools::dispatch(
+                task::exec(
                     core,
-                    ToolCall {
-                        caller: ToolCaller {
-                            session_context,
-                            agent,
-                            model,
-                            reservation_owner,
-                            activity,
-                        },
-                        operator,
-                        resident_action_key,
-                        resident_ticket: resident_call
-                            .map(|(ticket, _)| ticket as &dyn TaskResidentTicket),
-                    },
-                    verb,
-                    input,
+                    task::Command::Decision(
+                        verb,
+                        task::Input::from_tool_entry(
+                            input,
+                            ToolCall {
+                                caller: ToolCaller {
+                                    session_context,
+                                    agent,
+                                    model,
+                                    reservation_owner,
+                                    activity,
+                                },
+                                operator,
+                                resident_action_key,
+                                resident_ticket: resident_call
+                                    .map(|(ticket, _)| ticket as &dyn TaskResidentTicket),
+                            },
+                        ),
+                    ),
                 )
+                .and_then(task::Outcome::into_tool_answer)
+                .map(|(answer, _)| answer)
             },
         ),
-        OrbitBuiltinAction::Experiment(verb) => super::experiment_tools::dispatch(
+        OrbitBuiltinAction::Experiment(verb) => experiment::exec(
             core,
-            verb,
-            input,
-            tool_call::Caller {
+            experiment::Command::new(
+                verb,
+                experiment::Input::from_tool_entry(
+                    input,
+                    tool_call::Caller {
+                        agent,
+                        model,
+                        ..tool_call::Caller::default()
+                    },
+                ),
+            ),
+        )
+        .map(experiment::Outcome::into_value),
+        OrbitBuiltinAction::CommandExec => remote_command::exec(
+            core,
+            remote_command::Command::Exec {
+                input,
                 agent,
                 model,
-                ..tool_call::Caller::default()
             },
-        ),
-        OrbitBuiltinAction::CommandExec => super::command_tools::exec(core, input, agent, model),
+        )
+        .map(remote_command::Outcome::into_value),
         OrbitBuiltinAction::Drain(verb) => {
-            super::drain_tools::dispatch(core, session_context, verb, input)
+            run::exec(core, drain::tool(session_context, verb, input)).map(|outcome| outcome.value)
         }
         // ADR-0209 bearing 1 [ORB-10358]: the friction handler table is the
         // friction app, keyed by the registry's verb enum. This entry already
         // authorized and audited the call.
-        OrbitBuiltinAction::Friction(verb) => {
-            super::friction_tools::dispatch(core, verb, input, model)
-        }
-        OrbitBuiltinAction::PipelineInvoke => super::pipeline_tools::invoke(
+        OrbitBuiltinAction::Friction(verb) => friction::exec(
             core,
-            input,
-            agent,
-            model,
-            reservation_owner,
-            submission_trigger(session_context),
-        ),
-        OrbitBuiltinAction::PipelineWait => super::pipeline_tools::wait(core, input, agent, model),
+            friction::Command::new(verb, friction::Input::from_tool_entry(input, model)),
+        )
+        .map(friction::Outcome::into_value),
+        OrbitBuiltinAction::PipelineInvoke => run::exec(
+            core,
+            run::Command::pipeline_invoke(
+                input,
+                agent,
+                model,
+                reservation_owner,
+                submission_trigger(session_context),
+            ),
+        )
+        .map(|outcome| outcome.value),
+        OrbitBuiltinAction::PipelineWait => {
+            run::exec(core, run::Command::pipeline_wait(input, agent, model))
+                .map(|outcome| outcome.value)
+        }
         OrbitBuiltinAction::Search(verb) => {
-            super::search_tools::dispatch(core, verb, input, tool_call::Caller::default())
+            let mut input = input;
+            orbit_common::governance::search::normalize_legacy_input(&mut input);
+            search::exec(
+                core,
+                search::Command::Operation(
+                    verb,
+                    search::Input::from_tool_entry(input, tool_call::Caller::default()),
+                ),
+            )?
+            .into_value()
         }
         OrbitBuiltinAction::Task(verb) => {
             let input_task_id = input
@@ -434,24 +497,29 @@ fn execute_admitted(
                     MutationOutcome::applied(written_id.clone())
                 },
                 || {
-                    super::task::dispatch(
+                    task::exec(
                         core,
-                        ToolCall {
-                            caller: ToolCaller {
-                                session_context,
-                                agent,
-                                model,
-                                reservation_owner,
-                                activity,
-                            },
-                            operator,
-                            resident_action_key,
-                            resident_ticket: resident_call
-                                .map(|(ticket, _)| ticket as &dyn TaskResidentTicket),
-                        },
-                        verb,
-                        input,
+                        task::Command::Operation(
+                            verb,
+                            task::Input::from_tool_entry(
+                                input,
+                                ToolCall {
+                                    caller: ToolCaller {
+                                        session_context,
+                                        agent,
+                                        model,
+                                        reservation_owner,
+                                        activity,
+                                    },
+                                    operator,
+                                    resident_action_key,
+                                    resident_ticket: resident_call
+                                        .map(|(ticket, _)| ticket as &dyn TaskResidentTicket),
+                                },
+                            ),
+                        ),
                     )
+                    .and_then(task::Outcome::into_tool_answer)
                 },
             );
             if let Some(comment) = comment_checkpoint.as_deref()
@@ -478,60 +546,95 @@ fn execute_admitted(
             persisted_task_id = written;
             Ok(response)
         }
-        OrbitBuiltinAction::Workflow(verb) => super::workflow_tools::dispatch(
+        OrbitBuiltinAction::Workflow(verb) => run::exec(
             core,
-            session_context,
-            verb,
-            input,
-            agent,
-            model,
-            submission_trigger(session_context),
-        ),
-        OrbitBuiltinAction::Notice(verb) => super::notice_tools::dispatch(
-            core,
-            verb,
-            input,
-            tool_call::Caller {
-                session: session_context.clone(),
-                run_id: task_scope.run_id.clone(),
-                task_id: task_scope.task_id.clone(),
-                activity: activity.cloned(),
-                agent: None,
+            run::Command::workflow(
+                session_context,
+                verb,
+                input,
+                agent,
                 model,
-            },
-        ),
-        OrbitBuiltinAction::Memory(verb) => super::memory_tools::dispatch(
+                submission_trigger(session_context),
+            ),
+        )
+        .map(|outcome| outcome.value),
+        OrbitBuiltinAction::Notice(verb) => notice::exec(
             core,
-            verb,
-            input,
-            tool_call::Caller {
-                session: session_context.clone(),
-                run_id: task_scope.run_id.clone(),
-                task_id: task_scope.task_id.clone(),
-                activity: None,
-                agent: None,
-                model,
-            },
-        ),
-        OrbitBuiltinAction::Evolution(verb) => {
-            super::evolution_tools::dispatch(core, verb, input, tool_call::Caller::default())
-        }
-        OrbitBuiltinAction::Resident(verb) => super::resident_tools::dispatch(
+            notice::Command::Operation(
+                verb,
+                notice::Input::from_tool_entry(
+                    input,
+                    tool_call::Caller {
+                        session: session_context.clone(),
+                        run_id: task_scope.run_id.clone(),
+                        task_id: task_scope.task_id.clone(),
+                        activity: activity.cloned(),
+                        agent: None,
+                        model,
+                    },
+                ),
+            ),
+        )?
+        .into_value(),
+        OrbitBuiltinAction::Memory(verb) => crew_memory::exec(
             core,
-            verb,
-            input,
-            tool_call::Caller {
-                session: session_context.clone(),
-                run_id: task_scope.run_id.clone(),
-                task_id: task_scope.task_id.clone(),
-                activity: None,
+            crew_memory::Command::new(
+                verb,
+                crew_memory::Input::from_tool_entry(
+                    input,
+                    tool_call::Caller {
+                        session: session_context.clone(),
+                        run_id: task_scope.run_id.clone(),
+                        task_id: task_scope.task_id.clone(),
+                        activity: None,
+                        agent: None,
+                        model,
+                    },
+                ),
+            ),
+        )
+        .map(crew_memory::Outcome::into_value),
+        OrbitBuiltinAction::Evolution(verb) => evolution::exec(
+            core,
+            evolution::Command::new(
+                verb,
+                evolution::Input::from_tool_entry(input, tool_call::Caller::default()),
+            ),
+        )
+        .map(evolution::Outcome::into_value),
+        OrbitBuiltinAction::Resident(verb) => resident::exec(
+            core,
+            resident::Command::Operation(
+                verb,
+                resident::Input::from_tool_entry(
+                    input,
+                    tool_call::Caller {
+                        session: session_context.clone(),
+                        run_id: task_scope.run_id.clone(),
+                        task_id: task_scope.task_id.clone(),
+                        activity: None,
+                        agent,
+                        model,
+                    },
+                ),
+            ),
+        )
+        .map(resident::Outcome::into_value),
+        OrbitBuiltinAction::WorkspaceClaim(verb) => workspace::exec(
+            core,
+            workspace::Command::Claim {
+                verb,
+                input,
                 agent,
                 model,
             },
-        ),
-        OrbitBuiltinAction::WorkspaceClaim(verb) => {
-            super::workspace_claim_tools::dispatch(core, verb, input, agent, model)
-        }
+        )
+        .and_then(|outcome| match outcome {
+            workspace::Outcome::Answer(answer) => Ok(answer),
+            _ => Err(OrbitError::Execution(
+                "workspace claim returned an unrelated outcome".to_string(),
+            )),
+        }),
     }?;
     super::artifact_redaction::finish_tool_response(
         runtime,

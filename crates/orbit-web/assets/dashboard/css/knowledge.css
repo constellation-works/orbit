@@ -77,11 +77,6 @@
 }
 
 .friction-stats { border-bottom: 1px solid var(--border); }
-@media (max-width: 800px) {
-  .friction-row { grid-template-columns: 120px minmax(0, 1fr) 76px; }
-  .friction-row .tags,
-  .friction-row .reported { display: none; }
-}
 .friction-row {
   display: grid;
   gap: var(--space-12);

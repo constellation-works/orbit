@@ -21,14 +21,13 @@ use orbit_types::task::{
 use serde_json::{Map, Value};
 use std::collections::BTreeSet;
 
-use super::pilot::{TaskPilotRefusal, TaskPilotSubmitError};
-use super::{TaskJobPort, TaskResidentTicket, ToolCaller};
-use crate::OrbitRuntime;
-use crate::adapter::tool_host::input::{
-    empty_string_to_none, optional_bool_alias, parse_artifacts, parse_assessed_task_complexity,
-    parse_optional_not_before, parse_optional_task_origin, parse_relations, parse_task_priority,
-    parse_task_type,
+use super::input::{
+    parse_artifacts, parse_assessed_task_complexity, parse_optional_not_before,
+    parse_optional_task_origin, parse_relations, parse_task_type,
 };
+use super::pilot::{TaskPilotRefusal, TaskPilotSubmitError};
+use super::{TaskDispatchPort, TaskResidentTicket, ToolCaller};
+use crate::OrbitRuntime;
 use crate::app::port::TaskJob;
 use crate::app::task::{self, parse_task_status};
 use crate::app::task::{ContextCreationAuthorization, TaskAddParams, TaskUpdateParams};
@@ -37,6 +36,7 @@ use crate::app::task::{
     TaskWriteResponsePolicy, TaskWriteScreen, is_operator_rescue_close,
     screened_task_write_response_json,
 };
+use crate::app::tool_fields::{empty_string_to_none, optional_bool_alias, parse_task_priority};
 
 /// The CLI-only options `orbit task add` sends.
 const ADD_CLI_OPTIONS: &[&str] = &[

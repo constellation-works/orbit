@@ -59,7 +59,7 @@ pub(in crate::api) async fn diagnostics_resource_forecast(Ws(runtime): Ws) -> Re
         )?;
         serde_json::to_value(ResourceForecastBody {
             workspace_id: &workspace_id,
-            configured_mode: &settings.mode,
+            configured_mode: settings.mode.as_str(),
             host: run_read(&runtime, RunCommand::host_capacity())?,
             admit_cpu_percent: settings.admit_cpu_percent,
             admit_memory_percent: orbit_config::AUTO_CONCURRENCY_ADMIT_MEMORY_PERCENT,

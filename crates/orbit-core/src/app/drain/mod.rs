@@ -19,6 +19,7 @@ pub use inspection::{accuracy, hydrate, readiness, settlements};
 pub use submission::pull;
 pub(crate) use tool::{prepare_input, tool};
 // Surface re-exports: what the CLI, dashboard and composition name from this subject.
+pub use crate::unit::backlog_forecast::BacklogForecastHistory;
 pub use crate::unit::distributed::{
     FollowerRunObserver, LeafHydrationOutcome, LeafHydrationRequest, PULL_START_CONFLICT_ARG_IDS,
     PULL_START_HOST_REQUIRES_ARG_ID, PullStartOptionsSupplied, WorkspacePullRequest,

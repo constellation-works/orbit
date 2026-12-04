@@ -1,12 +1,31 @@
+use orbit_common::OrbitError;
 use orbit_core::app::plugin::host_plugin_rows;
+use orbit_core::app::workspace::Opening;
 use orbit_core::app::workspace::{
     WorkspaceAuthorityAdoption, adopt_workspace_layout_authority, verify_workspace_layout_authority,
 };
+use orbit_registry::{MachineIdentityState, inspect_machine_identity, workspace_registry};
 use orbit_runtime::context::ActorIdentity;
+use orbit_runtime::{
+    OrbitRuntimeRoots, ResolvedOrbitRoots, WorkspaceRuntimeBinding,
+    managed_workspace_selector_from_env,
+};
+use orbit_store::maintenance::task_registry::workspace_config_path;
 use orbit_types::plugin::InstalledPlugin;
+use orbit_types::workspace::{Workspace, WorkspaceCheckout, WorkspaceRegistry, WorkspaceStatus};
+use serde_json::Value;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
-use super::selection::*;
-use super::*;
+use super::selection::{
+    CliWorkspaceTarget, RuntimeOpenInputs, attach_registry_context, bootstrap_workspace_root_hint,
+    canonical_path, checkout_root_hint, cli_tool_bind_inputs, cli_workspace_selector,
+    global_root_for, inactive_cli_workspace, load_registry_for_selector_resolution,
+    local_root_for_runtime_open, registered_checkout_for_shared_root, replica_owner_for_binding,
+    replica_owner_for_checkout, resolve_cli_workspace_binding, resolve_cli_workspace_target,
+    retry_pipeline_worker_bootstrap, same_cli_checkout, select_workspace_for_cwd_and_roots,
+    set_input_workspace, sync_task_prefix_for_identity, workspace_root_hint,
+};
 
 /// The layered runtime configuration file, read from both `global_root` and
 /// the checkout's `.orbit` directory (`orbit_config::ConfigRoots`).
@@ -34,20 +53,6 @@ pub struct ResolvedWorkspaceSelection {
     pub local_root: PathBuf,
 }
 
-/// Freshness stamp for the inputs [`RegisteredRuntimeFactory`] reads while it
-/// composes a runtime for one registered checkout.
-///
-/// Size and modification time, not content: the point is for a long-lived host
-/// that keeps a built runtime to notice an edit without re-opening anything. A
-/// caller that also compares the registry records it resolved (as the MCP
-/// server does) covers same-size edits to those records; the stamp covers the
-/// remaining composition inputs — the rest of the workspace registry file,
-/// the host registry that supplies serving-host operating systems, the
-/// checkout's own `config.yaml` task binding, and both `config.toml` layers
-/// the runtime settings (crews, default crew, execution policy, this
-/// machine's `[machine]` identity, and the workspace `[plugin_enablement]`
-/// toggles) are resolved from at open — plus the host plugin rows, which
-/// decide the plugin tool surface and live in the plugin store, not a file.
 /// Stat-based fingerprint of the layered `config.toml` files a runtime's
 /// settings are resolved from: the global `config.toml` and the workspace
 /// `.orbit/config.toml`.
@@ -80,6 +85,20 @@ impl ConfigLayerStamp {
     }
 }
 
+/// Freshness stamp for the inputs [`RegisteredRuntimeFactory`] reads while it
+/// composes a runtime for one registered checkout.
+///
+/// Size and modification time, not content: the point is for a long-lived host
+/// that keeps a built runtime to notice an edit without re-opening anything. A
+/// caller that also compares the registry records it resolved (as the MCP
+/// server does) covers same-size edits to those records; the stamp covers the
+/// remaining composition inputs — the rest of the workspace registry file,
+/// the host registry that supplies serving-host operating systems, the
+/// checkout's own `config.yaml` task binding, and both `config.toml` layers
+/// the runtime settings (crews, default crew, execution policy, this
+/// machine's `[machine]` identity, and the workspace `[plugin_enablement]`
+/// toggles) are resolved from at open — plus the host plugin rows, which
+/// decide the plugin tool surface and live in the plugin store, not a file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RegisteredRuntimeStamp {
     registry: FileStamp,
@@ -192,7 +211,8 @@ impl RegisteredRuntimeFactory {
         cwd: &Path,
         root_override: Option<&Path>,
     ) -> Result<OrbitRuntimeRoots, OrbitError> {
-        let hint = workspace_root_hint(cwd);
+        let env = orbit_core::app::host::composition_env();
+        let hint = workspace_root_hint(&env, cwd);
         Opening::resolve_roots_for_cwd(cwd, root_override, hint.as_ref())
     }
 
@@ -200,7 +220,8 @@ impl RegisteredRuntimeFactory {
         cwd: &Path,
         root_override: Option<&Path>,
     ) -> Result<OrbitRuntimeRoots, OrbitError> {
-        let hint = bootstrap_workspace_root_hint(cwd);
+        let env = orbit_core::app::host::composition_env();
+        let hint = bootstrap_workspace_root_hint(&env, cwd);
         Opening::resolve_bootstrap_roots_for_cwd(cwd, root_override, hint.as_ref())
     }
 
@@ -208,9 +229,10 @@ impl RegisteredRuntimeFactory {
         cwd: &Path,
         root_override: Option<&Path>,
     ) -> Result<Option<ResolvedOrbitRoots>, OrbitError> {
-        let hint = workspace_root_hint(cwd);
+        let env = orbit_core::app::host::composition_env();
+        let hint = workspace_root_hint(&env, cwd);
         orbit_runtime::try_resolve_initialized_roots_with_hint(
-            &orbit_core::app::host::composition_env(),
+            &env,
             cwd,
             root_override,
             hint.as_ref(),
@@ -240,12 +262,9 @@ impl RegisteredRuntimeFactory {
     pub fn try_resolve_initialized_cwd_roots(
         cwd: &Path,
     ) -> Result<Option<ResolvedOrbitRoots>, OrbitError> {
-        let hint = workspace_root_hint(cwd);
-        orbit_runtime::try_resolve_initialized_cwd_roots_with_hint(
-            &orbit_core::app::host::composition_env(),
-            cwd,
-            hint.as_ref(),
-        )
+        let env = orbit_core::app::host::composition_env();
+        let hint = workspace_root_hint(&env, cwd);
+        orbit_runtime::try_resolve_initialized_cwd_roots_with_hint(&env, cwd, hint.as_ref())
     }
 
     /// Bootstrap a CLI runtime from `--root` and/or `--workspace`.
@@ -312,28 +331,11 @@ impl RegisteredRuntimeFactory {
         .map(|opened| command_core(opened, actor))
     }
 
-    /// Plugin inspection uses a registered checkout when one is selected by
-    /// cwd or `--workspace`, otherwise it reads only the host's plugin state.
-    /// An unregistered cwd must never become a workspace as a side effect.
-    pub fn initialize_plugin_read_only_with_overrides(
-        root_override: Option<&Path>,
-        workspace_selector: Option<&str>,
-        actor: ActorIdentity,
-    ) -> Result<orbit_core::Core, OrbitError> {
-        Self::initialize_with_overrides_mode(
-            root_override,
-            workspace_selector,
-            OpenAccess::ReadOnly,
-            true,
-        )
-        .map(|opened| command_core(opened, actor))
-    }
-
-    /// Host-scoped inspection uses a registered checkout when one is selected
-    /// by cwd or `--workspace`, otherwise it reads host state from the global
-    /// root. An unregistered cwd must never become a workspace as a side
-    /// effect, and a foreign-generation join must not open the shared unbound
-    /// task partition for it [ORB-19676].
+    /// Host-scoped and plugin inspection use a registered checkout when one is
+    /// selected by cwd or `--workspace`, otherwise they read host state from
+    /// the global root. An unregistered cwd must never become a workspace as a
+    /// side effect, and a foreign-generation join must not open the shared
+    /// unbound task partition for it [ORB-19676].
     pub fn initialize_host_read_only_with_overrides(
         root_override: Option<&Path>,
         workspace_selector: Option<&str>,
@@ -353,9 +355,8 @@ impl RegisteredRuntimeFactory {
         global_root: &Path,
         workspace: &Workspace,
         checkout: &WorkspaceCheckout,
-        host_lifetime: HostLifetime,
     ) -> Result<orbit_core::Core, OrbitError> {
-        Self::open_registered_checkout_for(global_root, workspace, checkout, host_lifetime)
+        Self::open_registered_checkout_for(global_root, workspace, checkout)
             .map(Opening::into_service_core)
     }
 
@@ -382,16 +383,9 @@ impl RegisteredRuntimeFactory {
         shared_root: &Path,
         local_root: &Path,
         binding: WorkspaceRuntimeBinding,
-        host_lifetime: HostLifetime,
     ) -> Result<orbit_core::Core, OrbitError> {
-        Self::open_resolved_checkout_for(
-            global_root,
-            shared_root,
-            local_root,
-            binding,
-            host_lifetime,
-        )
-        .map(Opening::into_service_core)
+        Self::open_resolved_checkout_for(global_root, shared_root, local_root, binding)
+            .map(Opening::into_service_core)
     }
 
     /// Open a resolved checkout write-free, as an inspection report needs it:
@@ -489,7 +483,6 @@ impl RegisteredRuntimeFactory {
                     global_root,
                     workspace,
                     checkout,
-                    HostLifetime::ShortLived,
                     &identity,
                     Some(&registry),
                 )
@@ -562,11 +555,9 @@ impl RegisteredRuntimeFactory {
         claimed: &Path,
     ) -> Result<WorkspaceAuthorityAdoption, OrbitError> {
         let inputs = RuntimeOpenInputs::read(global_root)?;
-        let registered = registered_checkout_for_shared_root(
-            &inputs.registry,
-            &canonical_or_original(shared_root),
-        )
-        .is_some();
+        let registered =
+            registered_checkout_for_shared_root(&inputs.registry, &canonical_path(shared_root))
+                .is_some();
         adopt_workspace_layout_authority(global_root, shared_root, claimed, registered)
     }
 
@@ -581,7 +572,7 @@ impl RegisteredRuntimeFactory {
         let inputs = RuntimeOpenInputs::read(&roots.global_root)?;
         let registered = registered_checkout_for_shared_root(
             &inputs.registry,
-            &canonical_or_original(&roots.shared_root),
+            &canonical_path(&roots.shared_root),
         );
         let binding = registered
             .map(|(workspace, checkout)| workspace_runtime_binding(workspace, checkout))
@@ -591,7 +582,7 @@ impl RegisteredRuntimeFactory {
         let replica_owner =
             registered.and_then(|(_, checkout)| replica_owner_for_checkout(checkout));
         let runtime = match binding {
-            Some(binding) => Opening::bound(&roots, binding, HostLifetime::ShortLived, task_prefix),
+            Some(binding) => Opening::bound(&roots, binding, task_prefix),
             None => Opening::unbound(&roots, task_prefix),
         }?;
         Ok(attach_registry_context(
@@ -607,12 +598,7 @@ impl RegisteredRuntimeFactory {
         workspace: &Workspace,
         checkout: &WorkspaceCheckout,
     ) -> Result<Opening, OrbitError> {
-        Self::open_registered_checkout_for(
-            global_root,
-            workspace,
-            checkout,
-            HostLifetime::ShortLived,
-        )
+        Self::open_registered_checkout_for(global_root, workspace, checkout)
     }
 
     /// Open a registered checkout for an observation command without stale-run
@@ -664,6 +650,7 @@ impl RegisteredRuntimeFactory {
         host_fallback: bool,
     ) -> Result<Opening, OrbitError> {
         let read_only = access != OpenAccess::Write;
+        let env = orbit_core::app::host::composition_env();
         let explicit_selector = workspace_selector
             .map(str::trim)
             .filter(|value| !value.is_empty())
@@ -672,7 +659,7 @@ impl RegisteredRuntimeFactory {
             if root_override.is_some() {
                 None
             } else {
-                managed_workspace_selector_from_env(&orbit_core::app::host::composition_env())
+                managed_workspace_selector_from_env(&env)
             }
         });
         let Some(selector) = selector else {
@@ -683,11 +670,9 @@ impl RegisteredRuntimeFactory {
             // before; the error surfaces from the re-read once roots resolve.
             let preloaded = match root_override {
                 Some(_) => None,
-                None => {
-                    orbit_runtime::resolve_global_root(&orbit_core::app::host::composition_env())
-                        .and_then(|global_root| RuntimeOpenInputs::read(&global_root))
-                        .ok()
-                }
+                None => orbit_runtime::resolve_global_root(&env)
+                    .and_then(|global_root| RuntimeOpenInputs::read(&global_root))
+                    .ok(),
             };
             let hint = preloaded
                 .as_ref()
@@ -698,8 +683,7 @@ impl RegisteredRuntimeFactory {
             let host_root = preloaded.as_ref().filter(|inputs| {
                 host_fallback
                     && hint.is_none()
-                    && canonical_or_original(&cwd.join(".orbit"))
-                        == canonical_or_original(&inputs.global_root)
+                    && canonical_path(&cwd.join(".orbit")) == canonical_path(&inputs.global_root)
             });
             let mut roots = if let Some(inputs) = host_root {
                 OrbitRuntimeRoots {
@@ -792,7 +776,6 @@ impl RegisteredRuntimeFactory {
                 &selected.workspace,
                 &selected.checkout,
                 &local_root,
-                HostLifetime::ShortLived,
                 &identity,
                 Some(&registry),
             )
@@ -803,7 +786,6 @@ impl RegisteredRuntimeFactory {
         global_root: &Path,
         workspace: &Workspace,
         checkout: &WorkspaceCheckout,
-        host_lifetime: HostLifetime,
     ) -> Result<Opening, OrbitError> {
         // One identity read serves both the task-prefix projection and the
         // automation machine identity; a long-lived host opens enough runtimes
@@ -813,7 +795,6 @@ impl RegisteredRuntimeFactory {
             global_root,
             workspace,
             checkout,
-            host_lifetime,
             &identity,
             None,
         )
@@ -829,7 +810,6 @@ impl RegisteredRuntimeFactory {
         global_root: &Path,
         workspace: &Workspace,
         checkout: &WorkspaceCheckout,
-        host_lifetime: HostLifetime,
         identity: &MachineIdentityState,
         registry: Option<&WorkspaceRegistry>,
     ) -> Result<Opening, OrbitError> {
@@ -838,7 +818,6 @@ impl RegisteredRuntimeFactory {
             workspace,
             checkout,
             &checkout.orbit_dir,
-            host_lifetime,
             identity,
             registry,
         )
@@ -855,7 +834,6 @@ impl RegisteredRuntimeFactory {
         workspace: &Workspace,
         checkout: &WorkspaceCheckout,
         local_root: &Path,
-        host_lifetime: HostLifetime,
         identity: &MachineIdentityState,
         registry: Option<&WorkspaceRegistry>,
     ) -> Result<Opening, OrbitError> {
@@ -869,7 +847,6 @@ impl RegisteredRuntimeFactory {
                 local_root: local_root.to_path_buf(),
             },
             binding,
-            host_lifetime,
             sync_task_prefix_for_identity(identity),
         )
         .map(|runtime| {
@@ -919,7 +896,6 @@ impl RegisteredRuntimeFactory {
         shared_root: &Path,
         local_root: &Path,
         binding: WorkspaceRuntimeBinding,
-        host_lifetime: HostLifetime,
     ) -> Result<Opening, OrbitError> {
         crate::workspace_rebind::refuse_pending_checkout_rebind(global_root, shared_root)?;
         let identity = inspect_machine_identity(global_root)?;
@@ -931,7 +907,6 @@ impl RegisteredRuntimeFactory {
                 local_root: local_root.to_path_buf(),
             },
             binding,
-            host_lifetime,
             sync_task_prefix_for_identity(&identity),
         )
         .map(|runtime| {

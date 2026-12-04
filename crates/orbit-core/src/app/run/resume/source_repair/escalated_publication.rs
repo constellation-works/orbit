@@ -23,14 +23,10 @@ use orbit_types::task::{
     ACCEPTANCE_CRITERIA_DOCUMENT, DESCRIPTION_DOCUMENT, TASK_FIELDS_UPDATED_EVENT,
     task_fields_updated_documents,
 };
-use orbit_types::workflow::FailureActivityCheckpoint;
+use orbit_types::workflow::{FailureActivityCheckpoint, FailureHandoffDecision};
 
 use super::*;
 use crate::app::task;
-
-/// The failure-handoff decisions that keep a pipeline-published PR open.
-const KEPT_PUBLICATION_DECISIONS: [&str; 2] =
-    ["review_completion_failure", "landing_review_failure"];
 
 /// Check local escalated/pipeline publication requeue preconditions without
 /// contacting remotes or the forge.
@@ -199,7 +195,8 @@ fn validate_failure_handoff_receipt(
 ) -> Result<(), OrbitError> {
     let output = &receipt.output;
     if receipt.activity_name != "pr_failure_handoff"
-        || !KEPT_PUBLICATION_DECISIONS.contains(&field(output, "decision")?)
+        || !FailureHandoffDecision::from_output(output)
+            .is_some_and(FailureHandoffDecision::keeps_pipeline_publication)
         || output.get("candidate_preserved").and_then(Value::as_bool) != Some(true)
         || field(output, "failed_step_id")? != receipt.failed_step_id
     {

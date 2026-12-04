@@ -442,6 +442,16 @@ fn allocation_admission_isolated(test: &str) -> bool {
     test_env::assert_child_test_passed(test, output.status, output.stdout, output.stderr);
     false
 }
+
+/// The task-reservation repository over `store`, for a workspace bound
+/// under `root`: reservation SQL is reachable only through it.
+fn reservation_repository(root: &Path, store: Store) -> orbit_store::TaskReservationRepository {
+    let registry = registry_at(root);
+    let binding = bind(&registry, root, PARTITION_ID);
+    workspace_coordinated_backends(registry, binding.partition_id, store)
+        .expect("compose")
+        .reservation
+}
 fn registry_at(root: &Path) -> TaskRegistryStore {
     TaskRegistryStore::open(&task_registry_path(root)).unwrap()
 }

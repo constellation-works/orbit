@@ -237,9 +237,10 @@ impl_test_host! {
                 repo_root: Some(self.repo.to_string_lossy().into_owned()),
                 // Unset means the shipped default, as on a host without configuration.
                 worktree_reclaim_patterns: self.reclaim_patterns.clone().unwrap_or_else(|| {
-                    ["target", ".orbit/tmp/*-target", ".orbit/tmp/base-wt"]
-                        .map(String::from)
-                        .to_vec()
+                    orbit_types::workspace::DEFAULT_WORKTREE_RECLAIM_PATTERNS
+                        .iter()
+                        .map(|pattern| (*pattern).to_string())
+                        .collect()
                 }),
                 pr_config: self.pr_config.lock().unwrap().clone(),
                 ..orbit_engine::RunSettings::default()

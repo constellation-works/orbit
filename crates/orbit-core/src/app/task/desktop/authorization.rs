@@ -11,7 +11,7 @@ use super::validation::{criteria, invalid};
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::ensure_status_change_allowed;
-use crate::app::task::{TaskJobPort, TaskUpdateParams};
+use crate::app::task::{TaskRunReadPort, TaskUpdateParams};
 
 fn desktop_tool_allowed(session: &ToolSessionContext, name: &str) -> Result<(), OrbitError> {
     let operation = governed_tool(name).ok_or_else(|| invalid("unknown governed operation"))?;

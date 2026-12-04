@@ -95,7 +95,6 @@ use orbit_store::compose::WorkspaceTaskBackends;
 use orbit_store::compose::ensure_sqlite_store_ready;
 use orbit_store::compose::workspace_coordinated_backends;
 use orbit_store::compose::workspace_session_log_store;
-use orbit_store::compose::workspace_task_backends;
 use orbit_store::contract::ActiveTaskReservation;
 use orbit_store::contract::AdmissionIdentity;
 use orbit_store::contract::AdmissionLookup;

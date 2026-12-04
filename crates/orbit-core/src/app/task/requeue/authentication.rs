@@ -12,8 +12,8 @@ use super::candidate::{
 use super::operator::unsettled_run;
 use super::{HandoffReceipt, operator_discard_hint};
 use crate::OrbitRuntime;
-use crate::app::task::TaskJobPort;
 use crate::app::task::authoritative_recovery_outcome;
+use crate::app::task::{TaskPublicationPort, TaskRunReadPort};
 use crate::application::contracts::ConflictSourceRepairRoute;
 
 /// Authenticate a plain blocked/review-to-backlog status update without a

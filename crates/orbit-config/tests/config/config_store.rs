@@ -262,7 +262,7 @@ fn review_timing_writes_remain_readable_by_previous_readers() {
             if existing {
                 assert!(text.contains("# operator note") && text.contains("# keep this"));
             }
-            assert_eq!(roots.load().snapshot.review_timing, canonical);
+            assert_eq!(roots.load().snapshot.review_timing.as_str(), canonical);
             let saved = std::fs::read(&path).expect("review timing write round trip");
             store.save().expect("review timing write round trip");
             assert_eq!(

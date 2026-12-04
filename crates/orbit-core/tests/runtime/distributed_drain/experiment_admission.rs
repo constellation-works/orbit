@@ -90,8 +90,7 @@ fn ended_experiments_change_fresh_claims_but_not_captured_workers() {
                         tx,
                         &owner.workspace_id().unwrap(),
                         task,
-                        true,
-                        true,
+                        orbit_core::app::experiment::AssignmentMode::AdmitEnabled,
                         &|records, _, _| {
                             let record = records
                                 .iter()
@@ -512,8 +511,7 @@ fn owner_disable_suppresses_claimed_memory_delivery() {
                 tx,
                 &owner.workspace_id().unwrap(),
                 task,
-                true,
-                true,
+                orbit_core::app::experiment::AssignmentMode::AdmitEnabled,
                 &|records, _, _| {
                     let record = records
                         .iter()

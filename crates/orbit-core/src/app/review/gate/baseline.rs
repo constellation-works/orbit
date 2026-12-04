@@ -574,20 +574,17 @@ pub(super) fn record_known_red(
                             task_id,
                             TaskRecordUpdateParams {
                                 actor: "system".into(),
-                                append_history: vec![TaskHistoryEntry {
-                                    at: Utc::now(),
-                                    by: "system".to_string(),
-                                    event: KNOWN_RED_VALIDATION_EVENT.to_string(),
-                                    note: Some(note.clone()),
-                                    from_status: None,
-                                    to_status: None,
-                                    operation_id: None,
-                                    decision: Some(TaskDecision::KnownRedValidation(
-                                        record.clone(),
+                                append_history: vec![
+                                    TaskHistoryEntry::new(
+                                        Utc::now(),
+                                        "system",
+                                        KNOWN_RED_VALIDATION_EVENT,
+                                    )
+                                    .with_note(Some(note.clone()))
+                                    .with_decision(Some(
+                                        TaskDecision::KnownRedValidation(record.clone()),
                                     )),
-                                    surface: None,
-                                    caller: None,
-                                }],
+                                ],
                                 ..Default::default()
                             },
                         )?;

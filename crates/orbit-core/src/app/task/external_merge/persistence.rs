@@ -13,7 +13,9 @@ use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::EXTERNAL_MERGE_SETTLED_EVENT;
 use crate::app::task::SYSTEM_ACTOR_LABEL;
-use crate::app::task::{TaskJobPort, TaskRecordUpdateParams, TaskRecords, TaskWorkspaceAutoPort};
+use crate::app::task::{
+    TaskRecordUpdateParams, TaskRecords, TaskRunReadPort, TaskWorkspaceAutoPort,
+};
 use crate::runtime::task_pr_forge::MergedPullRequest;
 
 /// What a settlement's landing note records besides the merge.

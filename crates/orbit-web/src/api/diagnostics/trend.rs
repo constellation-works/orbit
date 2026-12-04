@@ -660,14 +660,18 @@ where
 }
 
 /// Mean and median of `values`, or null when there are none. An even median
-/// is the mean of the two central values.
-pub(super) fn average(values: impl Iterator<Item = u64>) -> (Value, Value) {
-    let mut values: Vec<u64> = values.collect();
+/// is the mean of the two central values. Accepts any integer width via
+/// `Into<i128>` so `u64` and `i64` (whose `net` can be negative) share it.
+pub(super) fn average<T>(values: impl Iterator<Item = T>) -> (Value, Value)
+where
+    T: Into<i128>,
+{
+    let mut values: Vec<i128> = values.map(Into::into).collect();
     let n = values.len();
     if n == 0 {
         return (Value::Null, Value::Null);
     }
-    let sum: u128 = values.iter().map(|value| u128::from(*value)).sum();
+    let sum: i128 = values.iter().sum();
     values.sort_unstable();
     let median = if n % 2 == 1 {
         values[n / 2] as f64

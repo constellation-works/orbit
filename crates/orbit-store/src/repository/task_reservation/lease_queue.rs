@@ -16,7 +16,7 @@
 use chrono::{DateTime, Duration, Utc};
 use orbit_common::OrbitError;
 use orbit_common::storage::sqlite::sqlite_store_error;
-use rusqlite::{TransactionBehavior, params};
+use rusqlite::params;
 use serde_json::json;
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
@@ -26,12 +26,13 @@ use super::leases::{LEASE_COLUMNS, lease_row, load_lease};
 use super::notices::{self, LeaseOverlapNotice};
 use super::rows::{LEASE_ROWS, expire_leases, serialize_string_list, visit_reservation_conflicts};
 use super::{reservation_scope_clause, unique_row_id};
+use crate::Store;
 use crate::contract::{
     LeaseDeadlock, LeaseExpandParams, LeaseExpandResult, LeaseMode, LeasePriority, LeaseQueueGrant,
     LeaseQueueGrantParams, LeaseQueueGrantResult, LeaseQueueKind, LeaseRecord, TaskLockConflict,
     TaskReservationScope,
 };
-use crate::{Store, StoreTx};
+use crate::store::Tx;
 
 /// JSON `null`, the fixed token answer's `deadlock` value. A real cycle
 /// replaces those four bytes and spends the rest of the expansion's
@@ -63,15 +64,15 @@ impl Store {
     /// can close a deadlock cycle the queueing expansion did not (a lease
     /// gains a path another expansion waits on while still waiting on the
     /// first lease), so any cycle present after the pass is broken.
-    pub fn grant_queued_leases(
+    pub(crate) fn grant_queued_leases(
         &self,
         params: &LeaseQueueGrantParams,
     ) -> Result<LeaseQueueGrantResult, OrbitError> {
-        self.with_transaction_behavior(TransactionBehavior::Immediate, |tx| {
+        self.write(|tx| {
             let dir = params.workspace_orbit_dir.as_str();
             let workspace_id = params.workspace_id.as_deref();
             let expired_leases = expire_leases(tx, dir, workspace_id, &crate::now_string())?;
-            let lock_modes = tx.lock_modes.clone();
+            let lock_modes = tx.lock_modes().clone();
             let mut waiting: Vec<Vec<String>> = Vec::new();
             let mut granted = Vec::new();
             for entry in load_queue(tx, dir, workspace_id, params.aging_minutes)? {
@@ -138,11 +139,11 @@ impl Store {
     /// Add selectors to a granted lease. An advisory lease takes them all; a
     /// hard lease takes the free ones and queues the rest as an expansion,
     /// keeping what it holds, then any deadlock this closes is broken.
-    pub fn expand_lease(
+    pub(crate) fn expand_lease(
         &self,
         params: &LeaseExpandParams,
     ) -> Result<LeaseExpandResult, OrbitError> {
-        self.with_transaction_behavior(TransactionBehavior::Immediate, |tx| {
+        self.write(|tx| {
             let dir = params.workspace_orbit_dir.as_str();
             let workspace_id = params.workspace_id.as_deref();
             let now = crate::now_string();
@@ -301,7 +302,7 @@ fn effective_rank(
 
 /// Every active waiting request and expansion, in queue order.
 fn load_queue(
-    tx: &StoreTx<'_>,
+    tx: &Tx<'_>,
     workspace_orbit_dir: &str,
     workspace_id: Option<&str>,
     aging_minutes: u32,
@@ -319,7 +320,7 @@ fn load_queue(
            AND queued_files_json IS NOT NULL",
         reservation_scope_clause(TaskReservationScope::Files, workspace_id),
     );
-    let mut stmt = tx.tx.prepare(&sql).map_err(sqlite_store_error)?;
+    let mut stmt = tx.connection().prepare(&sql).map_err(sqlite_store_error)?;
     let rows = stmt
         .query_map(
             params![workspace_id, workspace_orbit_dir, now_text],
@@ -359,7 +360,7 @@ fn load_queue(
 /// Every waiting entry is older than a new request, so an equal rank is ahead
 /// of it.
 pub(super) fn visit_queued_ahead_of_request(
-    tx: &StoreTx<'_>,
+    tx: &Tx<'_>,
     workspace_orbit_dir: &str,
     workspace_id: Option<&str>,
     aging_minutes: u32,
@@ -368,7 +369,7 @@ pub(super) fn visit_queued_ahead_of_request(
     visit: &mut dyn FnMut(String),
 ) -> Result<(), OrbitError> {
     let rank = priority_rank(priority);
-    let lock_modes = tx.lock_modes.clone();
+    let lock_modes = tx.lock_modes().clone();
     for entry in load_queue(tx, workspace_orbit_dir, workspace_id, aging_minutes)? {
         if entry.rank >= rank
             && lock_modes.footprints_block(selectors, &entry.record.queued_selectors)
@@ -381,7 +382,7 @@ pub(super) fn visit_queued_ahead_of_request(
 
 /// A waiting lease's 1-based position in the queue.
 pub(super) fn queue_position(
-    tx: &StoreTx<'_>,
+    tx: &Tx<'_>,
     workspace_orbit_dir: &str,
     workspace_id: Option<&str>,
     aging_minutes: u32,
@@ -398,7 +399,7 @@ pub(super) fn queue_position(
 /// Hand `visit` each task reservation and hard lease, other than `lease_id`
 /// itself, holding any of `selectors`.
 fn visit_holder_conflicts(
-    tx: &mut StoreTx<'_>,
+    tx: &Tx<'_>,
     workspace_orbit_dir: &str,
     workspace_id: Option<&str>,
     selectors: &[String],
@@ -423,7 +424,7 @@ fn visit_holder_conflicts(
 /// Write a lease's held and waiting selectors. An empty `queued` clears the
 /// queue columns; otherwise `kind` and `queued_at` say what waits since when.
 fn store_lease_surface(
-    tx: &StoreTx<'_>,
+    tx: &Tx<'_>,
     lease_id: &str,
     held: &[String],
     queued: &[String],
@@ -439,7 +440,7 @@ fn store_lease_surface(
             Some(kind.as_str()),
         )
     };
-    tx.tx
+    tx.connection()
         .execute(
             "UPDATE task_reservations
              SET files_json = ?2,
@@ -464,7 +465,7 @@ fn store_lease_surface(
 /// The `granted` notice and the `overlap` notices other leases get when
 /// `lease` gains `selectors`.
 fn notify_grant(
-    tx: &StoreTx<'_>,
+    tx: &Tx<'_>,
     workspace_orbit_dir: &str,
     workspace_id: Option<&str>,
     lease: &LeaseRecord,
@@ -567,12 +568,12 @@ fn find_cycle(edges: &[Vec<usize>]) -> Option<Vec<usize>> {
 /// itself. Each cycle loses the expansion ranked last in queue order: the
 /// lowest effective priority, then the youngest.
 fn break_deadlocks(
-    tx: &StoreTx<'_>,
+    tx: &Tx<'_>,
     workspace_orbit_dir: &str,
     workspace_id: Option<&str>,
     aging_minutes: u32,
 ) -> Result<Vec<LeaseDeadlock>, OrbitError> {
-    let lock_modes = tx.lock_modes.clone();
+    let lock_modes = tx.lock_modes().clone();
     let mut refused = Vec::new();
     loop {
         let expansions = load_queue(tx, workspace_orbit_dir, workspace_id, aging_minutes)?
@@ -684,10 +685,7 @@ fn bound_deadlock_answer(
     Ok((conflicts, holders_truncated || trimmed))
 }
 
-fn append_deadlock_notices(
-    tx: &StoreTx<'_>,
-    deadlocks: &[LeaseDeadlock],
-) -> Result<(), OrbitError> {
+fn append_deadlock_notices(tx: &Tx<'_>, deadlocks: &[LeaseDeadlock]) -> Result<(), OrbitError> {
     for deadlock in deadlocks {
         notices::append_lease_notice(
             tx,

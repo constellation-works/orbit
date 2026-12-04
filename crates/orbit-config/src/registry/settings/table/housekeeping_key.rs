@@ -12,7 +12,7 @@ macro_rules! with_housekeeping_keys {
         allowed: each_of(&orbit_types::tool::McpToolset::SELECTION_NAMES),
         resolve: |raw: Option<Vec<String>>| resolve_mcp_toolsets(raw),
     },
-    machine_mcp_role: Option<String> => String {
+    machine_mcp_role: Option<orbit_types::tool::McpRole> => String {
         key: "machine.mcp.role", value_type: "string",
         description: "Default MCP role orbit mcp serve and listen serve; unset serves the default surface.",
         section: ConfigSection::Machine, order: 86,

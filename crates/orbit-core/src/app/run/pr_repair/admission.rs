@@ -125,18 +125,10 @@ pub(crate) fn admit_pr_auto_fix(
             rt.engine_host().apply_task_automation_update(
                 primary,
                 TaskAutomationUpdate {
-                    append_history: vec![TaskHistoryEntry {
-                        at: Utc::now(),
-                        by: "system".to_string(),
-                        event: PR_AUTO_FIX_ADMITTED_EVENT.to_string(),
-                        note: Some(note),
-                        from_status: None,
-                        to_status: None,
-                        operation_id: None,
-                        decision: None,
-                        surface: None,
-                        caller: None,
-                    }],
+                    append_history: vec![
+                        TaskHistoryEntry::new(Utc::now(), "system", PR_AUTO_FIX_ADMITTED_EVENT)
+                            .with_note(Some(note)),
+                    ],
                     ..TaskAutomationUpdate::default()
                 },
             )?;
@@ -183,18 +175,14 @@ pub(crate) fn admit_pr_infrastructure(
             rt.engine_host().apply_task_automation_update(
                 primary,
                 TaskAutomationUpdate {
-                    append_history: vec![TaskHistoryEntry {
-                        at: Utc::now(),
-                        by: "system".into(),
-                        event: PR_INFRASTRUCTURE_RESERVED_EVENT.into(),
-                        note: Some(note),
-                        from_status: None,
-                        to_status: None,
-                        operation_id: None,
-                        decision: None,
-                        surface: None,
-                        caller: None,
-                    }],
+                    append_history: vec![
+                        TaskHistoryEntry::new(
+                            Utc::now(),
+                            "system",
+                            PR_INFRASTRUCTURE_RESERVED_EVENT,
+                        )
+                        .with_note(Some(note)),
+                    ],
                     ..TaskAutomationUpdate::default()
                 },
             )?;
@@ -313,21 +301,13 @@ fn reserve_pr_base_update(
             rt.engine_host().apply_task_automation_update(
                 primary,
                 TaskAutomationUpdate {
-                    append_history: vec![TaskHistoryEntry {
-                        at: Utc::now(),
-                        by: "system".into(),
-                        event: PR_BASE_UPDATE_RESERVED_EVENT.into(),
-                        note: Some(
-                            serde_json::to_string(request)
-                                .map_err(|e| OrbitError::Execution(e.to_string()))?,
-                        ),
-                        from_status: None,
-                        to_status: None,
-                        operation_id: None,
-                        decision: None,
-                        surface: None,
-                        caller: None,
-                    }],
+                    append_history: vec![
+                        TaskHistoryEntry::new(Utc::now(), "system", PR_BASE_UPDATE_RESERVED_EVENT)
+                            .with_note(Some(
+                                serde_json::to_string(request)
+                                    .map_err(|e| OrbitError::Execution(e.to_string()))?,
+                            )),
+                    ],
                     ..Default::default()
                 },
             )?;

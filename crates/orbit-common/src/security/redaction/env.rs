@@ -185,7 +185,7 @@ fn collect_sensitive_env_values(env: &crate::Env) -> Vec<String> {
 /// escape sequences. A blob or tracing field serialized before redaction no
 /// longer contains the raw value, so those bodies have to be substitutes too.
 /// Identical encodings are stored once.
-fn sensitive_value_forms(value: String) -> Vec<String> {
+pub(super) fn sensitive_value_forms(value: String) -> Vec<String> {
     let mut forms = Vec::with_capacity(3);
     for encoded in [json_string_body(&value), debug_string_body(&value)]
         .into_iter()

@@ -12,6 +12,30 @@ use super::TaskCommitBoundary;
 use super::review::known_red_validation;
 use crate::contract::*;
 
+#[derive(serde::Deserialize)]
+struct NoDiffVerifierReport {
+    task_id: String,
+    job_run_id: String,
+    base_sha: String,
+    decision: NoDiffDecision,
+    #[serde(default)]
+    already_resolved_evidence: Option<AlreadyResolvedSelectors>,
+}
+
+#[derive(serde::Deserialize)]
+struct AlreadyResolvedSelectors {
+    selectors: Vec<String>,
+}
+
+#[derive(serde::Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum NoDiffDecision {
+    VerifiedNoDiff,
+    VerifiedAlreadyLanded,
+    VerifiedAlreadyResolved,
+    SkippedNoDiffExpected,
+}
+
 impl TaskCommitBoundary {
     pub(super) fn artifact_bytes(
         &self,
@@ -136,43 +160,36 @@ impl TaskCommitBoundary {
         }
         let mut no_diff_expected = false;
         if let HandoffDelivery::NoDiff { evidence } = &handoff.candidate.delivery {
-            let report: serde_json::Value =
+            let report: NoDiffVerifierReport =
                 serde_json::from_slice(&self.artifact_bytes(&handoff.task_id, evidence)?)
                     .map_err(|e| invalid(&format!("invalid NoDiff verifier report: {e}")))?;
             if handoff.candidate.candidate != handoff.candidate.base
                 || !handoff.footprint_widening.is_empty()
-                || report["task_id"] != handoff.task_id
-                || report["job_run_id"] != handoff.run_id
-                || report["base_sha"] != handoff.candidate.base.commit
-                || !matches!(
-                    report["decision"].as_str(),
-                    Some(
-                        "verified_no_diff"
-                            | "verified_already_landed"
-                            | "verified_already_resolved"
-                            | "skipped_no_diff_expected"
-                    )
-                )
+                || report.task_id != handoff.task_id
+                || report.job_run_id != handoff.run_id
+                || report.base_sha != handoff.candidate.base.commit
             {
                 return Err(invalid("NoDiff verifier report identity or base mismatch"));
             }
-            if report["decision"] == "skipped_no_diff_expected"
-                && !report["already_resolved_evidence"].is_null()
+            if report.decision == NoDiffDecision::SkippedNoDiffExpected
+                && report.already_resolved_evidence.is_some()
             {
                 return Err(invalid(
                     "NoDiff skip cannot carry already-resolved selectors",
                 ));
             }
-            if report["decision"] == "verified_already_resolved"
+            if report.decision == NoDiffDecision::VerifiedAlreadyResolved
                 || (matches!(
-                    report["decision"].as_str(),
-                    Some("verified_no_diff" | "verified_already_landed")
-                ) && !report["already_resolved_evidence"].is_null())
+                    report.decision,
+                    NoDiffDecision::VerifiedNoDiff | NoDiffDecision::VerifiedAlreadyLanded
+                ) && report.already_resolved_evidence.is_some())
             {
-                let selectors: Vec<String> = serde_json::from_value(
-                    report["already_resolved_evidence"]["selectors"].clone(),
-                )
-                .map_err(|_| invalid("already-resolved selectors missing or invalid"))?;
+                let selectors = report
+                    .already_resolved_evidence
+                    .as_ref()
+                    .ok_or_else(|| invalid("already-resolved selectors missing or invalid"))?
+                    .selectors
+                    .clone();
                 let admitted = AlreadyResolved { selectors }
                     .admit()
                     .map_err(|_| invalid("already-resolved selectors missing or invalid"))?;
@@ -194,7 +211,7 @@ impl TaskCommitBoundary {
             }
             // [ORB-14791] A claimed `no-diff-expected` skip carries no report
             // of its own: the owner's copy of the task must still be tagged.
-            no_diff_expected = report["decision"] == "skipped_no_diff_expected";
+            no_diff_expected = report.decision == NoDiffDecision::SkippedNoDiffExpected;
             if no_diff_expected
                 && !self
                     .bundle_store

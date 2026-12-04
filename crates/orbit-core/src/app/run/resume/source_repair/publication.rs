@@ -2,6 +2,8 @@
 
 mod validation_repair;
 
+use orbit_types::workflow::{FailureActivityCheckpoint, FailureHandoffDecision};
+
 use super::*;
 
 pub(super) use validation_repair::ValidationEvidence;
@@ -303,6 +305,41 @@ pub(super) fn published_head<'a>(
     Ok(if failed_landing_push { initial } else { head })
 }
 
+/// The host failure handoff envelope both reviewer attestations authenticate
+/// before reading their own payload. The resolved `pr_failure_handoff` action
+/// and the receipt's activity must name that handoff; its output must bind
+/// this run, task, phase, decision and preserved candidate, and its failed step
+/// must be the receipt's own. `failed_step_ok` is the caller's eligibility for
+/// that step. An unrecognized host action and a mismatched receipt are refused
+/// with distinct reasons, and the caller words the receipt refusal.
+fn failure_handoff_envelope(
+    job: &JobV2,
+    receipt: &FailureActivityCheckpoint,
+    (source_id, task): (&str, &Task),
+    failed_step_ok: bool,
+    receipt_refusal: &'static str,
+) -> Result<(), &'static str> {
+    if !super::handoff::routes_failure_handoff(job, receipt) {
+        return Err("not the host failure handoff");
+    }
+    let output = &receipt.output;
+    if !failed_step_ok
+        || output["failed_step_id"] != receipt.failed_step_id
+        || output["phase"] != "failure_handoff"
+        || FailureHandoffDecision::from_output(output)
+            != Some(FailureHandoffDecision::LandingReviewFailure)
+        || output["candidate_preserved"] != true
+        || output["handoff_run_id"] != source_id
+        || output["task_id"] != task.id.as_str()
+        || !output["task_spec_digest"]
+            .as_str()
+            .is_some_and(|digest| task.spec_digest_matches(digest))
+    {
+        return Err(receipt_refusal);
+    }
+    Ok(())
+}
+
 /// [ORB-25671] The reviewer commit an incomplete before-landing review left
 /// on the published head, when this run's own failure handoff attests that
 /// it pushed exactly that commit onto `published`: the head the branch and
@@ -342,32 +379,16 @@ pub(super) fn incomplete_review_pushed_head<'a>(
              branch is not an attested reviewer correction of the published head"
         ))
     };
-    let (source_id, task) = source;
+    failure_handoff_envelope(
+        job,
+        receipt,
+        source,
+        receipt.failed_step_id == LANDING_SETTLE,
+        "not this run's and task's incomplete before-landing review",
+    )
+    .map_err(&disagrees)?;
     let settle = job.steps.iter().position(|step| step.id == LANDING_SETTLE);
     let opened = job.steps.iter().position(|step| step.id == "pr_open");
-    if job.failure_activity.as_deref() != Some("pr_failure_handoff")
-        || !job.resolved_failure_activity.as_ref().is_some_and(|a| {
-            matches!(&a.spec, ActivityV2Spec::Deterministic(s) if s.action == "pr_failure_handoff")
-        })
-        || receipt.activity_name != "pr_failure_handoff"
-    {
-        return Err(disagrees("not the host failure handoff"));
-    }
-    if receipt.failed_step_id != LANDING_SETTLE
-        || output["failed_step_id"] != LANDING_SETTLE
-        || output["phase"] != "failure_handoff"
-        || output["decision"] != "landing_review_failure"
-        || output["candidate_preserved"] != true
-        || output["handoff_run_id"] != source_id
-        || output["task_id"] != task.id.as_str()
-        || !output["task_spec_digest"]
-            .as_str()
-            .is_some_and(|digest| task.spec_digest_matches(digest))
-    {
-        return Err(disagrees(
-            "not this run's and task's incomplete before-landing review",
-        ));
-    }
     let (Some(settle), Some(opened)) = (settle, opened) else {
         return Err(disagrees("the definition has no before-landing settlement"));
     };
@@ -426,15 +447,6 @@ pub(super) fn preserved_landing_review_head(
              preserved commit is not an attested reviewer repair of the published head"
         ))
     };
-    let (source_id, task) = source;
-    if job.failure_activity.as_deref() != Some("pr_failure_handoff")
-        || !job.resolved_failure_activity.as_ref().is_some_and(|a| {
-            matches!(&a.spec, ActivityV2Spec::Deterministic(s) if s.action == "pr_failure_handoff")
-        })
-        || receipt.activity_name != "pr_failure_handoff"
-    {
-        return Err(disagrees("not the host failure handoff"));
-    }
     const LANDING_STEPS: &[&str] = &[
         "landing_review_gate_admit",
         "landing_review",
@@ -442,21 +454,15 @@ pub(super) fn preserved_landing_review_head(
         "landing_review_validate",
         "landing_push",
     ];
-    if !LANDING_STEPS.contains(&receipt.failed_step_id.as_str())
-        || output["failed_step_id"] != receipt.failed_step_id
-        || output["phase"] != "failure_handoff"
-        || output["decision"] != "landing_review_failure"
-        || output["candidate_preserved"] != true
-        || output["handoff_run_id"] != source_id
-        || output["task_id"] != task.id.as_str()
-        || !output["task_spec_digest"]
-            .as_str()
-            .is_some_and(|digest| task.spec_digest_matches(digest))
-    {
-        return Err(disagrees(
-            "not this run's and task's non-accept before-landing review",
-        ));
-    }
+    failure_handoff_envelope(
+        job,
+        receipt,
+        source,
+        LANDING_STEPS.contains(&receipt.failed_step_id.as_str()),
+        "not this run's and task's non-accept before-landing review",
+    )
+    .map_err(&disagrees)?;
+    let (source_id, task) = source;
     let opened = job.steps.iter().position(|step| step.id == "pr_open");
     let failed_step_pos = job
         .steps

@@ -1,4 +1,10 @@
-use super::*;
+use orbit_common::OrbitError;
+use orbit_types::policy::{ResolvedFsProfile, compile_glob_regex};
+use regex::Regex;
+use std::fs::OpenOptions;
+use std::path::{Path, PathBuf};
+
+use super::rules::{exact_or_subtree_root, is_narrow_reallow};
 
 /// The filesystem shape a granted write anchor must have for Bubblewrap to
 /// bind it. Derived from the granting rule, never from a table of known paths.
@@ -84,7 +90,7 @@ impl<'a> CompiledModifyRules<'a> {
 /// Every narrow write re-allow in the effective profile — the positive
 /// exact/subtree rules nested under an earlier deny — paired with the anchor
 /// each one needs. Broad writable roots are excluded: they are required to
-/// exist by [`compile_linux_bwrap_argv`] and are not exceptions to a deny.
+/// exist by [`super::compile_linux_bwrap_argv`] and are not exceptions to a deny.
 ///
 /// This is the whole grant set. It is read off the profile that will compile
 /// the argv, so it cannot drift from what the sandbox actually enforces.

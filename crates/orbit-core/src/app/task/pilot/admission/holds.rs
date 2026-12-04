@@ -58,26 +58,17 @@ impl HostOperationalHold {
     }
 
     pub(crate) fn history(&self, operation_id: &str) -> TaskHistoryEntry {
-        TaskHistoryEntry {
-            at: chrono::Utc::now(),
-            by: "task-pilot".into(),
-            event: HOST_OPERATIONAL_HELD.into(),
-            note: Some(
+        TaskHistoryEntry::new(chrono::Utc::now(), "task-pilot", HOST_OPERATIONAL_HELD)
+            .with_note(Some(
                 json!({
                     "operation_id": operation_id, "disposition": "host_operational", "hold": self,
                 })
                 .to_string(),
-            ),
-            from_status: None,
-            to_status: None,
-            operation_id: None,
-            decision: Some(TaskDecision::PilotOperatorHandoff {
+            ))
+            .with_decision(Some(TaskDecision::PilotOperatorHandoff {
                 operation_id: operation_id.into(),
                 hold: json!(self),
-            }),
-            surface: None,
-            caller: None,
-        }
+            }))
     }
 }
 
@@ -184,21 +175,14 @@ impl OperatorValidationHold {
     }
 
     pub(crate) fn history(&self, operation_id: &str) -> TaskHistoryEntry {
-        TaskHistoryEntry {
-            at: chrono::Utc::now(),
-            by: "task-pilot".into(),
-            event: OPERATOR_VALIDATION_HELD.into(),
-            note: Some(json!({"operation_id": operation_id, "hold": self}).to_string()),
-            from_status: None,
-            to_status: None,
-            operation_id: None,
-            decision: Some(TaskDecision::PilotOperatorHandoff {
+        TaskHistoryEntry::new(chrono::Utc::now(), "task-pilot", OPERATOR_VALIDATION_HELD)
+            .with_note(Some(
+                json!({"operation_id": operation_id, "hold": self}).to_string(),
+            ))
+            .with_decision(Some(TaskDecision::PilotOperatorHandoff {
                 operation_id: operation_id.into(),
                 hold: json!(self),
-            }),
-            surface: None,
-            caller: None,
-        }
+            }))
     }
 }
 
