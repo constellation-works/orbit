@@ -17,7 +17,7 @@ pub(crate) use evaluate::{
     ConditionDefinition, condition_consumer, condition_refusal, evaluate_auto_task_condition,
     evaluate_guard, evaluate_routine_condition,
 };
-pub(crate) use host::{Target, render_placeholders};
+pub(crate) use host::{Host, render_placeholders};
 pub(crate) use runtime::{auto_task_enable_preview, clear_condition_stall};
 pub use status::{ConditionChainLink, ConditionFireView, ConditionListing, ConditionStatus};
 pub(crate) use status::{
