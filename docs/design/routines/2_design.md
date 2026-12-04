@@ -811,7 +811,8 @@ with the owner or every task's authoritative store reports it settled. A missing
 task or an unreachable owner leaves the worktree in place.
 
 A `config.toml` written before [ORB-12236] may still carry `[routines] role = "source"`;
-it loads with a warning for one release and selects nothing.
+it loads with an unknown-table warning and selects nothing. `orbit doctor` lists the
+table, and `orbit doctor --fix-retired-config-keys` removes it.
 
 Host identity is the one genuinely host-local datum: the `[machine]` table of the global
 `~/.orbit/config.toml` carries the generated `id` (the machine ID), the operator-chosen
@@ -1150,7 +1151,8 @@ manifest — narrows it: a definition the sync would leave exactly where it is c
 *delete or retarget* instead [DANI-10502]. The advice named on any surface is
 therefore always one that changes something.
 
-Legacy `[routines] role` and routine `hosts:` fields warn during their compatibility
+A legacy `[routines] role` table is an unknown table: it warns, selects nothing and is
+removed by the doctor repair. Routine `hosts:` fields warn during their compatibility
 window but no longer affect eligibility. Every registered owner checkout with an
 enabled host clock evaluates against its own store. Cron schedules are independent
 on each owner; delivery/state admission still requires the consumer's owner machine.

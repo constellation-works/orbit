@@ -86,17 +86,15 @@ confirm the config loads without that key's deprecation warning.
 | `[notice]` table | Fleet notice limits at their former defaults; agent posting and brief delivery stay on | 2026-12-08 |
 | `pr.close_on_terminal`, `pr.draft`, `pr.freshness_section`, `pr.orchestration_trailer`, `pr.screenshot_section`, `pr.signature`, `commit.orchestrated_by_trailer`, `commit.regression_trailers` | Fixed delivery: closes a task's open Orbit PRs when the task ends, opens PRs ready for review (draft only for a required-section gap), always adds the Screenshots table for `ui` tasks, the Branch Freshness section, the model signature, and the Orchestrated-By and regression trailers | 2026-12-08 |
 
-Three groups outside the tables need their own step:
+Two groups outside the tables need their own step:
 
 - **Unknown keys and tables** (anything the registry does not know, including
-  typos) are reported as `unknown and ignored`, with a did-you-mean hint where
-  possible. The repair removes them too, so read the list first when a newer
-  Orbit binary shares the file.
+  typos and a `[routines]` table left from an older release) are reported as
+  `unknown and ignored`, with a did-you-mean hint where possible. The repair
+  removes them too, so read the list first when a newer Orbit binary shares the
+  file.
 - **A legacy `after-landing` review policy** is never removed automatically;
   migrate it per [Diagnose and repair](maintenance-diagnose.md#diagnose-and-repair).
-- **`[routines]`** (`role = "source"`) loads with a warning, but `orbit doctor`
-  does not list it and the repair does not remove it. Delete it by hand. It has
-  no recognized-until date.
 
 ## Verify the cleanup
 
@@ -116,8 +114,7 @@ Three groups outside the tables need their own step:
    review policy is set; migrate that first per [Diagnose and repair](maintenance-diagnose.md#diagnose-and-repair).
 
    It removes keys, not list entries: delete `agent-invoke` from
-   `machine.mcp.toolsets` and any `--toolset` argument by hand, and the
-   `[routines]` table too.
+   `machine.mcp.toolsets` and any `--toolset` argument by hand.
 
    ```bash
    orbit doctor --fix-retired-config-keys
@@ -127,8 +124,7 @@ Three groups outside the tables need their own step:
 
    ```bash
    orbit doctor --problems      # no retired-config-keys warning should appear
-   orbit config show --all      # loads with no deprecation warning; this also
-                                # catches a [routines] table, which doctor does not list
+   orbit config show --all      # loads with no deprecation or unknown-key warning
    orbit agents --help          # `ladder` is not listed
    orbit visual                 # reports an unrecognized subcommand
    ```

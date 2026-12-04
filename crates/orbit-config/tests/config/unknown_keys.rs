@@ -9,8 +9,9 @@ fn unknown_config_keys_warn_once_per_file_and_suggest_known_keys() {
         directory.path().join("global"),
         directory.path().join("workspace"),
     );
-    let body =
-        "[workflow]\nbase_branc = 'main'\n[task.approval]\ndelegate_approval = true\n[future]\n";
+    // `[routines]` is a retired table with no recognition window: an unknown table.
+    let body = "[workflow]\nbase_branc = 'main'\n[task.approval]\ndelegate_approval = true\n\
+                [future]\n[routines]\nrole = 'source'\n";
     for root in [roots.global(), roots.workspace()] {
         fs::create_dir_all(root).expect("config directory");
         fs::write(root.join("config.toml"), body).expect("config file");
@@ -33,13 +34,13 @@ fn unknown_config_keys_warn_once_per_file_and_suggest_known_keys() {
         .collect();
     assert_eq!(
         warnings.len(),
-        6,
+        8,
         "one warning per file and unknown path: {logs}"
     );
     for root in [roots.global(), roots.workspace()] {
         let path = redact_home_dir(&root.join("config.toml").display().to_string());
         // `[task]` has no registered keys left, so the unknown table is reported whole.
-        for key in ["workflow.base_branc", "task", "future"] {
+        for key in ["workflow.base_branc", "task", "future", "routines"] {
             assert_eq!(
                 warnings
                     .iter()

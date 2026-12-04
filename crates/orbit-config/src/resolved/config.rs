@@ -390,7 +390,6 @@ impl ResolvedConfig {
         );
 
         let compatibility_keys = CompatibilityKeys {
-            retired_routines: parsed.routines.is_some(),
             removed_keys: removed_keys_present(&document),
             deprecated_keys: deprecated_keys_present(&document),
         };
