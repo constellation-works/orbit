@@ -67,6 +67,7 @@ use sequencing::{next_event_id, next_sequence};
 pub(crate) use artifact_paths::normalize_v2_artifact_path;
 pub(crate) use artifact_paths::resolve_v2_artifact_file_path;
 pub(crate) use artifacts::review_report_history;
+pub(crate) use index::TaskIndexSelector;
 pub(crate) use sidecars::{task_comment_from_row, task_history_from_events};
 pub(crate) use updates::tags_changed_event;
 
@@ -78,28 +79,23 @@ pub struct TaskV2Store {
     envelope_cache: EnvelopeCache,
     /// Hydrated rows reused across listings; see [`row_cache`].
     row_cache: RowCache,
-    /// The partition's durable commit boundary, when this store was composed
-    /// with one ([`crate::compose::workspace_coordinated_backends`]).
+    /// The partition's durable commit boundary
+    /// ([`crate::compose::workspace_coordinated_backends`]).
     ///
-    /// With it, every ordinary mutation runs inside the boundary and every
-    /// read settles an interrupted commit before exposing state, so an
-    /// admission decision can read readiness and publish without a task write
-    /// slipping in between. Legacy composition retains per-bundle locking,
-    /// but is refused once this partition has activated coordination.
-    coordination: Option<Arc<TaskCommitBoundary>>,
+    /// Every ordinary mutation runs inside the boundary and every read settles
+    /// an interrupted commit before exposing state, so an admission decision
+    /// can read readiness and publish without a task write slipping in
+    /// between.
+    pub(super) coordination: Arc<TaskCommitBoundary>,
 }
 
 impl TaskV2Store {
-    /// The claim journal, when this partition has activated coordination.
-    pub(crate) fn coordination_boundary(&self) -> Option<&TaskCommitBoundary> {
-        self.coordination.as_deref()
-    }
-
-    pub(crate) fn claim_boundary(&self) -> Result<&TaskCommitBoundary, OrbitError> {
-        super::coordination::require_claim_boundary(self.coordination_boundary())
-    }
-
-    pub(crate) fn new(registry: TaskRegistryStore, workspace_id: String) -> Self {
+    /// Compose a task store participating in one partition's commit boundary.
+    pub(crate) fn with_commit_boundary(
+        registry: TaskRegistryStore,
+        workspace_id: String,
+        coordination: Arc<TaskCommitBoundary>,
+    ) -> Self {
         let bundle_store = TaskBundleStoreV2::new(registry.clone(), workspace_id.clone());
         Self {
             registry,
@@ -107,47 +103,24 @@ impl TaskV2Store {
             workspace_id,
             envelope_cache: EnvelopeCache::default(),
             row_cache: RowCache::default(),
-            coordination: None,
+            coordination,
         }
     }
 
-    /// The same store, participating in one partition's commit boundary.
-    pub(crate) fn with_commit_boundary(
-        registry: TaskRegistryStore,
-        workspace_id: String,
-        coordination: Arc<TaskCommitBoundary>,
-    ) -> Self {
-        Self {
-            coordination: Some(coordination),
-            ..Self::new(registry, workspace_id)
-        }
-    }
-
-    /// Run an ordinary mutation inside the boundary. Legacy stores acquire
-    /// the same locks and refuse partitions requiring coordinated backends.
+    /// Run an ordinary mutation inside the boundary.
     #[track_caller]
     pub(crate) fn in_boundary<T, F>(&self, op: F) -> Result<T, OrbitError>
     where
         F: FnOnce() -> Result<T, OrbitError>,
     {
-        match &self.coordination {
-            Some(boundary) => boundary.enter_ordinary(op),
-            None => TaskCommitBoundary::enter_uncoordinated(&self.registry, &self.workspace_id, op),
-        }
+        self.coordination.enter_ordinary(op)
     }
 
     /// Settle an interrupted commit before a read exposes task state. One
     /// existence check when nothing is pending.
     #[track_caller]
     pub(super) fn ensure_recovered(&self) -> Result<(), OrbitError> {
-        match &self.coordination {
-            Some(boundary) => boundary.recover_if_pending(),
-            None => {
-                TaskCommitBoundary::enter_uncoordinated(&self.registry, &self.workspace_id, || {
-                    Ok(())
-                })
-            }
-        }
+        self.coordination.recover_if_pending()
     }
 }
 

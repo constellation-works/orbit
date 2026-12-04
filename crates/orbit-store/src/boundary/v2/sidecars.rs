@@ -77,16 +77,13 @@ impl TaskV2Store {
         if ids.is_empty() {
             return Vec::new();
         }
-        let Some(boundary) = &self.coordination else {
-            return ids.iter().map(|id| self.read_task_history(id)).collect();
-        };
-        if !matches!(boundary.has_nothing_to_recover(), Ok(true)) {
+        if !matches!(self.coordination.has_nothing_to_recover(), Ok(true)) {
             return ids.iter().map(|id| self.read_task_history(id)).collect();
         }
         let threads = std::thread::available_parallelism()
             .map_or(1, |parallelism| parallelism.get())
             .min(MAX_HISTORY_READ_THREADS);
-        let slots = if !boundary.is_active_on_current_thread()
+        let slots = if !self.coordination.is_active_on_current_thread()
             && ids.len() >= PARALLEL_HISTORY_READ_MIN_TASKS
             && threads >= 2
         {
@@ -139,17 +136,13 @@ impl TaskV2Store {
 
     /// One sidecar read without entering the boundary: `Some` with the rows,
     /// or `Some(None)` for a missing task, when the partition and the bundle
-    /// are settled; `None` when the caller must settle them first. A legacy
-    /// composition has no journal to consult and keeps its locked read.
+    /// are settled; `None` when the caller must settle them first.
     fn read_sidecar_outside_boundary<T>(
         &self,
         id: &str,
         read: SettledSidecarRead<T>,
     ) -> Result<Option<Option<Vec<T>>>, OrbitError> {
-        let Some(boundary) = &self.coordination else {
-            return Ok(None);
-        };
-        if !boundary.has_nothing_to_recover()? {
+        if !self.coordination.has_nothing_to_recover()? {
             return Ok(None);
         }
         self.read_settled_sidecar(id, read)
@@ -215,18 +208,14 @@ impl TaskV2Store {
     /// read saw or something older, never newer: a racing write costs the
     /// caller one more read later. A task is absent when no stamp can
     /// vouch for its logs: the partition or the bundle has a write to
-    /// settle, the task is missing, there is no commit boundary, or the
-    /// platform reports no file identity; every task is absent when there
-    /// is no commit boundary or the partition has a commit to recover.
+    /// settle, the task is missing, or the platform reports no file identity;
+    /// every task is absent when the partition has a commit to recover.
     pub(crate) fn task_history_stamps(
         &self,
         ids: &[String],
     ) -> Result<BTreeMap<String, String>, OrbitError> {
         let mut stamps = BTreeMap::new();
-        let Some(boundary) = &self.coordination else {
-            return Ok(stamps);
-        };
-        if !boundary.has_nothing_to_recover()? {
+        if !self.coordination.has_nothing_to_recover()? {
             return Ok(stamps);
         }
         for id in ids {
@@ -265,16 +254,12 @@ impl TaskV2Store {
     /// The partition is checked once for a commit to recover; a task is
     /// absent when nothing can vouch for its bundle (a write to settle, a
     /// missing task, a platform without file identity), and every task is
-    /// when there is no commit boundary or the partition has a commit to
-    /// recover.
+    /// when the partition has a commit to recover.
     pub(crate) fn task_bundle_stamps(
         &self,
         ids: &[String],
     ) -> Result<BTreeMap<String, String>, OrbitError> {
-        let Some(boundary) = &self.coordination else {
-            return Ok(BTreeMap::new());
-        };
-        if !boundary.has_nothing_to_recover()? {
+        if !self.coordination.has_nothing_to_recover()? {
             return Ok(BTreeMap::new());
         }
         let threads = std::thread::available_parallelism()

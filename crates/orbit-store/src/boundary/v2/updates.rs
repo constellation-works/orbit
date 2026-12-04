@@ -324,9 +324,8 @@ impl TaskV2Store {
                 Some(files) => files.to_vec(),
                 None => bundle.envelope.context_files.clone(),
             };
-            if let Some(boundary) = &self.coordination {
-                boundary.guard_ordinary_footprint(target_status, &effective_files)?;
-            }
+            self.coordination
+                .guard_ordinary_footprint(target_status, &effective_files)?;
             Ok(())
         })
     }
@@ -490,11 +489,9 @@ impl TaskV2Store {
         target_status: TaskStatus,
         status_event: Option<&str>,
     ) -> Result<(), OrbitError> {
-        if target_status == TaskStatus::InProgress
-            && starts_ordinary_work(status_event)
-            && let Some(boundary) = &self.coordination
-        {
-            boundary.guard_ordinary_footprint(target_status, &bundle.envelope.context_files)?;
+        if target_status == TaskStatus::InProgress && starts_ordinary_work(status_event) {
+            self.coordination
+                .guard_ordinary_footprint(target_status, &bundle.envelope.context_files)?;
         }
         Ok(())
     }
