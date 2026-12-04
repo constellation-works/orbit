@@ -1,10 +1,12 @@
 //! Workspace-partitioned friction records and their legacy import codec.
 
+mod backfill;
 mod identity;
 pub(crate) mod legacy;
 mod queries;
 mod sql_write;
 mod stats;
+mod submission;
 pub(crate) mod taxonomy;
 
 use chrono::{DateTime, Utc};
@@ -16,6 +18,10 @@ use std::collections::BTreeMap;
 
 use crate::contract::{FrictionListFilter, FrictionReportedCount, StoredFrictionRecord};
 use crate::{Snapshot, Tx};
+
+pub use backfill::backfill_friction_identities;
+pub use submission::{add, add_or_reuse, add_or_reuse_with_key, next_friction_sequence, submit};
+pub(crate) use submission::{allocate, project_committed_friction};
 
 /// Friction records in one host-store snapshot or write transaction. Each
 /// query is explicitly scoped to a workspace because IDs are workspace-local.
