@@ -333,10 +333,29 @@ pub(super) fn slim_advertised_property_descriptions(schema: &mut JsonObject, too
         let Some(description) = object.get("description").and_then(Value::as_str) else {
             continue;
         };
-        let slim = if hand_authored || family {
+        let slim = if tool_name.starts_with("orbit.agents.") && name == "until" {
+            "Window end: RFC 3339 instant or duration ago.".to_string()
+        } else if matches!(tool_name, "orbit.agents.scorecard" | "orbit.agents.show")
+            && name == "window"
+        {
+            "Period or count ending at until (default: 30d).".to_string()
+        } else if tool_name == "orbit.notice.post" && name == "evidence" {
+            "Up to 8 {type, value} evidence references.".to_string()
+        } else if tool_name.starts_with("orbit.agents.") && name == "min_support" {
+            "Minimum ranked support (default: 10).".to_string()
+        } else if hand_authored || family {
             cap_description(description, HAND_AUTHORED_PROPERTY_CAP)
         } else {
             advertised_other_property_description(description)
+        };
+        let slim = if !balanced_brackets(&slim)
+            || (!(matches!(tool_name, "orbit.agents.scorecard" | "orbit.agents.show")
+                && name == "window")
+                && partial_enum(&slim, object))
+        {
+            "See the schema for accepted values.".to_string()
+        } else {
+            slim
         };
         if slim != description {
             object.insert("description".to_string(), Value::String(slim));
@@ -367,14 +386,51 @@ pub(super) fn advertised_tool_description(tool_name: &str, description: &str) ->
 
 fn advertised_other_property_description(description: &str) -> String {
     let sentence = first_sentence(description);
-    let lower = sentence.to_ascii_lowercase();
-    if lower.contains("string or array")
-        || lower.contains("string or an array")
-        || lower.contains("comma-separated")
-    {
-        return "Array of strings.".to_string();
+    if sentence.chars().count() <= ADVERTISED_PROPERTY_CAP && balanced_brackets(sentence) {
+        sentence.to_string()
+    } else {
+        "See `orbit tool show` for details.".to_string()
     }
-    cap_description(description, ADVERTISED_PROPERTY_CAP)
+}
+
+fn balanced_brackets(text: &str) -> bool {
+    let mut stack = Vec::new();
+    for ch in text.chars() {
+        match ch {
+            '(' | '[' | '{' => stack.push(ch),
+            ')' | ']' | '}' => {
+                let expected = match ch {
+                    ')' => '(',
+                    ']' => '[',
+                    _ => '{',
+                };
+                if stack.pop() != Some(expected) {
+                    return false;
+                }
+            }
+            _ => {}
+        }
+    }
+    stack.is_empty()
+}
+
+fn partial_enum(description: &str, property: &JsonObject) -> bool {
+    let Some(values) = property
+        .get("enum")
+        .or_else(|| property.get("items").and_then(|v| v.get("enum")))
+        .and_then(Value::as_array)
+    else {
+        return false;
+    };
+    let words: Vec<_> = description
+        .split(|ch: char| !ch.is_ascii_alphanumeric() && ch != '_' && ch != '-')
+        .collect();
+    let count = values
+        .iter()
+        .filter_map(Value::as_str)
+        .filter(|value| words.contains(value))
+        .count();
+    count > 1 && count < values.len()
 }
 
 /// The sentence carrying a docs pointer (`references/…` or an installed

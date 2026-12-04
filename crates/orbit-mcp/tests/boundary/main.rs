@@ -18,6 +18,7 @@ mod listener;
 mod mcp_wire_roundtrip;
 #[cfg(unix)]
 mod oversized_lines;
+mod property_description;
 mod role_surface;
 mod scripted_destination;
 #[cfg(unix)]

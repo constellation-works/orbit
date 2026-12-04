@@ -128,7 +128,7 @@
         },
         "older_than": {
           "type": "string",
-          "description": "Min age (e.g. 90m, 36h, 3d)."
+          "description": "See `orbit tool show` for details."
         },
         "since": {
           "type": "string",
@@ -277,7 +277,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Per-kind status tokens (e.g. `task:open`)."
+          "description": "See `orbit tool show` for details."
         },
         "workspaces": {
           "type": "array",
