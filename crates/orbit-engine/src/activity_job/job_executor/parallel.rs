@@ -93,8 +93,7 @@ pub(super) fn run_parallel(
     let mut successes = 0u32;
     let mut failures = 0u32;
     let mut first_error: Option<DispatchError> = None;
-    let mut first_failure: Option<String> = None;
-    let mut first_failure_code: Option<orbit_types::workflow::StepFailureCode> = None;
+    let mut failure_diagnostic = FailedOutcomeDiagnostic::default();
     // [ORB-20158] Branches waiting on an auto-task step: neither a success
     // nor a failure. The join decides once they settle.
     let mut parks = Vec::new();
@@ -110,16 +109,7 @@ pub(super) fn run_parallel(
             Err(DispatchError::AutoTaskParked(park)) => parks.push((**park).clone()),
             Ok(o) => {
                 failures += 1;
-                let provider_failure = |message: Option<&str>| {
-                    orbit_types::workflow::ProviderFailureClass::of(None, message).is_some()
-                };
-                if first_failure.is_none()
-                    || (provider_failure(o.message.as_deref())
-                        && !provider_failure(first_failure.as_deref()))
-                {
-                    first_failure.clone_from(&o.message);
-                    first_failure_code.clone_from(&o.failure_code);
-                }
+                failure_diagnostic.consider(o);
             }
             Err(e) => {
                 failures += 1;
@@ -194,8 +184,10 @@ pub(super) fn run_parallel(
         // A failed join keeps the first branch message, preferring a provider
         // diagnostic, so provider-limit and blocker markers reach retry, final
         // recovery and run finalization like a failed fan-out's.
-        message: (!block_ok).then_some(first_failure).flatten(),
-        failure_code: (!block_ok).then_some(first_failure_code).flatten(),
+        message: (!block_ok).then_some(failure_diagnostic.message).flatten(),
+        failure_code: (!block_ok)
+            .then_some(failure_diagnostic.failure_code)
+            .flatten(),
     })
 }
 
