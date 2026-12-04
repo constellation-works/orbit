@@ -387,6 +387,45 @@ pub struct ClaimWorkerUpdate {
     pub status_note: Option<String>,
 }
 
+/// Recovery disposition for a stopped landing attempt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LandingStopDisposition {
+    Hold,
+    Repair,
+    Requeue,
+}
+
+impl Serialize for LandingStopDisposition {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        LandingStopWire {
+            repairable: *self == Self::Repair,
+            requeue: *self == Self::Requeue,
+        }
+        .serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for LandingStopDisposition {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let wire = LandingStopWire::deserialize(deserializer)?;
+        Ok(if wire.requeue {
+            Self::Requeue
+        } else if wire.repairable {
+            Self::Repair
+        } else {
+            Self::Hold
+        })
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct LandingStopWire {
+    #[serde(default)]
+    repairable: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    requeue: bool,
+}
+
 /// Internal lifecycle operations. Typed handoffs validate owner observations and durable
 /// evidence inside the ownership/phase boundary. Approval records completion authority;
 /// no operation here executes an external merge.
@@ -531,10 +570,8 @@ pub enum ClaimMutation {
     StopLanding {
         handoff_id: String,
         reason: String,
-        #[serde(default)]
-        repairable: bool,
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        requeue: bool,
+        #[serde(flatten)]
+        disposition: LandingStopDisposition,
     },
 }
 

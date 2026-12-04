@@ -414,8 +414,7 @@ fn seed_stopped_follower_repair_pending(
             ClaimMutation::StopLanding {
                 handoff_id,
                 reason: "PR #11640 conflicts with agent-main".to_string(),
-                repairable: true,
-                requeue: false,
+                disposition: orbit_store::contract::LandingStopDisposition::Repair,
             },
         ),
     ] {

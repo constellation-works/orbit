@@ -4,6 +4,7 @@ use orbit_types::task::TaskStatus;
 use super::super::super::TaskCommitBoundary;
 use super::super::codec::{CLAIM, STATE};
 use super::super::{ClaimAuthority, decode, invalid};
+use crate::boundary::coordination::lifecycle::decode_pulled_by;
 use crate::boundary::v2_bundle::TaskBundleV2;
 use crate::contract::*;
 
@@ -96,15 +97,10 @@ fn check_current_pull(bundle: &TaskBundleV2, claim: &ExecutionClaim) -> Result<(
         .rev()
         .find(|e| e.event_type == "pulled_by")
         .and_then(|e| e.note.as_deref())
-        .map(serde_json::from_str::<serde_json::Value>)
+        .map(decode_pulled_by)
         .transpose()
         .map_err(|e| OrbitError::Store(e.to_string()))?;
-    if current_claim
-        .as_ref()
-        .and_then(|v| v.get("claim_id"))
-        .and_then(serde_json::Value::as_str)
-        != Some(claim.claim_id.as_str())
-    {
+    if current_claim.as_ref().and_then(|id| id.as_deref()) != Some(claim.claim_id.as_str()) {
         return Err(OrbitError::claim_refused(ClaimRefusalKind::StaleClaim));
     }
     Ok(())

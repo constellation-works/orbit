@@ -5,35 +5,56 @@ use std::path::{Component, Path, PathBuf};
 
 const ARTIFACT_BLOB_OUTSIDE_ROOT: &str = "resolves outside the task artifact directory";
 
+#[derive(Debug)]
+pub(crate) enum BlobReadError {
+    OutsideRoot(String),
+    Other(OrbitError),
+}
+
+impl From<OrbitError> for BlobReadError {
+    fn from(error: OrbitError) -> Self {
+        Self::Other(error)
+    }
+}
+
+impl From<BlobReadError> for OrbitError {
+    fn from(error: BlobReadError) -> Self {
+        match error {
+            BlobReadError::OutsideRoot(blob) => artifact_blob_outside_root(&blob),
+            BlobReadError::Other(error) => error,
+        }
+    }
+}
+
 /// Canonicalize `blob` under `artifacts_root` and refuse a target outside that root.
 ///
 /// `Ok(None)` means the root or the blob is absent. Callers that must not drop
 /// a manifest entry turn that into their own missing-blob error. A symlink
-/// whose target leaves the root is [`OrbitError::InvalidInput`] carrying
-/// `ARTIFACT_BLOB_OUTSIDE_ROOT`, the wording singular retrieval already
-/// returns. Both sides are canonicalized so a bundle stored under a symlinked
+/// whose target leaves the root yields a typed containment refusal, converted
+/// at the public boundary to the established invalid-input error. Both sides
+/// are canonicalized so a bundle stored under a symlinked
 /// ancestor still compares as one directory.
 pub(crate) fn resolve_contained_artifact_blob(
     artifacts_root: &Path,
     blob: &str,
-) -> Result<Option<PathBuf>, OrbitError> {
+) -> Result<Option<PathBuf>, BlobReadError> {
     if Path::new(blob).is_absolute() {
-        return Err(artifact_blob_outside_root(blob));
+        return Err(BlobReadError::OutsideRoot(blob.to_owned()));
     }
     let root = match fs::canonicalize(artifacts_root) {
         Ok(path) => path,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(err) => return Err(OrbitError::Io(err.to_string())),
+        Err(err) => return Err(OrbitError::Io(err.to_string()).into()),
     };
     // Join the original root, matching the singular resolver: `Path::join`
     // would drop `root` for an absolute blob, which is already refused above.
     let resolved = match fs::canonicalize(artifacts_root.join(blob)) {
         Ok(path) => path,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(err) => return Err(OrbitError::Io(err.to_string())),
+        Err(err) => return Err(OrbitError::Io(err.to_string()).into()),
     };
     if !resolved.starts_with(&root) {
-        return Err(artifact_blob_outside_root(blob));
+        return Err(BlobReadError::OutsideRoot(blob.to_owned()));
     }
     Ok(Some(resolved))
 }
@@ -45,14 +66,14 @@ pub(crate) fn resolve_contained_artifact_blob(
 pub(crate) fn read_contained_artifact_blob(
     artifacts_root: &Path,
     blob: &str,
-) -> Result<Option<Vec<u8>>, OrbitError> {
+) -> Result<Option<Vec<u8>>, BlobReadError> {
     let Some(path) = resolve_contained_artifact_blob(artifacts_root, blob)? else {
         return Ok(None);
     };
     match fs::read(&path) {
         Ok(bytes) => Ok(Some(bytes)),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(err) => Err(OrbitError::Io(err.to_string())),
+        Err(err) => Err(OrbitError::Io(err.to_string()).into()),
     }
 }
 
@@ -60,20 +81,6 @@ pub(crate) fn artifact_blob_outside_root(blob: &str) -> OrbitError {
     OrbitError::InvalidInput(format!(
         "artifact blob '{blob}' {ARTIFACT_BLOB_OUTSIDE_ROOT}"
     ))
-}
-
-/// Whether `error` is the stable containment refusal from
-/// `artifact_blob_outside_root`. Bundle reads must pass it through instead
-/// of reclassifying it as corruption: singular HTTP retrieval maps this
-/// `InvalidInput` to a client error whose body contains the wording.
-pub(crate) fn is_artifact_containment_refusal(error: &OrbitError) -> bool {
-    let OrbitError::InvalidInput(message) = error else {
-        return false;
-    };
-    let Some((head, tail)) = message.rsplit_once("' ") else {
-        return false;
-    };
-    head.starts_with("artifact blob '") && tail == ARTIFACT_BLOB_OUTSIDE_ROOT
 }
 
 pub(crate) fn validate_path_stem(stem: &str, kind: &str) -> Result<(), OrbitError> {

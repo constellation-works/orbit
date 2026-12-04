@@ -325,8 +325,7 @@ impl TaskCommitBoundary {
         auth: &ClaimInvocation,
         handoff_id: &str,
         reason: &str,
-        repairable: bool,
-        requeue: bool,
+        disposition: LandingStopDisposition,
         decision: &mut ClaimDecision,
     ) -> Result<(), OrbitError> {
         decision.state.last_event = "landing_stopped".into();
@@ -336,8 +335,7 @@ impl TaskCommitBoundary {
             handoff_id,
             LandingStopRequest {
                 reason,
-                repairable,
-                requeue,
+                disposition,
             },
             LandingCommit {
                 params: &mut decision.params,

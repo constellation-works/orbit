@@ -263,10 +263,10 @@ impl TaskV2Store {
                     // comparing the outside target. `atomic_write_bytes`
                     // renames over that entry and does not follow it.
                     Ok(None) => write_blob()?,
-                    Err(err) if crate::fs::path_safety::is_artifact_containment_refusal(&err) => {
+                    Err(crate::fs::path_safety::BlobReadError::OutsideRoot(_)) => {
                         write_blob()?;
                     }
-                    Err(err) => return Err(err),
+                    Err(err) => return Err(err.into()),
                 }
                 by_path.insert(
                     path.clone(),

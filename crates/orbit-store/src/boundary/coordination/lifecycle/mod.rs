@@ -47,3 +47,26 @@ struct ClaimAuthority {
     bundle: TaskBundleV2,
     expected_status: TaskStatus,
 }
+
+/// The optional claim identifier in historical pull notes. Non-string fields
+/// have the same meaning as a missing identifier.
+#[derive(Deserialize)]
+struct PulledByNote {
+    #[serde(default, deserialize_with = "deserialize_optional_claim_id")]
+    claim_id: Option<String>,
+}
+
+fn deserialize_optional_claim_id<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<String>, D::Error> {
+    let value = serde_json::Value::deserialize(d)?;
+    Ok(value.as_str().map(str::to_owned))
+}
+
+fn decode_pulled_by(note: &str) -> Result<Option<String>, serde_json::Error> {
+    // Historical notes may be any valid JSON, including a non-object.
+    let value: serde_json::Value = serde_json::from_str(note)?;
+    Ok(serde_json::from_value::<PulledByNote>(value)
+        .ok()
+        .and_then(|note| note.claim_id))
+}

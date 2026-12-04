@@ -182,11 +182,8 @@ impl TaskCommitBoundary {
             ClaimMutation::StopLanding {
                 handoff_id,
                 reason,
-                repairable,
-                requeue,
-            } => {
-                self.decide_stop_landing(auth, handoff_id, reason, *repairable, *requeue, decision)
-            }
+                disposition,
+            } => self.decide_stop_landing(auth, handoff_id, reason, *disposition, decision),
             ClaimMutation::MergeIntent {
                 intent_id,
                 resolved,

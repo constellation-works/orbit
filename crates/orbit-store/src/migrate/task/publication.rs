@@ -595,7 +595,7 @@ fn scan_captured_attachments(
                 )));
             }
             Err(error) => {
-                return Err(match error {
+                return Err(match OrbitError::from(error) {
                     OrbitError::Io(detail) => OrbitError::Store(format!(
                         "task publication could not read attachment for task '{task_id}' at '{}': {detail}",
                         file.path
