@@ -123,9 +123,12 @@ pub mod test_support {
     /// `.pending-write.yaml`. The hook therefore always sees the journal on disk.
     ///
     /// The arm is thread-local: only a `finish` on the calling thread can take
-    /// it. A finish matches when its bundle directory canonicalizes to
-    /// `bundle_dir`; a finish for any other bundle leaves the arm in place. The
-    /// first match takes the hook and runs it once. Arming again on the same
+    /// it. The supplied `bundle_dir` is canonicalized when arming, falling back
+    /// to its original path if canonicalization fails. The finishing guard's
+    /// bundle directory is canonicalized independently, with the same fallback
+    /// to its original path on failure. A finish matches when the resulting
+    /// paths are equal; a finish for any other bundle leaves the arm in place.
+    /// The first match takes the hook and runs it once. Arming again on the same
     /// thread replaces an arm that has not fired, dropping that hook unrun.
     ///
     /// A matching finish does not guarantee an envelope rewrite. `finish` also
