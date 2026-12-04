@@ -38,15 +38,16 @@ thread_local! {
 /// re-checked under the task write lock and recorded as one task comment
 /// naming the run, whether it was applied, overridden or refused:
 ///
-/// - a run whose comment the task already holds was applied before; its
-///   recorded outcome is returned without another decision write. Pending
+/// - a run with a recorded outcome was applied before; its outcome is
+///   returned without another decision write. Pending
 ///   resolves and open PRs from its terminal transition are retried;
 /// - a task that is already terminal, or whose lifecycle changed after
 ///   `request.observed` ([`FinalRecoveryTaskRevision`]), is refused;
 /// - `complete_no_diff` completes only when `evidence_commit` is reachable
 ///   from `request.base_ref`, and otherwise escalates;
 /// - `requeue` past `request.requeue_bound` escalates;
-/// - `escalate` blocks the task with the diagnosis and the human action.
+/// - `decide` and ordinary `escalate` publish a request for the block episode
+///   with the outcome and comment in the same history commit.
 pub fn apply_final_recovery(
     rt: &OrbitRuntime,
     request: &FinalRecoveryRequest,

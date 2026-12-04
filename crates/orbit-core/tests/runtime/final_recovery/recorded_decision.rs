@@ -1,14 +1,15 @@
-//! [ORB-15717] The applier records each run's decision as a typed history
-//! decision and reads it back from there; a decision comment written before
-//! the typed field existed still answers for its run.
+//! Final-recovery history records, the requests they publish, and replay.
 
 use chrono::Utc;
 use orbit_core::app::task;
 use orbit_core::app::task::{FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest};
 use orbit_engine::RunLifecycle;
 use orbit_engine::TaskAutomationUpdate;
-use orbit_types::task::{RecordedFinalRecovery, TaskComment, TaskDecision};
-use orbit_types::workflow::RecoveryFault;
+use orbit_types::task::{
+    DecisionBinding, DecisionRequest, DecisionRequestState, RecordedFinalRecovery, TaskComment,
+    TaskDecision, TaskStatus,
+};
+use orbit_types::workflow::{FinalRecoveryDecision, RecoveryFault};
 use serde_json::{Value, json};
 
 use super::{Fixture, fixture};
@@ -29,25 +30,29 @@ fn requeue() -> Value {
 
 /// Apply `decision` as `RUN`'s final recovery, through the task applier.
 fn apply(fixture: &Fixture, task: &str, decision: Value) -> FinalRecoveryOutcome {
+    task::apply_final_recovery(
+        &fixture.runtime,
+        &recovery_request(fixture, task, RUN),
+        Some(&decision),
+    )
+    .unwrap()
+}
+
+fn recovery_request(fixture: &Fixture, task: &str, run: &str) -> FinalRecoveryRequest {
     let observed = task::final_recovery_revision(
         &fixture.runtime,
         &task::get_task(&fixture.runtime, task).unwrap(),
     )
     .unwrap();
-    task::apply_final_recovery(
-        &fixture.runtime,
-        &FinalRecoveryRequest {
-            task_id: task.to_string(),
-            run_id: RUN.to_string(),
-            observed,
-            repo_root: fixture.repo.clone(),
-            base_ref: "main".to_string(),
-            completion: FinalRecoveryCompletion::Review,
-            requeue_bound: Default::default(),
-        },
-        Some(&decision),
-    )
-    .unwrap()
+    FinalRecoveryRequest {
+        task_id: task.to_string(),
+        run_id: run.to_string(),
+        observed,
+        repo_root: fixture.repo.clone(),
+        base_ref: "main".to_string(),
+        completion: FinalRecoveryCompletion::Review,
+        requeue_bound: Default::default(),
+    }
 }
 
 /// The typed final-recovery decisions recorded on `task`, oldest first.
@@ -210,10 +215,169 @@ fn a_decision_records_its_fault_and_shows_it() {
     assert_eq!(shown["fault_judged_by"], "gpt-5.5");
 }
 
+fn a_failed_decision_request_read_leaves_the_escalation_retryable() {
+    let fixture = fixture("[\"sol\"]");
+    let db = orbit_config::resolved_audit_db_path(
+        &orbit_common::Env::capture(),
+        &orbit_config::ConfigRoots::new(&fixture.global, fixture.repo.join(".orbit")),
+    )
+    .unwrap();
+    let db = rusqlite::Connection::open(db).unwrap();
+    for (initial_status, decision) in [
+        (
+            TaskStatus::InProgress,
+            json!({
+                "decision": "decide",
+                "summary": "Which scope should the task use?",
+                "options": [
+                    {
+                        "summary": "Keep scope", "consequence": "Retry the task.",
+                        "action": {"kind": "requeue"}
+                    },
+                    {
+                        "summary": "Stop work", "consequence": "Close the task.",
+                        "action": {"kind": "reject"}
+                    }
+                ],
+                "recommended": 1
+            }),
+        ),
+        (
+            TaskStatus::Blocked,
+            json!({
+                "decision": "escalate",
+                "diagnosis": "The tool credential expired.",
+                "human_action": "Renew the credential."
+            }),
+        ),
+    ] {
+        FinalRecoveryDecision::parse(&decision).expect("valid recovery decision");
+        let id = fixture.task();
+        let run = fixture.running_run(&id);
+        let host = orbit_core::test_support::EngineHost::new(&fixture.runtime);
+        let set_status = |status| {
+            host.apply_task_automation_update(
+                &id,
+                TaskAutomationUpdate {
+                    job_run_id: Some(run.clone()),
+                    status: Some(status),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        };
+        set_status(initial_status);
+        let request = recovery_request(&fixture, &id, &run);
+        let apply = || task::apply_final_recovery(&fixture.runtime, &request, Some(&decision));
+        let history = || task::get_task_history(&fixture.runtime, &id).unwrap();
+        let comments = || task::get_task_comments(&fixture.runtime, &id).unwrap();
+        let before_history = history();
+        let before_comments = comments();
+
+        // Request preparation reads the failure-handoff receipt. This read
+        // used to fail only after the block and the typed outcome committed.
+        let state = fixture.state(&run);
+        assert_eq!(
+            db.execute(
+                "UPDATE job_run_states SET pipeline_state_json = '{}' WHERE run_id = ?1",
+                [&run],
+            )
+            .unwrap(),
+            1
+        );
+        let error = apply().unwrap_err();
+        assert!(
+            error.to_string().contains("invalid pipeline_state_json"),
+            "{error}"
+        );
+        assert_eq!(
+            task::get_task(&fixture.runtime, &id).unwrap().status,
+            initial_status
+        );
+        assert_eq!(history(), before_history);
+        assert_eq!(comments(), before_comments);
+
+        fixture.jobs.write_run_state(&run, &state).unwrap();
+        let outcome = apply().unwrap();
+        assert!(matches!(
+            outcome,
+            FinalRecoveryOutcome::Escalated { reason: None }
+        ));
+        assert_eq!(fixture.status(&id), "blocked");
+        let committed = history();
+        let blocked = committed
+            .iter()
+            .rfind(|entry| entry.to_status == Some(TaskStatus::Blocked))
+            .unwrap();
+        if initial_status == TaskStatus::Blocked {
+            assert_eq!(
+                Some(blocked),
+                before_history
+                    .iter()
+                    .rfind(|entry| { entry.to_status == Some(TaskStatus::Blocked) })
+            );
+        }
+        let requests = committed
+            .iter()
+            .filter_map(DecisionRequest::from_entry)
+            .collect::<Vec<_>>();
+        let [decision_request] = requests.as_slice() else {
+            panic!("expected one published request, got {requests:?}");
+        };
+        assert_eq!(
+            decision_request.binding,
+            DecisionBinding::BlockEpisode {
+                episode: blocked
+                    .at
+                    .to_rfc3339_opts(chrono::SecondsFormat::Nanos, true),
+            }
+        );
+        assert_eq!(
+            decision_request.human_action.as_deref(),
+            decision["human_action"].as_str()
+        );
+        let committed_comments = comments();
+        assert_eq!(committed_comments.len(), before_comments.len() + 1);
+        assert!(
+            committed_comments
+                .last()
+                .unwrap()
+                .message
+                .ends_with(&format!("\ndecision: {}", decision_request.id))
+        );
+        assert_eq!(
+            typed_decisions(&fixture, &id),
+            vec![(
+                run.clone(),
+                RecordedFinalRecovery::Escalated { reason: None }
+            )]
+        );
+        assert_eq!(
+            task::get_task_decision_requests(&fixture.runtime, &id).unwrap()[0].state,
+            DecisionRequestState::Open
+        );
+        assert_eq!(apply().unwrap(), outcome);
+        assert_eq!(history(), committed);
+        assert_eq!(comments(), committed_comments);
+
+        set_status(TaskStatus::Backlog);
+        set_status(TaskStatus::Blocked);
+        let reblocked = history();
+        assert_eq!(apply().unwrap(), outcome);
+        assert_eq!(history(), reblocked);
+        assert_eq!(comments(), committed_comments);
+        assert_eq!(
+            task::get_task_decision_requests(&fixture.runtime, &id).unwrap()[0].state,
+            DecisionRequestState::Superseded
+        );
+    }
+}
+
 // Related boundary scenarios share the isolated table fixture.
 crate::scenario_table!(
     a_replay_reads_the_typed_decision_not_a_decision_comment_scenarios,
     a_replay_reads_the_typed_decision_not_a_decision_comment,
     untrusted_legacy_outcomes_do_not_suppress_a_fresh_decision,
-    a_decision_records_its_fault_and_shows_it
+    a_decision_records_its_fault_and_shows_it,
+    a_failed_decision_request_read_leaves_the_escalation_retryable
 );

@@ -319,28 +319,31 @@ impl TaskRecordService<'_> {
             if let Some(checkpoint) = BEFORE_HISTORY_COMMIT.with(std::cell::RefCell::take) {
                 checkpoint();
             }
-            written = Some(
-                self.history.update_task_history(
+            let history_update = TaskHistoryUpdateParams {
+                actor: params.actor.clone(),
+                status: params.status,
+                status_event: params.status_event.clone(),
+                status_note: params.status_note.clone(),
+                status_decision: params.status_decision.clone(),
+                append_history: params.append_history.clone(),
+                append_comments: params.append_comments.clone(),
+                expected_status: params.expected_status.clone(),
+                operator_comment: params.operator_comment,
+                planned_by: params.planned_by.clone().filter(|_| attribution_in_history),
+                implemented_by: params
+                    .implemented_by
+                    .clone()
+                    .filter(|_| attribution_in_history),
+                write_provenance,
+            };
+            written = Some(match &params.status_event_followup {
+                Some(entry) => self.history.update_task_history_with_status_followup(
                     id,
-                    TaskHistoryUpdateParams {
-                        actor: params.actor.clone(),
-                        status: params.status,
-                        status_event: params.status_event.clone(),
-                        status_note: params.status_note.clone(),
-                        status_decision: params.status_decision.clone(),
-                        append_history: params.append_history.clone(),
-                        append_comments: params.append_comments.clone(),
-                        expected_status: params.expected_status.clone(),
-                        operator_comment: params.operator_comment,
-                        planned_by: params.planned_by.clone().filter(|_| attribution_in_history),
-                        implemented_by: params
-                            .implemented_by
-                            .clone()
-                            .filter(|_| attribution_in_history),
-                        write_provenance,
-                    },
+                    history_update,
+                    entry,
                 )?,
-            );
+                None => self.history.update_task_history(id, history_update)?,
+            });
         }
         Ok(written)
     }

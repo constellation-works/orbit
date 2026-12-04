@@ -1,7 +1,7 @@
-//! Writes a planned final-recovery decision to its task under the task write
-//! lock, and raises the decision request a blocked task's human answers.
+//! Commits a planned final-recovery decision and its human decision request
+//! under the task write lock.
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_types::task::{
     DecisionAction, DecisionBinding, DecisionGate, DecisionRequest, FINAL_RECOVERY_DECIDED_EVENT,
@@ -30,19 +30,12 @@ pub(super) fn write_plan(
     fault: &FaultAttribution,
     plan: &Plan,
 ) -> Result<(), OrbitError> {
-    let comment = TaskComment {
+    let mut comment = TaskComment {
         at: Utc::now(),
         by: SYSTEM_ACTOR_LABEL.to_string(),
         message: plan.comment.clone(),
         operation_id: None,
     };
-    // An escalation that raises a decision request writes its comment
-    // with the request, which names the request's id; the store stamps
-    // that id's block episode, so it is known only after this write.
-    let raised = plan
-        .raise
-        .as_ref()
-        .filter(|_| plan.status == TaskStatus::Blocked);
     // The comment is the human-readable record; the typed decision is
     // what a replay and the blocked-task backstop read back.
     let decided = plan.outcome.applied().map(|outcome| {
@@ -82,10 +75,43 @@ pub(super) fn write_plan(
     // backlog. Its event must guard cleanup and count toward the bound.
     let record_status =
         !plan.readmitted && (transition || matches!(plan.outcome, FinalRecoveryOutcome::Requeued));
-    let append_comments = if raised.is_some() {
-        Vec::new()
+    let mut history: Vec<_> = decided
+        .into_iter()
+        .chain(published)
+        .chain(infra)
+        .chain(plan.history.iter().cloned())
+        .collect();
+    let decision_entry = if let Some(raise) = &plan.raise
+        && plan.status == TaskStatus::Blocked
+    {
+        // Bind to the new transition's timestamp or to the existing episode.
+        // Do all fallible request preparation before publishing the outcome.
+        let blocked_at = if transition {
+            Some(comment.at)
+        } else {
+            task::get_task_history(rt, &task.id)?
+                .into_iter()
+                .rfind(|entry| entry.to_status == Some(TaskStatus::Blocked))
+                .map(|entry| entry.at)
+        };
+        if let Some(blocked_at) = blocked_at {
+            let decision_request =
+                prepare_decision_request(rt, task, raise, blocked_at, comment.at.max(blocked_at))?;
+            comment
+                .message
+                .push_str(&format!("\ndecision: {}", decision_request.id));
+            Some(decision_request.history_entry(SYSTEM_ACTOR_LABEL))
+        } else {
+            None
+        }
     } else {
-        vec![comment.clone()]
+        None
+    };
+    let status_event_followup = if transition {
+        decision_entry
+    } else {
+        history.extend(decision_entry);
+        None
     };
     rt.stores().task_records().update(
         &task.id,
@@ -98,62 +124,30 @@ pub(super) fn write_plan(
             status_decision: record_status.then(|| TaskDecision::RunTransition {
                 run_id: request.run_id.clone(),
             }),
-            append_history: decided
-                .clone()
-                .into_iter()
-                .chain(published.clone())
-                .chain(infra.clone())
-                .chain(plan.history.clone())
-                .collect(),
-            append_comments,
+            status_event_followup,
+            append_history: history,
+            append_comments: vec![comment],
             expected_status: (!plan.readmitted).then(|| vec![task.status]),
             ..Default::default()
         },
     )?;
-    if let Some(raise) = raised {
-        raise_final_recovery_decision(rt, &task.id, raise, comment)?;
-    }
     Ok(())
 }
 
-/// Open the decision request a blocked task's human answers, bound to
-/// the block episode this decision just recorded (or the current one,
-/// when the task was already blocked). Raised unconditionally: the
-/// request is how final recovery asks, whatever the digest channel
-/// setting says. `comment` is the run's `final_recovery` comment, which
-/// is written here, ending with the raised request's id. The caller
-/// holds the task write lock.
-fn raise_final_recovery_decision(
+/// Prepare the request final recovery raises regardless of digest settings.
+fn prepare_decision_request(
     rt: &OrbitRuntime,
-    task_id: &str,
+    task: &Task,
     raise: &RaisedDecision,
-    mut comment: TaskComment,
-) -> Result<(), OrbitError> {
-    let history = task::get_task_history(rt, task_id)?;
-    let Some(blocked) = history
-        .iter()
-        .rfind(|entry| entry.to_status == Some(TaskStatus::Blocked))
-    else {
-        // No block episode to bind a request to: record the comment alone.
-        comment.message = raise.comment_head.clone();
-        rt.stores().task_records().update(
-            task_id,
-            StoreTaskUpdateParams {
-                actor: SYSTEM_ACTOR_LABEL.to_string(),
-                append_comments: vec![comment],
-                ..Default::default()
-            },
-        )?;
-        return Ok(());
-    };
-    let now = Utc::now().max(blocked.at);
+    blocked_at: DateTime<Utc>,
+    raised_at: DateTime<Utc>,
+) -> Result<DecisionRequest, OrbitError> {
     let mut answers = raise.answers.clone();
-    let task = task::get_task(rt, task_id)?;
-    if handoff_receipt(rt, &task)?.is_none()
-        && !run_published_through_pipeline(rt, &task)?
-        && held_candidate_requeue(rt, &task)?.is_none()
-        && kept_claim_requeue(rt, &task).is_ok_and(|kept| kept.is_none())
-        && let Err(error) = guard_uncommitted_requeue(rt, &task)
+    if handoff_receipt(rt, task)?.is_none()
+        && !run_published_through_pipeline(rt, task)?
+        && held_candidate_requeue(rt, task)?.is_none()
+        && kept_claim_requeue(rt, task).is_ok_and(|kept| kept.is_none())
+        && let Err(error) = guard_uncommitted_requeue(rt, task)
     {
         for answer in &mut answers {
             if answer.option.as_ref().is_some_and(|option| {
@@ -169,33 +163,19 @@ fn raise_final_recovery_decision(
         }
     }
     let mut request = DecisionRequest::new(
-        task_id.to_string(),
+        task.id.clone(),
         DecisionGate::BlockTriage,
         answers,
         DecisionBinding::BlockEpisode {
-            episode: blocked
-                .at
-                .to_rfc3339_opts(chrono::SecondsFormat::Nanos, true),
+            episode: blocked_at.to_rfc3339_opts(chrono::SecondsFormat::Nanos, true),
         },
         "final_recovery".to_string(),
-        now,
+        raised_at,
     )
     .with_summary(raise.summary.clone(), raise.recommended.clone())
     .with_category(&rt.workspace_id()?);
     if let Some(action) = &raise.human_action {
         request = request.with_human_action(action.clone());
     }
-    let entry = request.history_entry(SYSTEM_ACTOR_LABEL);
-    comment.message = format!("{}\ndecision: {}", raise.comment_head, request.id);
-    rt.stores().task_records().update(
-        task_id,
-        StoreTaskUpdateParams {
-            actor: SYSTEM_ACTOR_LABEL.to_string(),
-            append_history: vec![entry.clone()],
-            append_comments: vec![comment],
-            expected_status: Some(vec![TaskStatus::Blocked]),
-            ..Default::default()
-        },
-    )?;
-    Ok(())
+    Ok(request)
 }
