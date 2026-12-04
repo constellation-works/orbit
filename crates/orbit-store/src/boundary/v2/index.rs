@@ -44,6 +44,12 @@ const PARALLEL_STAMP_MIN_ROWS: usize = 256;
 /// workspaces concurrently, so this stays well below the host's core count.
 const MAX_STAMP_THREADS: usize = 4;
 
+/// Maximum number of excluded rows (`unsettled + stale + in_flight`) passed
+/// to SQL `NOT IN (...)` by a stale-tolerant scan before falling back to a
+/// workspace scan. Stays well under SQLite's variable limit (999) and switches
+/// to a single bulk rebuild when most of a workspace is stale.
+const MAX_TOLERATED_INDEX_EXCLUSIONS: usize = 256;
+
 /// What an accepted freshness scan leaves the selection to handle.
 pub(super) struct IndexUsable {
     /// The registry snapshot the freshness scan just validated.
@@ -51,9 +57,14 @@ pub(super) struct IndexUsable {
     /// Registered tasks whose bundle a concurrent writer holds; a selection
     /// leaves them out.
     pub(super) unsettled: Vec<String>,
-    /// Registered tasks whose index row disagrees with a settled envelope.
-    /// Empty unless the scan tolerates stale rows.
+    /// Registered tasks whose index row disagrees with a settled envelope
+    /// while no writer holds their bundle. Empty unless the scan tolerates
+    /// stale rows.
     pub(super) stale: Vec<String>,
+    /// Registered tasks whose index row disagrees with a volatile envelope
+    /// whose writer currently holds the bundle lock. Empty unless the scan
+    /// tolerates stale rows.
+    pub(super) in_flight: Vec<String>,
 }
 /// What one freshness scan found.
 enum IndexFreshness {
@@ -63,13 +74,17 @@ enum IndexFreshness {
         unsettled: Vec<String>,
     },
     /// Only from a scan that tolerates stale rows: the index serves except
-    /// for the `stale` tasks, whose index row disagrees with an envelope no
-    /// writer holds. The caller reads those tasks from their bundles.
+    /// for `stale` (disagreeing settled rows) and `in_flight` (disagreeing
+    /// rows whose writer holds the bundle lock). The caller excludes them
+    /// from SQL selection and merges their current envelopes instead.
     UsableExceptStale {
         snapshot: Arc<TaskIndexSnapshot>,
         unsettled: Vec<String>,
         stale: Vec<String>,
+        in_flight: Vec<String>,
     },
+    /// Too many rows would be excluded from SQL selection; fall back to a scan.
+    TooManyExclusions,
     /// The index holds a different set of tasks from the registry.
     Incomplete,
     /// This task's index row disagrees with its envelope.
@@ -158,6 +173,48 @@ impl TaskV2Store {
     ) -> Result<Vec<TaskDefectFiling>, OrbitError> {
         self.ensure_task_type_indexed()?;
         self.registry.defect_filings(&self.workspace_id, since)
+    }
+
+    /// The coordinated freshness scan for a listing that merges in-flight or
+    /// stale rows from their bundles instead of waiting out a writer or
+    /// scanning the whole workspace. Persists envelope proofs when writable.
+    pub(super) fn validate_index_tolerating_stale(
+        &self,
+    ) -> Result<Option<IndexUsable>, OrbitError> {
+        self.validate_index_scan(true, true)
+    }
+
+    /// Best-effort partial index repair for stale rows read individually
+    /// during a listing, leaving the rest of the workspace untouched.
+    pub(super) fn repair_stale_index_rows(&self, envelopes: &[TaskEnvelopeV2]) {
+        if envelopes.is_empty() {
+            return;
+        }
+        match self.registry.is_read_only() {
+            Ok(true) => return,
+            Ok(false) => {}
+            Err(error) => {
+                orbit_common::tracing::debug!(
+                    target: "orbit.store.task_v2",
+                    workspace_id = %self.workspace_id,
+                    %error,
+                    "skipped partial task index repair check",
+                );
+                return;
+            }
+        }
+        if let Err(error) = self
+            .registry
+            .replace_task_indexes(&self.workspace_id, envelopes)
+        {
+            orbit_common::tracing::debug!(
+                target: "orbit.store.task_v2",
+                workspace_id = %self.workspace_id,
+                stale_rows = envelopes.len(),
+                %error,
+                "partial task index repair failed; continuing with bundle-backed stale rows",
+            );
+        }
     }
 
     /// Older writers leave new rows' type NULL and preserve existing rows'
@@ -291,7 +348,6 @@ impl TaskV2Store {
         persist_proofs: bool,
         tolerate_stale: bool,
     ) -> Result<Option<IndexUsable>, OrbitError> {
-        let tolerate_stale = tolerate_stale && !persist_proofs;
         let _span = orbit_common::tracing::trace_span!(
             target: "orbit.store.task_query",
             "task_index_freshness",
@@ -319,26 +375,31 @@ impl TaskV2Store {
                             snapshot,
                             unsettled,
                             stale: Vec::new(),
+                            in_flight: Vec::new(),
                         }));
                     }
                     IndexFreshness::UsableExceptStale {
                         snapshot,
                         unsettled,
                         stale,
+                        in_flight,
                     } => {
                         orbit_common::tracing::debug!(
                             target: "orbit.store.task_query",
                             workspace_id = %self.workspace_id,
                             path = "index",
                             stale_rows = stale.len(),
+                            in_flight_rows = in_flight.len(),
                             "task index freshness accepted apart from stale rows",
                         );
                         return Ok(Some(IndexUsable {
                             snapshot,
                             unsettled,
                             stale,
+                            in_flight,
                         }));
                     }
+                    IndexFreshness::TooManyExclusions => return Ok(None),
                     IndexFreshness::Incomplete => {}
                     IndexFreshness::Mismatch(task_id) => {
                         // The same task again means no writer was publishing
@@ -434,33 +495,36 @@ impl TaskV2Store {
 
         let mut unsettled = Vec::new();
         let mut stale = Vec::new();
+        let mut in_flight = Vec::new();
         let mut proofs = Vec::new();
         let stamps = self.stamp_index_rows(rows);
         for (row, stamp) in rows.iter().zip(stamps) {
             match self.settled_envelope_matches(row, stamp, &mut proofs)? {
                 Some(true) => {}
-                Some(false) if !persist_proofs && self.bundle_writer_holds(&row.task_id) => {
+                Some(false) if tolerate_stale && self.bundle_writer_holds(&row.task_id) => {
                     // A commit shows the decided envelope before deferred apply
                     // updates this index row, and it holds the bundle lock for
                     // that whole apply. The parse above is already that
-                    // envelope, cached for selection. Waiting the writer out
-                    // (or rebuilding the workspace when the wait expires) is
-                    // what stalls an observational read for seconds. A mismatch
-                    // with nobody holding the lock is still stale and falls
-                    // through to the caller's rebuild.
+                    // envelope, cached for selection. Exclude the task from SQL
+                    // selection and merge its cached envelope so neither the
+                    // writer wait nor a workspace-wide bundle scan stalls the
+                    // read.
                     orbit_common::tracing::debug!(
                         target: "orbit.store.task_query",
                         workspace_id = %self.workspace_id,
                         task_id = %row.task_id,
                         "task index freshness kept an in-flight commit envelope",
                     );
+                    in_flight.push(row.task_id.clone());
                 }
-                // Only observational scans tolerate stale rows, and the arm
-                // above kept any row a writer holds: nobody is publishing this
-                // one, so the caller reads its bundle instead of the row.
+                // Nobody holds this bundle's lock, so the caller reads it from
+                // its bundle instead of trusting the stale row.
                 Some(false) if tolerate_stale => stale.push(row.task_id.clone()),
                 Some(false) => return Ok(IndexFreshness::Mismatch(row.task_id.clone())),
                 None => unsettled.push(row.task_id.clone()),
+            }
+            if unsettled.len() + stale.len() + in_flight.len() > MAX_TOLERATED_INDEX_EXCLUSIONS {
+                return Ok(IndexFreshness::TooManyExclusions);
             }
         }
         // Proofs only spare later scans a parse. Observation-only reads must
@@ -487,7 +551,7 @@ impl TaskV2Store {
                 ),
             }
         }
-        if stale.is_empty() {
+        if stale.is_empty() && in_flight.is_empty() {
             Ok(IndexFreshness::Usable {
                 snapshot,
                 unsettled,
@@ -497,6 +561,7 @@ impl TaskV2Store {
                 snapshot,
                 unsettled,
                 stale,
+                in_flight,
             })
         }
     }
