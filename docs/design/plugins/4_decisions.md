@@ -42,7 +42,7 @@ STD-05 §R9 governs state Orbit loads. The granted workspace file is repository 
 - Alternative refused: refusing every link would honour `STD-05 §R7` literally but would refuse Orbit's own `AGENTS.md` layout, which is the case the grant exists for. A `{{workspace}}` directory grant minus `.git` and `.orbit` was also rejected; see [2_design.md](./2_design.md) (*Workspace root files*).
 - Cost: the granted file follows whatever the worktree's link names at each admission. A checkout that retargets `AGENTS.md` changes which file is granted, and the manifest digest binds the spelled path, not the link's target in a given worktree.
 
-## Schemas without a known `$schema` stay Draft 7
+## Schemas without a versioned `$schema` stay Draft 7
 
 **Recorded:** 2026-12 · [ORB-31382]
 **Updated:** 2026-12 · [ORB-31777]
@@ -54,17 +54,18 @@ Plugin tool and config schemas and stored skill output schemas compile with the 
 
 ### Decision
 
-Each compile site detects the draft itself and passes it explicitly: no `$schema`, or an unrecognized one, compiles as Draft 7; a Draft 7, 2019-09 or 2020-12 URI compiles as that draft, with that draft's semantics. The tuple keyword depends on the draft: Draft 7 and 2019-09 take array-form `items`, and 2020-12 takes `prefixItems`, with `items` as the schema for the rest. The skill-schema check still refuses Draft 3 to 6. Apply the same rule to any new site that compiles a schema an author wrote.
+Each compile site detects the draft itself and passes it explicitly: no `$schema`, an unrecognized one, or the versionless `json-schema.org/schema` URI (HTTP or HTTPS, with or without the empty fragment) compiles as Draft 7; a Draft 7, 2019-09 or 2020-12 URI compiles as that draft, with that draft's semantics. The tuple keyword depends on the draft: Draft 7 and 2019-09 take array-form `items`, and 2020-12 takes `prefixItems`, with `items` as the schema for the rest. The skill-schema check still refuses Draft 3 to 6. Apply the same rule to any new site that compiles a schema an author wrote.
 
 ### Consequences
 
 - Existing manifests and skills keep their meaning. A schema that names 2019-09 or 2020-12 now gets that draft's semantics, including `dependentRequired` and `format` as an annotation unless the draft's format-assertion vocabulary is used. `prefixItems` is 2020-12 only: a 2019-09 schema that uses it has the keyword ignored with no error, so a 2019-09 tuple must use array-form `items`.
 - Alternative refused: taking the crate's 2020-12 default would remove the helper but would change what unversioned schemas accept without an error (a `prefixItems` tuple, for one) and would fail to load any that use array-form `items`.
-- Cost: three crates each carry the same few lines of draft selection, and a schema author must write `$schema` to opt into a newer draft.
+- Cost: three crates each carry the same few lines of draft selection, and a schema author must write a versioned `$schema` to opt into a newer draft. The crate maps the versionless URI to its moving default (2020-12 today), which would change what a pre-upgrade document accepts, so the sites resolve it to Draft 7 themselves.
 
 ## Task References
 
 - [ORB-25145] — extended the exact-file write grant to a workspace root file that is a symlink inside the worktree, with the spawn-time re-check and conformance file creation.
 - [ORB-31382] — upgraded `jsonschema` to 0.64 and kept Draft 7 for schemas without a known `$schema`.
+- [ORB-31776] — kept Draft 7 for the versionless `json-schema.org/schema` URI the crate maps to its moving default.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

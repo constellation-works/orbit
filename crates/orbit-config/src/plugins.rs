@@ -308,13 +308,34 @@ pub(crate) fn admit_plugin_field_key(parsed: PluginFieldKey<'_>) -> Result<(), O
     ))
 }
 
-/// Compile a plugin config schema. A schema without `$schema`, or with an
-/// unrecognized one, keeps the Draft 7 semantics plugin authors have always
-/// been validated against; a known draft URI selects that draft.
+/// Compile a plugin config schema. A schema without `$schema`, with an
+/// unrecognized one or with the versionless `json-schema.org/schema` URI keeps
+/// the Draft 7 semantics plugin authors have always been validated against; a
+/// versioned draft URI selects that draft.
 fn compile_schema(schema: &JsonValue) -> Result<Validator, jsonschema::ValidationError<'static>> {
-    let draft = match Draft::Draft7.detect(schema) {
+    let draft = select_draft(schema);
+    jsonschema::options().with_draft(draft).build(schema)
+}
+
+/// The draft an author's schema compiles under. No `$schema`, an unrecognized
+/// one and the versionless `json-schema.org/schema` URI (which the crate maps
+/// to its moving default, 2020-12) all keep Draft 7; a Draft 7, 2019-09 or
+/// 2020-12 URI selects that draft.
+fn select_draft(schema: &JsonValue) -> Draft {
+    let versionless = schema
+        .get("$schema")
+        .and_then(JsonValue::as_str)
+        .is_some_and(|uri| {
+            matches!(
+                uri.trim_end_matches('#'),
+                "http://json-schema.org/schema" | "https://json-schema.org/schema"
+            )
+        });
+    if versionless {
+        return Draft::Draft7;
+    }
+    match Draft::Draft7.detect(schema) {
         Draft::Unknown => Draft::Draft7,
         draft => draft,
-    };
-    jsonschema::options().with_draft(draft).build(schema)
+    }
 }
