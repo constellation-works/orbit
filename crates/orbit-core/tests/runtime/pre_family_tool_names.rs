@@ -719,6 +719,68 @@ fn edited_recorded_manifest() -> String {
 }
 
 #[test]
+fn historical_plugin_comment_rewrite_recovers_only_with_consent() {
+    if !super::dispatch_admission::isolated(
+        "pre_family_tool_names::historical_plugin_comment_rewrite_recovers_only_with_consent",
+    ) {
+        return;
+    }
+    let original = CALLBACK_MANIFEST.replace(
+        "orbit_tools: [orbit.task.show, orbit.task.artifact.get, orbit.workflow.run.list, orbit.decision.raise]",
+        "orbit_tools: [orbit.task.show, orbit.task.artifact.get]  # [orbit.decision.raise]",
+    );
+    // These literal replacements are the bytes published by the former scanner.
+    let historical = original
+        .replace("orbit.task.artifact.get", "orbit.task.artifact:get")
+        .replace("# [orbit.decision.raise]", "# [orbit.decision:raise]");
+    for case in ["authentic", "edited", "wrong original"] {
+        let fixture = Fixture::new();
+        std::fs::create_dir_all(fixture.global.join("state")).unwrap();
+        drop(fixture.open());
+        let install = fixture.global.join("plugins/callback/1.0.0");
+        install_callback_tree(&install);
+        let runtime = fixture.open();
+        record_callback(&runtime, &install, &original);
+        drop(runtime);
+        let digest = orbit_tools::plugin::manifest_digest(original.as_bytes());
+        let originals = fixture.global.join("state/plugin-tool-name-originals");
+        std::fs::create_dir_all(&originals).unwrap();
+        let retained = if case == "wrong original" {
+            original.replace("Callback fixture.", "Different original.")
+        } else {
+            original.clone()
+        };
+        std::fs::write(originals.join(format!("{digest}.yaml")), retained).unwrap();
+        let on_disk = if case == "edited" {
+            historical.replace("Callback fixture.", "Unconsented edit.")
+        } else {
+            historical.clone()
+        };
+        std::fs::write(install.join("plugin.yaml"), &on_disk).unwrap();
+        fixture.forget_migration();
+        drop(fixture.open());
+        let runtime = fixture.open();
+        if case == "authentic" {
+            assert_callback_loads(&runtime, &historical);
+        } else {
+            let plugin = callback_plugin(&runtime);
+            assert_eq!(plugin.status, orbit_types::plugin::PluginStatus::Inactive);
+            assert_eq!(plugin.manifest_digest, digest);
+            assert!(
+                plugin
+                    .diagnostic
+                    .unwrap_or_default()
+                    .contains("does not match the stored digest")
+            );
+        }
+        assert_eq!(
+            std::fs::read_to_string(install.join("plugin.yaml")).unwrap(),
+            on_disk
+        );
+    }
+}
+
+#[test]
 fn mixed_plugin_tool_rewrites_recover_without_accepting_unrelated_edits() {
     if !super::dispatch_admission::isolated(
         "pre_family_tool_names::mixed_plugin_tool_rewrites_recover_without_accepting_unrelated_edits",
