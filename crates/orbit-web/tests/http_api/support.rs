@@ -795,8 +795,11 @@ pub(super) fn serve_fixture() {
                 path,
                 &[
                     "orbit.store.task_query",
+                    "orbit.store.friction_import_check",
+                    "orbit.store.friction_taxonomy_load",
                     "orbit.core.codebase",
                     "orbit.core.friction_stats",
+                    "orbit.core.friction_store_open",
                     "orbit.core.friction_task_metadata",
                 ][..],
             )

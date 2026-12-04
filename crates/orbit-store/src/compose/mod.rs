@@ -90,7 +90,9 @@ pub fn workspace_task_backends(
 }
 
 /// Run the explicit, idempotent legacy friction import. A read-only store
-/// skips the import; the next writable open performs it.
+/// skips the import; the next writable open performs it. Once this store
+/// handle has observed a completed import for `(workspace_id, files_root)`,
+/// later reads skip the `friction_import_state` check.
 pub fn prepare_workspace_frictions(
     store: &Store,
     workspace_id: &str,
@@ -99,10 +101,20 @@ pub fn prepare_workspace_frictions(
     // A store that cannot write can never persist the import, so attempting it
     // would only repeat a doomed write transaction (and its warning) on every
     // open. The next writable open imports and persists it.
-    if !store.is_read_only()
-        && let Err(error) = import_workspace_frictions(store, workspace_id, files_root)
-    {
-        if error.is_readonly_or_access_failure() {
+    if store.is_read_only() || store.is_friction_workspace_prepared(workspace_id, files_root) {
+        return Ok(());
+    }
+    let _span = orbit_common::tracing::trace_span!(
+        target: "orbit.store.friction_import_check",
+        "friction_import_check"
+    )
+    .entered();
+    match import_workspace_frictions(store, workspace_id, files_root) {
+        Ok(_) => {
+            store.mark_friction_workspace_prepared(workspace_id, files_root);
+            Ok(())
+        }
+        Err(error) if error.is_readonly_or_access_failure() => {
             orbit_common::tracing::warn!(
                 target: "orbit.store.friction",
                 workspace_id,
@@ -110,11 +122,10 @@ pub fn prepare_workspace_frictions(
                 error = %error,
                 "skipped incidental legacy-friction import persistence"
             );
-        } else {
-            return Err(error);
+            Ok(())
         }
+        Err(error) => Err(error),
     }
-    Ok(())
 }
 
 /// Prove the store database is open-able *and writable by this binary*.

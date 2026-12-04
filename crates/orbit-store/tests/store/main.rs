@@ -235,6 +235,9 @@ include!("allocation_admission.rs");
 include!("audit_tool_call_index.rs");
 include!("automation.rs");
 include!("file_store.rs");
+
+include!("friction_query_plan.rs");
+
 include!("incident_cause.rs");
 include!("incident_performance.rs");
 include!("invocation_workspace_scope.rs");
