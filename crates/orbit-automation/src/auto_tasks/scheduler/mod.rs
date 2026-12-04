@@ -6,6 +6,7 @@ mod fire;
 mod locked;
 mod preconditions;
 mod report;
+mod slot_decision;
 #[cfg(test)]
 mod tests;
 
