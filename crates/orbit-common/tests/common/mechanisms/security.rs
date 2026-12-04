@@ -458,6 +458,33 @@ fn explicit_value_masking_exposes_adjacent_credential_boundary() {
 }
 
 #[test]
+fn explicit_values_do_not_duplicate_empty_json_credential_markers() {
+    let cases = [
+        (
+            r#"{"authorization": ""}"#,
+            r#"{"authorization":"[REDACTED_AUTH]"}"#,
+        ),
+        (r#"{"x-api-key": ""}"#, r#"{"x-api-key":"[REDACTED_AUTH]"}"#),
+        (r#"{"api_key": ""}"#, r#"{"api_key":"[REDACTED_AUTH]"}"#),
+        (
+            r#"{"aws_secret_access_key": ""}"#,
+            r#"{"aws_secret_access_key": "[REDACTED_SECRET]"}"#,
+        ),
+    ];
+    let secrets = ["other".to_owned()];
+
+    for (field, expected_field) in cases {
+        let text = format!("other {field}");
+        let expected = format!("[REDACTED] {expected_field}");
+        assert_eq!(redact_secret_values_text(&text, &secrets), expected);
+        assert_eq!(
+            redact_secret_values_with_redactor(&text, &secrets, argv_redactor()),
+            expected
+        );
+    }
+}
+
+#[test]
 fn explicit_values_and_credential_patterns_merge_overlapping_spans_in_either_direction() {
     let argv = argv_redactor();
 
