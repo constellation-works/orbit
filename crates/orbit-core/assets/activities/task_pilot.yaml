@@ -964,6 +964,29 @@ spec:
       changing an allowlist to grant the lane submit. A criterion that only
       mentions a decision in docs, with no sign-off requirement, is not
       reported here.
+
+      Also hold promotion for a breaking change to a stable-tier crate, even
+      when no acceptance criterion mentions sign-off. This applies when the
+      task has the `stable-tier-breaking` tag or its description explicitly
+      declares a breaking change to the stable tier. Treat a clear statement
+      that the change is additive as an exclusion, and do not apply this hold
+      to a crate identified as experimental or internal; the word "stable"
+      alone does not establish a breaking stable-tier change. If the tag
+      conflicts with a clear additive or non-stable-tier description, do not
+      hold on that tag alone. Check the task's comments for an operator-authored
+      comment that explicitly approves this specific breaking change or grants
+      its owner sign-off. Confirm that the comment's `by` label identifies an
+      operator or human author (for example, `operator`, `human`, or
+      `human:<name>`); an agent, system, or task-pilot comment is not operator
+      sign-off, and an operator comment that does not clearly approve this
+      change is not enough. If no
+      such sign-off comment exists, return a `utility_warnings` object with
+      `holds_promotion: true` naming `ARCHITECTURE.md`'s stable-tier breaking
+      change sign-off rule, citing the matching tag or description as evidence,
+      and asking an operator to record explicit owner sign-off before
+      promotion. This adds only a promotion hold; do not claim an agent can
+      record sign-off or change the existing operator promotion or resident
+      `promote_held` guards.
     - **Contract existence.** Inventory every concrete contract required by
       the description and criteria: tools, tool output fields, schema fields,
       port methods, config sections and authority requirements. Check the
