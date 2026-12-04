@@ -87,7 +87,7 @@ const QUERY: OperationSpec<SearchVerb> = OperationSpec {
             ParamType::Switch,
             "Include all statuses.",
             flag("all"),
-            "Include every status for the queried kind. Task defaults to proposed/backlog/in-progress/review/blocked; --all adds done/rejected/archived/someday. Friction defaults to open; --all adds triaged/resolved. Decision defaults to answered; --all adds open/superseded/expired",
+            "Include every status for the queried kind\n\nTask defaults to proposed/backlog/in-progress/review/blocked; --all adds done/rejected/archived/someday. Friction defaults to open; --all adds triaged/resolved. Decision defaults to answered; --all adds open/superseded/expired",
         ),
         aliased(
             both(
@@ -105,7 +105,7 @@ const QUERY: OperationSpec<SearchVerb> = OperationSpec {
                 ParamType::StringList,
                 "Extra workspace selectors to search.",
                 list_flag("workspaces", Some("SELECTOR")),
-                "Search this registered workspace as well. Repeat or comma-separate to federate across several; every hit is labelled with the workspace it came from. Accepts a registered name, a `ws_*` ID, or an absolute checkout path. Distinct from the top-level `orbit --workspace`, which binds the whole invocation to one checkout",
+                "Also search this registered workspace (repeat or comma-separate)\n\nFederates across several workspaces when repeated; every hit is labelled with the workspace it came from. Accepts a registered name, a `ws_*` ID, or an absolute checkout path. Distinct from the top-level `orbit --workspace`, which binds the whole invocation to one checkout",
             ),
             &["workspace_scope"],
         ),
