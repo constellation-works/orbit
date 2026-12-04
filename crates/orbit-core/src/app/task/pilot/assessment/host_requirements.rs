@@ -551,13 +551,16 @@ fn mentions_deployed_build_as_subject(tokens: &[String]) -> bool {
         "baseline",
         "baselines",
     ];
+    // Look four tokens either side of `deployed`: a trailing `baseline` as far out as
+    // `with the deployed release as the baseline` counts like a leading `against`.
+    const WINDOW: usize = 4;
     tokens
         .iter()
         .enumerate()
         .filter(|(_, token)| token.as_str() == "deployed")
         .any(|(index, _)| {
-            let after = &tokens[index + 1..tokens.len().min(index + 4)];
-            let before = &tokens[index.saturating_sub(4)..index];
+            let after = &tokens[index + 1..tokens.len().min(index + 1 + WINDOW)];
+            let before = &tokens[index.saturating_sub(WINDOW)..index];
             let referenced = has_any_token(before, COMPARISON_MARKERS)
                 || has_any_token(after, &["baseline", "baselines"]);
             !referenced
