@@ -27,6 +27,14 @@
 #   retry budget (or an operator can retry the handoff). Only a merge request
 #   whose outcome is unknown keeps its unresolved intent for the next attempt to
 #   reconcile.
+# - If the owner's task store stays locked past its deadline while that stop is
+#   written, no stopped attempt or waiting gate exists. The run is still held
+#   with the candidate in review and nothing merged, and its diagnostic says no
+#   stop was recorded. The attempt stays dispatched behind a terminal job, so
+#   the waiting-gate sweep has nothing to read; the owner's landing outbox
+#   reopens the handoff as a new attempt once the job ends, without the
+#   waiting-gate probe or retry backoff. An operator can retry the handoff at
+#   once.
 # - ORB-23365: under `workflow.distributed_completion = "done"`, the landing
 #   decides the owner's `completion.hold` rules against the accepted
 #   candidate before merging or fast-forwarding anything. A held candidate

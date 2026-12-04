@@ -1539,6 +1539,12 @@ fn a_task_boundary_that_stays_busy_through_the_stop_still_holds_the_landing() {
         host.record_errors.lock().unwrap().is_empty(),
         "both injected errors were consumed"
     );
+    let message = held.to_string();
+    assert!(
+        message.contains("no stop or waiting gate was recorded")
+            && message.contains("`orbit task retry-handoff`"),
+        "the hold names the recovery that exists without a stop: {message}"
+    );
     assert!(
         host.steps.lock().unwrap().is_empty(),
         "no stop was recorded"
