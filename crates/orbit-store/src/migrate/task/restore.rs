@@ -6,8 +6,8 @@ use std::ffi::OsStr;
 use std::fs;
 use std::path::Path;
 
-use super::git::remotes_match;
 use super::inspect::{ValidatedPublicationBundle, load_validated_publication};
+use super::publication::assert_registered_workspace_pairing;
 use super::{OmittedAttachment, PublicationInspectRequest};
 use crate::driver::file::task_bundle::{
     read_bundle_at, write_bundle_at, write_bundle_with_artifacts_at,
@@ -70,7 +70,12 @@ pub fn restore_publication(
     let validated = load_validated_publication(env, request.publication.clone())?;
     let envelope = &validated.inspection.envelope;
     let task_workspace_id = request.task_workspace_id.clone();
-    assert_destination_pairing(registry, &request)?;
+    assert_registered_workspace_pairing(
+        RESTORE_LABEL,
+        registry,
+        &task_workspace_id,
+        &request.publication.source_repository_fingerprint,
+    )?;
 
     let existing = registry.tasks_for_workspace(&task_workspace_id)?;
     let destination_has_entries = canonical_destination_has_entries(
@@ -125,16 +130,8 @@ pub fn restore_publication(
     let workspace_root = registry.workspaces_dir().join(&task_workspace_id);
     create_private_dir_all(&workspace_root)
         .map_err(|error| OrbitError::from_write_io(&workspace_root, error))?;
-    let mut staging_builder = tempfile::Builder::new();
-    staging_builder.prefix(".orbit-publication-restore-");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        staging_builder.permissions(fs::Permissions::from_mode(0o700));
-    }
-    let staging = staging_builder
-        .tempdir_in(&workspace_root)
-        .map_err(|error| OrbitError::from_write_io(&workspace_root, error))?;
+    let staging =
+        crate::fs::create_private_tempdir_in(&workspace_root, ".orbit-publication-restore-")?;
     for published in &missing {
         stage_bundle(staging.path(), published)?;
     }
@@ -151,43 +148,6 @@ pub fn restore_publication(
         previous_envelopes,
     )?;
     Ok(outcome(envelope, restored_ids, already_present))
-}
-
-fn assert_destination_pairing(
-    registry: &TaskRegistryStore,
-    request: &PublicationRestoreRequest,
-) -> Result<(), OrbitError> {
-    let binding = registry
-        .find_workspace_binding(&request.task_workspace_id)?
-        .ok_or_else(|| {
-            restore_error(format!(
-                "task workspace '{}' is not registered",
-                request.task_workspace_id
-            ))
-        })?;
-    if binding.partition_id != request.task_workspace_id {
-        return Err(restore_error(
-            "task workspace selector resolved to another workspace",
-        ));
-    }
-    match binding.repo_fingerprint.as_deref() {
-        Some(fingerprint)
-            if remotes_match(
-                fingerprint,
-                &request.publication.source_repository_fingerprint,
-            ) =>
-        {
-            Ok(())
-        }
-        Some(fingerprint) => Err(restore_error(format!(
-            "source repository fingerprint mismatch: destination has '{fingerprint}', publication expects '{}'",
-            request.publication.source_repository_fingerprint
-        ))),
-        None => Err(restore_error(format!(
-            "task workspace '{}' has no registered source repository fingerprint; restore never adopts one implicitly",
-            request.task_workspace_id
-        ))),
-    }
 }
 
 fn canonical_destination_has_entries(workspace_root: &Path) -> Result<bool, OrbitError> {

@@ -413,6 +413,35 @@ fn explicit_values_cover_overlapping_original_spans() {
 }
 
 #[test]
+fn explicit_values_keep_adjacent_matches_as_separate_markers() {
+    let secrets = ["abc".to_owned(), "def".to_owned()];
+    assert_eq!(
+        redact_secret_values_text("abcdef", &secrets),
+        "[REDACTED][REDACTED]"
+    );
+    assert_eq!(
+        redact_secret_values_text("xabcdefy", &secrets),
+        "x[REDACTED][REDACTED]y"
+    );
+}
+
+#[test]
+fn explicit_values_collapse_dense_overlaps_across_variants() {
+    // Every offset in the run starts an occurrence of each variant.
+    let text = format!("x{}y", "a".repeat(64));
+    let secrets: Vec<String> = ["a", "aa", "aaaa"].into_iter().map(str::to_owned).collect();
+    assert_eq!(redact_secret_values_text(&text, &secrets), "x[REDACTED]y");
+}
+
+#[test]
+fn explicit_values_advance_past_multibyte_characters_when_overlapping() {
+    assert_eq!(
+        redact_secret_values_text("a€€€b", &["€€".to_owned()]),
+        "a[REDACTED]b"
+    );
+}
+
+#[test]
 fn redact_all_scrubs_key_query_params_case_insensitively() {
     let raw = concat!(
         "failed for url (https://example.test/v1beta/models/m:generateContent",

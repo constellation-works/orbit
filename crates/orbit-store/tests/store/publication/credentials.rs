@@ -244,13 +244,20 @@ esac
             &policy,
         )
     };
-    orbit_store::compose::workspace_task_backends(registry.clone(), "ws_credentials".into())
-        .task
-        .create_task(crate::support::create_params(
-            "changed snapshot",
-            orbit_types::task::TaskStatus::Backlog,
-        ))
-        .unwrap();
+    let store = orbit_store::Store::open(&root.join("global/orbit.db")).unwrap();
+    orbit_store::compose::workspace_coordinated_backends(
+        registry.clone(),
+        "ws_credentials".into(),
+        store,
+    )
+    .unwrap()
+    .task
+    .task
+    .create_task(crate::support::create_params(
+        "changed snapshot",
+        orbit_types::task::TaskStatus::Backlog,
+    ))
+    .unwrap();
     let tracing = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let trace_output = tracing.clone();
     let _subscriber = tracing::subscriber::set_default(

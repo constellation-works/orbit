@@ -118,16 +118,9 @@ fn open_log_for_write(path: &Path, options: &mut OpenOptions) -> Result<File, Or
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options
-            .mode(0o600)
-            .custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_NONBLOCK);
+        options.mode(0o600);
     }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
-        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
-    }
+    crate::fs::apply_no_follow_flags(options);
     let file = options
         .open(path)
         .map_err(|error| OrbitError::Io(format!("open {}: {error}", path.display())))?;

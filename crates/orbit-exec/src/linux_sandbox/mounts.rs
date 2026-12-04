@@ -1,4 +1,5 @@
 use orbit_common::OrbitError;
+#[cfg(target_os = "linux")]
 use orbit_types::policy::WorkspaceWriteScope;
 use std::fs::{File, OpenOptions};
 #[cfg(unix)]
@@ -7,7 +8,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::spawn::prepare_mount_source;
-use super::types::{LINUX_STABLE_BUILD_MOUNT, LINUX_STABLE_WORKSPACE_MOUNT, LinuxBwrapPlan};
+#[cfg(target_os = "linux")]
+use super::types::LinuxBwrapPlan;
+use super::types::{LINUX_STABLE_BUILD_MOUNT, LINUX_STABLE_WORKSPACE_MOUNT};
 use super::write_grants::CompiledModifyRules;
 
 pub(super) use crate::credential_paths::{

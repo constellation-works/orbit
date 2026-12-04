@@ -2,6 +2,7 @@
 
 use axum::extract::Query;
 use axum::response::{IntoResponse, Json, Response};
+use orbit_common::OrbitError;
 use orbit_core::app::audit::{Command, DenialKind, Outcome, exec};
 
 use super::{DEFAULT_SUMMARY_WINDOW, DenialsQuery, bad_request, map_runtime_error};
@@ -9,6 +10,11 @@ use crate::parse::parse_since;
 use crate::state::WsCore;
 
 const DENIAL_SCAN_LIMIT: usize = 1000;
+
+/// An app answered one command with another command's outcome.
+fn unexpected_outcome(action: &str) -> OrbitError {
+    OrbitError::Execution(format!("{action} answered with another command's outcome"))
+}
 
 pub(super) async fn list_denials(WsCore(core): WsCore, Query(q): Query<DenialsQuery>) -> Response {
     let raw_since = q.since.as_deref().unwrap_or(DEFAULT_SUMMARY_WINDOW);
@@ -57,7 +63,7 @@ pub(super) async fn list_denials(WsCore(core): WsCore, Query(q): Query<DenialsQu
             },
         )?
         else {
-            unreachable!("audit denials returned an unrelated outcome");
+            return Err(unexpected_outcome("audit denials"));
         };
         Ok(report)
     })

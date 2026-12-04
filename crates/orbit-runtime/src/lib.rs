@@ -89,7 +89,7 @@ pub use host::plugin;
 pub use host::resource as host_resource;
 pub use host::signal as host_signal;
 pub use orbit_runtime::{
-    AdmissionCrewSettings, HostLifetime, OrbitRuntimeRoots, RuntimeConfigLoader, RuntimeKernel,
+    AdmissionCrewSettings, OrbitRuntimeRoots, RuntimeConfigLoader, RuntimeKernel,
     RuntimeOpenOptions,
 };
 pub use run::Run;

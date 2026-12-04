@@ -733,6 +733,8 @@ fn denied_workflow_auto_without_mode_records_action_mode_and_liveness() {
             "action": "auto",
             "mode": null,
             "resident_cycle_liveness": true,
+            "denial_correlation_version": 1,
+            "authorization_refusal": true,
         }),
         "{arguments}"
     );

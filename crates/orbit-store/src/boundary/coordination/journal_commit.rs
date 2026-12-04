@@ -9,7 +9,7 @@ use crate::boundary::journal::{JournalCommitOutcome, upsert_executor_census_in};
 use crate::contract::{
     TaskCoordinationRow, TaskReservationReserveParams, TaskReservationReserveResult,
 };
-use crate::migrate::friction::{allocate, project_committed_friction};
+use crate::repository::friction::{allocate, project_committed_friction};
 use crate::repository::task_reservation::notices::{self, LeaseOverlapNotice};
 use crate::repository::task_reservation::reserve_files_in_tx;
 

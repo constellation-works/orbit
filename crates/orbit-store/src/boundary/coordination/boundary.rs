@@ -299,35 +299,6 @@ impl TaskCommitBoundary {
         Ok(())
     }
 
-    /// Legacy compositions may serve an uncoordinated partition, but cannot
-    /// race or overwrite one that has opted into durable coordination.
-    #[track_caller]
-    pub(crate) fn enter_uncoordinated<T>(
-        registry: &TaskRegistryStore,
-        workspace_id: &str,
-        op: impl FnOnce() -> Result<T, OrbitError>,
-    ) -> Result<T, OrbitError> {
-        let section = Section::here("uncoordinated");
-        let options = boundary_lock_options();
-        let partition = registry.workspace_partition_dir(workspace_id)?;
-        let host_lock = host_lock_for_partition(&partition);
-        shared_section(&host_lock, section, options, || {
-            shared_section(
-                &partition.join(COORDINATION_LOCK_FILE),
-                section,
-                options,
-                || {
-                    if partition.join(REQUIRED_MARKER_FILE).try_exists()? {
-                        return Err(OrbitError::Store(
-                            "this task partition requires coordinated backends".into(),
-                        ));
-                    }
-                    op()
-                },
-            )
-        })
-    }
-
     /// The task-store partition this boundary serializes.
     pub fn workspace_id(&self) -> &str {
         &self.workspace_id

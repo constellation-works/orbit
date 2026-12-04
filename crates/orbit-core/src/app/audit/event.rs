@@ -580,11 +580,18 @@ pub fn audit_denials_by_operation(
     rt: &OrbitRuntime,
     since: Option<&DateTime<Utc>>,
 ) -> Result<Vec<(String, i64)>, OrbitError> {
+    const EXCLUDED_TOOLS: &[&str] = &[
+        "orbit.task.locks.reserve",
+        "orbit.workspace.claim.acquire",
+        "orbit.workspace.claim.release",
+        "orbit.drain.claim.settle",
+        "orbit.drain.claim.effort",
+    ];
     rt.stores()
         .host_store()
         .read()?
         .audit_event()
-        .denials_by_operation(since)
+        .denials_by_operation(since, EXCLUDED_TOOLS)
 }
 
 /// Shared policy-denial population for the dashboard and audit CLI.

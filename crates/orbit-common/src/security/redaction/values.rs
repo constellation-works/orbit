@@ -1,5 +1,8 @@
 //! Explicit secret-value redaction at external data boundaries.
 
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
+
 use super::PatternRedactor;
 use super::env::sensitive_value_forms;
 
@@ -28,23 +31,28 @@ fn secret_variants(secrets: &[String]) -> Vec<String> {
 }
 
 fn redact_values_text(text: &str, variants: &[String], redactor: &PatternRedactor) -> String {
-    // Find matches in the original text, including overlapping occurrences of
-    // the same variant, before any replacement can hide another match.
-    let mut spans = Vec::new();
-    for secret in variants {
-        let mut offset = 0;
-        while let Some(index) = text[offset..].find(secret) {
-            let start = offset + index;
-            spans.push((start, start + secret.len()));
-            // A non-empty match starts at a UTF-8 character boundary.
-            offset = start + text[start..].chars().next().map_or(0, char::len_utf8);
+    // Visit occurrences of every variant in start order, holding one pending
+    // occurrence per variant. The merge state is O(variants), not O(matches).
+    let mut pending = BinaryHeap::with_capacity(variants.len());
+    for (index, secret) in variants.iter().enumerate() {
+        // An empty value would match at every offset; `secret_variants` never yields one.
+        if secret.is_empty() {
+            continue;
+        }
+        if let Some((start, match_end)) = find_occurrence(text, secret, 0) {
+            pending.push(Reverse((start, match_end, index)));
         }
     }
-    spans.sort_unstable();
 
     let mut result = String::with_capacity(text.len());
     let mut end = 0;
-    for (start, match_end) in spans {
+    while let Some(Reverse((start, match_end, index))) = pending.pop() {
+        // The next occurrence of this variant may begin inside the current one,
+        // so search from the next character boundary, not from `match_end`.
+        let next = start + text[start..].chars().next().map_or(0, char::len_utf8);
+        if let Some((next_start, next_end)) = find_occurrence(text, &variants[index], next) {
+            pending.push(Reverse((next_start, next_end, index)));
+        }
         if start < end {
             end = end.max(match_end);
         } else {
@@ -55,4 +63,10 @@ fn redact_values_text(text: &str, variants: &[String], redactor: &PatternRedacto
     }
     result.push_str(&text[end..]);
     redactor.apply_str(&result)
+}
+
+/// The first occurrence of `secret` at or after byte offset `from`, as `(start, end)`.
+fn find_occurrence(text: &str, secret: &str, from: usize) -> Option<(usize, usize)> {
+    let start = from + text.get(from..)?.find(secret)?;
+    Some((start, start + secret.len()))
 }

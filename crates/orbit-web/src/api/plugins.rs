@@ -79,7 +79,7 @@ pub(super) async fn list_plugins(
                 .collect()
         }))
         .into_response(),
-        Ok(_) => unreachable!("list plugins returned an unrelated outcome"),
+        Ok(_) => super::map_runtime_error(unexpected_outcome("list plugins")),
         Err(response) => *response,
     }
 }
@@ -139,7 +139,7 @@ async fn mutate_plugin(
         Ok(Ok(Outcome::DashboardToggled(None))) => {
             not_found(format!("plugin not found: {namespace}"))
         }
-        Ok(Ok(_)) => unreachable!("dashboard plugin write returned an unrelated outcome"),
+        Ok(Ok(_)) => plugin_write_error(unexpected_outcome("dashboard plugin write")),
         Ok(Err(error)) => plugin_write_error(error),
         Err(error) => plugin_write_error(OrbitError::Execution(format!(
             "plugin write panicked: {error}"
@@ -195,7 +195,7 @@ pub(super) async fn read_panel(
         },
     ) {
         Ok(Outcome::Panel(read)) => read,
-        Ok(_) => unreachable!("read plugin panel returned an unrelated outcome"),
+        Ok(_) => return super::map_runtime_error(unexpected_outcome("read plugin panel")),
         Err(OrbitError::NotFound { id, .. }) => return not_found(id),
         Err(error) => return super::map_runtime_error(error),
     };
@@ -269,7 +269,9 @@ async fn active_page(
         .await
     {
         Ok(Ok(Outcome::Page(source))) => Ok(*source),
-        Ok(Ok(_)) => unreachable!("read plugin page returned an unrelated outcome"),
+        Ok(Ok(_)) => Err(Box::new(page_error(&unexpected_outcome(
+            "read plugin page",
+        )))),
         Ok(Err(error)) => Err(Box::new(page_error(&error))),
         Err(error) => Err(Box::new(page_panicked(error))),
     }
@@ -356,7 +358,7 @@ pub(super) async fn call_page(
     };
     let call = match checked {
         Ok(Ok(Outcome::PageCall(call))) => *call,
-        Ok(Ok(_)) => unreachable!("plugin page call returned an unrelated outcome"),
+        Ok(Ok(_)) => return page_error(&unexpected_outcome("plugin page call")),
         Ok(Err(error)) => return page_error(&error),
         Err(error) => return page_panicked(error),
     };
@@ -437,7 +439,7 @@ pub(super) async fn confirm_page_action(
     };
     let action = match checked {
         Ok(Ok(Outcome::PageAction(action))) => *action,
-        Ok(Ok(_)) => unreachable!("plugin page action check returned an unrelated outcome"),
+        Ok(Ok(_)) => return page_error(&unexpected_outcome("plugin page action check")),
         Ok(Err(OrbitError::AuthorizationDenied(denial))) => return authorization_denied(*denial),
         Ok(Err(error)) => return page_error(&error),
         Err(error) => return page_panicked(error),
@@ -569,7 +571,7 @@ pub(super) async fn run_page_action(
             .await;
     match result {
         Ok(Ok(Outcome::ToolOutput(output))) => Json(bounded_panel_response(output)).into_response(),
-        Ok(Ok(_)) => unreachable!("plugin page action returned an unrelated outcome"),
+        Ok(Ok(_)) => page_error(&unexpected_outcome("plugin page action")),
         Ok(Err(OrbitError::AuthorizationDenied(denial))) => authorization_denied(*denial),
         Ok(Err(OrbitError::PolicyDenied(message))) if !confirmed => {
             page_refusal(StatusCode::FORBIDDEN, "confirmation_refused", message)
@@ -577,6 +579,11 @@ pub(super) async fn run_page_action(
         Ok(Err(error)) => page_error(&error),
         Err(error) => page_panicked(error),
     }
+}
+
+/// An app answered one command with another command's outcome.
+fn unexpected_outcome(action: &str) -> OrbitError {
+    OrbitError::Execution(format!("{action} answered with another command's outcome"))
 }
 
 fn page_panicked(error: tokio::task::JoinError) -> Response {

@@ -348,7 +348,6 @@ pub use crate::application::contracts::{
 };
 pub use crate::application::workflow::{CompletionPolicy, ShipMode, resolved_ship_mode};
 pub use crate::unit::crew_pool::TaskCrewBackfill;
-pub use orbit_runtime::HostLifetime;
 pub use orbit_runtime::audit::run::{
     AuditStepOutcome, RunAuditEvent, RunAuditStep, RunProviderProcess, RunScriptExecution,
 };

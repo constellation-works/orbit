@@ -52,7 +52,7 @@ Design intent: [docs/design/state-compatibility/](../../docs/design/state-compat
 
 ## Ownership by module
 
-- `boundary`: Coordinates task mutations that span canonical files, the registry index and host reservations, including journal recovery and bulk maintenance writes; imports `contract`, `driver`, `fs`, `migrate`, `repository`, `orbit-common`, and `orbit-types`. The document, history, artifact and reservation repositories share the workspace’s commit boundary.
+- `boundary`: Coordinates task mutations that span canonical files, the registry index and host reservations, including journal recovery and bulk maintenance writes; imports `contract`, `driver`, `fs`, `repository`, `orbit-common`, and `orbit-types`. The document, history, artifact and reservation repositories share the workspace’s commit boundary.
 - `compose`: Composition constructors that assemble driver, repository, and migration store handles; imports `boundary`, `contract`, `driver`, `file_store`, `repository`, `migrate`, and `orbit-common`.
 - `contract`: Record shapes and query parameters with no backend traits or application rules; imports `orbit-common` and `orbit-types` only (no persistence drivers, no `rusqlite`).
 - `driver`: Private single-technology persistence drivers (`driver/file` and `driver/sqlite`, never importing each other) with private SQLite writer connections; imports `contract`, `fs`, `orbit-common`, and `orbit-types`. The host store, task registry, and recovery authority own separate ordered registries run by `orbit-common`'s SQLite ledger.

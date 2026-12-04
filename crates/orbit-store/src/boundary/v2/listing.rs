@@ -781,17 +781,27 @@ impl TaskV2Store {
             .task_status_index_for(&self.workspace_id, &targets)?;
         let whole_workspace =
             targets.is_empty() || targets.len() > crate::repository::task_index::ID_CHUNK;
+        let mut in_flight_archives = BTreeSet::new();
         for envelope in override_envelopes {
             if whole_workspace
                 || targets.contains(&envelope.id)
                 || status_by_id.contains_key(&envelope.id)
             {
+                // The index still carries the pre-commit status while an
+                // archive writer owns the bundle. Reading its history would
+                // wait for that writer; retain the indexed projection instead.
+                if envelope.status == TaskStatus::Archived && self.bundle_writer_holds(&envelope.id)
+                {
+                    in_flight_archives.insert(envelope.id.clone());
+                    continue;
+                }
                 status_by_id.insert(envelope.id.clone(), envelope.status);
             }
         }
         let dependencies = relations
             .iter()
             .filter(|relation| relation.relation_type == TaskRelationType::BlockedBy)
+            .filter(|relation| !in_flight_archives.contains(&relation.target))
             .map(|relation| relation.target.clone());
         // A listing must not fail on one unreadable dependency owner; that
         // edge keeps its archived dead end, as it did before this rule.

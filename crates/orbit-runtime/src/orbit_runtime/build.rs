@@ -7,7 +7,7 @@ use std::sync::Arc;
 #[cfg(any(test, feature = "test-support"))]
 use std::sync::Mutex;
 
-use super::{HostLifetime, OrbitRuntimeRoots, RuntimeConfigLoader, RuntimeKernel};
+use super::{OrbitRuntimeRoots, RuntimeConfigLoader, RuntimeKernel};
 use crate::base::Base;
 use crate::base::binding::WorkspaceRuntimeBinding;
 use crate::builder;
@@ -24,7 +24,6 @@ use crate::stored::Stored;
 pub struct RuntimeOpenOptions<'a> {
     pub binding: Option<WorkspaceRuntimeBinding>,
     pub layout_report: orbit_store::migrate::layout::LayoutUpgradeReport,
-    pub host_lifetime: HostLifetime,
     pub read_only: bool,
     pub config_loader: RuntimeConfigLoader,
     pub task_prefix: Option<&'a str>,
@@ -54,7 +53,6 @@ impl RuntimeKernel {
         let RuntimeOpenOptions {
             binding,
             layout_report,
-            host_lifetime,
             read_only,
             config_loader,
             task_prefix,
@@ -69,7 +67,6 @@ impl RuntimeKernel {
                 roots,
                 binding.as_ref(),
                 runtime_config,
-                host_lifetime,
                 access,
                 task_prefix,
                 store,
@@ -86,7 +83,6 @@ impl RuntimeKernel {
         binding: Option<WorkspaceRuntimeBinding>,
         runtime_config: &orbit_config::ResolvedConfig,
         layout_report: orbit_store::migrate::layout::LayoutUpgradeReport,
-        host_lifetime: HostLifetime,
         config_loader: RuntimeConfigLoader,
         store: orbit_store::Store,
     ) -> Result<Self, OrbitError> {
@@ -95,7 +91,6 @@ impl RuntimeKernel {
                 roots,
                 binding.as_ref(),
                 runtime_config,
-                host_lifetime,
                 builder::StateAccess::WriteFree,
                 None,
                 store,
@@ -138,7 +133,6 @@ impl RuntimeKernel {
             &roots,
             Some(&binding),
             runtime_config,
-            HostLifetime::ShortLived,
             builder::StateAccess::Write,
             None,
             store,

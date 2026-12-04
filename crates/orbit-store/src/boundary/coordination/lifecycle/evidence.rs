@@ -8,15 +8,16 @@ use orbit_types::task::{
     TaskRelationType, push_external_ref_if_missing,
 };
 use orbit_types::workflow::REVIEW_REPORT_HISTORY_ARTIFACT;
-use orbit_types::workflow::automation::{
-    COVERAGE_ARTIFACT, ClaimedSubmission, EVIDENCE_AUTHORITY_ARTIFACT, EvidenceSubmission,
-};
+use orbit_types::workflow::automation::{COVERAGE_ARTIFACT, ClaimedSubmission};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use super::super::{TaskCommitBoundary, TaskCommitIntent};
 use super::invalid;
-use crate::boundary::v2::{normalize_v2_artifact_path, review_report_history, task_from_bundle};
+use crate::boundary::v2::{
+    coverage_witness, normalize_v2_artifact_path, reject_reserved_artifact, review_report_history,
+    task_from_bundle,
+};
 use crate::boundary::v2_bundle::{TaskBundleV2, TaskDocumentV2};
 use crate::contract::{ClaimCommitEffects, ClaimEvidence, ClaimRun};
 use crate::driver::file::task_bundle::truncate_jsonl_file;
@@ -190,7 +191,7 @@ impl TaskCommitBoundary {
                 normalize_v2_artifact_path(&artifact.path).ok().as_deref()
                     == Some(REVIEW_REPORT_HISTORY_ARTIFACT)
             }) {
-                return Err(invalid("review report history is reserved"));
+                reject_reserved_artifact(REVIEW_REPORT_HISTORY_ARTIFACT, true)?;
             }
             let history = review_report_history(
                 &self.bundle_store.bundle_path(&intent.task_id)?,
@@ -202,17 +203,25 @@ impl TaskCommitBoundary {
             )?;
             let mut coverage = None;
             for artifact in &evidence.artifacts {
-                match normalize_v2_artifact_path(&artifact.path)?.as_str() {
-                    EVIDENCE_AUTHORITY_ARTIFACT => {
-                        return Err(invalid("automation evidence authority is reserved"));
-                    }
-                    COVERAGE_ARTIFACT => coverage = Some(&artifact.content),
-                    _ => {}
+                let path = normalize_v2_artifact_path(&artifact.path)?;
+                reject_reserved_artifact(&path, true)?;
+                if path == COVERAGE_ARTIFACT {
+                    coverage = Some(&artifact.content);
                 }
             }
             let witness = coverage
                 .zip(effects.claimed_submission.as_ref())
-                .map(|(content, submission)| claimed_witness(&intent.task_id, content, submission))
+                .map(|(content, (claim_id, run))| {
+                    coverage_witness(
+                        &intent.task_id,
+                        content,
+                        &run.run_id,
+                        Some(ClaimedSubmission {
+                            claim_id: claim_id.clone(),
+                            machine_id: run.machine_id.clone(),
+                        }),
+                    )
+                })
                 .transpose()?;
             let mut stored = Vec::with_capacity(evidence.artifacts.len() + 2);
             let mut seen_in_request = BTreeSet::new();
@@ -364,31 +373,4 @@ impl TaskCommitBoundary {
         }
         Ok(())
     }
-}
-
-/// [ORB-15962] The owner's witness for a claimed worker's coverage bytes,
-/// committed in the same journal intent as those bytes. It binds their digest
-/// to the task, the claim the owner authenticated and the follower run it is
-/// bound to, so settlement can verify the submission after the claim lands
-/// and its mutation receipts are pruned, without the follower's run record.
-fn claimed_witness(
-    task_id: &str,
-    content: &[u8],
-    (claim_id, run): &(String, ClaimRun),
-) -> Result<TaskArtifact, OrbitError> {
-    let witness = EvidenceSubmission {
-        action_id: task_id.into(),
-        evidence_digest: sha256_hex(content),
-        run_id: run.run_id.clone(),
-        claim: Some(ClaimedSubmission {
-            claim_id: claim_id.clone(),
-            machine_id: run.machine_id.clone(),
-        }),
-    };
-    Ok(TaskArtifact {
-        path: EVIDENCE_AUTHORITY_ARTIFACT.into(),
-        media_type: "application/json".into(),
-        content: serde_json::to_vec(&witness).map_err(|e| OrbitError::Store(e.to_string()))?,
-        created_by: None,
-    })
 }

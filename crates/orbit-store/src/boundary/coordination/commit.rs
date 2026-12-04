@@ -5,9 +5,8 @@ use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_common::fs::io::{FileLockProbe, hold_step, probe_file_lock};
 use orbit_types::task::{
-    CONTEXT_CREATION_AUTHORIZED_EVENT, ContextCreationState, TASK_ARTIFACT_SCHEMA_VERSION,
-    TASK_EVENTS_FILE_NAME, TaskEventRowV2, TaskStatus, named_friction_targets, normalize_task_tags,
-    pending_resolves_entries, validate_os_tags,
+    TASK_ARTIFACT_SCHEMA_VERSION, TASK_EVENTS_FILE_NAME, TaskEventRowV2, normalize_task_tags,
+    validate_os_tags,
 };
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -353,18 +352,8 @@ impl TaskCommitBoundary {
         let mut events = Vec::new();
         // A landing's retry work commits with its transition into done, so
         // the journal replays both or neither.
-        let pending_resolves = if transition.is_some_and(|(_, to)| to == TaskStatus::Done) {
-            pending_resolves_entries(
-                &named_friction_targets(
-                    &bundle.envelope.relations,
-                    [bundle.description.as_str(), bundle.acceptance.as_str()],
-                ),
-                &params.actor,
-                now,
-            )
-        } else {
-            Vec::new()
-        };
+        let pending_resolves =
+            crate::boundary::v2::pending_done_resolves(bundle, &params.actor, now, transition);
         for entry in params.append_history.iter().chain(&pending_resolves) {
             events.push(TaskEventRowV2 {
                 schema_version: TASK_ARTIFACT_SCHEMA_VERSION,
@@ -455,51 +444,19 @@ impl TaskCommitBoundary {
         bundle: &TaskBundleV2,
         actor: &str,
     ) -> Result<(), OrbitError> {
-        let state = ContextCreationState::resolve(
-            &bundle.envelope.id,
-            &bundle.envelope.context_files,
-            bundle.envelope.updated_at,
-            bundle.envelope.context_creation_sealed_at,
-            bundle
-                .events
-                .iter()
-                .map(|event| (event.event_type.as_str(), event.note.as_deref())),
-        );
-        let Some(mut grant) = state.next_grant(
-            &bundle.envelope.id,
+        let (sealed, event) = crate::boundary::v2::make_creation_grant(
+            bundle,
+            &intent.events,
             &intent.envelope.context_files,
             &[],
+            actor,
             intent.envelope.updated_at,
-        )?
-        else {
-            intent.envelope.context_creation_sealed_at = match state {
-                ContextCreationState::Current(_) => Some(intent.envelope.updated_at),
-                ContextCreationState::Absent | ContextCreationState::Void => None,
-            };
-            return Ok(());
-        };
-
-        let mut events = bundle.events.clone();
-        events.extend(intent.events.iter().cloned());
-        let event_id = format!("EV-{:04}", next_sequence(&events, "EV-"));
-        if grant.generation.is_none() {
-            grant.generation = Some(event_id.clone());
+            intent.envelope.updated_at,
+        )?;
+        intent.envelope.context_creation_sealed_at = sealed;
+        if let Some(event) = event {
+            intent.events.push(event);
         }
-        intent.events.push(TaskEventRowV2 {
-            schema_version: TASK_ARTIFACT_SCHEMA_VERSION,
-            event_id,
-            at: intent.envelope.updated_at,
-            by: actor.to_string(),
-            event_type: CONTEXT_CREATION_AUTHORIZED_EVENT.to_string(),
-            note: Some(grant.to_note()),
-            from_status: None,
-            to_status: None,
-            operation_id: None,
-            decision: None,
-            surface: None,
-            caller: None,
-        });
-        intent.envelope.context_creation_sealed_at = Some(intent.envelope.updated_at);
         Ok(())
     }
 

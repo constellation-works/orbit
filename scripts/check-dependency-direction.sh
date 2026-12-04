@@ -2186,6 +2186,11 @@ if ! super_chains_into "$store_src" driver/sqlite 'crate::driver::file|crate::re
   fail=1
 fi
 
+if ! super_chains_into "$store_src" boundary 'crate::migrate' named-path; then
+  echo "orbit-store boundary must not import migrations"
+  fail=1
+fi
+
 if ! super_chains_into "$store_src" fs 'crate::driver|crate::repository|crate::migrate|crate::boundary' named-path; then
   echo "orbit-store filesystem primitives must not import drivers or orchestration"
   fail=1

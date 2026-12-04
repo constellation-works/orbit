@@ -83,7 +83,7 @@ const LOGIN_ENV_MARKER: &str = "__ORBIT_VALIDATION_LOGIN_ENV__";
 pub enum ValidationEnvSource {
     /// The owner user's login shell.
     LoginShell,
-    /// `workflow.validation_env.path` (prepended or replacing).
+    /// `workflow.validation_env.path`, prepended ahead of the resolved PATH.
     Config,
     /// Neither: the PATH of whatever launched this process.
     LauncherFallback,
