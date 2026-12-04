@@ -53,7 +53,7 @@ Live task progress is in Orbit; this board records what the feature lead last se
 | [Executors](./executors/1_overview.md) | — | claude |
 | [Federated MCP](./federated-mcp/1_overview.md) | — | grok |
 | [Fleet Notices](./fleet-notices/1_overview.md) | — | claude |
-| [Friction](./friction/1_overview.md) | — | codex |
+| [Friction](./friction/1_overview.md) | Review the shared-reporting spec and rehearse historical address resolution on an owner snapshot. | codex |
 | [Granted Tools](./granted-tools/1_overview.md) | — | claude |
 | [Host onboarding](./host-onboarding/1_overview.md) | — | claude |
 | [Host Registry](./host-registry/1_overview.md) | — | codex |
