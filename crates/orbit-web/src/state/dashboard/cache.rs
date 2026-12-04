@@ -2,7 +2,6 @@ use orbit_cmd::registry_runtime::{ConfigLayerStamp, RegisteredRuntimeFactory};
 use orbit_common::OrbitError;
 use orbit_core::Core;
 use orbit_core::app::plugin;
-use orbit_core::app::run::HostLifetime;
 use orbit_core::app::workspace::WorkspaceRuntimeBinding;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -119,7 +118,6 @@ impl StateInner {
                 &orbit_dir,
                 &orbit_dir,
                 binding.clone(),
-                HostLifetime::LongLived,
             )
             .map_err(|error| WsRejection::build_failed(id, &error))?,
         );
@@ -190,7 +188,6 @@ impl StateInner {
             &orbit_dir,
             &orbit_dir,
             binding.clone(),
-            HostLifetime::LongLived,
         ) {
             Ok(runtime) => {
                 let runtime = Arc::new(runtime);

@@ -7,7 +7,7 @@ use orbit_core::app::workspace::{
 use orbit_registry::{MachineIdentityState, inspect_machine_identity, workspace_registry};
 use orbit_runtime::context::ActorIdentity;
 use orbit_runtime::{
-    HostLifetime, OrbitRuntimeRoots, ResolvedOrbitRoots, WorkspaceRuntimeBinding,
+    OrbitRuntimeRoots, ResolvedOrbitRoots, WorkspaceRuntimeBinding,
     managed_workspace_selector_from_env,
 };
 use orbit_store::maintenance::task_registry::workspace_config_path;
@@ -355,9 +355,8 @@ impl RegisteredRuntimeFactory {
         global_root: &Path,
         workspace: &Workspace,
         checkout: &WorkspaceCheckout,
-        host_lifetime: HostLifetime,
     ) -> Result<orbit_core::Core, OrbitError> {
-        Self::open_registered_checkout_for(global_root, workspace, checkout, host_lifetime)
+        Self::open_registered_checkout_for(global_root, workspace, checkout)
             .map(Opening::into_service_core)
     }
 
@@ -384,16 +383,9 @@ impl RegisteredRuntimeFactory {
         shared_root: &Path,
         local_root: &Path,
         binding: WorkspaceRuntimeBinding,
-        host_lifetime: HostLifetime,
     ) -> Result<orbit_core::Core, OrbitError> {
-        Self::open_resolved_checkout_for(
-            global_root,
-            shared_root,
-            local_root,
-            binding,
-            host_lifetime,
-        )
-        .map(Opening::into_service_core)
+        Self::open_resolved_checkout_for(global_root, shared_root, local_root, binding)
+            .map(Opening::into_service_core)
     }
 
     /// Open a resolved checkout write-free, as an inspection report needs it:
@@ -491,7 +483,6 @@ impl RegisteredRuntimeFactory {
                     global_root,
                     workspace,
                     checkout,
-                    HostLifetime::ShortLived,
                     &identity,
                     Some(&registry),
                 )
@@ -591,7 +582,7 @@ impl RegisteredRuntimeFactory {
         let replica_owner =
             registered.and_then(|(_, checkout)| replica_owner_for_checkout(checkout));
         let runtime = match binding {
-            Some(binding) => Opening::bound(&roots, binding, HostLifetime::ShortLived, task_prefix),
+            Some(binding) => Opening::bound(&roots, binding, task_prefix),
             None => Opening::unbound(&roots, task_prefix),
         }?;
         Ok(attach_registry_context(
@@ -607,12 +598,7 @@ impl RegisteredRuntimeFactory {
         workspace: &Workspace,
         checkout: &WorkspaceCheckout,
     ) -> Result<Opening, OrbitError> {
-        Self::open_registered_checkout_for(
-            global_root,
-            workspace,
-            checkout,
-            HostLifetime::ShortLived,
-        )
+        Self::open_registered_checkout_for(global_root, workspace, checkout)
     }
 
     /// Open a registered checkout for an observation command without stale-run
@@ -790,7 +776,6 @@ impl RegisteredRuntimeFactory {
                 &selected.workspace,
                 &selected.checkout,
                 &local_root,
-                HostLifetime::ShortLived,
                 &identity,
                 Some(&registry),
             )
@@ -801,7 +786,6 @@ impl RegisteredRuntimeFactory {
         global_root: &Path,
         workspace: &Workspace,
         checkout: &WorkspaceCheckout,
-        host_lifetime: HostLifetime,
     ) -> Result<Opening, OrbitError> {
         // One identity read serves both the task-prefix projection and the
         // automation machine identity; a long-lived host opens enough runtimes
@@ -811,7 +795,6 @@ impl RegisteredRuntimeFactory {
             global_root,
             workspace,
             checkout,
-            host_lifetime,
             &identity,
             None,
         )
@@ -827,7 +810,6 @@ impl RegisteredRuntimeFactory {
         global_root: &Path,
         workspace: &Workspace,
         checkout: &WorkspaceCheckout,
-        host_lifetime: HostLifetime,
         identity: &MachineIdentityState,
         registry: Option<&WorkspaceRegistry>,
     ) -> Result<Opening, OrbitError> {
@@ -836,7 +818,6 @@ impl RegisteredRuntimeFactory {
             workspace,
             checkout,
             &checkout.orbit_dir,
-            host_lifetime,
             identity,
             registry,
         )
@@ -853,7 +834,6 @@ impl RegisteredRuntimeFactory {
         workspace: &Workspace,
         checkout: &WorkspaceCheckout,
         local_root: &Path,
-        host_lifetime: HostLifetime,
         identity: &MachineIdentityState,
         registry: Option<&WorkspaceRegistry>,
     ) -> Result<Opening, OrbitError> {
@@ -867,7 +847,6 @@ impl RegisteredRuntimeFactory {
                 local_root: local_root.to_path_buf(),
             },
             binding,
-            host_lifetime,
             sync_task_prefix_for_identity(identity),
         )
         .map(|runtime| {
@@ -917,7 +896,6 @@ impl RegisteredRuntimeFactory {
         shared_root: &Path,
         local_root: &Path,
         binding: WorkspaceRuntimeBinding,
-        host_lifetime: HostLifetime,
     ) -> Result<Opening, OrbitError> {
         crate::workspace_rebind::refuse_pending_checkout_rebind(global_root, shared_root)?;
         let identity = inspect_machine_identity(global_root)?;
@@ -929,7 +907,6 @@ impl RegisteredRuntimeFactory {
                 local_root: local_root.to_path_buf(),
             },
             binding,
-            host_lifetime,
             sync_task_prefix_for_identity(&identity),
         )
         .map(|runtime| {

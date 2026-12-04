@@ -34,7 +34,7 @@ use crate::base::policy::OrbitPolicyContext;
 use crate::host::OrbitExecutionAssets;
 use crate::host::context::OrbitContext;
 use crate::stored::stores::OrbitStores;
-use crate::{HostLifetime, OrbitRuntimeRoots, WorkspaceRuntimeBinding};
+use crate::{OrbitRuntimeRoots, WorkspaceRuntimeBinding};
 
 /// Job-run partition used when an explicit `--root` data directory is opened
 /// without a selected checkout. Never written to `config.yaml` and never
@@ -73,7 +73,6 @@ pub(crate) fn build_context_from_roots(
     roots: &OrbitRuntimeRoots,
     binding: Option<&WorkspaceRuntimeBinding>,
     runtime_config: &ResolvedConfig,
-    _host_lifetime: HostLifetime,
     access: StateAccess,
     task_prefix: Option<&str>,
     store: Store,
