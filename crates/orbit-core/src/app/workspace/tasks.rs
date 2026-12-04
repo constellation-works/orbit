@@ -11,7 +11,6 @@
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashSet};
-use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
 
 use orbit_common::OrbitError;
 use serde_json::Value;
@@ -25,6 +24,7 @@ use crate::app::task;
 use crate::app::task::{
     TaskCandidateKey, TaskCandidateKeys, TaskListFilter, TaskListQuery, TaskRow,
 };
+use crate::fan_out::{available_workers, fan_out};
 
 /// Upper bound on the scoped threads one aggregate task read fans out to.
 /// Each workspace read is independent (its own runtime and store), so the
@@ -94,22 +94,26 @@ fn select_candidates(
             workspace_core(bound, &workspace.source).ok().map(|_| index)
         })
         .collect();
-    let opened_results = fan_out(opened_indices.len(), |slot| {
-        let index = opened_indices[slot];
-        let workspace = &request.workspaces[index];
-        let core = match workspace_core(bound, &workspace.source) {
-            Ok(core) => core,
-            Err(error) => return Err(error.to_string()),
-        };
-        workspace_candidates(
-            core,
-            workspace.id,
-            &request.sections,
-            index,
-            request.resume_index,
-            batch_indexed,
-        )
-    });
+    let opened_results = fan_out(
+        opened_indices.len(),
+        available_workers(MAX_AGGREGATE_FAN_OUT),
+        |slot| {
+            let index = opened_indices[slot];
+            let workspace = &request.workspaces[index];
+            let core = match workspace_core(bound, &workspace.source) {
+                Ok(core) => core,
+                Err(error) => return Err(error.to_string()),
+            };
+            workspace_candidates(
+                core,
+                workspace.id,
+                &request.sections,
+                index,
+                request.resume_index,
+                batch_indexed,
+            )
+        },
+    );
     transpose_selections(&request.workspaces, request.sections.len(), opened_results)
 }
 
@@ -497,48 +501,4 @@ fn record_unavailable(
             error,
         });
     }
-}
-
-/// Run `work(index)` for every index in `0..count` on up to
-/// [`MAX_AGGREGATE_FAN_OUT`] scoped threads, returning results in index order.
-/// Each worker claims the next unclaimed index so one slow workspace delays no
-/// other. A panicking worker re-raises in the caller.
-fn fan_out<T>(count: usize, work: impl Fn(usize) -> T + Sync) -> Vec<T>
-where
-    T: Send,
-{
-    if count <= 1 {
-        return (0..count).map(work).collect();
-    }
-    let workers = std::thread::available_parallelism()
-        .map(|parallelism| parallelism.get())
-        .unwrap_or(4)
-        .min(MAX_AGGREGATE_FAN_OUT)
-        .min(count);
-    let next_index = AtomicUsize::new(0);
-    std::thread::scope(|scope| {
-        let handles = (0..workers)
-            .map(|_| {
-                scope.spawn(|| {
-                    let mut claimed = Vec::new();
-                    loop {
-                        let index = next_index.fetch_add(1, AtomicOrdering::Relaxed);
-                        if index >= count {
-                            return claimed;
-                        }
-                        claimed.push((index, work(index)));
-                    }
-                })
-            })
-            .collect::<Vec<_>>();
-        let mut results = Vec::with_capacity(count);
-        for handle in handles {
-            match handle.join() {
-                Ok(claimed) => results.extend(claimed),
-                Err(payload) => std::panic::resume_unwind(payload),
-            }
-        }
-        results.sort_unstable_by_key(|(index, _)| *index);
-        results.into_iter().map(|(_, result)| result).collect()
-    })
 }

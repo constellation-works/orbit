@@ -3,6 +3,7 @@
 use axum::extract::{RawQuery, State};
 use axum::response::{IntoResponse, Json, Response};
 use orbit_core::app::run::Command as RunCommand;
+use orbit_core::app::workspace::{available_workers, fan_out};
 use serde_json::json;
 
 use crate::state::run_read;
@@ -31,14 +32,18 @@ pub(super) async fn list_all_crews(
             .iter()
             .filter(|entry| requested.contains(&entry.id))
             .collect::<Vec<_>>();
-        let registries = super::workspaces::fan_out::fan_out(entries.len(), |index| {
-            let entry = entries[index];
-            let runtime = pinned.runtime_for(&entry.id).ok()?;
-            Some((
-                entry.id.clone(),
-                run_read(&runtime, RunCommand::crew_registry()).ok()?,
-            ))
-        })
+        let registries = fan_out(
+            entries.len(),
+            available_workers(super::workspaces::MAX_AGGREGATE_FAN_OUT),
+            |index| {
+                let entry = entries[index];
+                let runtime = pinned.runtime_for(&entry.id).ok()?;
+                Some((
+                    entry.id.clone(),
+                    run_read(&runtime, RunCommand::crew_registry()).ok()?,
+                ))
+            },
+        )
         .into_iter()
         .flatten()
         .collect::<std::collections::BTreeMap<_, _>>();

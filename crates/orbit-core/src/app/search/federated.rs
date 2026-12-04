@@ -18,11 +18,10 @@
 //!   workspace, so a merged list without a workspace field lets a caller route
 //!   a follow-up write to the wrong record (F2026-08-046).
 
-use std::sync::atomic::{AtomicUsize, Ordering};
-
 use orbit_common::OrbitError;
 
 use crate::OrbitRuntime;
+use crate::fan_out::fan_out;
 use crate::runtime::workspace::catalog::{
     FederatedWorkspaceTarget, WorkspaceCatalog, WorkspaceScope,
 };
@@ -90,7 +89,9 @@ pub(super) fn federated_search(
         });
     }
 
-    let outcomes = fan_out(catalog.as_ref(), &targets, &params);
+    let outcomes = fan_out(targets.len(), MAX_FEDERATED_CONCURRENCY, |index| {
+        query_one_workspace(catalog.as_ref(), &targets[index], &params)
+    });
 
     let mut branches = Vec::with_capacity(outcomes.len());
     let mut reports = Vec::with_capacity(outcomes.len());
@@ -109,60 +110,6 @@ pub(super) fn federated_search(
         skipped_kinds: Vec::new(),
         workspaces: reports,
     })
-}
-
-/// Query every target over a bounded pool, in target order.
-///
-/// Workers pull the next unclaimed target rather than taking a fixed slice, so
-/// one slow checkout — a cold SQLite page cache, a network mount — does not
-/// idle the pool behind it. Results are re-sorted by target index, so ordering
-/// and attribution do not depend on completion order.
-fn fan_out(
-    catalog: &dyn WorkspaceCatalog,
-    targets: &[FederatedWorkspaceTarget],
-    params: &GlobalSearchParams,
-) -> Vec<WorkspaceOutcome> {
-    let workers = federated_worker_count(targets.len());
-    if workers <= 1 {
-        return targets
-            .iter()
-            .map(|target| query_one_workspace(catalog, target, params))
-            .collect();
-    }
-
-    let next = AtomicUsize::new(0);
-    let claim_and_query = || {
-        let mut claimed = Vec::new();
-        loop {
-            let index = next.fetch_add(1, Ordering::Relaxed);
-            let Some(target) = targets.get(index) else {
-                return claimed;
-            };
-            claimed.push((index, query_one_workspace(catalog, target, params)));
-        }
-    };
-
-    let mut collected = std::thread::scope(|scope| {
-        let handles = (0..workers)
-            .map(|_| scope.spawn(claim_and_query))
-            .collect::<Vec<_>>();
-        handles
-            .into_iter()
-            .flat_map(|handle| {
-                handle
-                    .join()
-                    .unwrap_or_else(|payload| std::panic::resume_unwind(payload))
-            })
-            .collect::<Vec<_>>()
-    });
-    collected.sort_by_key(|(index, _)| *index);
-    collected.into_iter().map(|(_, outcome)| outcome).collect()
-}
-
-/// The pool width for a scope of `targets` workspaces: never wider than the
-/// scope, never wider than [`MAX_FEDERATED_CONCURRENCY`].
-pub(super) fn federated_worker_count(targets: usize) -> usize {
-    targets.min(MAX_FEDERATED_CONCURRENCY)
 }
 
 /// One workspace's contribution, with failures folded into a note.

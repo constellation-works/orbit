@@ -71,6 +71,7 @@ pub use crate::composition::{
     Opening, WorkspaceAuthorityAdoption, adopt_workspace_layout_authority, core_for_request,
     store_opener, verify_workspace_layout_authority,
 };
+pub use crate::fan_out::{available_workers, fan_out};
 pub use crate::unit::workspace_auto::FleetReadinessFacts;
 pub use gitignore::{
     ensure_orbit_gitignore_entry, manages_checkout_local_orbit_files, orbit_gitignore_entry_needed,
