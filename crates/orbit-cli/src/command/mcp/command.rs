@@ -333,15 +333,7 @@ fn configured_mcp_toolsets(
     };
     let role = match flagged_role {
         Some(role) => Some(role),
-        None => config
-            .as_ref()
-            .and_then(|config| config.machine_mcp_role.as_deref())
-            .map(|role| {
-                role.parse::<McpRole>().map_err(|error| {
-                    OrbitError::InvalidInput(format!("{}: {error}", orbit_mcp::MCP_ROLE_CONFIG_KEY))
-                })
-            })
-            .transpose()?,
+        None => config.as_ref().and_then(|config| config.machine_mcp_role),
     };
     let base = role.map_or_else(
         McpToolsetSelection::default_only,

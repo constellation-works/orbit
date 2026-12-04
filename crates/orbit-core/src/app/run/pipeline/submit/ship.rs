@@ -462,7 +462,7 @@ pub fn submit_workspace_auto_run(
 }
 
 fn validate_strict_worker_containment(rt: &OrbitRuntime, strict: bool) -> Result<(), OrbitError> {
-    if strict && !rt.settings().worker_containment().enabled {
+    if strict && !rt.settings().worker_containment().is_enabled() {
         return Err(OrbitError::InvalidInput(
             "--strict-worker-containment requires machine.worker_containment to be warn or strict, not off"
                 .into(),

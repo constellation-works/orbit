@@ -131,7 +131,7 @@ pub(super) fn pipeline_worker_supervisor(
     let settings = rt.settings().worker_containment();
     let env = rt.execution_env_policy().process_env();
     let inherited = env.orbit_worker_containment_strict();
-    let strict = effective_strict_containment(settings.strict, strict_override, inherited);
+    let strict = effective_strict_containment(settings.is_strict(), strict_override, inherited);
     let limits = if (cfg!(test) || worker_substituted_process_wide()) && !strict {
         None
     } else {

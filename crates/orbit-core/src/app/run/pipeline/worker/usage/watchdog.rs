@@ -48,7 +48,7 @@ pub(in crate::app::run::pipeline::worker) fn start_worker_watchdog(
     read_tree: impl FnMut() -> Option<Vec<ProcessTreeProcess>> + Send + 'static,
 ) -> Result<Option<WorkerWatchdog>, OrbitError> {
     let settings = rt.settings().worker_containment();
-    if !settings.enabled {
+    if !settings.is_enabled() {
         return Ok(None);
     }
     let memory_max = watchdog_memory_bytes(settings.memory_max)?;

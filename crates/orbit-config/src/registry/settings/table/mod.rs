@@ -47,8 +47,8 @@ use super::resolve::{
     resolve_unlocked_path_validation_commands, resolve_web_public_url, resolve_web_trusted_hosts,
     resolve_web_trusted_logins, resolve_worker_tasks_max,
 };
-use super::snapshot::AdmissionOptions;
 use super::snapshot::AdmissionScope;
+use super::snapshot::{AdmissionOptions, AutoConcurrencyMemoryThreshold};
 use crate::crew_auto_effort::AutoEffortBand;
 use crate::crew_task_type::TaskTypeDefinition;
 use crate::lock_modes::RawLockModeEntry;
@@ -128,105 +128,6 @@ macro_rules! define_config_settings {
             }
 
             pub(crate) fn admit(
-                env_default: Option<&str>,
-                document: &toml::Value,
-                config_path: &Path,
-                crews: &BTreeMap<String, Crew>,
-            ) -> Result<Self, OrbitError> {
-                Self::admit_with_env(document, config_path, crews, env_default, true)
-            }
-
-            /// A file view validates explicit references without requiring a
-            /// runtime default-crew selection from this single layer.
-            pub(crate) fn admit_scoped(
-                env_default: Option<&str>,
-                document: &toml::Value,
-                config_path: &Path,
-                crews: &BTreeMap<String, Crew>,
-            ) -> Result<Self, OrbitError> {
-                Self::admit_internal(
-                    document,
-                    config_path,
-                    crews,
-                    env_default,
-                    AdmissionOptions {
-                        require_default_crew: false,
-                        validate_auto_memory: false,
-                        global_memory_high_percent: None,
-                        scope: AdmissionScope::File,
-                    },
-                )
-            }
-
-            pub(crate) fn admit_with_env(
-                document: &toml::Value,
-                config_path: &Path,
-                crews: &BTreeMap<String, Crew>,
-                env_default: Option<&str>,
-                require_default_crew: bool,
-            ) -> Result<Self, OrbitError> {
-                Self::admit_internal(
-                    document,
-                    config_path,
-                    crews,
-                    env_default,
-                    AdmissionOptions {
-                        require_default_crew,
-                        validate_auto_memory: true,
-                        global_memory_high_percent: None,
-                        scope: AdmissionScope::Layered,
-                    },
-                )
-            }
-
-            /// Admit a merged layer using the global resource-throttle memory
-            /// high-water mark for the host-wide auto-concurrency check.
-            pub(crate) fn admit_with_global_memory_high(
-                env_default: Option<&str>,
-                document: &toml::Value,
-                config_path: &Path,
-                crews: &BTreeMap<String, Crew>,
-                global_memory_high_percent: u8,
-            ) -> Result<Self, OrbitError> {
-                Self::admit_internal(
-                    document,
-                    config_path,
-                    crews,
-                    env_default,
-                    AdmissionOptions {
-                        require_default_crew: true,
-                        validate_auto_memory: true,
-                        global_memory_high_percent: Some(global_memory_high_percent),
-                        scope: AdmissionScope::Layered,
-                    },
-                )
-            }
-
-            /// Admit the settings supplied by a workspace layer. The machine
-            /// table is refused separately, so there is no host-wide memory
-            /// threshold in this scoped view to compare against.
-            pub(crate) fn admit_workspace(
-                env_default: Option<&str>,
-                document: &toml::Value,
-                config_path: &Path,
-                crews: &BTreeMap<String, Crew>,
-            ) -> Result<Self, OrbitError> {
-                Self::admit_internal(
-                    document,
-                    config_path,
-                    crews,
-                    env_default,
-                    AdmissionOptions {
-                        require_default_crew: true,
-                        validate_auto_memory: false,
-                        global_memory_high_percent: None,
-                        scope: AdmissionScope::Layered,
-                    },
-                )
-            }
-
-            // Private, with a named wrapper per admission view above.
-            fn admit_internal(
                 document: &toml::Value,
                 config_path: &Path,
                 crews: &BTreeMap<String, Crew>,
@@ -235,8 +136,7 @@ macro_rules! define_config_settings {
             ) -> Result<Self, OrbitError> {
                 let AdmissionOptions {
                     require_default_crew,
-                    validate_auto_memory,
-                    global_memory_high_percent,
+                    auto_memory_threshold,
                     scope,
                 } = options;
                 $(let $field: $resolved = {
@@ -248,10 +148,15 @@ macro_rules! define_config_settings {
                     $($field,)+
                 };
                 snapshot.finish_admission(crews, env_default, require_default_crew, scope)?;
-                if validate_auto_memory {
+                let memory_high = match auto_memory_threshold {
+                    AutoConcurrencyMemoryThreshold::EffectiveLayer =>
+                        Some(snapshot.workflow_resource_throttle_memory_high_percent),
+                    AutoConcurrencyMemoryThreshold::Global(value) => Some(value),
+                    AutoConcurrencyMemoryThreshold::Skip => None,
+                };
+                if let Some(memory_high) = memory_high {
                     super::machine::AutoConcurrencySettings::validate_memory_high_percent(
-                        global_memory_high_percent
-                            .unwrap_or(snapshot.workflow_resource_throttle_memory_high_percent),
+                        memory_high,
                     )?;
                 }
                 Ok(snapshot)

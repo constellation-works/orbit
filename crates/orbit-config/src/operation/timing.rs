@@ -4,7 +4,8 @@ use std::path::Path;
 use super::keys::REVIEW_TIMING_KEY;
 
 /// `review.timing`: which review layer, if any, runs before landing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ReviewTimingSetting {
     /// No review before landing (the default, recommended).
     Off,
