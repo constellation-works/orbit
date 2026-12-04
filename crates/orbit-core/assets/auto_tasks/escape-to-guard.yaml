@@ -86,13 +86,23 @@ template:
     `unclassified` or `absent` links in the 7d set, deduplicated by
     `(regression_task_id, culprit_task_id)` and sorted oldest regression
     `created_at` first (tie-broken by regression task ID, then culprit task
-    ID). Drop any link from `pending_classification` that left the 30d window
-    or is already classified, and note it in the verification log.
+    ID). `pending_classification` holds both links never attempted
+    (`reason: "unattempted"`) and links attempted but left unsettled by a
+    transient or link-specific failure (`reason: "unsettled"`), so an
+    unsettled link older than 7 days stays queued until it settles or leaves
+    the 30d ledger. Exclude a link whose classification the artifact retains
+    and this run verified because no supported write exists: it is settled
+    and is never a retry. Drop any link from `pending_classification` that
+    left the 30d window or is already classified, and note it in the
+    verification log.
 
     Classify at most 20 links from the front of that ordered queue in this
-    run. Record every remaining queued link in `escape-to-guard.json` under
-    `pending_classification` (`count` and `links` listing each
-    `regression_task_id`, `culprit_task_id`, and `created_at`). A run that
+    run. Record in `escape-to-guard.json` under `pending_classification`
+    (`count` and `links` listing each `regression_task_id`,
+    `culprit_task_id`, `created_at` and `reason`) every queued link beyond
+    the first 20 (`unattempted`) and every attempted link left unsettled
+    (`unsettled`, with its refusal or read-back value in `classifications`).
+    Never omit an attempted link because it fell inside the first 20. A run that
     hits the 20-link cap is a successful partial pass, not
     `implementation_incomplete`: once classification starts, always run the
     remaining sections on the links classified so far and write and attach
@@ -138,14 +148,17 @@ template:
     classification took effect. If that write refuses, or the read-back
     shows the stored classification did not change, record that link as
     unsettled in `escape-to-guard.json` with the refusal or the read-back
-    value, proposed nature and escape, and supporting evidence. Never retry
+    value, proposed nature and escape, and supporting evidence, and list it
+    in `pending_classification` with `reason: "unsettled"` so a later run
+    retries it. Never retry
     a terminal-task refusal or change lifecycle state to permit a write.
     A refusal alone does not prove a missing capability: inspect the
     supported tool schema and refusal reason. When those establish that no
     supported write can change an existing link (including an immutable
     terminal task), retain its classification in the artifact and file
     that capability gap once. Transient or link-specific failures stay
-    unsettled in the artifact, without a speculative gap task. Search first
+    unsettled in the artifact and in `pending_classification`, without a
+    speculative gap task. Search first
     with one distinctive token from
     the gap (for example `re-classify`) and inspect every plausible
     hit in every status; when no task already tracks it, file one
@@ -346,7 +359,7 @@ template:
     - `previous_classifications_verified`: read-back verification results for classifications recorded in the previous run's artifact;
     - `classification_counts`: stored ledger links counted before classification and after it, per escape value, with `unclassified` and `absent` shown separately, plus separately labelled analytics counts;
     - `classifications`: per-link before and after values, proposed nature and escape, evidence, persistence source, and any unsettled write refusal or read-back value;
-    - `pending_classification`: `count` and `links` (`regression_task_id`, `culprit_task_id`, `created_at`) for all queued unclassified or absent links left for later runs (`count: 0` and empty list when none remain);
+    - `pending_classification`: `count` and `links` (`regression_task_id`, `culprit_task_id`, `created_at`, `reason` of `unattempted` or `unsettled`) for every queued unclassified or absent link not settled this run, whether it was past the 20-link cap or attempted and left unsettled by a transient or link-specific failure, so a later run retries it; verified artifact-held classifications, where no supported write exists, are settled and not listed (`count: 0` and empty list when none remain);
     - `clusters`: every cluster row (stable `cluster_key`, nature, escape, layer, one-line mechanism, 7d and 30d counts, regression IDs, `partial` boolean, disposition: filed ID, covering ID, overflow or below bar), plus `rung` and `higher_rung_rejections` (one rung/reason entry per rejected higher rung); use null rung and an explicit reason when no remedy was selected; include filed `remedy_metadata`;
     - `guard_follow_up`: one row per earlier remedy, retaining the array name for continuity: `remedy_task_id`, `rung`, `cluster_key`, `landed_commit`, `landing_date`, `pre_landing_30d_count`, `post_landing_30d_count`, observation bounds/completeness, recurring regression IDs, `verdict` (`observing`, `effective`, `partial`, `ineffective`, or null with an evidence gap), metadata provenance, and `retirement_task_id` (filed or covering, else null);
     - `filed_guard_ids` (all new remedies under the normal cap), `filed_retirement_ids`, retirement metadata and overflow, the gap task ID when filed or already tracked, and the normal overflow list;
@@ -383,7 +396,7 @@ template:
     against the previous run.
   acceptance_criteria:
   - The run read the 7d and 30d `orbit.codebase` action `analytics` windows, enumerated 1 complete task-link ledger for the pinned windows, and recorded per-escape counts before classification in `escape-to-guard.json`, with `unclassified` and `absent` shown separately and analytics populations labelled separately.
-  - Before classifying new links, the run read the previous `escape-to-guard.json` (or recorded a baseline pass), re-verified the classifications it recorded by reading the links back, and resumed from `pending_classification`; it classified at most 20 `unclassified` or `absent` links (oldest regression `created_at` first) from its regression task and the culprit landed diff shown by `git show`, recording each settled write via `orbit.task.update` read back on the regression task (or holding it in `escape-to-guard.json` with evidence and 1 deduplicated gap task when unsupported; link-specific failures recorded as unsettled), and recorded the remainder in `pending_classification` (IDs and count).
+  - Before classifying new links, the run read the previous `escape-to-guard.json` (or recorded a baseline pass), re-verified the classifications it recorded by reading the links back, and resumed from `pending_classification`; it classified at most 20 `unclassified` or `absent` links (oldest regression `created_at` first) from its regression task and the culprit landed diff shown by `git show`, recording each settled write via `orbit.task.update` read back on the regression task (or holding it in `escape-to-guard.json` with evidence and 1 deduplicated gap task when unsupported; link-specific failures recorded as unsettled), and recorded in `pending_classification` (IDs, reason and count) both the remainder and every attempted link left unsettled, so a transiently unsettled link older than 7 days is retried while it remains in the 30d ledger and `partial` reports outstanding work.
   - Regressions classified so far were clustered by nature x escape x layer plus a 1-line mechanism (labelled partial while `pending_classification` is non-empty); new remedies require 3 or more distinct regressions in 30 days, and every task names at least 3 regression IDs and their culprit IDs, its durable rung tag, structured remedy_metadata cluster key and 30d count at filing.
   - Each remedy chooses the highest-reliability expressive rung in order (mechanical guard, in-line hazard comment, nested AGENTS.md/CLAUDE.md pair, tag instruction, global instruction), names why every higher rung cannot express the mechanism, and obeys the ban on new required status checks, merge gates, merge-blocking CI jobs and human-only steps. Mechanical guards name the check, existing gate and rejected violation; regression-test guards are only for no_test; skill or review-instruction remedies remain available only for review_missed.
   - A nested-guide (rung 3) remedy names a regular `AGENTS.md` and a regular `CLAUDE.md` in its directory, with `CLAUDE.md` importing the sibling by `@AGENTS.md` where the repository convention accepts it, and never a symlink; a file form normal delivery cannot commit is recorded as a rung 3 entry in `higher_rung_rejections`, with the next admissible rung selected.
