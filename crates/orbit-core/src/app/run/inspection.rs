@@ -61,14 +61,21 @@ impl<'a> Command<'a, (serde_json::Value, super::WaitingTasks)> {
                 .target(Some("workspace"), Some("auto_readiness".into())),
             move |core| {
                 let rt = core.runtime();
-                let payload = crate::unit::workspace_auto::workspace_auto_readiness(
-                    rt,
-                    ids,
-                    concurrency,
-                    limit,
-                    crews,
-                )?;
-                Ok((payload, super::WaitingTasks::read(rt, std::iter::empty())))
+                let (payload, statuses) =
+                    crate::unit::workspace_auto::workspace_auto_readiness_with_statuses(
+                        rt,
+                        ids,
+                        concurrency,
+                        limit,
+                        crews,
+                    )?;
+                Ok((
+                    payload,
+                    super::WaitingTasks {
+                        statuses,
+                        host_fleet: std::collections::BTreeMap::new(),
+                    },
+                ))
             },
         )
     }

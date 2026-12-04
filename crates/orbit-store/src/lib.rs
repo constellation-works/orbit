@@ -141,7 +141,7 @@ pub use repository::condition::ConditionRepository;
 pub use repository::crew_memory::CrewMemoryRepository;
 pub use repository::drain_intent::DrainIntentRepository;
 pub use repository::evolution::EvolutionRepository;
-pub use repository::executor_def::ExecutorDefRepository;
+pub use repository::executor_def::{ExecutorDefDirStamp, ExecutorDefRepository};
 pub use repository::experiment::{ExperimentAssignmentRepository, ExperimentRepository};
 pub use repository::incident::IncidentRepository;
 pub use repository::invocation::InvocationRepository;

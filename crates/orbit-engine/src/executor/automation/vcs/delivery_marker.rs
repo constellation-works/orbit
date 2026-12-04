@@ -36,23 +36,52 @@ pub(super) fn commits_matching(
     scope: &[&str],
     max_count: Option<usize>,
 ) -> Result<Vec<String>, OrbitError> {
+    if max_count == Some(0) {
+        return Ok(Vec::new());
+    }
     let id = marker
         .strip_prefix('[')
         .and_then(|rest| rest.strip_suffix(']'))
         .unwrap_or(marker);
-    let grep = delivery_grep(&escape_extended_regex(id), "[^][]");
-    let history = matching_messages(process_env, repo_root, &grep, scope)?;
-    let mut fields = history.split_terminator('\0');
-    Ok(std::iter::from_fn(|| fields.next().zip(fields.next()))
-        .filter(|(_, message)| {
+    let escaped_id = escape_extended_regex(id);
+    let grep = delivery_grep(&escaped_id, "[^][]");
+    let parse_owned = |history: &str| -> (usize, Vec<String>) {
+        let mut fields = history.split_terminator('\0');
+        let mut emitted = 0usize;
+        let mut commits = Vec::new();
+        while let Some((sha, message)) = fields.next().zip(fields.next()) {
+            emitted += 1;
             let mut owned = false;
             // Known ids need not satisfy the conservative discovery grammar.
             visit_owned_delivery_tokens(message, |token| owned |= token == id);
-            owned
-        })
-        .take(max_count.unwrap_or(usize::MAX))
-        .map(|(sha, _)| sha.to_string())
-        .collect())
+            if owned {
+                commits.push(sha.to_string());
+                if max_count.is_some_and(|limit| commits.len() >= limit) {
+                    break;
+                }
+            }
+        }
+        (emitted, commits)
+    };
+    if let Some(limit) = max_count {
+        let fast_grep = if limit == 1 {
+            non_fixes_delivery_grep(&escaped_id, "[^][]")
+        } else {
+            grep.clone()
+        };
+        let history = matching_messages(process_env, repo_root, &fast_grep, scope, Some(limit))?;
+        let (emitted, commits) = parse_owned(&history);
+        // When `limit == 1`, `non_fixes_delivery_grep` skips quoted `Fixes:`
+        // lines so follow-up fixes do not exhaust `--max-count=1`; any
+        // accepted hit is already verified by `visit_owned_delivery_tokens`.
+        // For `limit > 1`, `fast_grep` equals `grep`, so `emitted < limit`
+        // proves Git already walked the entire history.
+        if commits.len() >= limit || (limit > 1 && emitted < limit) {
+            return Ok(commits);
+        }
+    }
+    let history = matching_messages(process_env, repo_root, &grep, scope, None)?;
+    Ok(parse_owned(&history).1)
 }
 
 /// Search for several known ids in one history walk per batch. Keep each
@@ -64,48 +93,113 @@ pub(super) fn commits_matching_ids(
     scope: &[&str],
     max_count: usize,
 ) -> Result<BTreeMap<String, Vec<String>>, OrbitError> {
+    if max_count == 0 {
+        return Ok(BTreeMap::new());
+    }
     // Bound the regex and retained Git output for an unusually large backlog.
     const IDS_PER_WALK: usize = 32;
     let ids = ids.iter().collect::<Vec<_>>();
     let mut by_id = BTreeMap::<String, Vec<String>>::new();
     for batch in ids.chunks(IDS_PER_WALK) {
-        let alternatives = batch
-            .iter()
-            .map(|id| escape_extended_regex(id))
-            .collect::<Vec<_>>();
-        let grep = delivery_grep(&format!("({})", alternatives.join("|")), "[^][]");
-        let per_id = RegexSet::new(
-            alternatives
-                .iter()
-                .map(|id| format!("(?m:{})", delivery_grep(id, r"[^\[\]\n]"))),
-        )
-        .map_err(|error| {
-            OrbitError::Execution(format!("compile delivery marker lookup: {error}"))
-        })?;
-        let history = matching_messages(process_env, repo_root, &grep, scope)?;
-        if !history.is_empty() && !history.ends_with('\0') {
-            return Err(OrbitError::Execution(
-                "incomplete Git delivery history".into(),
-            ));
+        let bound = batch.len().saturating_mul(max_count);
+        let skip_fixes_fast = max_count == 1;
+        let (emitted, bounded) = collect_batch_matches(
+            process_env,
+            repo_root,
+            batch,
+            scope,
+            max_count,
+            Some(bound),
+            skip_fixes_fast,
+        )?;
+        if !skip_fixes_fast && emitted < bound {
+            for (id, commits) in bounded {
+                by_id.insert(id, commits);
+            }
+            continue;
         }
-        let mut fields = history.split_terminator('\0');
-        while let Some((sha, message)) = fields.next().zip(fields.next()) {
-            // A message selected for one id might name another in a form
-            // that its own Git grep would skip. Retest each id independently.
-            let matches = per_id.matches(message);
-            visit_owned_delivery_tokens(message, |token| {
-                if let Ok(index) = batch.binary_search_by(|id| id.as_str().cmp(token))
-                    && matches.matched(index)
-                {
-                    let commits = by_id.entry(token.to_string()).or_default();
-                    if commits.len() < max_count && commits.last().is_none_or(|last| last != sha) {
-                        commits.push(sha.to_string());
-                    }
+        // Every id that already accumulated `max_count` owned commits from the
+        // bounded prefix has its verified deliveries (and exact Git order for
+        // `max_count > 1`). Only ids short of `max_count` need the exact
+        // unbounded walk.
+        let mut remaining = Vec::new();
+        for id in batch {
+            match bounded.get(id.as_str()) {
+                Some(commits) if commits.len() >= max_count => {
+                    by_id.insert((*id).clone(), commits.clone());
                 }
-            });
+                _ => remaining.push(*id),
+            }
+        }
+        if !remaining.is_empty() {
+            let (_, full) = collect_batch_matches(
+                process_env,
+                repo_root,
+                &remaining,
+                scope,
+                max_count,
+                None,
+                false,
+            )?;
+            for (id, commits) in full {
+                by_id.insert(id, commits);
+            }
         }
     }
     Ok(by_id)
+}
+
+fn collect_batch_matches(
+    process_env: &orbit_common::Env,
+    repo_root: &Path,
+    batch: &[&String],
+    scope: &[&str],
+    max_count: usize,
+    git_max_count: Option<usize>,
+    skip_fixes_lines: bool,
+) -> Result<(usize, BTreeMap<String, Vec<String>>), OrbitError> {
+    let alternatives = batch
+        .iter()
+        .map(|id| escape_extended_regex(id))
+        .collect::<Vec<_>>();
+    let joined = format!("({})", alternatives.join("|"));
+    let grep = if skip_fixes_lines {
+        non_fixes_delivery_grep(&joined, "[^][]")
+    } else {
+        delivery_grep(&joined, "[^][]")
+    };
+    let per_id = RegexSet::new(
+        alternatives
+            .iter()
+            .map(|id| format!("(?m:{})", delivery_grep(id, r"[^\[\]\n]"))),
+    )
+    .map_err(|error| OrbitError::Execution(format!("compile delivery marker lookup: {error}")))?;
+    let history = matching_messages(process_env, repo_root, &grep, scope, git_max_count)?;
+    if !history.is_empty() && !history.ends_with('\0') {
+        return Err(OrbitError::Execution(
+            "incomplete Git delivery history".into(),
+        ));
+    }
+    let mut emitted = 0usize;
+    let mut by_id = BTreeMap::<String, Vec<String>>::new();
+    let mut fields = history.split_terminator('\0');
+    while let Some((sha, message)) = fields.next().zip(fields.next()) {
+        emitted += 1;
+        // A message selected for one id might name another in a form
+        // that its own Git grep would skip. Retest each id independently.
+        let matches = per_id.matches(message);
+        visit_owned_delivery_tokens(message, |token| {
+            if let Ok(index) = batch.binary_search_by(|id| id.as_str().cmp(token))
+                && matches.matched(index)
+            {
+                let commits = by_id.entry(token.to_string()).or_default();
+                if commits.len() < max_count && commits.last().is_none_or(|last| last != sha) {
+                    commits.push(sha.to_string());
+                }
+            }
+        });
+    }
+    Ok((emitted, by_id))
 }
 
 fn delivery_grep(escaped_id: &str, list_item: &str) -> String {
@@ -116,13 +210,25 @@ fn delivery_grep(escaped_id: &str, list_item: &str) -> String {
     format!(r"\[({list_item}*, ?)?{escaped_id}(, ?{list_item}*)?\]|^Orbit-Task: {escaped_id}$")
 }
 
+/// Fast-path variant of [`delivery_grep`] that excludes lines starting with
+/// `Fixes:` in Git's own grep prefilter, so follow-up `Fixes:` trailers do not
+/// consume a `--max-count` budget before the real delivery commit is reached.
+/// Any id not satisfied by this fast path still falls back to [`delivery_grep`].
+fn non_fixes_delivery_grep(escaped_id: &str, list_item: &str) -> String {
+    format!(
+        r"^[[:space:]]*((F|Fi|Fix|Fixe|Fixes)?\[|([^F[:space:]]|F[^i]|Fi[^x]|Fix[^e]|Fixe[^s]|Fixes[^:]).*\[)({list_item}*, ?)?{escaped_id}(, ?{list_item}*)?\]|^Orbit-Task: {escaped_id}$"
+    )
+}
+
 fn matching_messages(
     process_env: &orbit_common::Env,
     repo_root: &Path,
     grep: &str,
     scope: &[&str],
+    git_max_count: Option<usize>,
 ) -> Result<String, OrbitError> {
     let grep = format!("--grep={grep}");
+    let max_count_arg = git_max_count.map(|limit| format!("--max-count={limit}"));
     let mut args = vec![
         "log",
         "--no-color",
@@ -131,11 +237,15 @@ fn matching_messages(
         "--extended-regexp",
         &grep,
     ];
+    if let Some(arg) = max_count_arg.as_deref() {
+        args.push(arg);
+    }
     args.extend_from_slice(scope);
     // Git's grep is only a candidate prefilter: it also sees quoted Fixes
     // subjects. Keep messages paired with their SHAs using NUL separators,
-    // then apply the shared ownership parser before counting matches. Passing
-    // --max-count to Git would let newer quotes hide an older owned delivery.
+    // then apply the shared ownership parser before counting matches.
+    // Callers may pass a bounded `git_max_count` as a fast path and fall back
+    // to an unbounded walk whenever quoted matches leave any id short.
     git_output(process_env, repo_root, &args)
 }
 

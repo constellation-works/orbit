@@ -177,6 +177,7 @@ impl RuntimeKernel {
     pub fn admission_policy_snapshot(&self) -> Self {
         let mut runtime = self.clone();
         runtime.host_mut().admission_policy_snapshot = Some(self.current_admission_policy());
+        runtime.host_mut().executor_host_os_snapshot = Some(Arc::new(std::sync::OnceLock::new()));
         runtime
     }
 

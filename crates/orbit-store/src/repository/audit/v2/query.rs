@@ -63,7 +63,16 @@ pub(super) fn v2_filter_sql(
         params.push(Box::new(run_id.clone()));
     }
     if let Some(event_type) = &filter.event_type {
-        conditions.push(format!("event_type = ?{}", params.len() + 1));
+        // When `run_id` is pinned, keep the planner on `idx_v2_audit_events_ws_run`
+        // (`(workspace_id, run_id, ts)`). Otherwise SQLite can pick
+        // `idx_v2_audit_events_ws_event_type_ts` for `ORDER BY ts` and scan every
+        // matching event in the workspace's history to locate one run's rows.
+        let column = if filter.run_id.is_some() {
+            "+event_type"
+        } else {
+            "event_type"
+        };
+        conditions.push(format!("{column} = ?{}", params.len() + 1));
         params.push(Box::new(event_type.clone()));
     }
     if let Some(source) = &filter.source {

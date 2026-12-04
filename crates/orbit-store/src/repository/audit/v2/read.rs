@@ -235,7 +235,7 @@ pub(super) fn list_run_events_by_types(
     }
     let sql = format!(
         "SELECT event_id, ts, event_type, parent_event_id, payload_json FROM v2_audit_events \
-         WHERE workspace_id = ?1 AND run_id = ?2 AND event_type IN ({}) ORDER BY id",
+         WHERE workspace_id = ?1 AND run_id = ?2 AND +event_type IN ({}) ORDER BY id",
         placeholders.join(", ")
     );
     let refs: Vec<&dyn rusqlite::types::ToSql> =
