@@ -3,15 +3,14 @@
 //! the cached [`TaskRiskinessModel`] task reads lend the task app.
 
 use orbit_core::Core;
-use orbit_core::app::codebase::TaskRiskinessModel;
-use orbit_core::app::run::Command;
+use orbit_core::app::codebase::{self, Command, Outcome, TaskRiskinessModel};
 use orbit_types::telemetry::AuditEvent;
 use orbit_types::telemetry::audit_event_base_json;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
 use crate::runtime_memo::{TASK_RISKINESS_STALE_LIMIT, TASK_RISKINESS_TTL};
-use crate::state::{DashboardState, run_read};
+use crate::state::DashboardState;
 
 pub(crate) fn audit_event_to_json(event: &AuditEvent) -> Value {
     let actor = event.actor();
@@ -42,7 +41,16 @@ pub(crate) async fn cached_riskiness_model(
             (),
             TASK_RISKINESS_TTL,
             TASK_RISKINESS_STALE_LIMIT,
-            move || run_read(&scan_runtime, Command::task_riskiness_model()),
+            move || {
+                let Outcome::TaskRiskinessModel(model) =
+                    codebase::exec(&scan_runtime, Command::TaskRiskinessModel)?
+                else {
+                    return Err(orbit_common::OrbitError::Execution(
+                        "expected task riskiness model".into(),
+                    ));
+                };
+                Ok(model)
+            },
         )
         .await
     {

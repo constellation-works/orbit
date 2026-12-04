@@ -3,10 +3,11 @@
 use axum::extract::{RawQuery, State};
 use axum::response::{IntoResponse, Json, Response};
 use orbit_core::app::run::Command as RunCommand;
-use orbit_core::app::search::{GlobalSearchKind, SearchRequest, SearchRequestProfile};
+use orbit_core::app::search::{GlobalSearchKind, SearchRequest};
 use orbit_core::app::task::TaskListFilter;
 use serde_json::json;
 
+use super::search::dashboard_search;
 use super::{bad_request, blocking_join, workspaces};
 use crate::state::DashboardState;
 use crate::state::run_read;
@@ -91,7 +92,7 @@ pub(super) async fn search_dashboard_tasks(
                 limit: Some(SEARCH_DECISION_LIMIT),
                 ..SearchRequest::default()
             };
-            match run_read(&runtime, RunCommand::search(SearchRequestProfile::Http, request)) {
+            match dashboard_search(&runtime, request) {
                 Ok(found) => decisions.extend(found.results.into_iter().filter_map(|hit| {
                     Some((elsewhere, json!({
                         "kind": "decision", "id": hit.id?, "title": hit.title,

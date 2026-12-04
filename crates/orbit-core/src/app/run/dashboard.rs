@@ -7,32 +7,20 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
-use orbit_store::contract::LandedDiffStats;
+use orbit_config::AutoConcurrencySettings;
+use orbit_store::TaskDefectFiling;
+use orbit_store::contract::{TaskCandidates, TaskChangeStamp, TaskListFilter};
 use orbit_store::{
     ActivityInvocationMetrics, InvocationInsertParams, InvocationQuery, InvocationRecord,
     TaskInvocationMetrics, ToolInvocationMetrics, V2AuditEventFilter, V2AuditEventRow,
 };
-use orbit_types::telemetry::AuditEvent;
-use orbit_types::workflow::JobRun;
+use orbit_types::task::{DecisionRequest, Task, TaskArtifact, TaskHistoryEntry};
+use orbit_types::workflow::{JobRun, JobRunTrigger};
 use serde_json::Value;
 
-use orbit_config::{AutoConcurrencySettings, ExperimentSettings};
-use orbit_store::TaskDefectFiling;
-use orbit_store::contract::{
-    FailureIncidentQuery, TaskCandidates, TaskChangeStamp, TaskListFilter,
-};
-use orbit_types::task::{DecisionRequest, Task, TaskArtifact, TaskHistoryEntry};
-use orbit_types::workflow::JobRunTrigger;
-
 use super::{Command, Operation, TaskAutoFixError};
-use crate::app::codebase::{self, TaskRiskinessModel};
-use crate::app::experiment::{
-    self, ExperimentActor, ExperimentChange, ExperimentDefinitionInput, ExperimentProgress,
-    ExperimentReadout, ExperimentView,
-};
 use crate::app::run::ScriptGrantOverview;
 use crate::app::run::{EscalationTriageSubmitError, TaskPilotSubmission, TaskPilotSubmitError};
-use crate::app::search::GlobalSearchResponse;
 use crate::app::task::TerminalTaskDates;
 use crate::app::task::{self, DecisionListProfile, DecisionListQuery};
 use crate::application::change_watch::RunStateStamp;
@@ -44,10 +32,7 @@ use crate::runtime::host_resource::accuracy::{AccuracySelection, ForecastAccurac
 use crate::runtime::host_resource::forecast::HostCapacity;
 use crate::runtime::host_resource::profile::ProfileSet;
 use crate::runtime::run::cost::InvocationSpend;
-use crate::{
-    BacklogForecastHistory, FailureIncidentReport, FleetReadinessFacts, OrbitError,
-    PipelineInvokeResult, SearchRequest, SearchRequestProfile,
-};
+use crate::{BacklogForecastHistory, FleetReadinessFacts, OrbitError, PipelineInvokeResult};
 
 /// Define dashboard read commands: each is a constructor on the `Command`
 /// whose result it names, running `$body` over the bound runtime.
@@ -97,15 +82,9 @@ dashboard_reads! {
     first_implement_edits(since: Option<DateTime<Utc>>) -> FirstImplementEdits
         = "first-implement-edits",
         |rt| rt.first_implement_edits(since);
-    /// The diff statistics of deliveries landed since `since`.
-    landed_diff_stats(since: Option<DateTime<Utc>>) -> Vec<LandedDiffStats> = "landed-diff-stats",
-        |rt| codebase::landed_diff_stats(rt, since);
     /// One page of version-2 audit events.
     audit_events(filter: V2AuditEventFilter) -> Vec<V2AuditEventRow> = "audit-events",
         |rt| rt.list_v2_audit_events(filter);
-    /// The audit events with the given ids.
-    audit_events_by_ids(ids: &'a [i64]) -> Vec<AuditEvent> = "audit-events-by-ids",
-        |rt| crate::app::audit::list_audit_events_by_ids(rt, ids, None);
     /// A run's audit steps, one per attempt.
     audit_step_attempts(run_id: &'a str) -> Vec<RunAuditStep> = "audit-step-attempts",
         |rt| rt.collect_run_audit_step_attempts(run_id);
@@ -124,10 +103,6 @@ dashboard_reads! {
 }
 
 dashboard_reads! {
-    /// Whether a plugin lifecycle verb rewrote the host's plugin rows after
-    /// this workspace was opened, so a server must reopen it.
-    plugin_installed_changed() -> bool = "plugin-installed-changed",
-        |rt| crate::app::plugin::plugin_installed_changed(rt);
     /// The host resource monitor the workspace samples.
     host_resource_monitor() -> Arc<HostResourceMonitor> = "host-resource-monitor",
         |rt| Ok(rt.host_resource_monitor());
@@ -178,9 +153,6 @@ dashboard_reads! {
     /// The crews this host configures.
     crew_registry() -> ConfiguredCrewRegistryProjection = "crew-registry",
         |rt| Ok(rt.configured_crew_registry_projection());
-    /// The riskiness model task rows are estimated from.
-    task_riskiness_model() -> TaskRiskinessModel = "task-riskiness-model",
-        |rt| codebase::task_riskiness_model(rt);
     /// Decision requests across the workspace, in the dashboard's profile.
     decision_requests(query: DecisionListQuery) -> Value = "decision-requests",
         |rt| task::list_decision_requests_projected(rt, &query, DecisionListProfile::Dashboard);
@@ -244,10 +216,6 @@ dashboard_reads! {
     task_candidates(filter: &'a TaskListFilter, limit: usize) -> TaskCandidates
         = "task-candidates",
         |rt| task::observe_task_candidates(rt, filter, limit);
-    /// A global search in one request profile.
-    search(profile: SearchRequestProfile, request: SearchRequest) -> GlobalSearchResponse
-        = "search",
-        |rt| crate::app::search::search_with_profile(rt, profile, request);
     /// Each workspace script's grant state.
     script_grant_overview() -> Vec<ScriptGrantOverview> = "script-grant-overview",
         |rt| super::script_grant_overview(rt);
@@ -280,36 +248,6 @@ dashboard_reads! {
     /// The active triage or recovery binding of each task that has one.
     active_task_triage() -> BTreeMap<String, Value> = "active-task-triage",
         |rt| crate::app::task::active_task_triage_map(rt);
-    /// What the experiment authoring form offers: the workspace's
-    /// experiment settings and the crews this host configures.
-    experiment_authoring() -> (ExperimentSettings, ConfiguredCrewRegistryProjection)
-        = "experiment-authoring",
-        |rt| Ok((
-            rt.experiment_settings().clone(),
-            rt.configured_crew_registry_projection(),
-        ));
-    /// Each experiment's progress.
-    experiment_progress() -> Vec<ExperimentProgress> = "experiment-progress",
-        |rt| experiment::experiment_progress(rt);
-    /// One experiment.
-    experiment_view(id_or_name: &'a str) -> ExperimentView = "experiment-view",
-        |rt| experiment::experiment_view(rt, id_or_name);
-    /// One experiment's readout.
-    experiment_readout(id_or_name: &'a str, metric: Option<&'a str>) -> ExperimentReadout
-        = "experiment-readout",
-        |rt| experiment::experiment_readout(rt, id_or_name, metric);
-    /// Create an experiment.
-    create_experiment(name: &'a str, input: ExperimentDefinitionInput, by: ExperimentActor)
-        -> ExperimentView = "experiment-create",
-        |rt| experiment::create_experiment(rt, name, input, by);
-    /// Replace an experiment's definition.
-    update_experiment(id_or_name: &'a str, input: ExperimentDefinitionInput, by: ExperimentActor)
-        -> ExperimentView = "experiment-update",
-        |rt| experiment::update_experiment(rt, id_or_name, input, by);
-    /// Change an experiment's state.
-    change_experiment(id_or_name: &'a str, change: ExperimentChange, by: ExperimentActor)
-        -> ExperimentView = "experiment-change",
-        |rt| experiment::change_experiment(rt, id_or_name, change, by);
     /// The auto-concurrency settings.
     auto_concurrency_settings() -> AutoConcurrencySettings = "auto-concurrency-settings",
         |rt| Ok(rt.auto_concurrency_settings());
@@ -332,13 +270,6 @@ dashboard_reads! {
     /// The keys of the active task reservations.
     task_reservation_keys() -> Vec<String> = "task-reservation-keys",
         |rt| rt.active_task_reservation_keys();
-    /// The failure incidents the audit trail records.
-    failure_incidents(query: &'a FailureIncidentQuery) -> FailureIncidentReport
-        = "failure-incidents",
-        |rt| crate::app::audit::audit_failure_incidents(rt, query);
-    /// How many audit events were recorded since `since`.
-    audit_event_count(since: Option<DateTime<Utc>>) -> i64 = "audit-event-count",
-        |rt| crate::app::audit::audit_event_count(rt, since);
     /// The facts fleet readiness is judged from.
     fleet_readiness_facts() -> FleetReadinessFacts = "fleet-readiness-facts",
         |rt| Ok(crate::unit::workspace_auto::fleet_readiness_facts(rt));

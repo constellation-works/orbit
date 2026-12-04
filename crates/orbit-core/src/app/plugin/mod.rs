@@ -79,9 +79,7 @@ pub(crate) use mcp_surface::{
     FileIdentity, FileStamp, global_only_config, global_only_config_with_env,
 };
 pub(crate) use panel::{plugin_panel_refresh_ms, read_plugin_panel};
-pub(crate) use runtime::{
-    ensure_plugin_state_visible, plugin_installed_changed, stale_plugin_callback_session_count,
-};
+pub(crate) use runtime::{ensure_plugin_state_visible, stale_plugin_callback_session_count};
 pub(crate) use seed::{DEFAULT_AUTO_TASK_FILES, plugin_seeded_definitions};
 pub(crate) use visibility::{InactivePlugin, PluginActivity, inactive_plugin, is_listed};
 
@@ -243,6 +241,8 @@ pub enum Command<'a> {
     InvokeTool(Box<ToolCall<'a>>),
     /// Check whether a plugin namespace is enabled in the bound workspace.
     WorkspaceEnabled(String),
+    /// Whether the host's installed plugin rows changed since the workspace opened.
+    InstalledChanged,
 }
 
 /// Tool arguments and a context assembled by the audited tool entry.
@@ -294,6 +294,7 @@ pub enum Outcome {
     PageAction(Box<PageAction>),
     ToolOutput(Value),
     WorkspaceEnabled(bool),
+    InstalledChanged(bool),
 }
 
 /// Why a plugin command failed.
@@ -349,6 +350,9 @@ impl<'a> App for PluginApp<'a> {
             Command::InvokeTool(call) => ("tool", Some(call.name.to_string())),
             Command::WorkspaceEnabled(_) => {
                 return Operation::dashboard_read("plugin", "workspace-enabled");
+            }
+            Command::InstalledChanged => {
+                return Operation::dashboard_read("plugin", "plugin-installed-changed");
             }
             Command::DashboardToggle(toggle) => return toggle.operation(),
         };
@@ -524,6 +528,9 @@ impl<'a> App for PluginApp<'a> {
                     .ensure_plugin_enabled_in_workspace(&namespace)
                     .is_ok(),
             ),
+            Command::InstalledChanged => {
+                Outcome::InstalledChanged(runtime::plugin_installed_changed(runtime)?)
+            }
             Command::DashboardToggle(toggle) => {
                 Outcome::DashboardToggled(dashboard::toggle(core, toggle)?)
             }

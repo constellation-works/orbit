@@ -2,30 +2,39 @@
 
 use axum::extract::RawQuery;
 use axum::response::{IntoResponse, Json, Response};
-use orbit_core::app::run::Command as RunCommand;
-use orbit_core::app::search::{GlobalSearchKind, SearchRequest, SearchRequestProfile};
+use orbit_common::OrbitError;
+use orbit_core::Core;
+use orbit_core::app::search::{
+    self, Command, GlobalSearchKind, GlobalSearchResponse, Outcome, SearchRequest,
+    SearchRequestProfile,
+};
 use std::str::FromStr;
 
 use super::{bad_request, blocking, non_empty_string};
 use crate::state::Ws;
-use crate::state::run_read;
 
 pub(super) async fn search(Ws(runtime): Ws, RawQuery(raw): RawQuery) -> Response {
     let request = match parse_search_query(raw.as_deref()) {
         Ok(request) => request,
         Err(message) => return bad_request(message),
     };
-    match blocking("search", move || {
-        run_read(
-            &runtime,
-            RunCommand::search(SearchRequestProfile::Http, request),
-        )
-    })
-    .await
-    {
+    match blocking("search", move || dashboard_search(&runtime, request)).await {
         Ok(response) => Json(response).into_response(),
         Err(response) => *response,
     }
+}
+
+pub(super) fn dashboard_search(
+    core: &Core,
+    request: SearchRequest,
+) -> Result<GlobalSearchResponse, OrbitError> {
+    let Outcome::DashboardSearch(response) = search::exec(core, Command::DashboardSearch(request))?
+    else {
+        return Err(OrbitError::Execution(
+            "expected dashboard search results".into(),
+        ));
+    };
+    Ok(response)
 }
 
 /// Decode the raw `/api/search` query string, accepting repeated and
