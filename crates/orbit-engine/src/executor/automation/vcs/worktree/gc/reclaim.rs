@@ -1,5 +1,6 @@
 use orbit_common::OrbitError;
 use orbit_types::workflow::JobRun;
+use orbit_types::workspace::DEFAULT_WORKTREE_RECLAIM_PATTERNS;
 use std::path::Path;
 
 use super::leftovers::worker_may_be_alive;
@@ -43,11 +44,12 @@ pub(super) fn collect_build_output(
 }
 
 pub(super) fn reclaim_patterns(options: &WorktreeGcOptions) -> &[String] {
-    // The same default as config admission for hosts without configuration.
+    // The shared config-admission default for hosts without configuration.
     static DEFAULT: std::sync::LazyLock<Vec<String>> = std::sync::LazyLock::new(|| {
-        ["target", ".orbit/tmp/*-target", ".orbit/tmp/base-wt"]
-            .map(String::from)
-            .to_vec()
+        DEFAULT_WORKTREE_RECLAIM_PATTERNS
+            .iter()
+            .map(|pattern| (*pattern).to_string())
+            .collect()
     });
     options.reclaim_patterns.as_deref().unwrap_or(&DEFAULT)
 }
