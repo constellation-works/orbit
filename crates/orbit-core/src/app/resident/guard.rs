@@ -539,11 +539,11 @@ fn check_resident_cycle_grant_for(
 /// Check the resident's approval authority on the same locked snapshot
 /// the update will write. Return the audit text for a held approval.
 pub(crate) fn resident_task_update_audit(
-    rt: &OrbitRuntime,
     ticket: &ResidentActionTicket,
     task: &Task,
     status: Option<TaskStatus>,
     tags: Option<&[String]>,
+    assess_promotion: &dyn Fn(&Task) -> Result<String, OrbitError>,
 ) -> Result<Option<String>, OrbitError> {
     let grant = ticket.update_grant.as_deref().ok_or_else(|| {
         OrbitError::Execution("resident task update is missing its admission grant".into())
@@ -573,7 +573,7 @@ pub(crate) fn resident_task_update_audit(
         return Ok(None);
     }
     require_right(grant, tool, ResidentRight::PromoteHeld)?;
-    let assessment = crate::app::task::pilot::resident_promotion_assessment(rt, task)?;
+    let assessment = assess_promotion(task)?;
     Ok(Some(format!(
         "Approved after task-pilot assessment {assessment} using the `promote_held` grant for resident action {}.",
         ticket.row.key,

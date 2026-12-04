@@ -44,7 +44,7 @@ use orbit_common::OrbitError;
 use orbit_store::contract::LandedDiffStats;
 use orbit_types::task::{Task, TaskStatus};
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::diff_stat::{candidate_diff_lines, landed_diff_stats};
 use super::fact::{Anchor, CodebaseFacts};
@@ -52,6 +52,7 @@ use super::regression::RegressionFilter;
 use super::section::{Params, Rollup};
 use crate::OrbitRuntime;
 use crate::app::run::CodebaseDeliveryScan;
+use crate::app::task::TaskRiskinessPort;
 
 /// Revision of the estimator below. Bump it whenever a change alters an
 /// estimate for the same facts. 2: size-based fit in place of the per-file
@@ -443,12 +444,40 @@ impl TaskRiskinessModel {
     }
 }
 
+impl TaskRiskinessPort for TaskRiskinessModel {
+    fn riskiness_json(&self, task: &Task) -> Value {
+        serde_json::to_value(self.estimate(task)).unwrap_or_else(|error| {
+            tracing::warn!(task_id = %task.id, %error, "riskiness estimate not serialisable");
+            unavailable_riskiness_json()
+        })
+    }
+}
+
 /// The log-likelihood, score and Fisher information of one observation set
 /// at `(a, b)` under the complementary log-log link.
 struct FitStep {
     log_likelihood: f64,
     score: [f64; 2],
     information: [f64; 3],
+}
+
+/// The estimate the dashboard lends a read when no model could be built.
+#[derive(Debug, Clone, Copy)]
+pub struct TaskRiskinessUnavailable;
+
+impl TaskRiskinessPort for TaskRiskinessUnavailable {
+    fn riskiness_json(&self, _task: &Task) -> Value {
+        unavailable_riskiness_json()
+    }
+}
+
+/// The `riskiness` object of a task no model can estimate.
+fn unavailable_riskiness_json() -> Value {
+    json!({
+        "estimator_version": TASK_RISKINESS_ESTIMATOR_VERSION,
+        "state": "unavailable",
+        "probability": null,
+    })
 }
 
 /// Read the windowed regression facts and the recorded diff sizes once

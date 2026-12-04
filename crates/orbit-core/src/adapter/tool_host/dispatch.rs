@@ -17,7 +17,7 @@ use crate::app::task;
 use crate::app::task::{
     TaskMutationAudit, audit_status_for_task_mutation_error, with_task_write_provenance,
 };
-use crate::app::task::{ToolCall, ToolCaller};
+use crate::app::task::{TaskResidentTicket, ToolCall, ToolCaller};
 use crate::app::tool_call;
 use crate::runtime::authorization::resolved_caller_capabilities;
 
@@ -283,7 +283,8 @@ fn execute_admitted(
                         },
                         operator,
                         resident_action_key,
-                        resident_ticket: resident_call.map(|(ticket, _)| ticket),
+                        resident_ticket: resident_call
+                            .map(|(ticket, _)| ticket as &dyn TaskResidentTicket),
                     },
                     verb,
                     input,
@@ -408,7 +409,8 @@ fn execute_admitted(
                         },
                         operator,
                         resident_action_key,
-                        resident_ticket: resident_call.map(|(ticket, _)| ticket),
+                        resident_ticket: resident_call
+                            .map(|(ticket, _)| ticket as &dyn TaskResidentTicket),
                     },
                     verb,
                     input,

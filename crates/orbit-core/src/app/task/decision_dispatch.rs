@@ -9,8 +9,9 @@ use super::{
     AgentDecisionRaise, DecisionListProfile, DecisionListQuery, DecisionSubmitCaller,
     DecisionSubmitParams,
 };
-use super::{decision_request_json, raise_plugin_decision};
+use super::{TaskPluginApplyPort, decision_request_json, raise_plugin_decision};
 use crate::OrbitRuntime;
+use crate::app::port::TaskPluginApply;
 use crate::runtime::authorization::resolved_caller_capabilities;
 
 pub(super) fn dispatch(
@@ -66,7 +67,7 @@ pub(super) fn dispatch(
             Ok(value)
         }
         DecisionVerb::PluginRaise => raise_plugin_decision(runtime, input.as_value(), |plugin| {
-            Ok(crate::app::plugin::workspace_plugin_toggles(runtime)?.get(plugin) != Some(&false))
+            TaskPluginApply(runtime).plugin_enabled_in_workspace(plugin)
         }),
         DecisionVerb::Digest => {
             let caller = submit_caller(runtime, session_context, agent, model)?;

@@ -54,7 +54,7 @@ use crate::Core;
 pub use diff_stat::{DIFF_STATS_BACKFILL_DEFAULT_LIMIT, DiffStatsBackfill};
 pub use fact::CodebaseFacts;
 pub use regression::RegressionFilter;
-pub use risk::{TASK_RISKINESS_ESTIMATOR_VERSION, TaskRiskinessModel};
+pub use risk::{TaskRiskinessModel, TaskRiskinessUnavailable};
 pub use service::{
     CodebaseQuery, RelatedQuery, codebase_analytics, codebase_path_detail, codebase_related,
 };

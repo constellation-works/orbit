@@ -22,7 +22,7 @@ use serde_json::{Map, Value};
 use std::collections::BTreeSet;
 
 use super::pilot::{TaskPilotRefusal, TaskPilotSubmitError};
-use super::{TaskJobPort, ToolCaller};
+use super::{TaskJobPort, TaskResidentTicket, ToolCaller};
 use crate::OrbitRuntime;
 use crate::adapter::tool_host::input::{
     empty_string_to_none, optional_bool_alias, parse_artifacts, parse_assessed_task_complexity,
@@ -30,8 +30,6 @@ use crate::adapter::tool_host::input::{
     parse_task_type,
 };
 use crate::app::port::TaskJob;
-use crate::app::resident;
-use crate::app::resident::ResidentActionTicket;
 use crate::app::task::{self, parse_task_status};
 use crate::app::task::{ContextCreationAuthorization, TaskAddParams, TaskUpdateParams};
 use crate::app::task::{
@@ -257,7 +255,7 @@ pub(super) fn update(
     caller: ToolCaller<'_>,
     input: &Value,
     operator: bool,
-    resident_ticket: Option<&ResidentActionTicket>,
+    resident_ticket: Option<&dyn TaskResidentTicket>,
 ) -> Result<TaskWriteOutput, OrbitError> {
     let status = input.get("status").and_then(Value::as_str).map(str::trim);
     if let Some(ticket) = resident_ticket
@@ -271,13 +269,9 @@ pub(super) fn update(
         let tags = optional_csv_or_string_list_alias(input, &["tags"])?;
         return task::with_task_write_locked(runtime, &id, || {
             let current = task::get_task(runtime, &id)?;
-            let audit = resident::resident_task_update_audit(
-                runtime,
-                ticket,
-                &current,
-                status,
-                tags.as_deref(),
-            )?;
+            let audit = ticket.task_update_audit(&current, status, tags.as_deref(), &|task| {
+                super::pilot::resident_promotion_assessment(runtime, task)
+            })?;
             if let Some(audit) = audit {
                 reject_fields_for_approval_transition(input)?;
                 let response_fields = write_response_fields(input)?;

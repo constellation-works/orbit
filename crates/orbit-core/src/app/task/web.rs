@@ -10,10 +10,9 @@ use serde_json::Value;
 use super::projection::{TaskListProjection, task_detail_json};
 use super::{
     DashboardAction, DashboardWrite, Outcome, PageRead, PageSelection, Read, RowRead, RowsRead,
-    ScreenedWrite, TaskJobPort, TaskPageRunReads, TaskPages,
+    ScreenedWrite, TaskJobPort, TaskPageRunReads, TaskPages, TaskRiskinessPort,
 };
 use crate::OrbitRuntime;
-use crate::app::codebase::TaskRiskinessModel;
 use crate::app::task;
 use crate::app::task::TaskUpdateParams;
 use crate::app::task::{
@@ -31,7 +30,7 @@ enum Applied {
 struct PageRender<'a> {
     /// The task whose detail the page holding it answers.
     detail: Option<&'a str>,
-    riskiness: Option<Arc<TaskRiskinessModel>>,
+    riskiness: Arc<dyn TaskRiskinessPort>,
     detail_candidate: bool,
 }
 
@@ -225,7 +224,7 @@ pub(super) fn read(runtime: &OrbitRuntime, read: Read) -> Result<Outcome, OrbitE
                 runtime,
                 &row,
                 &dependency_statuses?,
-                riskiness.as_deref(),
+                &*riskiness,
                 &DashboardPageReads::default(),
                 include_candidate,
             )
@@ -239,10 +238,9 @@ pub(super) fn read(runtime: &OrbitRuntime, read: Read) -> Result<Outcome, OrbitE
                 run_branches,
                 riskiness,
             } = *read;
-            let projection = TaskListProjection::new(runtime)
+            let projection = TaskListProjection::new(runtime, riskiness)
                 .with_delivery_attention(delivery_attention)
-                .with_run_branches(run_branches)
-                .with_riskiness(riskiness);
+                .with_run_branches(run_branches);
             rows.iter()
                 .map(|row| projection.row_to_json(runtime, row, &dependency_statuses))
                 .collect::<Result<Vec<_>, _>>()
@@ -281,10 +279,9 @@ fn pages(
                 .and_then(|id| page.items.iter().find(|row| row.task.id == id));
             let detail_statuses =
                 detail_row.map(|row| task::observe_dependency_status_index(runtime, [&row.task]));
-            let projection = TaskListProjection::new(runtime)
+            let projection = TaskListProjection::new(runtime, Arc::clone(&render.riskiness))
                 .with_delivery_attention(delivery_attention)
-                .with_run_branches(run_branches)
-                .with_riskiness(render.riskiness.clone());
+                .with_run_branches(run_branches);
             let items = page
                 .items
                 .iter()
@@ -299,7 +296,7 @@ fn pages(
                     runtime,
                     row,
                     &statuses?,
-                    render.riskiness.as_deref(),
+                    &*render.riskiness,
                     &projection.detail_page_reads(),
                     render.detail_candidate,
                 )

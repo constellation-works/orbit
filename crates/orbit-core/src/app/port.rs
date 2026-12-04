@@ -16,7 +16,7 @@ use crate::app::run::{
     JobDrainPort, JobExperimentPort, JobPullSettlementPort, ReviewAdmissionHook,
 };
 use crate::app::task::{
-    TaskAutomationPort, TaskCodebasePort, TaskDistributedPort, TaskEvolutionPort,
+    TaskAgentPort, TaskAutomationPort, TaskCodebasePort, TaskDistributedPort, TaskEvolutionPort,
     TaskExperimentPort, TaskNoticePort, TaskPluginApplyPort, TaskResidentPort, TaskReviewPort,
     TaskSweepFilingPort, TaskWorkspaceAutoPort,
 };
@@ -26,6 +26,7 @@ use crate::unit::distributed::{
 };
 use crate::unit::landing;
 
+pub(crate) use super::agent::TaskPort as TaskAgent;
 pub(crate) use super::auto_task::{
     AutomationPort as AutomationAutoTask, DistributedPort as DistributedAutoTask,
     JobPort as JobAutoTask,
@@ -70,6 +71,7 @@ const _: () = {
 };
 
 const _: () = {
+    const fn binds_task_agent<T: TaskAgentPort>() {}
     const fn binds_task_automation<T: TaskAutomationPort>() {}
     const fn binds_task_distributed<T: TaskDistributedPort>() {}
     const fn binds_task_evolution<T: TaskEvolutionPort>() {}
@@ -81,6 +83,7 @@ const _: () = {
     const fn binds_task_sweep_filing<T: TaskSweepFilingPort>() {}
     const fn binds_task_workspace_auto<T: TaskWorkspaceAutoPort>() {}
 
+    binds_task_agent::<TaskAgent<'_>>();
     binds_task_automation::<TaskAutomation<'_>>();
     binds_task_distributed::<TaskDistributed<'_>>();
     binds_task_evolution::<TaskEvolution<'_>>();

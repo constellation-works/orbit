@@ -21,9 +21,10 @@
 //! Decision commands call the flows in `decision` and `decision_channel`.
 //! The tool dispatch shares the tool host's input and JSON helpers.
 //!
-//! Tier: core. Names: codebase, resident, agent, plugin, audit.
+//! Tier: core. Names: none.
 
 mod add;
+mod agent_port;
 mod audit;
 mod mutation_audit;
 mod mutation_proposal;
@@ -102,6 +103,7 @@ mod resident_port;
 mod resolve;
 mod retained_candidate;
 mod review_port;
+mod riskiness_port;
 mod row;
 mod schedule;
 mod selector_match;
@@ -132,8 +134,6 @@ use std::sync::Arc;
 
 use super::exec::{self, App, Operation, SessionAudit};
 use crate::Core;
-use crate::app::codebase::TaskRiskinessModel;
-use crate::app::resident::ResidentActionTicket;
 use crate::application::task_bundle::migration::{ExportOutcome, ImportOutcome, ReindexOutcome};
 use crate::application::task_bundle::publication::PublicationRestoreOutcome;
 
@@ -142,6 +142,7 @@ pub(crate) use crate::runtime::base::path::declared_context::DeclaredContextFile
 #[cfg(not(feature = "test-support"))]
 pub(crate) use add::{add_task, validate_required_tools};
 pub(crate) use add::{add_task_admitted, add_task_admitted_guarded};
+pub(crate) use agent_port::TaskAgentPort;
 pub(crate) use automation_port::{SourceGit, TaskAutomationPort};
 pub(crate) use base_revision::{commit_at, read_blob_at};
 pub(crate) use base_revision::{fetched_base_commit, run_base_revision, workspace_base_revision};
@@ -393,7 +394,9 @@ pub(crate) use requeue::{
     discard_task_candidate_as, requeue_blocked_task, requeue_blocked_task_as,
     task_has_discardable_candidate,
 };
-pub(crate) use resident_port::{DisabledCycleRoutine, ResidentMandateAttachment, TaskResidentPort};
+pub(crate) use resident_port::{
+    DisabledCycleRoutine, ResidentMandateAttachment, TaskResidentPort, TaskResidentTicket,
+};
 #[cfg(test)]
 pub(crate) use resolve::FAIL_HISTORY_READ;
 pub(crate) use resolve::{append_system_history, record_resolves_side_effects};
@@ -401,6 +404,7 @@ pub(crate) use resolve::{pending_resolves_history, pull_request_delivery};
 pub(crate) use retained_candidate::RetainedCandidate;
 pub(crate) use retained_candidate::{retained_candidate, retained_patch};
 pub(crate) use review_port::{OwnerQuestionEvidence, TaskReviewPort};
+pub use riskiness_port::TaskRiskinessPort;
 pub(crate) use row::task_bundle_scan_result;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use row::{TaskCandidateKey, TaskCandidateKeys, TaskListHydration, TaskPage, TaskRow};
@@ -900,7 +904,7 @@ pub(crate) struct ToolCall<'a> {
     pub(crate) operator: bool,
     /// The authenticated resident cycle's action key, when one made the call.
     pub(crate) resident_action_key: Option<&'a str>,
-    pub(crate) resident_ticket: Option<&'a ResidentActionTicket>,
+    pub(crate) resident_ticket: Option<&'a dyn TaskResidentTicket>,
 }
 
 /// Archive one task.
@@ -1107,7 +1111,7 @@ pub enum Read {
         /// A task whose detail the page holding it answers.
         detail: Option<String>,
         /// The riskiness model the rows and the detail are estimated from.
-        riskiness: Option<Arc<TaskRiskinessModel>>,
+        riskiness: Arc<dyn TaskRiskinessPort>,
         /// Whether the detail reports a published candidate.
         detail_candidate: bool,
     },
@@ -1121,7 +1125,7 @@ pub enum Read {
         /// The row.
         read: Box<RowRead>,
         /// The riskiness model the detail is estimated from.
-        riskiness: Option<Arc<TaskRiskinessModel>>,
+        riskiness: Arc<dyn TaskRiskinessPort>,
         /// Whether the detail reports a published candidate.
         include_candidate: bool,
     },
@@ -1302,7 +1306,7 @@ pub struct RowsRead {
     /// The local run branch per task id.
     pub run_branches: BTreeMap<String, String>,
     /// The riskiness model the rows are estimated from.
-    pub riskiness: Option<Arc<TaskRiskinessModel>>,
+    pub riskiness: Arc<dyn TaskRiskinessPort>,
 }
 
 /// One task's row.
