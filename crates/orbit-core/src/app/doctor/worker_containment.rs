@@ -28,12 +28,12 @@ fn worker_containment_row_for(
             Some("Repair the config reported by `orbit doctor`, then rerun it.".to_string()),
         ),
         Ok(settings) if !linux && cfg!(target_os = "macos") => (
-            if settings.enabled {
+            if settings.is_enabled() {
                 WorkspaceDoctorStatus::Info
             } else {
                 WorkspaceDoctorStatus::Warning
             },
-            if settings.enabled {
+            if settings.is_enabled() {
                 format!(
                     "watchdog containment (1s polling): MemoryMax={}, process limit={}; no kernel containment, memory throttling or CPU quota; strict requires kernel containment",
                     settings.memory_max, settings.tasks_max
@@ -49,7 +49,7 @@ fn worker_containment_row_for(
                 .to_string(),
             None,
         ),
-        Ok(settings) if !settings.enabled => (
+        Ok(settings) if !settings.is_enabled() => (
             WorkspaceDoctorStatus::Info,
             "machine.worker_containment is off: workers share the launcher's cgroup, with no \
              memory, task or CPU limit"

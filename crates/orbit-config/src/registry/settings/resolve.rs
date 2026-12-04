@@ -753,14 +753,16 @@ pub(super) fn resolve_web_public_url(raw: Option<String>) -> Result<Option<Strin
 }
 
 /// `machine.mcp.role`: unset, or one role name.
-pub(super) fn resolve_mcp_role(raw: Option<String>) -> Result<Option<String>, OrbitError> {
+pub(super) fn resolve_mcp_role(
+    raw: Option<String>,
+) -> Result<Option<orbit_types::tool::McpRole>, OrbitError> {
     let Some(raw) = resolve_optional_non_empty(raw, "machine.mcp.role")? else {
         return Ok(None);
     };
     let role = raw
         .parse::<orbit_types::tool::McpRole>()
         .map_err(|error| OrbitError::InvalidInput(format!("machine.mcp.role: {error}")))?;
-    Ok(Some(role.as_str().to_string()))
+    Ok(Some(role))
 }
 
 pub(super) fn resolve_name_list(

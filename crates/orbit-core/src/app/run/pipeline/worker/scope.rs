@@ -97,7 +97,7 @@ impl WorkerLimits {
     /// `None` only when containment is disabled: the memory limits were
     /// typed at config admission, so enabled settings always yield limits.
     pub(crate) fn from_settings(settings: &WorkerContainmentSettings) -> Option<Self> {
-        settings.enabled.then_some(Self {
+        settings.is_enabled().then_some(Self {
             memory_high: settings.memory_high,
             memory_max: settings.memory_max,
             tasks_max: settings.tasks_max,
@@ -550,7 +550,7 @@ fn script_scope_launcher_with_env_and_availability(
     availability: Option<Result<(), String>>,
 ) -> Result<ScriptScopeLauncher, String> {
     let inherited = env.orbit_worker_containment_strict();
-    let strict = super::start::effective_strict_containment(settings.strict, false, inherited);
+    let strict = super::start::effective_strict_containment(settings.is_strict(), false, inherited);
     let Some(machine_limits) = WorkerLimits::from_settings(settings) else {
         if strict {
             return Err("machine.worker_containment=off".into());
@@ -619,7 +619,7 @@ pub(crate) fn script_containment_is_strict(
     settings: &WorkerContainmentSettings,
 ) -> bool {
     let inherited = env.orbit_worker_containment_strict();
-    super::start::effective_strict_containment(settings.strict, false, inherited)
+    super::start::effective_strict_containment(settings.is_strict(), false, inherited)
 }
 
 /// Whether this process can create transient scopes in a user manager, probed

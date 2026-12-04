@@ -75,12 +75,17 @@ macro_rules! assemble_config_settings {
         section: ConfigSection::Machine, order: 36,
         resolve: |raw: Option<u32>| Ok::<_, OrbitError>(raw.unwrap_or(10)),
     },
-    machine_auto_concurrency_mode: String => String {
+    machine_auto_concurrency_mode: orbit_types::workflow::AutoConcurrencyMode => String {
         key: "machine.auto_concurrency.mode", value_type: "string",
         description: "Forecast admission mode.",
         section: ConfigSection::Machine, order: 32,
         allowed: one_of(&["off", "shadow", "enforce"]),
-        resolve: |raw: Option<String>| resolve_choice(raw, "off", "machine.auto_concurrency.mode"),
+        resolve: |raw: Option<String>| {
+            resolve_choice(raw, "off", "machine.auto_concurrency.mode")?.parse()
+                .map_err(|error| {
+                    OrbitError::InvalidInput(format!("machine.auto_concurrency.mode: {error}"))
+                })
+        },
     },
     machine_labels: Vec<String> => Vec<String> {
         key: "machine.labels", value_type: "array<string>",
@@ -100,12 +105,14 @@ macro_rules! assemble_config_settings {
         section: ConfigSection::Machine, order: 30,
         resolve: |raw: Option<String>| resolve_task_prefix(raw),
     },
-    machine_worker_containment: String => crate::alias::WorkerContainmentSetting {
+    machine_worker_containment: crate::WorkerContainmentMode
+        => crate::alias::WorkerContainmentSetting {
         key: "machine.worker_containment", value_type: "string",
         description: "How detached pipeline workers are bounded.",
         section: ConfigSection::Machine, order: 40,
         allowed: one_of(crate::alias::WorkerContainmentMode::CHOICES),
-        resolve: |raw: Option<crate::alias::WorkerContainmentSetting>| crate::alias::resolve_worker_containment(raw).map(|mode| mode.as_str().to_string()),
+        resolve: |raw: Option<crate::alias::WorkerContainmentSetting>|
+            crate::alias::resolve_worker_containment(raw),
     },
     machine_worker_memory_high: MemoryLimit => String {
         key: "machine.worker_memory_high", value_type: "string",
@@ -175,14 +182,17 @@ macro_rules! assemble_config_settings {
         tier: ConfigKeyTier::Advanced,
         resolve: |raw: Option<Vec<String>>| resolve_name_list(raw, "pr.required_sections"),
     },
-    pr_missing_required_section: String => String {
+    pr_missing_required_section: MissingSectionPolicy => String {
         key: "pr.missing_required_section", value_type: "string",
         description: "What happens when a required pull request section is unfilled.",
         section: ConfigSection::Delivery, order: 174,
         tier: ConfigKeyTier::Advanced,
         allowed: one_of(MissingSectionPolicy::VALUES),
         detail: "draft opens the pull request as a draft; refuse refuses it.",
-        resolve: |raw: Option<String>| resolve_choice(raw, "draft", "pr.missing_required_section"),
+        resolve: |raw: Option<String>| {
+            resolve_choice(raw, "draft", "pr.missing_required_section")
+                .map(|value| MissingSectionPolicy::parse(&value).unwrap_or_default())
+        },
     },
     pr_labels: Vec<String> => Vec<String> {
         key: "pr.labels", value_type: "array<string>",
@@ -242,13 +252,14 @@ macro_rules! assemble_config_settings {
         tier: ConfigKeyTier::Advanced,
         resolve: |raw: Option<String>| Ok::<_, OrbitError>(raw),
     },
-    review_timing: String => String {
+    review_timing: operation::ReviewTimingSetting => String {
         key: "review.timing", value_type: "string",
         description: "When a fresh reviewer runs before landing.",
         section: ConfigSection::Review, order: 10,
         allowed: one_of(operation::ReviewTimingSetting::CHOICES),
         detail: "before_landing is recommended. before_pr is deprecated but still holds PR creation for a reviewer.",
-        resolve: |raw: Option<String>| operation::ReviewTimingSetting::parse(raw.as_deref().unwrap_or("off")).map(|timing| timing.as_str().to_string()),
+        resolve: |raw: Option<String>|
+            operation::ReviewTimingSetting::parse(raw.as_deref().unwrap_or("off")),
     },
     review_before_landing_hosts: Vec<String> => Vec<String> {
         key: "review.before_landing_hosts", value_type: "array<string>",
