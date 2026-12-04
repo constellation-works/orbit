@@ -273,77 +273,11 @@ fn resolve_orbit_roots(
     explicit_root_mode: ExplicitRootMode,
     hint: Option<&WorkspaceRootHint>,
 ) -> Result<ResolvedOrbitRoots, OrbitError> {
-    // 1. --root flag (escape hatch)
-    if let Some(root) = root_override {
-        let root = resolve_explicit_root_path_value(
-            env,
-            &root.to_string_lossy(),
-            cwd,
-            explicit_root_mode,
-        )?;
-        return Ok(log_resolved_roots(
-            cwd,
-            "explicit_root",
-            ResolvedOrbitRoots::pinned(root),
-        ));
+    if let Some(roots) = resolve_explicit_overrides(env, cwd, root_override, explicit_root_mode)? {
+        return Ok(roots);
     }
-
-    // 2. ORBIT_ROOT env (escape hatch)
-    if let Some(explicit) = env.orbit_root().and_then(std::ffi::OsStr::to_str)
-        && !explicit.trim().is_empty()
-    {
-        let root = resolve_explicit_root_path_value(env, explicit, cwd, explicit_root_mode)?;
-        return Ok(log_resolved_roots(
-            cwd,
-            "orbit_root_env",
-            ResolvedOrbitRoots::pinned(root),
-        ));
-    }
-
-    // 3. Initialized `.orbit/` in the working directory, unless it is the
-    // linked checkout's own local root. That local root is per-worktree
-    // state, not a second workspace, so ordinary commands keep the main
-    // shared root. A nested fixture with `config.toml` resolves to itself
-    // instead of inheriting the main checkout.
-    if let Some(root) = initialized_nested_caller_orbit(env, cwd)? {
-        return Ok(log_resolved_roots(
-            cwd,
-            "caller_orbit",
-            ResolvedOrbitRoots::pinned(root),
-        ));
-    }
-
-    // 4. Linked git worktree's main checkout .orbit/ as shared_root
-    if let Some(orbit_dir) = find_main_worktree_orbit_dir(env, cwd) {
-        let shared_root = resolve_orbit_dir_candidate(env, &orbit_dir)?;
-        let local_root = local_worktree_orbit_dir(env, cwd);
-        return Ok(log_resolved_roots(
-            cwd,
-            "git_worktree_main",
-            ResolvedOrbitRoots::new(shared_root, local_root),
-        ));
-    }
-
-    // 5. caller-supplied catalog hint (legacy adapter uses path_overrides)
-    if let Some(ws) = hint.map(|hint| hint.orbit_dir.clone()) {
-        return Ok(log_resolved_roots(
-            cwd,
-            "path_override",
-            ResolvedOrbitRoots::pinned(ws),
-        ));
-    }
-
-    // 6. Walk up from cwd to find first workspace .orbit/ directory. Bootstrap
-    // flows stop at the current git root, or cwd when there is no git root, so
-    // unrelated parent directories with `.orbit/` cannot capture new workspaces.
-    let walk_up_boundaries = walk_up_boundaries(env, cwd, explicit_root_mode);
-    if let Some(orbit_dir) = find_orbit_dir_walk_up(env, cwd, &walk_up_boundaries) {
-        let root = resolve_orbit_dir_candidate(env, &orbit_dir)?;
-        return Ok(log_resolved_roots(
-            cwd,
-            "walk_up",
-            ResolvedOrbitRoots::pinned(root),
-        ));
+    if let Some(roots) = discover_workspace_roots(env, cwd, hint, explicit_root_mode, false)? {
+        return Ok(roots);
     }
 
     // 7. Legacy: git repo root (for repos without .orbit/ directory yet).
@@ -375,6 +309,104 @@ fn resolve_orbit_roots(
         "cwd_fallback",
         ResolvedOrbitRoots::pinned(cwd_root),
     ))
+}
+
+fn resolve_explicit_overrides(
+    env: &orbit_common::Env,
+    cwd: &Path,
+    root_override: Option<&Path>,
+    explicit_root_mode: ExplicitRootMode,
+) -> Result<Option<ResolvedOrbitRoots>, OrbitError> {
+    // 1. --root flag (escape hatch)
+    if let Some(root) = root_override {
+        let root = resolve_explicit_root_path_value(
+            env,
+            &root.to_string_lossy(),
+            cwd,
+            explicit_root_mode,
+        )?;
+        return Ok(Some(log_resolved_roots(
+            cwd,
+            "explicit_root",
+            ResolvedOrbitRoots::pinned(root),
+        )));
+    }
+
+    // 2. ORBIT_ROOT env (escape hatch)
+    if let Some(explicit) = env.orbit_root().and_then(std::ffi::OsStr::to_str)
+        && !explicit.trim().is_empty()
+    {
+        let root = resolve_explicit_root_path_value(env, explicit, cwd, explicit_root_mode)?;
+        return Ok(Some(log_resolved_roots(
+            cwd,
+            "orbit_root_env",
+            ResolvedOrbitRoots::pinned(root),
+        )));
+    }
+
+    Ok(None)
+}
+
+fn discover_workspace_roots(
+    env: &orbit_common::Env,
+    cwd: &Path,
+    hint: Option<&WorkspaceRootHint>,
+    explicit_root_mode: ExplicitRootMode,
+    require_initialized_candidates: bool,
+) -> Result<Option<ResolvedOrbitRoots>, OrbitError> {
+    // 3. Initialized `.orbit/` in the working directory, unless it is the
+    // linked checkout's own local root. That local root is per-worktree
+    // state, not a second workspace, so ordinary commands keep the main
+    // shared root. A nested fixture with `config.toml` resolves to itself
+    // instead of inheriting the main checkout.
+    if let Some(root) = initialized_nested_caller_orbit(env, cwd)? {
+        return Ok(Some(log_resolved_roots(
+            cwd,
+            "caller_orbit",
+            ResolvedOrbitRoots::pinned(root),
+        )));
+    }
+
+    // 4. Linked git worktree's main checkout .orbit/ as shared_root
+    if let Some(orbit_dir) = find_main_worktree_orbit_dir(env, cwd)
+        && (!require_initialized_candidates || is_initialized_orbit_root(&orbit_dir))
+    {
+        let shared_root = resolve_orbit_dir_candidate(env, &orbit_dir)?;
+        let local_root = local_worktree_orbit_dir(env, cwd);
+        return Ok(Some(log_resolved_roots(
+            cwd,
+            "git_worktree_main",
+            ResolvedOrbitRoots::new(shared_root, local_root),
+        )));
+    }
+
+    // 5. caller-supplied catalog hint (legacy adapter uses path_overrides)
+    if let Some(ws) = hint.map(|hint| hint.orbit_dir.clone())
+        && (!require_initialized_candidates || is_initialized_orbit_root(&ws))
+    {
+        return Ok(Some(log_resolved_roots(
+            cwd,
+            "path_override",
+            ResolvedOrbitRoots::pinned(ws),
+        )));
+    }
+
+    // 6. Walk up from cwd to find first workspace .orbit/ directory. Bootstrap
+    // flows stop at the current git root, or cwd when there is no git root, so
+    // unrelated parent directories with `.orbit/` cannot capture new workspaces.
+    let walk_up_boundaries = walk_up_boundaries(env, cwd, explicit_root_mode);
+    if let Some(orbit_dir) = find_orbit_dir_walk_up(env, cwd, &walk_up_boundaries)
+        && (!require_initialized_candidates || is_initialized_orbit_root(&orbit_dir))
+    {
+        let root = resolve_orbit_dir_candidate(env, &orbit_dir)?;
+        return Ok(Some(log_resolved_roots(
+            cwd,
+            "walk_up",
+            ResolvedOrbitRoots::pinned(root),
+        )));
+    }
+
+    Ok(None)
 }
 
 fn orbit_root_env_is_set(env: &orbit_common::Env) -> bool {
@@ -690,36 +722,14 @@ pub fn try_resolve_initialized_roots_with_hint(
     root_override: Option<&Path>,
     hint: Option<&WorkspaceRootHint>,
 ) -> Result<Option<ResolvedOrbitRoots>, OrbitError> {
-    if let Some(root) = root_override {
-        let root = resolve_explicit_root_path_value(
-            env,
-            &root.to_string_lossy(),
-            cwd,
-            ExplicitRootMode::RequireInitialized,
-        )?;
-        return Ok(Some(log_resolved_roots(
-            cwd,
-            "explicit_root",
-            ResolvedOrbitRoots::pinned(root),
-        )));
+    if let Some(roots) = resolve_explicit_overrides(
+        env,
+        cwd,
+        root_override,
+        ExplicitRootMode::RequireInitialized,
+    )? {
+        return Ok(Some(roots));
     }
-
-    if let Some(explicit) = env.orbit_root().and_then(std::ffi::OsStr::to_str)
-        && !explicit.trim().is_empty()
-    {
-        let root = resolve_explicit_root_path_value(
-            env,
-            explicit,
-            cwd,
-            ExplicitRootMode::RequireInitialized,
-        )?;
-        return Ok(Some(log_resolved_roots(
-            cwd,
-            "orbit_root_env",
-            ResolvedOrbitRoots::pinned(root),
-        )));
-    }
-
     try_resolve_initialized_cwd_roots_with_hint(env, cwd, hint)
 }
 
@@ -735,47 +745,5 @@ pub fn try_resolve_initialized_cwd_roots_with_hint(
     cwd: &Path,
     hint: Option<&WorkspaceRootHint>,
 ) -> Result<Option<ResolvedOrbitRoots>, OrbitError> {
-    if let Some(root) = initialized_nested_caller_orbit(env, cwd)? {
-        return Ok(Some(log_resolved_roots(
-            cwd,
-            "caller_orbit",
-            ResolvedOrbitRoots::pinned(root),
-        )));
-    }
-
-    if let Some(orbit_dir) = find_main_worktree_orbit_dir(env, cwd)
-        && is_initialized_orbit_root(&orbit_dir)
-    {
-        let shared_root = resolve_orbit_dir_candidate(env, &orbit_dir)?;
-        let local_root = local_worktree_orbit_dir(env, cwd);
-        return Ok(Some(log_resolved_roots(
-            cwd,
-            "git_worktree_main",
-            ResolvedOrbitRoots::new(shared_root, local_root),
-        )));
-    }
-
-    if let Some(ws) = hint.map(|hint| hint.orbit_dir.clone())
-        && is_initialized_orbit_root(&ws)
-    {
-        return Ok(Some(log_resolved_roots(
-            cwd,
-            "path_override",
-            ResolvedOrbitRoots::pinned(ws),
-        )));
-    }
-
-    let walk_up_boundaries = walk_up_boundaries(env, cwd, ExplicitRootMode::RequireInitialized);
-    if let Some(orbit_dir) = find_orbit_dir_walk_up(env, cwd, &walk_up_boundaries)
-        && is_initialized_orbit_root(&orbit_dir)
-    {
-        let root = resolve_orbit_dir_candidate(env, &orbit_dir)?;
-        return Ok(Some(log_resolved_roots(
-            cwd,
-            "walk_up",
-            ResolvedOrbitRoots::pinned(root),
-        )));
-    }
-
-    Ok(None)
+    discover_workspace_roots(env, cwd, hint, ExplicitRootMode::RequireInitialized, true)
 }
