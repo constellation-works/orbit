@@ -58,8 +58,7 @@ use crate::app::run::log_best_effort;
 #[cfg(test)]
 pub(crate) use admission::record_run_trigger;
 pub(crate) use admission::{
-    input_hash, submit_keyed_pipeline_run, submit_persisted_pipeline_run,
-    write_run_definition_snapshot,
+    submit_keyed_pipeline_run, submit_persisted_pipeline_run, write_run_definition_snapshot,
 };
 pub(crate) use claude_credential::{
     claude_crews_without_recorded_credential, configured_crew_env_sources,
