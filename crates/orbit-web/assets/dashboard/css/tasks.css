@@ -1277,7 +1277,9 @@ main.tasks-layout.task-page-mode > .task-detail-pane { grid-column: 1; grid-row:
    footer span its width. The dialog itself scrolls when the viewport is short,
    with the sticky header and footer held in view, so a classic scrollbar
    narrows the header, fields and footer alike and their right edges stay
-   aligned (STD-07 §P3). Closed it stays display:none. */
+   aligned (STD-07 §P3). The scroll padding is a little taller than each sticky
+   bar (about 64px header, 62px footer), so Tab and Shift+Tab scroll a focused
+   field clear of both instead of under one. Closed it stays display:none. */
 .task-create {
   box-sizing: border-box;
   width: min(560px, calc(100vw - 32px));
@@ -1293,6 +1295,7 @@ main.tasks-layout.task-page-mode > .task-detail-pane { grid-column: 1; grid-row:
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
+  scroll-padding-block: 72px;
 }
 
 /* gap is 0 so an empty status line adds no row; the intro and a message set their own 12px. */
