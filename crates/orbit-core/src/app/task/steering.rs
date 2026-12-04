@@ -395,18 +395,14 @@ fn record_steering_delivery(
     task::append_system_history(
         rt,
         task_id,
-        vec![TaskHistoryEntry {
-            at: chrono::Utc::now(),
-            by: SYSTEM_ACTOR_LABEL.to_string(),
-            event: STEERING_DELIVERED_EVENT.to_string(),
-            note: Some(note.to_string()),
-            from_status: None,
-            to_status: None,
-            operation_id: None,
-            decision: None,
-            surface: None,
-            caller: None,
-        }],
+        vec![
+            TaskHistoryEntry::new(
+                chrono::Utc::now(),
+                SYSTEM_ACTOR_LABEL,
+                STEERING_DELIVERED_EVENT,
+            )
+            .with_note(Some(note.to_string())),
+        ],
     )?;
     update_steering_watermark(rt, run_id, |state| {
         state.record_steering_delivery(task_id, step_id, through, delivered);

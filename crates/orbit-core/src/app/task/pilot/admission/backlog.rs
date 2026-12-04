@@ -737,30 +737,23 @@ pub(crate) fn pilot_hold_resolution(
         .as_deref()
         .and_then(|message| message.lines().next())
         .map(str::trim);
-    Ok(Some(TaskHistoryEntry {
-        at: chrono::Utc::now(),
-        by: actor.into(),
-        event: event.into(),
-        // For people, and for a binary that predates the typed decision.
-        note: Some(
-            json!({
-                "operation_id": operation_id,
-                "decision": if rescoped { "rescope" } else { header.unwrap_or_default() },
-                "hold": hold, "evidence": params.comment,
-            })
-            .to_string(),
-        ),
-        from_status: None,
-        to_status: None,
-        operation_id: None,
-        decision: Some(TaskDecision::PilotAdmission {
-            operation_id: operation_id.to_string(),
-            verdict,
-            hold,
-        }),
-        surface: None,
-        caller: None,
-    }))
+    Ok(Some(
+        TaskHistoryEntry::new(chrono::Utc::now(), actor, event)
+            // For people, and for a binary that predates the typed decision.
+            .with_note(Some(
+                json!({
+                    "operation_id": operation_id,
+                    "decision": if rescoped { "rescope" } else { header.unwrap_or_default() },
+                    "hold": hold, "evidence": params.comment,
+                })
+                .to_string(),
+            ))
+            .with_decision(Some(TaskDecision::PilotAdmission {
+                operation_id: operation_id.to_string(),
+                verdict,
+                hold,
+            })),
+    ))
 }
 
 /// Whether a task-pilot assessment has been applied to the task: it

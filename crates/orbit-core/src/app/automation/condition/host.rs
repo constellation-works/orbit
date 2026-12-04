@@ -401,18 +401,8 @@ impl ConditionHost for Host<'_> {
 }
 
 fn condition_entry(note: String) -> TaskHistoryEntry {
-    TaskHistoryEntry {
-        at: Utc::now(),
-        by: SYSTEM_ACTOR_LABEL.to_string(),
-        event: CONDITION_FIRED_EVENT.to_string(),
-        note: Some(note),
-        from_status: None,
-        to_status: None,
-        operation_id: None,
-        decision: None,
-        surface: None,
-        caller: None,
-    }
+    TaskHistoryEntry::new(Utc::now(), SYSTEM_ACTOR_LABEL, CONDITION_FIRED_EVENT)
+        .with_note(Some(note))
 }
 
 /// `{{subject.<path>}}` placeholders in a template, rendered from the

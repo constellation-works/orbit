@@ -131,18 +131,16 @@ pub(crate) fn pilot_requirement_edit_history(
     if !unknown_description && !unknown_criteria {
         return Ok(None);
     }
-    Ok(Some(TaskHistoryEntry {
-        at: chrono::Utc::now(),
-        by: actor.to_string(),
-        event: PILOT_REQUIREMENTS_EDITED_EVENT.into(),
-        note: Some(json!({"pilot_operation_id": receipt.operation_id}).to_string()),
-        operation_id: None,
-        from_status: None,
-        to_status: None,
-        decision: None,
-        surface: None,
-        caller: None,
-    }))
+    Ok(Some(
+        TaskHistoryEntry::new(
+            chrono::Utc::now(),
+            actor.to_string(),
+            PILOT_REQUIREMENTS_EDITED_EVENT,
+        )
+        .with_note(Some(
+            json!({"pilot_operation_id": receipt.operation_id}).to_string(),
+        )),
+    ))
 }
 
 /// Record an ordinary writer's change to `context_files` against the
@@ -171,18 +169,16 @@ pub(crate) fn pilot_context_files_edit_history(
     let Some((_, receipt)) = super::pilot_receipts(&comments).next() else {
         return Ok(None);
     };
-    Ok(Some(TaskHistoryEntry {
-        at: chrono::Utc::now(),
-        by: actor.to_string(),
-        event: PILOT_CONTEXT_FILES_EDITED_EVENT.into(),
-        note: Some(json!({"pilot_operation_id": receipt.operation_id}).to_string()),
-        operation_id: None,
-        from_status: None,
-        to_status: None,
-        decision: None,
-        surface: None,
-        caller: None,
-    }))
+    Ok(Some(
+        TaskHistoryEntry::new(
+            chrono::Utc::now(),
+            actor.to_string(),
+            PILOT_CONTEXT_FILES_EDITED_EVENT,
+        )
+        .with_note(Some(
+            json!({"pilot_operation_id": receipt.operation_id}).to_string(),
+        )),
+    ))
 }
 
 pub(super) fn pilot_requirements_stale(

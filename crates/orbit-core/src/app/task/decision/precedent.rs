@@ -124,18 +124,9 @@ pub(crate) fn auto_answer_from_precedent(
         confirmation: None,
         apply: None,
     };
-    let entry = TaskHistoryEntry {
-        at: now,
-        by: PRECEDENT_ACTOR.to_string(),
-        event: DECISION_ANSWERED_EVENT.to_string(),
-        note: serde_json::to_string(&resolution).ok(),
-        from_status: None,
-        to_status: None,
-        operation_id: Some(request.id.clone()),
-        decision: None,
-        surface: None,
-        caller: None,
-    };
+    let entry = TaskHistoryEntry::new(now, PRECEDENT_ACTOR, DECISION_ANSWERED_EVENT)
+        .with_note(serde_json::to_string(&resolution).ok())
+        .with_operation_id(Some(request.id.clone()));
     rt.stores().task_records().update(
         &request.task_id,
         TaskRecordUpdateParams {
@@ -256,18 +247,13 @@ pub(super) fn reopen_automation_answer(
             writer,
         )?;
     }
-    let entry = TaskHistoryEntry {
-        at: chrono::Utc::now(),
-        by: actor_label.to_string(),
-        event: DECISION_REOPENED_EVENT.to_string(),
-        note: Some(json!({"request_id": request_id}).to_string()),
-        from_status: None,
-        to_status: None,
-        operation_id: Some(request_id.to_string()),
-        decision: None,
-        surface: None,
-        caller: None,
-    };
+    let entry = TaskHistoryEntry::new(
+        chrono::Utc::now(),
+        actor_label.to_string(),
+        DECISION_REOPENED_EVENT,
+    )
+    .with_note(Some(json!({"request_id": request_id}).to_string()))
+    .with_operation_id(Some(request_id.to_string()));
     rt.stores().task_records().update(
         task_id,
         TaskRecordUpdateParams {

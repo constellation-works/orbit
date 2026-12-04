@@ -1024,18 +1024,10 @@ fn source_repair_event(
     rt.engine_host().apply_task_automation_update(
         task,
         TaskAutomationUpdate {
-            append_history: vec![TaskHistoryEntry {
-                at: Utc::now(),
-                by: "system".into(),
-                event: event.into(),
-                note: Some(value.to_string()),
-                from_status: None,
-                to_status: None,
-                operation_id: None,
-                decision: None,
-                surface: None,
-                caller: None,
-            }],
+            append_history: vec![
+                TaskHistoryEntry::new(Utc::now(), "system", event)
+                    .with_note(Some(value.to_string())),
+            ],
             ..Default::default()
         },
     )

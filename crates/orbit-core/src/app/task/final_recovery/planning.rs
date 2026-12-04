@@ -342,18 +342,14 @@ pub(super) fn unresumable_publication(
         &diagnosis,
         &human_action,
     );
-    plan.history.push(TaskHistoryEntry {
-        at: Utc::now(),
-        by: SYSTEM_ACTOR_LABEL.to_string(),
-        event: super::FINAL_RECOVERY_UNRESUMABLE_PUBLICATION_EVENT.to_string(),
-        note: Some(note.to_string()),
-        from_status: None,
-        to_status: None,
-        operation_id: None,
-        decision: None,
-        surface: None,
-        caller: None,
-    });
+    plan.history.push(
+        TaskHistoryEntry::new(
+            Utc::now(),
+            SYSTEM_ACTOR_LABEL,
+            super::FINAL_RECOVERY_UNRESUMABLE_PUBLICATION_EVENT,
+        )
+        .with_note(Some(note.to_string())),
+    );
     Ok(Some(plan))
 }
 

@@ -56,18 +56,15 @@ pub(crate) fn widen_context_files_for_paths(
             TaskRecordUpdateParams {
                 actor: SYSTEM_ACTOR_LABEL.to_string(),
                 context_files: Some(context_files.clone()),
-                append_history: vec![TaskHistoryEntry {
-                    at: Utc::now(),
-                    by: SYSTEM_ACTOR_LABEL.to_string(),
-                    event: CONTEXT_FILES_WIDENED_EVENT.to_string(),
-                    note: Some(note.clone()),
-                    from_status: None,
-                    to_status: None,
-                    operation_id: None,
-                    decision: Some(TaskDecision::ContextFilesWidened(widening.clone())),
-                    surface: None,
-                    caller: None,
-                }],
+                append_history: vec![
+                    TaskHistoryEntry::new(
+                        Utc::now(),
+                        SYSTEM_ACTOR_LABEL,
+                        CONTEXT_FILES_WIDENED_EVENT,
+                    )
+                    .with_note(Some(note.clone()))
+                    .with_decision(Some(TaskDecision::ContextFilesWidened(widening.clone()))),
+                ],
                 ..Default::default()
             },
         )?;
