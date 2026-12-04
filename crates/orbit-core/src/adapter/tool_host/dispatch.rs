@@ -194,7 +194,7 @@ pub(super) fn execute(
         runtime,
         task_scope.run_id.as_deref(),
         brokered_resident,
-        super::resident_guard::resident_guard_tool_name(action),
+        action.tool_name(),
         super::resident_guard::resident_guard_class(action, &input),
         &input,
     )? {
