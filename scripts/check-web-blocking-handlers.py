@@ -24,13 +24,22 @@ from pathlib import Path
 
 SKIP_ASYNC_FNS = {"blocking"}
 
-OFFLOAD_CALLEES = ("blocking", "blocking_join", "spawn_blocking", "run_blocking_check")
+OFFLOAD_CALLEES = (
+    "blocking",
+    "blocking_join",
+    "host_blocking",
+    "spawn_blocking",
+    "run_blocking_check",
+)
 
 # Store / filesystem work that must not remain in an async handler body after
 # offload closures are masked. Keep this list specific: in-memory projections
 # (crew registry) and env reads (authorized_caller) are not the outage.
 FORBIDDEN = (
     (re.compile(r"\.pin\s*\("), "state.pin()"),
+    (re.compile(r"\.hosts\s*\("), "state.hosts()"),
+    (re.compile(r"\bnotice_core\s*\("), "notice_core()"),
+    (re.compile(r"\bnotice_cores\s*\("), "notice_cores()"),
     (re.compile(r"\.runtime_for\s*\("), "runtime_for()"),
     (re.compile(r"\.pipeline_reliability\s*\("), "pipeline_reliability()"),
     (re.compile(r"list_job_catalog_with_last_run\s*\("), "list_job_catalog_with_last_run()"),
@@ -277,11 +286,32 @@ pub(super) async fn bad_handler(State(state): State<DashboardState>) -> Response
 pub(super) async fn good_handler(State(state): State<DashboardState>) -> Response {
     match blocking("ok", move || {
         let pinned = state.pin();
+        let hosts = state.hosts();
+        let core = notice_core(&state, None);
+        let cores = notice_cores(&state, None);
         Ok(pinned)
     }).await {
         Ok(value) => Json(value).into_response(),
         Err(response) => *response,
     }
+}
+
+pub(super) async fn good_host_blocking_handler(State(state): State<DashboardState>) -> Response {
+    host_blocking("ok", move || {
+        let hosts = state.hosts();
+        Ok(Json(hosts).into_response())
+    }).await
+}
+
+pub(super) async fn bad_hosts_handler(State(state): State<DashboardState>) -> Response {
+    let hosts = state.hosts();
+    Json(hosts).into_response()
+}
+
+pub(super) async fn bad_notice_handler(State(state): State<DashboardState>) -> Response {
+    let core = notice_core(&state, None);
+    let cores = notice_cores(&state, None);
+    Json((core, cores)).into_response()
 }
 
 impl Kind {
@@ -301,12 +331,20 @@ pub(super) async fn after_lifetime_handler(State(state): State<DashboardState>) 
     hits = scan_file(Path("fixture.rs"), fixture)
     if sum("bad_handler" in hit and "state.pin()" in hit for hit in hits) != 1:
         raise RuntimeError(f"fixture did not report the inline pin: {hits!r}")
+    if sum("bad_hosts_handler" in hit and "state.hosts()" in hit for hit in hits) != 1:
+        raise RuntimeError(f"fixture did not report the inline hosts call: {hits!r}")
+    if sum("bad_notice_handler" in hit and "notice_core()" in hit for hit in hits) != 1:
+        raise RuntimeError(f"fixture did not report the inline notice_core call: {hits!r}")
+    if sum("bad_notice_handler" in hit and "notice_cores()" in hit for hit in hits) != 1:
+        raise RuntimeError(f"fixture did not report the inline notice_cores call: {hits!r}")
     if sum("after_lifetime_handler" in hit and "state.pin()" in hit for hit in hits) != 1:
         raise RuntimeError(f"fixture lost the handler after a lifetime: {hits!r}")
-    if len(hits) != 2:
+    if len(hits) != 5:
         raise RuntimeError(f"fixture reported unexpected hits: {hits!r}")
     if any("good_handler" in hit for hit in hits):
         raise RuntimeError(f"fixture flagged an offloaded pin: {hits!r}")
+    if any("good_host_blocking_handler" in hit for hit in hits):
+        raise RuntimeError(f"fixture flagged an offloaded hosts call: {hits!r}")
 
 
 def verify_nested_discovery() -> None:

@@ -249,10 +249,16 @@ pub(super) async fn agent_rank(
         Ok(selection) => selection,
         Err(error) => return error_response(error),
     };
-    let seasons = match agent_app::exec(&ws.core, Command::RankSeasons) {
-        Ok(Outcome::RankSeasons(seasons)) => seasons,
-        Ok(_) => return error_response(mismatched("ranking seasons")),
-        Err(error) => return error_response(error),
+    let core = std::sync::Arc::clone(&ws.core);
+    let seasons = match blocking("ranking seasons", move || {
+        Ok::<_, orbit_common::OrbitError>(agent_app::exec(&core, Command::RankSeasons))
+    })
+    .await
+    {
+        Ok(Ok(Outcome::RankSeasons(seasons))) => seasons,
+        Ok(Ok(_)) => return error_response(mismatched("ranking seasons")),
+        Ok(Err(error)) => return error_response(error),
+        Err(response) => return *response,
     };
     match facts(&state, &ws).await {
         Ok(served) => (

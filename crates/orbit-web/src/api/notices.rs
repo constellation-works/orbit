@@ -331,9 +331,13 @@ pub(super) async fn post_notice(
         Ok(caller) => caller,
         Err(response) => return *response,
     };
-    let core = match notice_core(&state, query.workspace.as_deref()) {
-        Ok(core) => core,
-        Err(response) => return *response,
+    let core = match blocking("resolve notice workspace", move || {
+        Ok::<_, orbit_common::OrbitError>(notice_core(&state, query.workspace.as_deref()))
+    })
+    .await
+    {
+        Ok(Ok(core)) => core,
+        Ok(Err(response)) | Err(response) => return *response,
     };
     match blocking("post notice", move || {
         let fields = NoticePostRawFields {
@@ -377,9 +381,13 @@ pub(super) async fn close_notice(
         Ok(caller) => caller,
         Err(response) => return *response,
     };
-    let core = match notice_core(&state, query.workspace.as_deref()) {
-        Ok(core) => core,
-        Err(response) => return *response,
+    let core = match blocking("resolve notice workspace", move || {
+        Ok::<_, orbit_common::OrbitError>(notice_core(&state, query.workspace.as_deref()))
+    })
+    .await
+    {
+        Ok(Ok(core)) => core,
+        Ok(Err(response)) | Err(response) => return *response,
     };
     let reason = body.reason.unwrap_or_default();
     match blocking("close notice", move || {
