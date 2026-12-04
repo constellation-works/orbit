@@ -176,6 +176,8 @@ pub(crate) use worker_scope::{
 };
 
 #[cfg(feature = "test-support")]
+pub(crate) use delivery::delivery_repository_reads;
+#[cfg(feature = "test-support")]
 pub use root_cause::with_run_root_cause_write_hook;
 
 /// A claimed worker conclusively exited without a recorded cancellation.

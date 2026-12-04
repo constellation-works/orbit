@@ -21,13 +21,13 @@ impl JobAutomationPort for JobPort<'_> {
         bundle_crews(self.0, run, input)
     }
 
-    fn source_repository(&self) -> Option<String> {
+    fn source_repository(&self) -> Result<String, OrbitError> {
         Source::new(
             &self.0.paths().repo_root,
             self.0.execution_env_policy().process_env(),
         )
         .repository()
-        .ok()
+        .map_err(orbit_automation::automation_error_to_orbit)
     }
 
     fn pilot_routine_warning(&self) -> Option<String> {

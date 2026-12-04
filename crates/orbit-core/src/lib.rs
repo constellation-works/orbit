@@ -210,6 +210,11 @@ pub mod test_support {
     /// the `Core` its server is given.
     pub type FixtureRuntime = crate::OrbitRuntime;
 
+    /// Delivery repository identity reads on this thread.
+    pub fn delivery_repository_reads() -> u64 {
+        crate::app::run::delivery_repository_reads()
+    }
+
     /// The `Core` a service opens over a fixture's workspace handle. It
     /// shares the handle's stores, so the fixture sees what the server writes.
     pub fn fixture_core(runtime: &FixtureRuntime) -> crate::Core {
