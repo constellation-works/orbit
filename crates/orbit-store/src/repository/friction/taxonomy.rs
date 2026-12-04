@@ -119,14 +119,45 @@ fn ensure_and_load_tag_taxonomy(
     if !path.exists() {
         atomic_write_text(&path, &default_taxonomy_body())
             .map_err(|error| OrbitError::from_write_io(&path, error))?;
-        let tags = default_taxonomy_map();
-        store_cached_taxonomy(path.clone(), TaxonomyStamp::read(&path), &tags);
-        return Ok((path, tags));
+        // Not cached: a stamp read after our own write could describe a file
+        // an operator replaced meanwhile. The next call fills the cache.
+        return Ok((path, default_taxonomy_map()));
     }
 
-    let tags = load_and_merge_missing_default_tags(&path)?;
-    store_cached_taxonomy(path.clone(), TaxonomyStamp::read(&path), &tags);
+    // The stamp is taken before the content is read and cached only if it is
+    // unchanged afterwards, so a concurrent edit can never leave old content
+    // stored under the edited file's stamp.
+    let stamp_before = TaxonomyStamp::read(&path);
+    let (tags, rewrote) = load_and_merge_missing_default_tags(&path)?;
+    #[cfg(test)]
+    run_after_read_hook();
+    if !rewrote
+        && let Some(stamp) = stamp_before
+        && TaxonomyStamp::read(&path) == Some(stamp)
+    {
+        store_cached_taxonomy(path.clone(), Some(stamp), &tags);
+    }
     Ok((path, tags))
+}
+
+#[cfg(test)]
+thread_local! {
+    static AFTER_READ_HOOK: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Run `hook` once, between a cache fill reading `tags.yaml` and recording
+/// its stamp, on this thread.
+#[cfg(test)]
+pub(super) fn set_after_read_hook(hook: impl FnOnce() + 'static) {
+    AFTER_READ_HOOK.with(|slot| *slot.borrow_mut() = Some(Box::new(hook)));
+}
+
+#[cfg(test)]
+fn run_after_read_hook() {
+    if let Some(hook) = AFTER_READ_HOOK.with(|slot| slot.borrow_mut().take()) {
+        hook();
+    }
 }
 
 fn default_taxonomy_body() -> String {
@@ -144,9 +175,10 @@ fn default_taxonomy_map() -> BTreeMap<String, String> {
         .collect()
 }
 
+/// Returns the tags and whether missing defaults were written back.
 fn load_and_merge_missing_default_tags(
     path: &Path,
-) -> Result<BTreeMap<String, String>, OrbitError> {
+) -> Result<(BTreeMap<String, String>, bool), OrbitError> {
     let raw = fs::read_to_string(path)
         .map_err(|error| OrbitError::Io(format!("read {}: {error}", path.display())))?;
     let mut value: serde_yaml::Value = parse_yaml_with(&raw, path, |_, error| {
@@ -167,7 +199,7 @@ fn load_and_merge_missing_default_tags(
         }
     }
     if missing.is_empty() {
-        return Ok(tags);
+        return Ok((tags, false));
     }
     insert_default_tags(&mut value, &missing, path)?;
     let serialized = serialize_yaml_with(&value, |error| {
@@ -176,7 +208,7 @@ fn load_and_merge_missing_default_tags(
     atomic_write_text(path, &serialized).map_err(|error| OrbitError::from_write_io(path, error))?;
     let mut merged = BTreeMap::new();
     collect_tag_descriptions_from_yaml(&value, &mut merged);
-    Ok(merged)
+    Ok((merged, true))
 }
 
 fn insert_default_tags(
