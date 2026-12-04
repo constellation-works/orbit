@@ -163,7 +163,7 @@ Job execution deliberately has a different order: explicit `ORBIT_JOB_DIR` / `OR
 
 `orbit run show` reports the path, layer, and activity references of the job selected by named execution. Its catalog-layer report can therefore differ from the workspace-preferred job listing. A default-name job loaded from an explicit catalog is reported as `explicit`; the filename alone does not establish shipped provenance.
 
-Activity resolution is likewise execution-oriented, but its directory order is explicit `ORBIT_ACTIVITY_DIR` / `ORBIT_V2_CATALOG_DIR`, then global seeded activities, then workspace activities. Explicit and global directories use first-wins loading. Workspace activities may add names that are absent from the catalog, but any workspace name matching a shipped default is skipped even if the global file is missing; a workspace activity also cannot replace an earlier explicit or global entry. Duplicate names inside one activity directory tree remain invalid.
+Activity resolution is likewise execution-oriented, but its directory order is explicit `ORBIT_ACTIVITY_DIR`, then global seeded activities, then workspace activities. Explicit and global directories use first-wins loading. Workspace activities may add names that are absent from the catalog, but any workspace name matching a shipped default is skipped even if the global file is missing; a workspace activity also cannot replace an earlier explicit or global entry. Duplicate names inside one activity directory tree remain invalid.
 
 Active plugin job and activity files load after those directory layers, retaining existing entries; `orbit run show` identifies their layer as `plugin:<namespace>`.
 

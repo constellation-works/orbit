@@ -48,7 +48,7 @@ whole.
 | `NO_COLOR` | A non-empty value disables terminal styling. | Unset. | — |
 | `ORBIT_ACTIVITY_BUILD_BUDGET_DIR` | Managed directory for build-slot wait records used to extend the activity deadline. | Unset. | — |
 | `ORBIT_ACTIVITY_DEADLINE_UNIX_MS` | Managed activity deadline as Unix epoch milliseconds. | Unset when no managed deadline is supplied. | — |
-| `ORBIT_ACTIVITY_DIR` | Colon-separated activity catalog directories loaded ahead of global and workspace catalogs. | `ORBIT_V2_CATALOG_DIR`, then the normal catalog paths. | — |
+| `ORBIT_ACTIVITY_DIR` | Colon-separated activity catalog directories loaded ahead of global and workspace catalogs. | Normal global and workspace activity catalogs. | — |
 | `ORBIT_ACTIVITY_FS_PROFILE` | Filesystem profile for the current managed activity. | Unset. | — |
 | `ORBIT_ACTIVITY_ID` | Current activity identifier for managed attribution. | Unset. | — |
 | `ORBIT_ACTIVITY_MCP_TOOLSETS` | Managed MCP toolsets advertised for this activity. | Use the flags or host configuration. | A dispatch stamp overrides `--role` and `--toolset` for MCP serve and listen. |
@@ -134,7 +134,6 @@ whole.
 | `ORBIT_UPDATE_PROBE_TIMEOUT_SECS` | Timeout in seconds for version and contract probes during an update. | 30 seconds. | — |
 | `ORBIT_UPDATE_RELEASE_DIR` | Local release mirror directory used in preference to the network. | GitHub Releases. | — |
 | `ORBIT_UPGRADE_QUIESCE_SECS` | Time in seconds for live participants to yield during a breaking upgrade. | 120 seconds. | — |
-| `ORBIT_V2_CATALOG_DIR` | Legacy activity catalog directory list used when `ORBIT_ACTIVITY_DIR` is missing or not Unicode. | Normal global and workspace activity catalogs. | — |
 | `ORBIT_V2_JOB_DIR` | Legacy job catalog directory list used when `ORBIT_JOB_DIR` is missing or not Unicode. | Normal workspace and global job catalogs. | — |
 | `ORBIT_VALIDATION_BASE` | Base revision supplied by the validation runner. | Unset. | — |
 | `ORBIT_VALIDATION_GATE` | Name or command supplied by the validation runner for the current check. | Unset. | — |
