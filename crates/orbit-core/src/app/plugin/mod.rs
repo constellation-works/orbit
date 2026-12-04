@@ -15,7 +15,7 @@
 //! definitions break the §4.5 rules registers no tools either, because half a
 //! plugin is not a state an operator can reason about.
 //!
-//! Tier: composing. Names: skill, task, auto_task.
+//! Tier: composing. Names: skill, task.
 
 mod build;
 
@@ -82,7 +82,7 @@ pub(crate) use panel::{plugin_panel_refresh_ms, read_plugin_panel};
 pub(crate) use runtime::{
     ensure_plugin_state_visible, plugin_installed_changed, stale_plugin_callback_session_count,
 };
-pub(crate) use seed::plugin_seeded_definitions;
+pub(crate) use seed::{DEFAULT_AUTO_TASK_FILES, plugin_seeded_definitions};
 pub(crate) use visibility::{InactivePlugin, PluginActivity, inactive_plugin, is_listed};
 
 // The operations integration fixtures drive directly, public only under the
