@@ -963,6 +963,17 @@ button.provider-usage:focus-visible { outline: 2px solid var(--accent); outline-
   box-shadow: inset 0 0 0 1px var(--border-strong);
 }
 #dashboard-theme label:has(:focus-visible) { outline: 2px solid var(--accent); }
+/* Forced colors drop the inset shadow and flatten every label to one color, so
+   the checked choice is filled with the system selection pair instead. */
+@media (forced-colors: active) {
+  #dashboard-theme label { forced-color-adjust: none; color: ButtonText; }
+  #dashboard-theme label:hover { color: Highlight; }
+  #dashboard-theme label:has(:checked) {
+    color: HighlightText;
+    background: Highlight;
+  }
+  #dashboard-theme label:has(:focus-visible) { outline-color: CanvasText; }
+}
 
 .phone-scope, .phone-nav, .phone-more,
 .topbar .phone-search-open, .topbar .phone-search-close, .rail-count-compact { display: none; }
