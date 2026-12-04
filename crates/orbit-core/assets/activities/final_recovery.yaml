@@ -532,18 +532,10 @@ spec:
        over your repair. Never skip forward or rerun the first admission step,
        even when your repair is complete.
 
-    4. When you repaired a diff and will `resume`, first run the pre-handoff
-       checks the workspace guide requires for a diff, including any command
-       also listed in `task.final_validation_commands`, and fix what they
-       report. Respect the workspace guide's applicable no-diff, light-delivery
-       and platform exceptions. That list comes only from the injected execution
-       envelope, is absent when empty, and is not an `orbit.task.show` field.
-       In the repair `execution_summary`, record each actual pre-handoff command
-       and outcome separately from each listed command as `not_run` (pipeline
-       final validation), even when they are the same command. The later pipeline
-       run is on the exact
-       committed candidate; neither this local result nor existing review or
-       pipeline evidence substitutes for it.
+    4. When you repaired a diff and will `resume`, follow the recovery
+       validation protocol in the installed Orbit skill's
+       `references/task-execution-steps.md`, Step 4. Record its two validation
+       phases in the repair `execution_summary`.
 
     Fault:
     Every decision also names whose fault the failure was, as `fault`, with
