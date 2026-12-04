@@ -5,8 +5,10 @@
 //! lock projection. Nothing persisted changes: a holder that has since
 //! released simply stops appearing.
 
+use crate::application::contracts::ToolInvocationPort;
 use crate::{JobRun, OrbitRuntime};
 use orbit_common::fs::lock_mode::FootprintLockModes;
+use orbit_tools::ToolContext;
 use orbit_types::workflow::PipelineState;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -27,7 +29,12 @@ pub(super) fn waiting_lock_holders(
     if selectors.is_empty() {
         return LockHolders::new();
     }
-    let Ok(locks) = runtime.run_tool("orbit.task.locks", json!({})) else {
+    let Ok(locks) = ToolInvocationPort::run_tool_with_context(
+        runtime,
+        "orbit.task.locks",
+        json!({}),
+        ToolContext::default(),
+    ) else {
         return LockHolders::new();
     };
     resolve_lock_holders(
