@@ -472,7 +472,10 @@ fn routed_task_id(command: &Commands) -> Result<Option<String>, OrbitError> {
                 if is_id_routed_tool(&args.name) || tool_family(&args.name).is_some() =>
             {
                 let input = args.parsed_input()?;
-                if is_id_routed_tool(tool_operation_name(&args.name, &input)) {
+                let operation = tool_operation_name(&args.name, &input);
+                if (tool_family(&args.name).is_none() || operation != args.name)
+                    && is_id_routed_tool(operation)
+                {
                     if input.get("id").is_some()
                         && input
                             .get(orbit_common::governance::task::TASK_ID_WIRE_ALIAS)

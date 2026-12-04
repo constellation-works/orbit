@@ -521,6 +521,7 @@ impl crate::McpHost for FederatedMcpHost {
         if name == FEDERATED_WORKSPACE_LIST_TOOL {
             return self.list_workspaces(&input);
         }
+        orbit_tools::validate_family_action(name, &input)?;
         super::task_route::normalize_task_id_alias_if_accepted(name, &mut input)?;
         if let Some(task_id) = self
             .prefix_routed_task(name, &input, &session_context)
@@ -569,6 +570,7 @@ impl orbit_tools::OwnerCoordinator for FederatedMcpHost {
                 "owner route requires worker binding".into(),
             ));
         }
+        orbit_tools::validate_family_action(name, &input)?;
         super::task_route::normalize_task_id_alias_if_accepted(name, &mut input)?;
         self.route_workspace_call(name, input, session, false)
     }

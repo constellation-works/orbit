@@ -533,7 +533,8 @@ impl ServerMcpHost {
     ) -> Result<ResolvedWorkspaceSelection, OrbitError> {
         let explicit = call_workspace_selector(input)?;
         let operation = tool_operation_name(name, input);
-        if explicit.is_none() && federated::is_id_routed_tool(operation) {
+        let operation_routed = tool_family(name).is_none() || operation != name;
+        if explicit.is_none() && operation_routed && federated::is_id_routed_tool(operation) {
             let task_id = orbit_common::governance::task::resolve_task_id_alias(input)?;
             // A v1 server does not relay [ORB-14449]: an id another
             // registered host writes is refused with where it lives, never
@@ -673,6 +674,9 @@ impl ServerMcpHost {
     ) -> Result<Value, OrbitError> {
         if name == "orbit.attention" {
             return self.call_attention_tool(input, context);
+        }
+        if let Err(error) = orbit_mcp::validate_family_action(name, &input) {
+            return self.audit_global_failure(name, input, context, error);
         }
         // Routing and the capability class key on the operation a family
         // call reaches; the call itself keeps the name the caller gave.

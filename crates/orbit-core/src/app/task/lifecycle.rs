@@ -21,7 +21,15 @@ pub(super) fn block_triage(
     use crate::app::task::TriageInspectionProof;
     use crate::app::task::{PilotWarningDecision, PilotWarningTriageRequest};
 
+    let unknown_action = |other: &str| {
+        OrbitError::InvalidInput(format!(
+            "pilot warning triage action `{other}` is not one of candidates, propose or report"
+        ))
+    };
     let action = input.required_string("action")?;
+    if !matches!(action.as_str(), "candidates" | "propose" | "report") {
+        return Err(unknown_action(&action));
+    }
     match input.optional_string("subject")?.as_deref() {
         None | Some("pilot_warning") => {}
         Some("block") => {
@@ -61,11 +69,7 @@ pub(super) fn block_triage(
                 recommended,
             }
         }
-        other => {
-            return Err(OrbitError::InvalidInput(format!(
-                "pilot warning triage action `{other}` is not one of candidates, propose or report"
-            )));
-        }
+        other => return Err(unknown_action(other)),
     };
     let requested_by = runtime
         .actor()
