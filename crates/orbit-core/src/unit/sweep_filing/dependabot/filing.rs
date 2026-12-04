@@ -1,8 +1,12 @@
 //! Turn a host-collected repository security snapshot into ordinary backlog tasks.
 
-use orbit_common::OrbitError;
+use orbit_common::security::release::{sha256_hex, verify_sha256_digest};
+use orbit_common::{NotFoundKind, OrbitError};
 use orbit_types::OrbitId;
-use orbit_types::task::{TaskComplexity, TaskHistoryEntry, TaskPriority, TaskStatus, TaskType};
+use orbit_types::task::{
+    CODE_SCANNING_DISPOSITIONS_ARTIFACT, TaskComplexity, TaskHistoryEntry, TaskPriority,
+    TaskStatus, TaskType,
+};
 use orbit_types::workflow::{PipelineState, RunDeliveryObservation};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -73,6 +77,25 @@ struct RuntimeRepairEnv<'a> {
 impl CompletedRepairEnv for RuntimeRepairEnv<'_> {
     fn get_task_history(&self, task_id: &str) -> Result<Vec<TaskHistoryEntry>, OrbitError> {
         task::get_task_history(self.runtime, task_id)
+    }
+
+    fn read_disposition_artifact(&self, task_id: &str) -> Result<Option<Vec<u8>>, OrbitError> {
+        let manifest = task::get_task_artifact_manifest(self.runtime, task_id)?;
+        // A listed but missing blob is unreadable evidence, not a legacy record.
+        let Some(file) = manifest
+            .iter()
+            .find(|file| file.path == CODE_SCANNING_DISPOSITIONS_ARTIFACT)
+        else {
+            return Ok(None);
+        };
+        let artifact = task::get_task_artifact(self.runtime, task_id, &file.path)?
+            .ok_or_else(|| OrbitError::not_found(NotFoundKind::Artifact, &file.path))?;
+        verify_sha256_digest(
+            &sha256_hex(&artifact.content),
+            &file.sha256,
+            CODE_SCANNING_DISPOSITIONS_ARTIFACT,
+        )?;
+        Ok(Some(artifact.content))
     }
 
     fn find_task_delivery(

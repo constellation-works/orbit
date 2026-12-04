@@ -52,9 +52,11 @@ pub use context::{
 };
 pub use decision::{
     ACCEPT_FINDINGS_ANSWER_ID, AGENT_DECISION_MAX_OPTIONS, AGENT_DECISION_MIN_OPTIONS,
-    AgentDecisionOptionInput, AgentDecisionRequestError, CREW_ASSIGNED_EVENT, CREW_REDRAWN_EVENT,
+    AgentDecisionOptionInput, AgentDecisionRequestError, CODE_SCANNING_DISPOSITIONS_ARTIFACT,
+    CODE_SCANNING_DISPOSITIONS_SCHEMA_VERSION, CREW_ASSIGNED_EVENT, CREW_REDRAWN_EVENT,
     CiFailureExcerptSignature, CiFailureIdentity, CiFailureIdentityError, CiFailureSource,
-    CodeScanningAlertEvidence, CodeScanningAlertEvidenceError, CodeScanningGroupEvidence,
+    CodeScanningAlertDisposition, CodeScanningAlertEvidence, CodeScanningAlertEvidenceError,
+    CodeScanningDispositionEntry, CodeScanningDispositionReport, CodeScanningGroupEvidence,
     CodeScanningGroupEvidenceError, CrewAssignmentField, CrewAssignmentState,
     DECISION_ANSWERED_EVENT, DECISION_APPLIED_EVENT, DECISION_APPLY_UNKNOWN_GRACE_SECS,
     DECISION_DIGEST_EXPIRY_WINDOW_HOURS, DECISION_MODEL_CONFIRMED_EVENT, DECISION_REOPENED_EVENT,
