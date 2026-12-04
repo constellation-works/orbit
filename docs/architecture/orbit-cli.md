@@ -42,7 +42,7 @@ Design intent: [docs/design/terminal-interface/](../../docs/design/terminal-inte
 
 - `command`: Top-level CLI subcommand argument definitions and dispatch handlers; imports `output`, `parse`, `plugin_cli`, and workspace domain/composition crates.
 - `entry`: Process entry for the `orbit` binary that parses argv, classifies commands, admits a generation, takes the workspace route from composition, dispatches inside `orbit-core`'s invocation audit scope, and reports results; it authorizes and audits nothing itself; imports sibling CLI modules and `orbit-cmd`, `orbit-common`, `orbit-core`, `orbit-mcp`, `orbit-types`.
-- `help`: Compact inherited options and shared grouped command-list help templates; imports `clap` only.
+- `help`: Compact inherited options and shared grouped command-list help templates; imports `clap` and `output::common::wrap` only.
 - `output`: CLI output formatting, color, table, JSON, pipe, and sink rendering; imports `orbit-common`, `orbit-config`, `orbit-core`, and `orbit-types`.
 - `parse`: Shared CLI argument parsers (CSV lists, positive limits, durations, and timestamps); imports `chrono` and `orbit-common` only.
 - `plugin_cli`: Dynamic `orbit <ns> <verb>` command groups contributed by installed plugins; imports `command`, `orbit-common`, `orbit-core`, and `orbit-types`.
