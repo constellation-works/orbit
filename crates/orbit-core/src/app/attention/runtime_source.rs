@@ -323,6 +323,8 @@ impl RuntimeAttention<'_> {
                 let mut declared_deadline: Option<DateTime<Utc>> = None;
                 let mut last_progress_at: Option<DateTime<Utc>> = None;
                 let mut current_step: Option<(String, JobRunState)> = None;
+                let mut state_step: Option<String> = None;
+                let mut owner_liveness = RunOwnerLiveness::Unknown;
                 let (since, cause) = match kind {
                     AttentionKind::RunFailed
                         if is_newest
@@ -378,8 +380,26 @@ impl RuntimeAttention<'_> {
                             .iter()
                             .max_by_key(|step| step.step_index)
                             .map(|step| (step.target_id.to_string(), step.state));
+                        if current_step.is_none() {
+                            state_step = self
+                                .runtime
+                                .stores()
+                                .jobs()
+                                .read_run_state_json(&run.run_id)
+                                .ok()
+                                .flatten()
+                                .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+                                .and_then(|state| {
+                                    state
+                                        .get("current_step_id")
+                                        .and_then(Value::as_str)
+                                        .filter(|id| !id.trim().is_empty())
+                                        .map(str::to_owned)
+                                });
+                        }
+                        owner_liveness = run::run_owner_liveness(run);
                         let cause = if (run.pid.is_some() || run.state == JobRunState::Running)
-                            && run::run_owner_liveness(run) == RunOwnerLiveness::Stopped
+                            && owner_liveness == RunOwnerLiveness::Stopped
                         {
                             "dead_owner"
                         } else {
@@ -490,7 +510,24 @@ impl RuntimeAttention<'_> {
                     }
                 }
                 if kind == AttentionKind::RunStuck {
-                    detail["current_step_id"] = json!(current_step.as_ref().map(|(id, _)| id));
+                    detail["owner_liveness"] = json!(match owner_liveness {
+                        RunOwnerLiveness::Alive => "alive",
+                        RunOwnerLiveness::Stopped => "stopped",
+                        RunOwnerLiveness::Unknown => "unknown",
+                    });
+                    detail["current_step_source"] = json!(if current_step.is_some() {
+                        "step_row"
+                    } else if state_step.is_some() {
+                        "run_state"
+                    } else {
+                        "none"
+                    });
+                    detail["current_step_id"] = json!(
+                        current_step
+                            .as_ref()
+                            .map(|(id, _)| id)
+                            .or(state_step.as_ref())
+                    );
                     detail["current_step_status"] =
                         json!(current_step.as_ref().map(|(_, state)| state));
                 }
@@ -504,7 +541,14 @@ impl RuntimeAttention<'_> {
                 }
                 let item = self.item(kind, refs, since, &reason, detail, next);
                 let state = if let Some(cause) = cause {
-                    json!({"run_id": run.run_id, "cause": cause})
+                    json!({
+                        "run_id": run.run_id,
+                        "cause": cause,
+                        "owner_liveness": item.detail["owner_liveness"],
+                        "current_step_id": item.detail["current_step_id"],
+                        "current_step_status": item.detail["current_step_status"],
+                        "current_step_source": item.detail["current_step_source"],
+                    })
                 } else {
                     json!({"run_id": run.run_id, "state": run.state})
                 };
