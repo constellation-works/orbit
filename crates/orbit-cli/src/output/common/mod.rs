@@ -9,6 +9,7 @@ pub mod render;
 pub mod sink;
 pub mod table;
 pub mod timestamp;
+pub(crate) mod wrap;
 
 #[cfg(test)]
 mod tests;
