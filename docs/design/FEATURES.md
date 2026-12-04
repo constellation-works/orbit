@@ -23,7 +23,7 @@ Live task progress is in Orbit; this board records what the feature lead last se
 | [Script Steps](./script-steps/1_overview.md) | File the explicit script_grant raise surface for orbit-office proposals (phase 4 part; unfiled) | claude |
 | [Standing Drain](./standing-drain/1_overview.md) | Phases 1 (intent and surfaces) and 2 (the opt-in keeper) are built; enabling the keeper is Daniel's; next is the deploy hold, ORB-25992 | claude |
 
-### Designing (8)
+### Designing (9)
 
 | Feature | Next | Lead |
 | --- | --- | --- |
