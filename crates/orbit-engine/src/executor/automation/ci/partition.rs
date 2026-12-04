@@ -159,12 +159,7 @@ pub(super) fn partition_runs(
                 if let Some(success) =
                     suppressor.filter(|success| run_order(success) > run_order(run))
                 {
-                    out.stale.push(stale_entry(
-                        refs,
-                        run,
-                        success,
-                        "superseded_by_newer_workflow_run",
-                    ));
+                    out.stale.push(stale_entry(refs, run, success));
                     continue;
                 }
                 if seen_current {
@@ -173,12 +168,7 @@ pub(super) fn partition_runs(
                             && run_is_unsuccessful(candidate)
                             && run_order(candidate) > run_order(run)
                     }) {
-                        out.stale.push(stale_entry(
-                            refs,
-                            run,
-                            newer,
-                            "superseded_by_newer_workflow_run",
-                        ));
+                        out.stale.push(stale_entry(refs, run, newer));
                     }
                     continue;
                 }
@@ -433,6 +423,11 @@ fn workflow_ref_key(failure: &Value) -> (String, String) {
 
 fn stale_from_findings(older: &Value, newer: &Value) -> Value {
     let mut entry = older.clone();
+    annotate_supersession(&mut entry, newer);
+    entry
+}
+
+fn annotate_supersession(entry: &mut Value, newer: &Value) {
     entry["reason"] = json!("superseded_by_newer_workflow_run");
     entry["evidence"] = json!(format!(
         "newer relevant run {} at {} is {} with conclusion {}",
@@ -460,38 +455,11 @@ fn stale_from_findings(older: &Value, newer: &Value) -> Value {
         "status": newer.get("status"),
         "conclusion": newer.get("conclusion"),
     });
-    entry
 }
 
-fn stale_entry(refs: &[ScannedRef], older: &Value, newer: &Value, reason: &str) -> Value {
+fn stale_entry(refs: &[ScannedRef], older: &Value, newer: &Value) -> Value {
     let mut entry = run_summary(ref_for_run(refs, older), older);
-    entry["reason"] = json!(reason);
-    entry["evidence"] = json!(format!(
-        "newer relevant run {} at {} is {} with conclusion {}",
-        newer
-            .get("run_id")
-            .and_then(Value::as_u64)
-            .map_or_else(|| "unknown".to_string(), |id| id.to_string()),
-        newer
-            .get("created_at")
-            .and_then(Value::as_str)
-            .unwrap_or("an unknown time"),
-        newer
-            .get("status")
-            .and_then(Value::as_str)
-            .unwrap_or("in an unknown state"),
-        newer
-            .get("conclusion")
-            .and_then(Value::as_str)
-            .unwrap_or("not yet completed"),
-    ));
-    entry["superseded_by"] = json!({
-        "run_id": newer.get("run_id"),
-        "url": newer.get("url"),
-        "created_at": newer.get("created_at"),
-        "status": newer.get("status"),
-        "conclusion": newer.get("conclusion"),
-    });
+    annotate_supersession(&mut entry, newer);
     entry
 }
 
