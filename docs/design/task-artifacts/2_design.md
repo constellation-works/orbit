@@ -4,7 +4,7 @@ type: design
 title: "Task Artifacts — Design"
 owner: codex
 created_date: 2026-05-10
-updated_date: 2026-11-29
+updated_date: 2026-12-03
 last_validated: 2026-11-29
 status: Draft
 feature: task-artifacts
@@ -17,6 +17,8 @@ tags: ["task-artifacts"]
 This document describes the v2 task artifact implementation. The v2 store is the only task backend; the legacy status-directory store and its `[task] artifact_store` config gate were removed once Phase 6 began (`e9582eba`), and a leftover `[task] artifact_store` key is now warned about and ignored like other retired `[task]` keys [ORB-25761]. Atomic creation is complete [ORB-10466], and live full-bundle readers coordinate with lifecycle writers [ORB-11349]. Sections below are prescriptive about invariants the live store maintains rather than aspirational about a target.
 
 ---
+
+The [proposed SQLite migration](../task-store-sqlite/2_design.md) covers future storage for task events and comments.
 
 ## 1. Bundle Layout
 
