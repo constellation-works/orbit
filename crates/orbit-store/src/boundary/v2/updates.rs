@@ -228,6 +228,8 @@ impl TaskV2Store {
             let mut bundle = self.read_existing_bundle(id)?;
             let originals = DocumentOriginals::capture(&bundle);
             let mut pending = PendingWriteGuard::begin(&self.bundle_store.bundle_path(id)?)?;
+            #[cfg(test)]
+            pending_document_write_checkpoint::run();
             let mut pending_events: Vec<TaskEventRowV2> = Vec::new();
             let updated_at = Utc::now();
             let edits =
@@ -1200,5 +1202,28 @@ pub(crate) fn tags_changed_event(
                 render(&tags)
             )),
         )
+    }
+}
+
+/// A hook run inside [`TaskV2Store::update_task_document`] right after creating
+/// `.pending-write.yaml` under the bundle write lock, so a test can pause a
+/// live document write while exercising concurrent readers.
+#[cfg(test)]
+pub(crate) mod pending_document_write_checkpoint {
+    use std::cell::RefCell;
+
+    thread_local! {
+        static HOOK: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
+    }
+
+    /// Run `hook` once after the next document write creates `.pending-write.yaml`.
+    pub(crate) fn set(hook: impl FnOnce() + 'static) {
+        HOOK.with(|slot| *slot.borrow_mut() = Some(Box::new(hook)));
+    }
+
+    pub(super) fn run() {
+        if let Some(hook) = HOOK.with(|slot| slot.borrow_mut().take()) {
+            hook();
+        }
     }
 }

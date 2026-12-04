@@ -160,18 +160,57 @@ pub(crate) fn recover_pending_write(bundle_dir: &Path) -> Result<(), OrbitError>
     Ok(())
 }
 
+/// Active pending-write record whose pre-image envelope still matches disk.
+fn active_pending_write(bundle_dir: &Path) -> Result<Option<PendingWrite>, OrbitError> {
+    let Some(pending) = read_pending(bundle_dir)? else {
+        return Ok(None);
+    };
+    if envelope_sha256(bundle_dir)? != pending.envelope_sha256 {
+        return Ok(None);
+    }
+    Ok(Some(pending))
+}
+
+/// Committed `events.jsonl` prefix length when an active pending write's
+/// envelope has not yet changed; `None` otherwise.
+pub(crate) fn pending_committed_events_len(bundle_dir: &Path) -> Result<Option<u64>, OrbitError> {
+    Ok(active_pending_write(bundle_dir)?.map(|pending| pending.events_len))
+}
+
+/// Read and validate the committed `events.jsonl` prefix recorded by an active
+/// pending write.
+pub(crate) fn read_pending_events_prefix(
+    bundle_dir: &Path,
+    events_len: u64,
+) -> Result<Vec<orbit_types::task::TaskEventRowV2>, OrbitError> {
+    let path = bundle_dir.join(TASK_EVENTS_FILE_NAME);
+    let raw = read_required_bytes(&path)?;
+    let len = usize::try_from(events_len).map_err(|_| {
+        OrbitError::Store(format!(
+            "events prefix length overflow at {}",
+            path.display()
+        ))
+    })?;
+    if raw.len() < len {
+        return Err(OrbitError::Store(format!(
+            "truncated task events log at {}: expected at least {} bytes, found {}",
+            path.display(),
+            len,
+            raw.len()
+        )));
+    }
+    super::jsonl::parse_task_events(&path, &raw[..len])
+}
+
 /// In-memory abort view of an incomplete pending write so listing does not
 /// fail-fast. Persistence is [`recover_pending_write`].
 pub(crate) fn apply_pending_read_view(
     bundle_dir: &Path,
     bundle: &mut TaskBundleV2,
 ) -> Result<(), OrbitError> {
-    let Some(pending) = read_pending(bundle_dir)? else {
+    let Some(pending) = active_pending_write(bundle_dir)? else {
         return Ok(());
     };
-    if envelope_sha256(bundle_dir)? != pending.envelope_sha256 {
-        return Ok(());
-    }
     validate_log_bounds(bundle_dir, &pending)?;
     bundle.events = read_jsonl_prefix(&bundle_dir.join(TASK_EVENTS_FILE_NAME), pending.events_len)?;
     bundle.comments = read_jsonl_prefix(
