@@ -41,20 +41,35 @@ pub(crate) struct ActivityToolPolicyEnv {
     pub(crate) deny_policy: Option<ActivityToolDenyPolicy>,
 }
 
+/// Puts back the attribution a thread held before a decision apply. Dropping
+/// it restores on every exit from the apply call, including an unwind, so a
+/// panicking apply cannot leave its human answer on the thread for the next
+/// unrelated dispatch to read.
+struct DecisionAttributionRestore {
+    outer_callback: Option<CallbackAttribution>,
+    outer: Option<DecisionApplyProvenance>,
+}
+
+impl Drop for DecisionAttributionRestore {
+    fn drop(&mut self) {
+        DECISION_APPLY_ATTRIBUTION.with(|cell| *cell.borrow_mut() = self.outer.take());
+        CALLBACK_PLUGIN_PROVENANCE.with(|cell| *cell.borrow_mut() = self.outer_callback.take());
+    }
+}
+
 /// Run `f`, a plugin decision request's apply call, with its audit row
 /// attributed to `decision`. The attribution this thread held before is
-/// restored after, so a call nested in another dispatch leaves that
-/// dispatch's attribution as it found it.
+/// restored after, even if `f` panics, so a call nested in another dispatch
+/// leaves that dispatch's attribution as it found it.
 pub(crate) fn with_decision_apply_attribution<T>(
     decision: DecisionApplyProvenance,
     f: impl FnOnce() -> T,
 ) -> T {
-    let outer_callback = CALLBACK_PLUGIN_PROVENANCE.with(|cell| cell.replace(None));
-    let outer = DECISION_APPLY_ATTRIBUTION.with(|cell| cell.replace(Some(decision)));
-    let value = f();
-    DECISION_APPLY_ATTRIBUTION.with(|cell| *cell.borrow_mut() = outer);
-    CALLBACK_PLUGIN_PROVENANCE.with(|cell| *cell.borrow_mut() = outer_callback);
-    value
+    let _restore = DecisionAttributionRestore {
+        outer_callback: CALLBACK_PLUGIN_PROVENANCE.with(|cell| cell.replace(None)),
+        outer: DECISION_APPLY_ATTRIBUTION.with(|cell| cell.replace(Some(decision))),
+    };
+    f()
 }
 
 /// The decision apply step the current dispatch runs for, if any.

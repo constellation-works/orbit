@@ -175,6 +175,7 @@
         "adapter/command/dispatch/tests/brokered.rs::brokered_resident_failed_and_refused_replies_carry_their_action_key",
         "adapter/command/dispatch/tests/brokered.rs::the_broker_admits_every_spelling_of_the_runs_own_workspace_and_nothing_else",
         "adapter/command/dispatch/tests/brokered.rs::the_broker_runs_the_github_reads_and_refuses_every_other_builtin",
+        "adapter/command/dispatch/tests/callback.rs::a_panic_inside_decision_apply_restores_the_prior_attribution",
         "adapter/engine_host/actions/pipeline_actions/tests/invoke.rs::a_child_that_finishes_as_the_wait_expires_reports_its_own_outcome",
         "adapter/engine_host/actions/pipeline_actions/tests/invoke.rs::a_finished_ci_sweep_stores_child_summaries_and_no_resume_state",
         "adapter/engine_host/actions/pipeline_actions/tests/invoke.rs::an_expired_gate_wait_cancels_its_delivery_child_and_keeps_its_candidate",
