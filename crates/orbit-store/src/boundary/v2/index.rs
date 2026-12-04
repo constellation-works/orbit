@@ -1,5 +1,5 @@
 use orbit_common::StorageLayer;
-use orbit_common::fs::io::{FileLockProbe, hold_step, probe_file_lock};
+use orbit_common::fs::io::hold_step;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
@@ -11,7 +11,7 @@ use crate::contract::{
     DanglingRelationTarget, EnvelopeStampRecord, TaskCompletionByComplexity, TaskDefectFiling,
     TaskTerminalTransition,
 };
-use crate::driver::file::task_bundle::bundle_lock_target;
+use crate::driver::file::task_bundle::bundle_writer_holds;
 use crate::repository::task_index::{TaskIndexProofRow, TaskIndexSnapshot};
 
 /// Steps a boundary section's hold report names for index work
@@ -384,16 +384,7 @@ impl<'a> TaskIndexSelector<'a> {
         let Ok(bundle_dir) = self.bundle_store.bundle_path(task_id) else {
             return false;
         };
-        let target = bundle_lock_target(&bundle_dir);
-        let Some(file_name) = target.file_name().and_then(|name| name.to_str()) else {
-            return false;
-        };
-        let lock_path = target.with_file_name(format!(".{file_name}.lock"));
-        let lock_path = match lock_path.parent().map(std::fs::canonicalize) {
-            Some(Ok(parent)) => parent.join(format!(".{file_name}.lock")),
-            _ => lock_path,
-        };
-        matches!(probe_file_lock(&lock_path), Ok(FileLockProbe::Held))
+        bundle_writer_holds(&bundle_dir)
     }
 
     fn await_in_flight_bundle_writer(&self, task_id: &str) {
