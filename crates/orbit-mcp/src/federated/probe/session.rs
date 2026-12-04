@@ -122,7 +122,7 @@ impl LostAnswer<'_> {
 /// answer.
 pub(in crate::federated) struct DestinationSession {
     destination: Destination,
-    child: Child,
+    child: OwnedChild,
     /// `None` once a write failed or outlived its budget: the destination may
     /// hold a partial line, so nothing more can be framed after it.
     writer: Option<RequestWriter>,
@@ -175,20 +175,24 @@ impl DestinationSession {
 
     fn start_bounded(
         destination: Destination,
-        mut child: Child,
+        child: Child,
         timeout: Duration,
         probe_line_cap: u64,
         tool_result_line_cap: u64,
     ) -> Result<Self, OrbitError> {
+        // Own the child before anything can fail, so an early return tears it
+        // down instead of leaking the process.
+        let mut child = OwnedChild::from_spawned(child);
         let stdin = child
+            .child_mut()
             .stdin
             .take()
             .ok_or_else(|| unreachable(&destination, "SSH session has no stdin".to_string()))?;
-        let stdout = child
-            .stdout
-            .take()
-            .ok_or_else(|| unreachable(&destination, "SSH session has no stdout".to_string()))?;
-        let stderr = StderrTail::spawn(child.stderr.take());
+        let stdout =
+            child.child_mut().stdout.take().ok_or_else(|| {
+                unreachable(&destination, "SSH session has no stdout".to_string())
+            })?;
+        let stderr = StderrTail::spawn(child.child_mut().stderr.take());
         let writer = RequestWriter::spawn(stdin);
         // A reader thread is what makes the deadline real: a blocking read on
         // an unresponsive host cannot otherwise be abandoned, and the thread
@@ -303,7 +307,7 @@ impl DestinationSession {
 
     /// Whether the session's process has ended. Never waits.
     pub(super) fn has_exited(&mut self) -> bool {
-        !matches!(self.child.try_wait(), Ok(None))
+        !matches!(self.child.child_mut().try_wait(), Ok(None))
     }
 
     #[cfg(test)]
@@ -581,7 +585,7 @@ impl DestinationSession {
                 // only way to end a write the destination is not draining.
                 if self.owner_probe_deadline.is_some() {
                     self.close_owner_probe();
-                } else if let Err(error) = self.child.kill() {
+                } else if let Err(error) = self.child.child_mut().kill() {
                     tracing::debug!(
                         machine_id = %self.destination.machine_id,
                         %error,
@@ -774,7 +778,7 @@ impl DestinationSession {
     fn exit_code(&mut self) -> Option<i32> {
         let deadline = Instant::now() + STDERR_SETTLE_GRACE;
         loop {
-            match self.child.try_wait() {
+            match self.child.child_mut().try_wait() {
                 Ok(Some(status)) => return status.code(),
                 Ok(None) if Instant::now() < deadline => {
                     std::thread::sleep(Duration::from_millis(10));
@@ -804,14 +808,12 @@ impl DestinationSession {
 
     fn close_owner_probe(&mut self) {
         self.owner_probe_deadline = None;
-        if let Err(error) = OwnedChild::terminate_spawned(
-            &mut self.child,
-            15,
-            OWNER_PROBE_TERM_GRACE,
-            Duration::from_millis(10),
-        ) {
+        if let Err(error) =
+            self.child
+                .terminate_with_signal(15, OWNER_PROBE_TERM_GRACE, Duration::from_millis(10))
+        {
             tracing::debug!(%error, "could not wait for the readiness SSH session");
-            OwnedChild::kill_and_reap_spawned(&mut self.child);
+            self.child.kill_and_reap();
         }
     }
 }
@@ -822,16 +824,10 @@ impl Drop for DestinationSession {
             self.close_owner_probe();
             return;
         }
-        if let Err(error) = self.child.kill() {
-            tracing::debug!(
-                machine_id = %self.destination.machine_id,
-                %error,
-                "federated probe session was already gone"
-            );
-        }
-        // Reap it: an unwaited SSH child would linger as a zombie for the life
-        // of this long-running server process, once per destination per call.
-        let _ = self.child.wait();
+        // Kill and reap it: an unwaited SSH child would linger as a zombie for
+        // the life of this long-running server process, once per destination
+        // per call. The owned handle also tears down its process group.
+        self.child.kill_and_reap();
     }
 }
 

@@ -164,8 +164,7 @@ Patterns to copy:
   in `file`. `Drop` clears holder metadata while still locked, takes and drops
   the file, then snapshots the long hold. Release reports defer for the
   closure and held-path helpers `with_exclusive_file_lock`,
-  `with_exclusive_file_lock_options`,
-  `with_exclusive_file_lock_named_options`, `with_shared_file_lock`,
+  `with_exclusive_file_lock_options`, `with_shared_file_lock`,
   `with_shared_file_lock_options` and `hold_exclusive_file_lock_options`;
   they enter `LockReportScope` through `claim_lock_path`. The direct
   `acquire_exclusive_file_lock_with_report_scope` helper provides the same
