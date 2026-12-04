@@ -21,7 +21,7 @@ pub(super) fn list(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Val
 
 /// Translate the wire filter into the store filter, including the page, so
 /// SQLite decides which rows exist before any body is decoded.
-fn list_in(
+pub(super) fn list_in(
     store: &crate::runtime::stored::friction::WorkspaceFrictions,
     input: &OperationInput,
 ) -> Result<Value, OrbitError> {

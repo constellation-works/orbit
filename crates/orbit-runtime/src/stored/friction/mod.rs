@@ -16,6 +16,7 @@ use crate::RuntimeKernel;
 use crate::workspace::catalog::WorkspaceScope;
 use workspace::validate_workspace_id;
 
+pub use metrics::completed_tasks_by_family;
 pub use workspace::WorkspaceFrictions;
 
 impl RuntimeKernel {
@@ -142,6 +143,11 @@ impl RuntimeKernel {
 
 /// Friction operations scoped to this runtime's workspace identity.
 pub fn store_for(runtime: &RuntimeKernel) -> Result<WorkspaceFrictions, OrbitError> {
+    let _span = tracing::trace_span!(
+        target: "orbit.core.friction_store_open",
+        "friction_store_open"
+    )
+    .entered();
     let store = runtime.sqlite_store()?;
     let workspace_id = runtime.workspace_id()?;
     let files_root = files_root(runtime);
