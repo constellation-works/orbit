@@ -38,7 +38,6 @@ boolean value is rewritten in place and the key kept.
 | `crew_memory.enabled` | Nothing; crew memory runs only while an experiment with a memory arm runs. | None stated |
 | `workflow.system_crew` | Nothing; system work draws from the `workflow.<tier>_complexity_crews` pools. | None stated |
 | `workflow.validation_env.login_shell`, `workflow.validation_env.interactive` | Nothing; required validation always probes the interactive login shell, falling back to a login shell. | 2026-12-08 |
-| `commit.planned_by_trailer`, `commit.implemented_by_trailer` | Nothing; Orbit no longer writes `Planned-By` or `Implemented-By` trailers. | None stated |
 | `workflow.explore.*`, `workflow.purpose_crews.explorer` | Nothing; see the Explorer row in the removed-features table. | No date set |
 | `execution.env.inherit` | Nothing; inheritance is fixed off. Doctor reports it as an unknown setting with a did-you-mean hint. | None (unknown setting) |
 
