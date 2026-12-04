@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+## 0.57.0 — 2026-12-04
+
+### Breaking Changes
+
+- **Operation floor records**: Rust consumers of `INPUT_DEPENDENT_OPERATION_FLOORS` now receive typed records. ([ORB-30754])
+  Three-element tuples removed → read `InputOperationFloor` fields by name and call `applies` to check the trigger
+- **Store admission and routine fire APIs**: Rust consumers must select the admission inputs and routine fire state they need. No direct replacement returns the newest fire of any state. ([ORB-31269])
+  `AdmissionLoadQuery` and `RoutineRepository::latest_fire` removed → use `Snapshot::admission_load()` or `Tx::admission_load()` with explicit inputs, and `blocking_fire` or `latest_non_skip_fire` for the corresponding routine decision
+
+### Highlights
+
+- **Guarded task requests**: Missing acceptance criteria or a review verdict now names the field and tells callers how to use the ordinary task operation where applicable. ([ORB-31303])
+- **Drain start receipts**: MCP preserves the run ID after a drain starts even if the follow-up catalog lookup fails. ([ORB-31111])
+- **Frictions dashboard polling**: The Frictions view updates aggregates without rereading unchanged completed tasks. ([ORB-31172])
+- **Task history readability**: Long history entries wrap below their text, with timestamps kept in a separate column. ([ORB-31305])
+
 ## 0.56.0 — 2026-11-30
 
 ### Breaking Changes
