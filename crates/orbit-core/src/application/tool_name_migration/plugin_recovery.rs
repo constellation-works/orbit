@@ -1,9 +1,21 @@
 //! Exact-consent recovery for interrupted YAML tool-name rewrites.
 //!
-//! New writes retain the original before publishing. Older writes have no
-//! receipt: try the all-legacy form and at most 1,024 mixed forms, with and
-//! without list-shaped comment items, always requiring both the recorded digest
-//! and an exact forward rewrite.
+//! New writes retain the original before publishing. For older writes without
+//! receipts, recovery tries the all-legacy form, then up to ten convertible
+//! items per mixed-search pass: first skipping comments, then including
+//! list-shaped comment items when they add convertible occurrences. The cutoff
+//! applies separately to each pass, and the inclusive pass counts comment
+//! items. Each pass evaluates at most 1,023 candidates; because the inclusive
+//! pass runs only when it adds comment items, both passes make at most 1,534
+//! evaluations (511 for nine items, then 1,023 for ten). Spellings can repeat
+//! between passes, so evaluation and distinct-string counts differ; there are
+//! at most 1,024 distinct strings overall. An inclusive pass above the cutoff
+//! can add only its all-legacy candidate to those from the first pass. The
+//! all-legacy form is still tried above the cutoff. Each candidate preimage
+//! must hash to the recorded digest and replay to the exact on-disk bytes with
+//! the current rewrite. For historical comment-list rewrites, the former
+//! scanner must reproduce those bytes and parse to the same YAML document as
+//! the current rewrite.
 
 use orbit_common::OrbitError;
 use orbit_common::fs::io::{atomic_write_text, create_private_dir_all, sync_parent_dir};
