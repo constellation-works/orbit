@@ -6,7 +6,7 @@ tags: [operations, health, doctor, dashboard, routines]
 paths: ["crates/orbit-core/src/app/doctor/mod.rs", "crates/orbit-core/src/app/run/record/reconcile.rs"]
 related_features: [orbit-core, activity-job, routines]
 related_artifacts: [ORB-10005, ORB-10070, ORB-10473, ORB-10501, ORB-10558, ORB-10986, ORB-11791, ORB-12109, ORB-12223, ORB-12244, ORB-12968]
-last_validated: 2026-11-27
+last_validated: 2026-12-04
 ---
 
 # Check Orbit Health
@@ -238,21 +238,23 @@ the lock file so queued openers and new openers share the same inode; do not del
 sets a registry key that load accepts only so an older file keeps working.
 Each warning names the key and the file. An example is `workflow.system_crew`
 (deprecated, ignored).
-Diagnosis does not write either file. `[routines]` is still accepted with its
-own warning and is not part of this check. A section whose recognition window
-has closed, such as `[duel]`, `[docs]` or `[scoring]`, is an unknown table:
-this check names it, and the repair removes it with the other unknown paths.
+Diagnosis does not write either file. `[routines]` is an unknown table: it has
+no recognition window, so this check names it as `(unknown and ignored)`, and
+the repair removes it with the other unknown paths. A section whose recognition
+window has closed, such as `[duel]`, `[docs]` or `[scoring]`, is an unknown
+table in the same way.
 
 ```sh
 orbit doctor --fix-retired-config-keys
 ```
 
-For each file that still sets such a key, the repair copies the current bytes
-to `config.toml.bak` beside that file, or to `config.toml.bak.N` when the
-name is already taken, then removes only those keys. Comments, neighboring
-keys and a file that has none of them stay as they are. Emptied parent tables
-are left in place. A later run finds nothing to remove and does not write
-again. `orbit config get` and `orbit config set` still refuse the keys.
+For each file that still sets such a key or unknown table, the repair copies
+the current bytes to `config.toml.bak` beside that file, or to
+`config.toml.bak.N` when the name is already taken, then removes only those
+keys and tables. Comments, neighboring keys and a file that has none of them
+stay as they are. Emptied parent tables are left in place. A later run finds
+nothing to remove and does not write again. `orbit config get` and
+`orbit config set` still refuse the keys.
 
 ### Repair stale task reservations
 
