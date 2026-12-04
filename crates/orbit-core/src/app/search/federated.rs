@@ -29,8 +29,7 @@ use crate::runtime::workspace::catalog::{
 
 use super::merge_round_robin;
 use super::model::{
-    GlobalSearchHit, GlobalSearchMode, GlobalSearchParams, GlobalSearchResponse, HitWorkspace,
-    WorkspaceSearchReport,
+    GlobalSearchHit, GlobalSearchParams, GlobalSearchResponse, HitWorkspace, WorkspaceSearchReport,
 };
 
 /// How many registered checkouts one federated query will open.
@@ -82,7 +81,7 @@ pub(super) fn federated_search(
     if targets.is_empty() {
         notes.push(NO_MATCHING_WORKSPACE_NOTE.to_string());
         return Ok(GlobalSearchResponse {
-            mode: GlobalSearchMode::Lexical,
+            mode: "lexical",
             kind: params.kind,
             results: Vec::new(),
             notes,
@@ -103,7 +102,7 @@ pub(super) fn federated_search(
 
     let results = merge_round_robin(branches, params.normalized_limit());
     Ok(GlobalSearchResponse {
-        mode: GlobalSearchMode::Lexical,
+        mode: "lexical",
         kind: params.kind,
         results,
         notes,

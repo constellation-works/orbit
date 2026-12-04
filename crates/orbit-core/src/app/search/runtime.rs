@@ -6,10 +6,7 @@ use crate::app::task;
 
 use super::candidate::BranchContext;
 use super::filter::{SearchStatusFilters, resolve_decision_states};
-use super::{
-    GlobalSearchMode, GlobalSearchParams, GlobalSearchResponse, merge_round_robin,
-    whitespace_query_note,
-};
+use super::{GlobalSearchParams, GlobalSearchResponse, merge_round_robin, whitespace_query_note};
 
 /// Rebuild the lexical task corpus, including previously unindexed tasks.
 ///
@@ -204,7 +201,7 @@ pub(super) fn workspace_search(
         notes.push(note);
     }
     Ok(GlobalSearchResponse {
-        mode: GlobalSearchMode::Lexical,
+        mode: "lexical",
         kind: params.kind,
         results,
         notes,

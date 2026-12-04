@@ -1,4 +1,4 @@
-//! The search app: query tasks, friction and docs, and rebuild the task
+//! The search app: query tasks, friction and decisions, and rebuild the task
 //! search index.
 //!
 //! [`Command::Operation`] holds the query verb of the search noun in the operation
@@ -47,7 +47,7 @@ use crate::Core;
 use merge::merge_round_robin;
 
 pub use super::tool_call::Input;
-pub(crate) use model::{GlobalSearchHit, GlobalSearchMode, whitespace_query_note};
+pub(crate) use model::{GlobalSearchHit, whitespace_query_note};
 pub use model::{GlobalSearchKind, GlobalSearchParams, GlobalSearchResponse};
 pub(crate) use request::search_with_profile;
 // Surface re-exports: what the CLI, dashboard and composition name from this subject.

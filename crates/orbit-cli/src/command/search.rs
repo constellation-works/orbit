@@ -166,7 +166,6 @@ fn search_table(results: &[Value]) -> crate::output::common::table::Table {
         }
         row.extend([
             hit.get("id")
-                .or_else(|| hit.get("path"))
                 .and_then(Value::as_str)
                 .unwrap_or_default()
                 .to_string(),
@@ -189,12 +188,6 @@ fn field(hit: &Value, key: &str) -> String {
 }
 
 fn match_text(hit: &Value) -> String {
-    if let Some(field) = hit["best_field"].as_str() {
-        let score = hit["score"]
-            .as_f64()
-            .map(|score| format!(" score={score:.4}"));
-        return format!("best={field}{}", score.unwrap_or_default());
-    }
     hit["matched_by"]
         .as_array()
         .map(|matched| {

@@ -24,6 +24,21 @@ const MATCHING: usize = 11;
 const ARTIFACT_BYTES: usize = 1_000_000;
 const TERM: &str = "quasarbeacon";
 
+#[test]
+fn search_response_serializes_lexical_mode() {
+    let response = orbit_core::app::search::GlobalSearchResponse {
+        mode: "lexical",
+        kind: GlobalSearchKind::All,
+        results: Vec::new(),
+        notes: Vec::new(),
+        skipped_kinds: Vec::new(),
+        workspaces: Vec::new(),
+    };
+    let value = serde_json::to_value(response).unwrap();
+
+    assert_eq!(value["mode"], json!("lexical"));
+}
+
 /// Deterministic store order, independent of allocation time or ID ordering.
 fn seed_frictions(runtime: &OrbitRuntime, tags: &[Vec<String>]) -> (FrictionStore, Vec<String>) {
     let store = FrictionStore::open(
