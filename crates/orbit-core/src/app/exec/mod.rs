@@ -17,7 +17,9 @@ pub use admit::dashboard_authorize;
 pub(crate) use admit::require;
 pub use audit::record_audit_event;
 pub(in crate::app) use audit::{AuditGuard, StreamAudit};
-pub(crate) use audit::{DashboardRow, GlobalDashboardAudit, SessionAudit};
+pub(crate) use audit::{
+    DashboardRow, GlobalDashboardAudit, SessionAudit, cli_refusal_message, typed_refusal_message,
+};
 pub(crate) use caller::Caller;
 pub use caller::Session;
 pub use operation::DashboardOrigin;

@@ -23,6 +23,7 @@ use super::finalize::finalize_successful_dispatch;
 use crate::adapter::command::dispatch::callback::{
     current_decision_apply_attribution, take_callback_plugin_provenance,
 };
+use crate::app::exec::typed_refusal_message;
 use crate::redact_sensitive_env_text;
 
 /// Largest serialized redacted argument payload an invalid-input refusal row
@@ -232,43 +233,18 @@ where
         Ok(_) => (AuditEventStatus::Success, 0, None),
         // A refusal is not a failure: policy and capability refusals remain
         // queryable as `denied`.
-        Err(OrbitError::PolicyDenied(msg) | OrbitError::CapabilityDenied(msg)) => (
-            AuditEventStatus::Denied,
-            1,
-            Some(redact_sensitive_env_text(msg)),
-        ),
-        Err(error @ OrbitError::DecisionRefused { code, .. }) if code.is_policy_denial() => (
-            AuditEventStatus::Denied,
-            1,
-            Some(redact_sensitive_env_text(&error.to_string())),
-        ),
-        Err(error @ OrbitError::NoticeRefused { code, .. }) if code.is_policy_denial() => (
-            AuditEventStatus::Denied,
-            1,
-            Some(redact_sensitive_env_text(&error.to_string())),
-        ),
-        // A plugin switched off in this workspace is an operator decision,
-        // refused before the tool ran, not a failed call.
-        Err(err @ OrbitError::PluginDisabledInWorkspace { .. }) => (
-            AuditEventStatus::Denied,
-            1,
-            Some(redact_sensitive_env_text(&err.to_string())),
-        ),
-        Err(
-            err @ OrbitError::NotFound {
-                kind: NotFoundKind::Tool,
-                ..
-            },
-        ) if entry_point == ToolEntryPoint::Mcp => (
-            AuditEventStatus::Denied,
-            1,
-            Some(redact_sensitive_env_text(&err.to_string())),
-        ),
-        Err(err) => (
-            AuditEventStatus::Failure,
-            1,
-            Some(redact_sensitive_env_text(&err.to_string())),
-        ),
+        Err(err) => match tool_refusal_message(err, entry_point) {
+            Some(message) => (
+                AuditEventStatus::Denied,
+                1,
+                Some(redact_sensitive_env_text(&message)),
+            ),
+            None => (
+                AuditEventStatus::Failure,
+                1,
+                Some(redact_sensitive_env_text(&err.to_string())),
+            ),
+        },
     };
 
     let arguments_json = match &result {
@@ -416,6 +392,22 @@ where
     // (ORB-16383). Finding M1 (SECURITY-REVIEW-2026-07-15) still holds for
     // the silent case: a missing audit row is reported on the success value.
     finalize_successful_dispatch(name, execution_kind, value, audit_write)
+}
+
+/// The unredacted message of a tool call's refusal recorded as `denied`, or
+/// `None` for an ordinary failure. The shared typed refusals apply to every
+/// surface; a plugin switched off in this workspace is an operator decision
+/// refused before the tool ran, and an unknown tool over MCP is a refused
+/// request. A tool-side `AuthorizationDenied` stays a failure.
+fn tool_refusal_message(error: &OrbitError, entry_point: ToolEntryPoint) -> Option<String> {
+    typed_refusal_message(error).or_else(|| match error {
+        OrbitError::PluginDisabledInWorkspace { .. } => Some(error.to_string()),
+        OrbitError::NotFound {
+            kind: NotFoundKind::Tool,
+            ..
+        } if entry_point == ToolEntryPoint::Mcp => Some(error.to_string()),
+        _ => None,
+    })
 }
 
 /// The `arguments_json` of a denied registered-tool call: the family action
