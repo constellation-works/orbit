@@ -649,10 +649,9 @@ fn ensure_on_public_surface(
     // A tool omitted only because this session cannot authorize it has no
     // advertised schema to check; it reaches the destination's own refusal.
     if tool_on_surface(&advertised, surface_name) {
-        // Each host-owned worker projection key is exempt on its own: its
-        // fields are the projection's, not the public schema's, and the
-        // destination authenticates it. Every other key — including `_meta`
-        // and any other `_`-prefixed key — is still checked below.
+        // Projection markers reach the destination's authentication gate.
+        // Only known arguments of the matching read projection are exempt
+        // for a host-bound worker; unknown siblings still face the schema.
         let carried = input
             .as_object()
             .into_iter()
@@ -661,6 +660,7 @@ fn ensure_on_public_surface(
                 !MUX_OWNED_ARGUMENTS.contains(argument)
                     && !TOOL_INPUT_TRANSPORT_WRAPPER_KEYS.contains(argument)
                     && !HOST_OWNED_WORKER_PROJECTION_KEYS.contains(argument)
+                    && !worker_projection_argument(name, input, session_context, argument)
             })
             // A spoke broker's path-free payload is undeclared by design; the
             // destination's handler authenticates it.
@@ -682,6 +682,37 @@ fn ensure_on_public_surface(
         }
     }
     Ok(())
+}
+
+/// Arguments of owner-side task read projections that are not public inputs.
+/// Keep this in step with the requests in runtime's stored task access.
+fn worker_projection_argument(
+    name: &str,
+    input: &Value,
+    context: &ToolSessionContext,
+    argument: &str,
+) -> bool {
+    if name != "orbit.task.show" || !context.worker_host_call || context.worker_invocation.is_none()
+    {
+        return false;
+    }
+    match input.get("_worker_read").and_then(Value::as_str) {
+        Some("task_metadata") => argument == "metadata_page",
+        Some("comments") => argument == "pilot_artifacts",
+        Some("terminal_transitions" | "defect_filings") => argument == "since",
+        Some("tags") => argument == "tags",
+        Some("search") => matches!(argument, "query" | "tags"),
+        Some("filtered") => matches!(
+            argument,
+            "status"
+                | "priority"
+                | "parent_id"
+                | "job_run_id"
+                | "external_ref"
+                | "has_external_ref_system"
+        ),
+        _ => false,
+    }
 }
 
 /// The arguments among `arguments` that the destination's advertised schema
