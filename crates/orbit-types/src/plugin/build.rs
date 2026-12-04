@@ -9,7 +9,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::manifest::{MANIFEST_FILE_NAME, PluginManifestError, validate_plugin_relative_path};
-use super::template::template_references;
+use super::template::{TemplateSegment, scan_template, template_references};
 
 /// The one template a build argv may use: the build directory (§1).
 pub const BUILD_DIR_TEMPLATE: &str = "{{build_dir}}";
@@ -289,27 +289,17 @@ pub fn render_build_argv(argv: &[String], build_dir: &str) -> Vec<String> {
 }
 
 fn render_build_arg(text: &str, build_dir: &str) -> String {
-    if !text.contains("{{") {
-        return text.to_string();
-    }
     let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(start) = rest.find("{{") {
-        out.push_str(&rest[..start]);
-        let after = &rest[start + 2..];
-        let Some(end) = after.find("}}") else {
-            out.push_str(&rest[start..]);
-            return out;
-        };
-        let reference = after[..end].trim();
-        if reference == "build_dir" {
-            out.push_str(build_dir);
-        } else {
-            out.push_str(&rest[start..start + 2 + end + 2]);
+    for segment in scan_template(text) {
+        match segment {
+            TemplateSegment::Reference {
+                name: "build_dir", ..
+            } => out.push_str(build_dir),
+            TemplateSegment::Literal(raw)
+            | TemplateSegment::Unclosed(raw)
+            | TemplateSegment::Reference { span: raw, .. } => out.push_str(raw),
         }
-        rest = &after[end + 2..];
     }
-    out.push_str(rest);
     out
 }
 
