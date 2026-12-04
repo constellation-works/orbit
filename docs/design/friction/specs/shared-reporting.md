@@ -15,7 +15,7 @@ An unclear skill instruction can trip people up in several repositories. Someone
 
 ## Report identity and access
 
-Assign each report an immutable hub-wide ID from a namespace distinguishable from legacy monthly IDs. Return the canonical ID in new links, exports and shared search results. Qualify it with the owner hub when crossing host boundaries. Replicas retain the owner identity. A hub allocates IDs under a unique constraint inside the filing transaction.
+Give every report, including each migrated record, an immutable canonical ID. Use the uppercase prefix `FR-` followed by a positive decimal sequence number padded to at least four digits. The first ID is `FR-0001`. After `FR-9999` comes `FR-10000`. All workspaces on an owner hub share one increasing sequence across months. Backfill and live filing use the same allocator. Once issued, an ID can never be reassigned. Return the canonical ID in new links, exports and shared search results. Qualify it with the owner hub when crossing host boundaries. Replicas retain the owner identity. A hub allocates IDs under a unique constraint inside the filing transaction.
 
 Record the stable origin workspace ID from the authorized filing context. Use its current display name in the UI and retain the stored ID if the workspace is renamed or retired. Task references retain their original routing context. Keep the existing taxonomy, including historical custom tags. Accept a workspace applicability tag by resolving a registered name to its stable ID and render its display name on read. Applying or clearing that tag leaves origin and access rights intact.
 
@@ -31,7 +31,7 @@ The shared dashboard counts each visible report once, including each historical 
 
 ## Historical links
 
-Keep a durable unique mapping from each original (workspace ID, friction ID) pair to its canonical report. Resolve qualified HTTP paths, dashboard bookmarks, CLI/MCP selectors, exports and task citations through that map. Existing stored text can keep the original spelling. Retain the old workspace routing context for task links and dashboard visits even when the user’s current view defaults to shared.
+Keep every issued (workspace ID, monthly friction ID) pair as a permanent alias for its canonical `FR-` ID, including aliases issued during rollback compatibility. Resolve qualified HTTP paths, dashboard bookmarks, CLI/MCP selectors, exports and task citations through that map. Existing stored text can keep the original spelling. Retain the old workspace routing context for task links and dashboard visits even when the user’s current view defaults to shared.
 
 | Input | Required result |
 |---|---|
@@ -40,7 +40,7 @@ Keep a durable unique mapping from each original (workspace ID, friction ID) pai
 | Old ID with no recoverable workspace | Resolve a unique visible match. For collisions, show authorized choices on read and require a qualified target before mutation. |
 | Qualified address with no visible match | Follow the existing missing/inaccessible response contract. Never substitute a similarly numbered report. |
 
-For example, if workspaces A and B both have `F2026-12-001`, each old link must open its original record. Resolving A’s report through its old link must leave B’s open. A bare citation that never carried enough context to distinguish those records cannot be reconstructed by guessing.
+For example, (A, `F2026-12-001`) could point to `FR-0001` and (B, `F2026-12-001`) to `FR-0002`. Each old link must open its original record. Resolving A’s report through its old link must leave B’s open. A bare citation that never carried enough context to distinguish those records cannot be reconstructed by guessing.
 
 ## Cutover and recovery
 
@@ -51,6 +51,7 @@ For example, if workspaces A and B both have `F2026-12-001`, each old link must 
 
 ## Acceptance
 
+- Verify that a fresh hub issues `FR-0001`, that the sequence continues across workspace and month changes, and that `FR-10000` round-trips through every canonical lookup after `FR-9999`.
 - Rehearse on a restored owner snapshot. Verify every old qualified address against its original payload, two colliding IDs, both ends of a rehome and a task citation with historical workspace context.
 - Exercise a legacy client and a shared client against the same record. Verify create, show, update and resolve through both forms, stable pagination and list/count parity. Validate the dashboard bookmark manually.
 - Repeat the backfill after interruption and during filing. Verify stable assigned IDs, unique aliases and absence of lost or double-counted records. Exercise the rollback with a report filed after cutover.
