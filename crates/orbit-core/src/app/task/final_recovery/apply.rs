@@ -444,7 +444,12 @@ fn plan(
         FinalRecoveryDecision::CompleteNoDiff {
             evidence_commit,
             rationale,
-        } => match verify_on_base(&request.repo_root, &request.base_ref, evidence_commit) {
+        } => match verify_on_base(
+            rt.env(),
+            &request.repo_root,
+            &request.base_ref,
+            evidence_commit,
+        ) {
             Ok(commit) => {
                 let status = match request.completion {
                     FinalRecoveryCompletion::Review => TaskStatus::Review,

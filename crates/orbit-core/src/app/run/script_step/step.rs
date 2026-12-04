@@ -245,6 +245,7 @@ fn prepare_and_run(
     // spawned, so the refusal names the input on any host.
     let masked = script_masked_trees(runtime, &cwd);
     let admitted = admit_script_inputs(
+        runtime.env(),
         &asset.spec.files.inputs,
         &request.input,
         &ScriptInputSources {
