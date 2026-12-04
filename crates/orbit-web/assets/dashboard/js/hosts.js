@@ -327,7 +327,14 @@ function tabStrip(hosts) {
       ? { text: String(badge.suggestions), long: " suggested", tone: "accent", description: `${badge.suggestions} registrations suggested` }
       : badge.unavailable
         ? { text: "—", description: "Workspace count unavailable" }
-        : { text: String(badge.workspaces), tone: badge.conflicts ? "warning" : null, description: badge.conflicts ? `${badge.conflicts} with an owner conflict` : null },
+        : {
+          text: String(badge.workspaces),
+          tone: badge.conflicts ? "warning" : null,
+          description: [
+            badge.partial ? "Workspace count covers only hosts that answered" : null,
+            badge.conflicts ? `${badge.conflicts} with an owner conflict` : null,
+          ].filter(Boolean).join(" · ") || null,
+        },
     drains: drains.items.length && !drains.pending ? { text: String(drains.items.length), long: " live" } : null,
     "remote-access": null,
   };
