@@ -50,15 +50,6 @@ pub(crate) const DEPRECATED_CONFIG_KEYS: &[(&str, &str)] = &[
         "workflow.purpose_crews.explorer",
         "ignored: explorer delegation was removed; remove this key",
     ),
-    // compat-until: 2026-12-01 (4716319b4216)
-    (
-        "commit.planned_by_trailer",
-        "ignored: Planned-By is no longer written; read the implementer from Co-authored-by or task attribution",
-    ),
-    (
-        "commit.implemented_by_trailer",
-        "ignored: Implemented-By is no longer written; read the implementer from Co-authored-by or task attribution",
-    ),
     (
         // compat-until: 2026-11-03 (499c63001662)
         "operation.review_minutes",
