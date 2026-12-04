@@ -340,8 +340,11 @@ the environment of the process that runs the job. The captured log, the stdout t
 becomes `steps.<id>.output` and the recorded argv go through the shared redaction
 (`redact_secret_values_text`), with each passed value, and its JSON and Debug
 encodings, registered as a literal to redact, before they leave the host boundary.
-Overlapping literal matches are redacted across their combined original spans. So
-the audit entry, `orbit run show` and `orbit script history` never hold a passed value.
+Overlapping literal matches are redacted across their combined original spans. The
+recorded argv runs that literal pass on each original argument before the argv
+credential patterns, so a pattern matching only part of a passed value cannot split its
+span. So the audit entry, `orbit run show` and `orbit script history` never hold a
+passed value.
 Declared output files are kept byte for byte and are not redacted (§4). A secret file, such as a backup tool's credentials, is reachable only when
 it is listed in `read_roots` and isn't under a credential-deny path. A dedicated
 `secret_files` grant is an open question.
