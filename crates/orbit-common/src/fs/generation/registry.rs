@@ -226,12 +226,9 @@ pub(super) fn register(root: &Path, record: &ParticipantRecord) -> Option<Regist
     // Concurrent joiners collect records while this one registers, so the
     // record is created, locked and written under a name they skip, and only
     // then renamed into place: no collector sees it unlocked.
-    let mut file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create_new(true)
-        .open(&staged)
-        .ok()?;
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create_new(true);
+    let mut file = crate::fs::io::open_private_file(&staged, &mut options).ok()?;
     let registered = (|| {
         FileExt::try_lock_exclusive(&file).ok()?;
         let encoded = serde_json::to_vec(record).ok()?;
@@ -390,18 +387,14 @@ pub(super) fn claim_pending(
             "pending record path escapes the root",
         ));
     }
-    let mut file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(&path)
-        .map_err(|error| {
-            refusal::upgrade_admission_refusal(
-                UpgradeAdmissionRefusalKind::Other,
-                format!("cannot record the pending generation switch: {error}"),
-            )
-        })?;
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create(true).truncate(false);
+    let mut file = crate::fs::io::open_private_file(&path, &mut options).map_err(|error| {
+        refusal::upgrade_admission_refusal(
+            UpgradeAdmissionRefusalKind::Other,
+            format!("cannot record the pending generation switch: {error}"),
+        )
+    })?;
     // A `pending_switch` reader holds the record shared for an instant; only a
     // claim that outlasts a short retry is another waiter's.
     let settle = std::time::Instant::now() + CLAIM_SETTLE;

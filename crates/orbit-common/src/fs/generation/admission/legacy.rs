@@ -3,13 +3,13 @@
 use fs2::FileExt;
 use std::path::Path;
 
-use super::super::identity::{Access, CompatibilityIdentity, Envelope};
-use super::super::paths::{GENERATION_LOCK, validated_generation_root};
-use super::super::records::{Record, open, read_generation, write_compat};
-use super::super::refusal::{self, WRITES_WHILE_FOREIGN};
-use super::super::update::GenerationUpdate;
 use super::guard::{GenerationGuard, Participant};
 use super::lock::{Admission, admission, lock_generation_exclusive, quiesce_bound};
+use crate::fs::generation::identity::{Access, CompatibilityIdentity, Envelope};
+use crate::fs::generation::paths::{GENERATION_LOCK, validated_generation_root};
+use crate::fs::generation::records::{Record, open, read_generation, write_compat};
+use crate::fs::generation::refusal::{self, WRITES_WHILE_FOREIGN};
+use crate::fs::generation::update::GenerationUpdate;
 use crate::{OrbitError, UpgradeAdmissionRefusalKind};
 
 impl GenerationGuard {

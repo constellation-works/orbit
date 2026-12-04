@@ -6,13 +6,13 @@ use std::path::Path;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
-use super::super::super::identity::{Access, CompatibilityIdentity, LedgerCompatibility};
-use super::super::super::paths::ADMISSION_LOCK;
-use super::super::super::records::open;
-use super::super::super::registry::ParticipantRole;
-use super::super::super::update::GenerationUpdate;
-use super::super::guard::{GenerationGuard, Participant};
-use super::super::lock::PROBE_SETTLE;
+use crate::fs::generation::admission::guard::{GenerationGuard, Participant};
+use crate::fs::generation::admission::lock::PROBE_SETTLE;
+use crate::fs::generation::identity::{Access, CompatibilityIdentity, LedgerCompatibility};
+use crate::fs::generation::paths::ADMISSION_LOCK;
+use crate::fs::generation::records::open;
+use crate::fs::generation::registry::ParticipantRole;
+use crate::fs::generation::update::GenerationUpdate;
 
 fn identity() -> CompatibilityIdentity {
     let ledger = LedgerCompatibility {

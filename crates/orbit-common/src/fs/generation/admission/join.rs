@@ -5,18 +5,18 @@ use fs2::FileExt;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use super::super::MAX_QUIESCE_TIMEOUT;
-use super::super::identity::{Access, Envelope};
-use super::super::paths::{GENERATION_LOCK, validated_generation_root};
-use super::super::records::{Record, open, read_compat, read_generation, write_compat};
-use super::super::refusal::{self, INCOMPATIBLE, WRITES_WHILE_FOREIGN, quiesce_timeout};
-use super::super::registry::{self, PendingClaim, PendingSwitch};
-use super::super::update::GenerationUpdate;
 use super::guard::{GenerationGuard, Participant};
 use super::legacy::{legacy_schema_check, reseed_if_unheld};
 use super::lock::{
     Admission, QUIESCE_POLL, admission, admitted_past_pending, lock_generation_exclusive,
 };
+use crate::fs::generation::MAX_QUIESCE_TIMEOUT;
+use crate::fs::generation::identity::{Access, Envelope};
+use crate::fs::generation::paths::{GENERATION_LOCK, validated_generation_root};
+use crate::fs::generation::records::{Record, open, read_compat, read_generation, write_compat};
+use crate::fs::generation::refusal::{self, INCOMPATIBLE, WRITES_WHILE_FOREIGN, quiesce_timeout};
+use crate::fs::generation::registry::{self, PendingClaim, PendingSwitch};
+use crate::fs::generation::update::GenerationUpdate;
 use crate::{OrbitError, UpgradeAdmissionRefusalKind};
 
 /// The live store schema, read at most once per join.

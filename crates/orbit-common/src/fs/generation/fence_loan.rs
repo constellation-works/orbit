@@ -34,13 +34,13 @@ mod lent {
 
     use fs2::FileExt;
 
-    use super::super::paths::{
+    use super::LENT_FENCE_ENV;
+    use crate::fs::generation::paths::{
         ADMISSION_LOCK, GENERATION_LOCK, validated_generation_record_path,
         validated_generation_root,
     };
-    use super::super::records::Record;
-    use super::super::update::GenerationUpdate;
-    use super::LENT_FENCE_ENV;
+    use crate::fs::generation::records::Record;
+    use crate::fs::generation::update::GenerationUpdate;
 
     pub(super) fn lend(command: &mut Command, fences: &[&GenerationUpdate]) -> bool {
         let mut lent = String::new();
@@ -90,7 +90,7 @@ mod lent {
             let admission = borrow(admission, &validated, ADMISSION_LOCK)?;
             let generation = borrow(generation, &validated, GENERATION_LOCK)?;
             Some(GenerationUpdate {
-                bound: super::super::quiesce_bound(env),
+                bound: crate::fs::generation::quiesce_bound(env),
                 root: validated.clone(),
                 generation,
                 admission,
@@ -148,7 +148,7 @@ mod lent {
     use std::path::Path;
     use std::process::Command;
 
-    use super::super::update::GenerationUpdate;
+    use crate::fs::generation::update::GenerationUpdate;
 
     pub(super) fn lend(_command: &mut Command, _fences: &[&GenerationUpdate]) -> bool {
         false
