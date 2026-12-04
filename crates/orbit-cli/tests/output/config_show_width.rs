@@ -212,6 +212,24 @@ fn config_show_wraps_by_display_width() {
     );
 }
 
+/// A one-column terminal splits each double-width glyph onto its own line. The
+/// last glyph must not leave a trailing blank line behind it.
+#[test]
+fn config_show_wide_glyphs_at_width_one_leave_no_blank_line() {
+    let body = render_fixture_text("1", "wide");
+    assert_eq!(
+        body.chars().filter(|ch| *ch == '字').count(),
+        30,
+        "wide glyph lost:\n{body:?}"
+    );
+    for line in body.lines() {
+        assert!(
+            !line.trim().is_empty(),
+            "blank or whitespace-only line:\n{body:?}"
+        );
+    }
+}
+
 /// Multi-word cells must not be mistaken for extra columns in terminal output.
 #[cfg(unix)]
 #[test]
