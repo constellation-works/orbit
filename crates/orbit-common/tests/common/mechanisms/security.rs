@@ -10,7 +10,7 @@ use orbit_common::security::operator_env::{
 };
 use orbit_common::security::redaction::{
     is_high_confidence_single_token_credential, redact_all, redact_all_json_with_keys,
-    redact_sensitive_env_text,
+    redact_secret_values_text, redact_sensitive_env_text,
 };
 use orbit_common::security::release::{TrustedReleaseKey, verify_checksum_signature};
 use orbit_common::test_env::scoped;
@@ -382,6 +382,32 @@ fn env_redaction_preserves_session_metadata_and_small_counters() {
             redact_sensitive_env_text("prefix realistic-credential-value-a8b92c6d suffix"),
             "prefix [REDACTED_ENV] suffix",
             "credential still scrubbed: {name}"
+        );
+    }
+}
+
+#[test]
+fn explicit_values_cover_overlapping_original_spans() {
+    for values in [vec!["abcd", "cdef"], vec!["cdef", "abcd", "abcd"]] {
+        let secrets: Vec<String> = values.into_iter().map(str::to_owned).collect();
+        assert_eq!(
+            redact_secret_values_text("before abcdef after", &secrets),
+            "before [REDACTED] after"
+        );
+    }
+
+    assert_eq!(
+        redact_secret_values_text("before éééé after", &["ééé".to_owned()]),
+        "before [REDACTED] after"
+    );
+
+    let value = "line\nquote\"\u{7}";
+    let json = serde_json::to_string(value).unwrap();
+    let debug = format!("{value:?}");
+    for form in [value, &json[1..json.len() - 1], &debug[1..debug.len() - 1]] {
+        assert_eq!(
+            redact_secret_values_text(&format!("before {form} after"), &[value.to_owned()]),
+            "before [REDACTED] after"
         );
     }
 }
