@@ -396,20 +396,14 @@ fn bootstrap(
                 actor.clone(),
             )
         }
-        (RuntimeNeed::PluginReadOnly, PreOpenRoute::Selected(selection)) => {
-            RegisteredRuntimeFactory::initialize_plugin_read_only_with_overrides(
-                root_override,
-                selection,
-                actor.clone(),
-            )
-        }
-        (RuntimeNeed::HostReadOnly, PreOpenRoute::Selected(selection)) => {
-            RegisteredRuntimeFactory::initialize_host_read_only_with_overrides(
-                root_override,
-                selection,
-                actor.clone(),
-            )
-        }
+        (
+            RuntimeNeed::PluginReadOnly | RuntimeNeed::HostReadOnly,
+            PreOpenRoute::Selected(selection),
+        ) => RegisteredRuntimeFactory::initialize_host_read_only_with_overrides(
+            root_override,
+            selection,
+            actor.clone(),
+        ),
         (RuntimeNeed::TaskOwner { task_id }, PreOpenRoute::Selected(selection)) => {
             orbit_cmd::task_owner::initialize_for_task_show(
                 root_override,
