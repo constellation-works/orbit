@@ -29,7 +29,7 @@ orbit-cmd                    composition: opens a Core for a selected workspace;
 
 orbit-core                   the apps
   app/<subject>/               Command, Outcome, private App impl, public exec -> orbit_core::Error, flows, rules, ports
-  app/exec/                    the one chokepoint: admit, audit, run
+  app/exec/                    the one chokepoint: audit, admit, run
   app/port.rs                  binds each port between apps to its implementation
   adapter/                     implements the engine's and the tool registry's host traits by calling apps
   composition/                 builds the runtime and the Core
@@ -56,7 +56,7 @@ The call path of every operation, from every entry:
 
 ```text
 CLI command ─┐
-HTTP handler ─┼─> app::<subject>::exec(&core, Command) ─> authorize ─> audit guard ─> flow(rt, …)   rt is the lowest layer the flow needs
+HTTP handler ─┼─> app::<subject>::exec(&core, Command) ─> audit guard ─> authorize ─> flow(rt, …)   rt is the lowest layer the flow needs
 tool / MCP  ─┘                                                                        │
 engine callback ─> adapter::engine_host ─> app::<subject>::<flow>(rt, …) ────────────┤
                                                                                       v
@@ -112,13 +112,13 @@ pub enum Command { Add(NewTask), List(Filter), Show(TaskId), /* … */ }
 /// What a command produced.
 pub enum Outcome { Added(Task), Listed(TaskList), Shown(TaskDetail), /* … */ }
 
-/// Run one command: authorize it, audit it, and return its outcome.
+/// Run one command: audit it, authorize it, and return its outcome.
 pub fn exec(core: &Core, command: Command) -> Result<Outcome, Error> {
     app::exec::run::<TaskApp>(core, command)
 }
 ```
 
-- **The chokepoint** (`app/exec/`, one file until [ORB-28970]) is written once, as in the template: it authorizes the command against the operation's governance row, starts the audit guard for every governed command, reads as well as writes, as the CLI's guard did, runs the flow, tells the guard the outcome, and converts the private `App::Error` into shared `orbit_core::Error` (`App::Error: Into<Error>`). Each public app `exec` therefore returns the shared error type, even when its private implementation uses an app-specific error. An app supplies only what differs. No surface authorizes or audits, and none can skip it (STD-02 §R24). Its files and stages are in [The chokepoint's structure](#the-chokepoints-structure).
+- **The chokepoint** (`app/exec/`, one file until [ORB-28970]) is written once, as in the template: it starts the audit guard for every governed command, reads as well as writes, as the CLI's guard did, authorizes the command against the operation's governance row, runs the flow, converts the private `App::Error` into shared `orbit_core::Error` (`App::Error: Into<Error>`), and tells the guard the outcome. Each public app `exec` therefore returns the shared error type, even when its private implementation uses an app-specific error. An app supplies only what differs. No surface authorizes or audits, and none can skip it (STD-02 §R24). Its files and stages are in [The chokepoint's structure](#the-chokepoints-structure).
 - **A flow** is a function, not a method: `pub(super) fn add(rt: &Stored, new: NewTask) -> Result<Outcome, Error>`. Its first parameter is the lowest runtime layer it needs (§4). It follows load, decide, effect, commit (STD-02 §R41) where it can; one that cannot says why in its doc comment.
 - **`Command` and the registry.** For a noun in the operation registry, `Command` is the typed form of that noun's verb enum and parameters: the spec in `orbit-common` stays the cross-surface contract, and `Command` is what the handler builds from validated input. A noun that is not yet in the registry keeps its hand-written surface and changes only what it calls; moving it into the registry stays with operations-as-data [ORB-15932].
 - **Module privacy does the enforcing.** A flow file is a private child module, so a sibling app can call only what `mod.rs` exports. Today the same boundary needs a script that reads `impl` blocks.
