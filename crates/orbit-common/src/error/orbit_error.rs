@@ -245,6 +245,8 @@ pub enum OrbitError {
         message: String,
         /// Candidate replacements for the supplied value.
         did_you_mean: Vec<String>,
+        /// Whether the diagnostic concerns an unknown scalar config key.
+        unknown_config_key: bool,
     },
     /// A skill definition failed structural or semantic validation.
     #[error("skill validation failed: {0}")]

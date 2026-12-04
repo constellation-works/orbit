@@ -11,7 +11,7 @@ use orbit_core::app::resident::route_resident_delivery_recovery_to_broker;
 use orbit_core::app::task::{TaskListResultPolicy, TaskListResultProfile, artifact_put_result};
 use orbit_core::app::tool::{self, CliWorkspaceBinding, Command, ToolEntryPoint};
 use orbit_types::task::is_task_show_projection_field;
-use orbit_types::tool::{McpTransport, ToolSessionContext, tool_family, tool_operation_name};
+use orbit_types::tool::{McpTransport, ToolSessionContext, tool_operation_name};
 use serde_json::{Map, Value};
 use std::sync::OnceLock;
 
@@ -193,36 +193,6 @@ impl ToolRunArgs {
                 None => Ok(Value::Object(Default::default())),
             }
         }
-    }
-
-    /// Globally unique task ID from an id-resolved tool's `orbit tool run`
-    /// input.
-    ///
-    /// The CLI bootstraps `command::mcp::ID_RESOLVED_WORKSPACE_TOOLS` through
-    /// the host task registry rather than cwd, matching `orbit task show`
-    /// [ORB-10961] and `orbit task artifact get` [ORB-12263]. Sharing that
-    /// list with the MCP server's own routing keeps the two surfaces from
-    /// drifting apart. Other tools keep the ordinary workspace runtime.
-    ///
-    /// `orbit tool run` must not use this for bootstrap. A parse failure
-    /// becomes `None`, which is indistinguishable from a missing id.
-    /// [`Self::bootstrap_route`] preserves that error. Plugin command groups
-    /// call this only, and their tool names are not on the id-resolved list,
-    /// so they return before parsing.
-    pub(crate) fn id_resolved_task_id(&self) -> Option<String> {
-        // A family names its operation in the input, so parse first.
-        if !crate::command::mcp::ID_RESOLVED_WORKSPACE_TOOLS.contains(&self.name.as_str())
-            && tool_family(&self.name).is_none()
-        {
-            return None;
-        }
-        let value = self.parsed_input().ok()?;
-        if !crate::command::mcp::ID_RESOLVED_WORKSPACE_TOOLS
-            .contains(&tool_operation_name(&self.name, &value))
-        {
-            return None;
-        }
-        orbit_common::governance::task::task_id_alias_str(&value).map(ToOwned::to_owned)
     }
 }
 

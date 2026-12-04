@@ -421,9 +421,11 @@ fn proposed_start_error_with_context(error: OrbitError, state: &str) -> OrbitErr
         OrbitError::InvalidInputDiagnostic {
             message,
             did_you_mean,
+            unknown_config_key,
         } => OrbitError::InvalidInputDiagnostic {
             message: format!("{message}{suffix}"),
             did_you_mean,
+            unknown_config_key,
         },
         OrbitError::HostRegistry { code, message } => OrbitError::HostRegistry {
             code,

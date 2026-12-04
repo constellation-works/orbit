@@ -812,10 +812,11 @@ pub fn admit_config_key(key: &str) -> Result<(), OrbitError> {
     }
     match parse_crew_field_key(key)? {
         Some(_) => Ok(()),
-        None => Err(OrbitError::invalid_input_with_suggestions(
-            format!("unknown config key '{key}'"),
-            nearby_config_key_names(key),
-        )),
+        None => Err(OrbitError::InvalidInputDiagnostic {
+            message: format!("unknown config key '{key}'"),
+            did_you_mean: nearby_config_key_names(key),
+            unknown_config_key: true,
+        }),
     }
 }
 
