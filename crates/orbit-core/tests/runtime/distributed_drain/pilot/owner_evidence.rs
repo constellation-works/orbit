@@ -211,9 +211,20 @@ fn an_owner_scan_still_requires_an_independent_operator_handoff() {
 }
 
 fn explicit_owner_host_criterion_cannot_admit_follower_with_empty_required_machine() {
+    // A deployed release named as the comparison baseline, with or without a
+    // comparison keyword before `deployed`, both hold the follower.
+    owner_criterion_cannot_admit_follower_with_empty_required_machine(
+        "Run the candidate timing protocol on the workspace owner host \
+        against the deployed release as the baseline.",
+    );
+    owner_criterion_cannot_admit_follower_with_empty_required_machine(
+        "Run the candidate timing protocol on the workspace owner host \
+        with the deployed release as the baseline.",
+    );
+}
+
+fn owner_criterion_cannot_admit_follower_with_empty_required_machine(owner_criterion: &str) {
     let mut pair = Pair::new(0);
-    let owner_criterion = "Run the candidate timing protocol on the workspace owner host \
-        against the deployed release as the baseline.";
     let owner_task = backlog_task_with_input(
         &pair.wire.owner,
         &pair.owner_repo,

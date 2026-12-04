@@ -807,10 +807,13 @@ fn an_explicit_owner_host_criterion_requires_machine_while_bridge_and_post_deplo
     }
 
     // A deployed release named only as the comparison baseline still needs the
-    // candidate to run on the owner before merge, so an empty finding is refused.
+    // candidate to run on the owner before merge, so an empty finding is refused,
+    // with or without a comparison keyword before `deployed`.
     for criterion in [
         "Run the unit test on the workspace owner host that verifies task reconciliation.",
         "Run the candidate timing protocol on the workspace owner host against the deployed release as the baseline.",
+        "Run the candidate timing protocol on the workspace owner host with the deployed release as the baseline.",
+        "Using the deployed release as the baseline, run the candidate timing protocol on the workspace owner host.",
         "Measure candidate latency on the owner host and compare it with the deployed release.",
     ] {
         let baseline_ws = Workspace::new();
@@ -829,6 +832,21 @@ fn an_explicit_owner_host_criterion_requires_machine_while_bridge_and_post_deplo
             "{criterion}: {refused}"
         );
     }
+
+    // Measuring the deployed candidate itself is not an owner-host comparison, so an
+    // empty finding applies; the widened baseline window must not capture it.
+    let measured_ws = Workspace::new();
+    let measured_task = backlog_task(
+        &measured_ws,
+        &["Measure the deployed candidate's readiness p95 latency on the workspace owner host."],
+        &[],
+    );
+    let applied = apply_findings(
+        &measured_ws,
+        &measured_task,
+        Some(json!({"required_machine": []})),
+    );
+    assert_eq!(applied["applied_count"], 1, "{applied}");
 
     // Measuring the deployed candidate itself stays a typed post-deploy handoff.
     let deployed_ws = Workspace::new();
