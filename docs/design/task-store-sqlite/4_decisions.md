@@ -3,21 +3,21 @@ title: "SQLite task store — Decisions"
 owner: codex
 created_date: 2026-12-03
 updated_date: 2026-12-03
-status: Draft
+status: Accepted
 feature: task-store-sqlite
 doc_role: decisions
 type: design
-summary: "Proposed rule for changing authority during each phase of the task-store migration."
+summary: "Rule for changing authority during each phase of the task-store migration."
 related_features: [task-artifacts, mid-run-steering, task-publication, state-compatibility]
 ---
 
 # SQLite task store — Decisions
 
-This proposal records the constraint future migration phases inherit.
+This records the constraint future migration phases inherit.
 
 ## Give each migrated field one authoritative store at a time
 
-**Recorded:** December 2026, proposed for ORB-28173.
+**Recorded:** December 2026 · [ORB-28173]
 
 ### Context
 
@@ -33,6 +33,6 @@ A watermark or receipt has one interpretation across an upgrade. Cost: an operat
 
 ## Task References
 
-- ORB-28173 applies this rule to event and comment streams.
+- [ORB-28173] applies this rule to event and comment streams.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

@@ -3,17 +3,17 @@ title: "SQLite task store — Migration design"
 owner: codex
 created_date: 2026-12-03
 updated_date: 2026-12-03
-status: Draft
+status: Accepted
 feature: task-store-sqlite
 doc_role: design
 type: design
-summary: "Proposed storage contract, evidence, compatibility fence and recoverable cutover for task events and comments."
+summary: "Storage contract, evidence, compatibility fence and recoverable cutover for task events and comments."
 related_features: [task-artifacts, mid-run-steering, task-publication, state-compatibility]
 ---
 
 # SQLite task store — Migration design
 
-This draft covers the two append-only logs in the [v2 bundle](../task-artifacts/specs/task-bundle-v2.md). The proposed destination is the existing host task registry at `~/.orbit/tasks/index.sqlite`. Its name predates this change. Once it owns history, deleting it and reindexing from bundle files would lose data.
+This design, proposed in [ORB-28173], covers the two append-only logs in the [v2 bundle](../task-artifacts/specs/task-bundle-v2.md). The proposed destination is the existing host task registry at `~/.orbit/tasks/index.sqlite`. Its name predates this change. Once it owns history, deleting it and reindexing from bundle files would lose data.
 
 ## 1. Close the file access paths first
 
@@ -97,7 +97,7 @@ Keep the portable bundle format for [publication and restore](../task-publicatio
 | Old live MCP and cold CLI, followers and managed sandboxed agents | Authorized work succeeds on supported clients. Incompatible clients stop before filesystem or DB writes. A stale claim or unrelated task cannot gain access. |
 | Host restore and portable round trip | Digests, IDs, allocator and steering marks survive the applicable restore. Backup recovery and portable task import are tested separately. |
 
-Use focused storage, compatibility, authorization and steering tests plus the usual required PR checks. Design approval precedes implementation. Host activation is a later operator decision.
+Use focused storage, compatibility, authorization and steering tests plus the usual required PR checks. The owner accepted this scope in [ORB-31621]. Implementation in [ORB-28173] awaits operator promotion, and host activation is a later operator decision.
 
 ## 8. Concerns & honest limitations
 
@@ -105,7 +105,8 @@ The host database concentrates failure across workspaces and makes restore disci
 
 ## Task References
 
-- ORB-28160 supplied the read investigation and writer inventory.
-- ORB-28173 tracks design acceptance and the first storage migration.
+- [ORB-28160] supplied the read investigation and writer inventory.
+- [ORB-28173] proposes the event and comment storage migration and its cutover phases.
+- [ORB-31621] recorded the owner's acceptance of this migration scope.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
