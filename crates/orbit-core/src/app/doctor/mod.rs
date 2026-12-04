@@ -37,7 +37,7 @@
 //! never part of the report.
 //!
 //! Tier: composing. Names: skill, task, run, automation, review, gc, search, plugin,
-//! auto_task, routine, workspace.
+//! auto_task, routine.
 
 mod activity_catalog;
 
@@ -54,8 +54,6 @@ mod command;
 mod git_protection;
 
 mod host;
-
-mod host_workspace;
 
 mod permission;
 
@@ -126,6 +124,11 @@ pub use scan_worker::DoctorWorkerSpawnRefusal;
 pub(crate) use system::{collect_lock_files, disk_space_check, process_is_alive};
 use task::*;
 use workspace::*;
+
+/// Provides the host workspace convergence diagnostic.
+pub(crate) trait WorkspaceConvergencePort {
+    fn host_workspace_convergence_row(&self) -> WorkspaceDoctorResult;
+}
 
 /// What the doctor app can be asked to do.
 pub enum Command<'a> {

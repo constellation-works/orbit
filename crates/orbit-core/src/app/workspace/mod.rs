@@ -12,6 +12,8 @@
 
 mod gitignore;
 
+mod host_workspace;
+
 mod live_run;
 
 mod migrate;
@@ -75,6 +77,7 @@ pub use gitignore::{
     ensure_orbit_gitignore_entry, manages_checkout_local_orbit_files, orbit_gitignore_entry_needed,
     orbit_gitignore_path,
 };
+pub(crate) use host_workspace::DoctorWorkspaceConvergence;
 pub use live_run::workspace_live_run_ids;
 pub use orbit_runtime::{
     WorkspaceRuntimeBinding, is_global_orbit_root, managed_workspace_selector_from_env,
