@@ -142,6 +142,87 @@ mod workspace_route {
         );
     }
 
+    fn set_trigger_input() -> Value {
+        json!({
+            "workspace": "hm_owner/ws_orbit",
+            "action": "set_trigger",
+            "trigger": { "kind": "interval", "every": "1h" },
+            "expected_trigger": null,
+        })
+    }
+
+    /// The gate reads the destination's advertised schema for every argument
+    /// the call carries, not a fixed list: `trigger` was never on one.
+    #[test]
+    fn an_argument_the_destination_schema_omits_is_refused_before_delivery() {
+        let probe = three_destination_probe().without_argument(
+            OWNER_MACHINE,
+            "orbit.routine.control",
+            "trigger",
+        );
+        let log = probe.call_log();
+        let host = FederatedMcpHost::new(destinations(), Arc::new(probe));
+
+        let error = host
+            .call_tool(
+                "orbit.routine.control",
+                set_trigger_input(),
+                ToolSessionContext::default(),
+            )
+            .expect_err("an undeclared argument is refused");
+
+        match error {
+            OrbitError::ToolNotOnThisHost(message) => {
+                assert!(message.contains("'trigger'"), "{message}");
+                assert!(message.contains(OWNER_MACHINE), "{message}");
+            }
+            other => panic!("expected tool_not_on_this_host, got {other}"),
+        }
+        assert!(log.calls().is_empty(), "nothing is delivered");
+    }
+
+    #[test]
+    fn arguments_the_destination_schema_declares_are_delivered() {
+        let probe = three_destination_probe();
+        let log = probe.call_log();
+        let host = FederatedMcpHost::new(destinations(), Arc::new(probe));
+
+        host.call_tool(
+            "orbit.routine.control",
+            set_trigger_input(),
+            ToolSessionContext::default(),
+        )
+        .expect("declared arguments pass through");
+
+        let calls = log.calls();
+        assert_eq!(calls.len(), 1, "{calls:?}");
+        assert!(calls[0].2.get("trigger").is_some(), "{calls:?}");
+    }
+
+    /// Host-owned projections and the spoke broker's path-free artifact
+    /// payload are undeclared by design; the destination authenticates them.
+    #[test]
+    fn host_owned_undeclared_arguments_are_delivered() {
+        let probe = three_destination_probe();
+        let log = probe.call_log();
+        let host = FederatedMcpHost::new(destinations(), Arc::new(probe));
+
+        for (tool, input) in [
+            (
+                "orbit.task.update",
+                json!({"workspace": "hm_owner/ws_orbit", "id": "OWN-7", "_worker_update": {}}),
+            ),
+            (
+                "orbit.task.artifact.put",
+                json!({"workspace": "hm_owner/ws_orbit", "id": "OWN-7", "artifacts": []}),
+            ),
+        ] {
+            host.call_tool(tool, input, ToolSessionContext::default())
+                .unwrap_or_else(|error| panic!("{tool} is delivered: {error}"));
+        }
+        assert_eq!(log.calls().len(), 2);
+    }
+
     /// A destination reached whose store stayed locked decided nothing; it
     /// is not a host the caller lost. The mux keeps its `lock_busy` class, so
     /// a bound worker retries the read and a follower drain backs off rather
@@ -446,12 +527,14 @@ mod task_route {
             json!({"workspace": format!("{OWNER_MACHINE}/ws_orbit"), "task_id": "OWN-7"}),
         )
         .expect("workspace-selected call canonicalizes task_id to id");
+        // A tool without the alias is not canonicalized: `task_id` stays
+        // `task_id`, which its schema does not declare, so it is refused.
         let non_aliased = call(
             &host,
             "orbit.task.eligible",
             json!({"workspace": format!("{OWNER_MACHINE}/ws_orbit"), "task_id": "OWN-7"}),
         )
-        .expect("non-aliased tool keeps task_id unchanged");
+        .expect_err("non-aliased tool keeps task_id, which its schema omits");
 
         assert_eq!(remote["id"], "OWN-7");
         assert!(remote.get("task_id").is_none(), "{remote}");
@@ -464,8 +547,10 @@ mod task_route {
             workspace_routed.get("task_id").is_none(),
             "{workspace_routed}"
         );
-        assert_eq!(non_aliased["task_id"], "OWN-7");
-        assert!(non_aliased.get("id").is_none(), "{non_aliased}");
+        let OrbitError::ToolNotOnThisHost(message) = &non_aliased else {
+            panic!("expected tool_not_on_this_host: {non_aliased}");
+        };
+        assert!(message.contains("'task_id'"), "{message}");
         assert_eq!(
             log.calls(),
             vec![
@@ -488,11 +573,6 @@ mod task_route {
                     OWNER_MACHINE.to_string(),
                     "orbit.task.show".to_string(),
                     json!({"workspace": "ws_orbit", "id": "OWN-7"}),
-                ),
-                (
-                    OWNER_MACHINE.to_string(),
-                    "orbit.task.eligible".to_string(),
-                    json!({"workspace": "ws_orbit", "task_id": "OWN-7"}),
                 ),
             ]
         );
