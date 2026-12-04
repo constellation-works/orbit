@@ -92,11 +92,12 @@ pub struct ToolRunArgs {
     /// `comments` and `history`; request them with `--input '{"fields":["comments","history"]}'`.
     #[arg(long)]
     pub full: bool,
-    /// Host that the input's `workspace` names, by host name or `machine_id`
+    /// Host that the workspace selector names, by host name or `machine_id`
     ///
-    /// Use a registered host name or `machine_id` (see `orbit host list`). Orbit
-    /// reads that host's live workspace list and delivers the call to the
-    /// selector it lists.
+    /// The selector is the input's `workspace` field, or the global `--workspace`
+    /// when the input has none. Use a registered host name or `machine_id` (see
+    /// `orbit host list`). Orbit reads that host's live workspace list and
+    /// delivers the call to the selector it lists.
     #[arg(long, value_name = "HOST")]
     pub host: Option<String>,
     #[arg(skip)]
