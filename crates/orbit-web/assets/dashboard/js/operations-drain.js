@@ -1,7 +1,7 @@
 import { captureWorkspaceVisit, compareWorkspacePickerOrder, requestPanel, el, fetchJson, formatDateTime, getHost, getServingHost, getWorkspaceRevision, postJson, isAggregateView, workspaceCatalogEntries, workspaceDisplayName, findRegisteredHost, hostWriteRefusal } from './common.js';
 import { drainCrewNote, drainPilotNote, drainTaskPilotOffNote, setDrainReadiness, setDrainReadinessFailure } from './drain-waits.js';
 import { drainCheckout } from './drain-start.js';
-import { autoDrainForecast, captureBacklogForecastFocus, refreshBacklogForecast, restoreBacklogForecastFocus } from './operations-forecast.js';
+import { autoDrainForecast, captureBacklogForecastFocus, placeBacklogForecast, refreshBacklogForecast, restoreBacklogForecastFocus } from './operations-forecast.js';
 import { loadFleetSnapshot, paintRailDrainReading, repaintRailDrainFromFleet } from './operations-fleet.js';
 import { $, feedback, operationsState, pendingOperations, registerOperationsReset, runLink, selectedWorkspace, workspaceReadOnlyReason } from './operations-shared.js';
 import { taskList, taskState } from './task-shared.js';
@@ -725,6 +725,8 @@ function renderAutoDrain(payload, generation = drainScopeGeneration) {
     body.append(...[autoDrainWindow(payload), autoDrainForecast(payload), ...holds, autoDrainQueued(payload)].filter(Boolean), el("div", { class: "operations-readonly-note", text: reasons.submit }));
     retargetDrainLinks(body, scope);
     renderAutoDrainStart(payload, reasons);
+    // Last, so the optional summary's settle moves nothing above it [ORB-31466].
+    placeBacklogForecast(body);
     restoreBacklogForecastFocus(body, forecastFocus);
     return;
   }
@@ -740,6 +742,8 @@ function renderAutoDrain(payload, generation = drainScopeGeneration) {
   if (!isAggregateView() || scope) renderAutoDrainStart(payload, reasons);
   else clearStartCard("auto-drain-quick-start");
   if (focusKey) document.querySelector?.(`[data-drain-focus="${focusKey}"]`)?.focus();
+  // Last, so the optional summary's settle moves nothing above it [ORB-31466].
+  placeBacklogForecast(body);
   restoreBacklogForecastFocus(body, forecastFocus);
 }
 
