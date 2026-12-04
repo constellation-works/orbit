@@ -105,11 +105,26 @@ names and repeated items. The loader snapshots before migration, so the next
 open loads the repaired plugin.
 
 For interrupted writes from older versions with no retained original, Orbit
-checks the all-legacy spelling and mixed spellings of up to ten convertible
-list items (at most 1,024 candidates); each must match the recorded digest and
-reproduce the whole on-disk manifest exactly when rewritten. Larger ambiguous
-old lists need the reviewed plugin reinstalled with `orbit plugin add --force`
-and enabled with the intended grants.
+tries the all-legacy spelling, then mixed spellings of up to ten convertible
+list items while skipping comments. If list-shaped comments add convertible
+items, it makes a second pass that includes them; the ten-item mixed-search
+cutoff applies separately to each pass, and the comment-inclusive pass counts
+list-shaped comment items. The all-legacy candidate is still tried when a
+pass exceeds the cutoff.
+
+Each pass evaluates at most 1,023 candidate spellings. Since the
+comment-inclusive pass runs only when it adds comment items, both passes make
+at most 1,534 evaluations (511 for nine items, then 1,023 for ten). Spellings
+from the first pass may be evaluated again in the second, so evaluation and
+distinct-string counts differ; there are at most 1,024 distinct strings
+overall. An inclusive pass within the cutoff includes the first pass's
+candidates, while one above the cutoff can add only its all-legacy candidate.
+Each candidate preimage must hash to the recorded digest and replay to the
+exact on-disk bytes with the current rewrite. For historical comment-list
+rewrites, the former scanner must reproduce those bytes and its parsed YAML
+document must equal the current rewrite's parsed document. Larger ambiguous old
+lists need the reviewed plugin reinstalled with `orbit plugin add --force` and
+enabled with the intended grants.
 
 An unrelated manifest edit never gains consent through recovery. The plugin
 migration has its own versioned completion marker, so installs the older pass
