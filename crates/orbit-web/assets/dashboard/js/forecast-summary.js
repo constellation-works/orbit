@@ -69,9 +69,6 @@ export function quantilePair(quantiles) {
   return num(quantiles?.p50) != null || num(quantiles?.p90) != null;
 }
 
-// Unforecastable dependencies withhold every full total, whatever the history.
-export const SUBSET_REASON = "Not every task can be scheduled.";
-export const UNSUPPORTED_RETURN_TAIL_SUBSET_REASON = "A blocked task has an unsupported return tail, so there is no full total.";
 
 /// Why one adjusted total (`usd` or `tokens`) has no quantiles in the selected
 /// scenario, naming the evidence of that scenario only: per-task coverage, the
@@ -81,9 +78,7 @@ export const UNSUPPORTED_RETURN_TAIL_SUBSET_REASON = "A blocked task has an unsu
 export function forecastMetricReason(scenario, quantiles, metric, arrivals) {
   if (quantiles?.p90 != null) return metric === "tokens" ? "Normalized tokens." : null;
   const { source, coverage = {} } = scenario;
-  if (source?.schedulable_subset) {
-    return hasUnsupportedReturnTail(source, coverage) ? UNSUPPORTED_RETURN_TAIL_SUBSET_REASON : SUBSET_REASON;
-  }
+  if (source?.schedulable_subset) return forecastSubsetReason(source, coverage).text;
   const reasons = [];
   if (metric === "tokens" && num(coverage.uncovered_model)) reasons.push("Some tasks have no token history for the model.");
   if (metric === "usd" && num(coverage.uncosted)) reasons.push("Some tasks have no costed history.");
@@ -343,13 +338,70 @@ export function hasHorizonCensoringEvidence(forecast, coverage = {}) {
     || (unfinished != null && unfinished > 0);
 }
 
+function subsetHasQuantile(subset) {
+  return Boolean(subset) && (quantilePair(subset.time_to_drain_hours) || quantilePair(subset.usd) || quantilePair(subset.tokens));
+}
+
+/// The schedulable subset's figures: the adjusted subset, or the pre-regression
+/// baseline's when the adjusted forecast withheld regression follow-up (an older
+/// stored snapshot may still copy those figures onto the adjusted scenario, so
+/// they are labelled as the baseline either way). Null without a subset.
+export function schedulableSubsetFigures(forecast) {
+  const adjusted = forecast?.schedulable_subset;
+  if (!adjusted || typeof adjusted !== "object") return null;
+  const baseline = forecast.pre_regression_baseline?.schedulable_subset;
+  const fromBaseline = forecast.regression_rework?.available === false
+    && (subsetHasQuantile(baseline) || subsetHasQuantile(adjusted));
+  return { subset: fromBaseline && subsetHasQuantile(baseline) ? baseline : adjusted, fromBaseline };
+}
+
+function countPhrase(count, one, many) {
+  return `${count} ${count === 1 ? one : many}`;
+}
+
+function joinPhrases(parts) {
+  return parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}` : parts[0] || "";
+}
+
+/// One explanation of a schedulable-subset forecast, shared by the totals
+/// tiles, the scope line, Data gaps and the Tasks drain card so they cannot
+/// disagree. `exclusion` names every kind of task left out of the full totals;
+/// `missing` says why the other tasks have no figures, or is null when they do.
+/// `text` is the whole sentence pair; `figuresText` is its second sentence.
+export function forecastSubsetReason(forecast, coverage = {}) {
+  const figures = schedulableSubsetFigures(forecast);
+  const of = forecastCount(figures?.subset?.of);
+  const tasks = forecastCount(figures?.subset?.tasks);
+  const left = Math.max(0, of - tasks);
+  const tail = returnTailUnforecastableCount(forecast);
+  const noReturn = taskPredictions(forecast).filter((row) => row?.unforecastable === "return_unsupported").length;
+  const dependency = Math.max(0, left - tail - noReturn);
+  const parts = [
+    dependency > 0 ? `${countPhrase(dependency, "task depends", "tasks depend")} on work the drain cannot start` : null,
+    tail > 0 ? `${countPhrase(tail, "blocked task has", "blocked tasks have")} an unsupported return tail` : null,
+    noReturn > 0 ? `${countPhrase(noReturn, "blocked task has", "blocked tasks have")} no return history` : null,
+  ].filter(Boolean);
+  const exclusion = joinPhrases(parts) || "some tasks cannot be scheduled";
+  let missing = null;
+  if (figures && !subsetHasQuantile(figures.subset)) {
+    missing = hasUnsupportedReturnTail(forecast, coverage)
+      ? "a task that may be blocked outlasts every recorded return wait, so its return cannot be simulated"
+      : "the forecast did not report why";
+  }
+  const figuresText = missing ? `No figures for the other ${tasks} of ${of} because ${missing}.` : "";
+  return {
+    exclusion, missing, figuresText, tailOnly: tail > 0 && dependency === 0 && noReturn === 0,
+    text: [`No full total: ${exclusion}.`, figuresText].filter(Boolean).join(" "),
+  };
+}
+
 /// Explain why the selected scenario's p90 drain time is unknown, using only
 /// evidence in that scenario. `scenario` is `{ source, coverage }`.
 export function forecastDrainReason(scenario, quantiles) {
   if (quantiles?.p90 != null) return null;
   const { source, coverage } = scenario;
   const unsupportedTail = hasUnsupportedReturnTail(source, coverage);
-  if (source?.schedulable_subset) return unsupportedTail ? UNSUPPORTED_RETURN_TAIL_SUBSET_REASON : SUBSET_REASON;
+  if (source?.schedulable_subset) return forecastSubsetReason(source, coverage).text;
   if (quantiles?.p50 != null) {
     if (unsupportedTail) return "p90 unknown: a blocked task has an unsupported return tail.";
     return hasHorizonCensoringEvidence(source, coverage) ? "p90 beyond the 90-day horizon." : `${UNREPORTED_FORECAST_REASON}.`;
@@ -454,15 +506,12 @@ export function backlogForecastSummary(payload) {
   let detail = "The forecast did not report why it is unavailable.";
   if (tasks === 0) { reasonKind = "empty"; reason = "No backlog to forecast"; detail = "No backlog or in-progress tasks in this workspace."; }
   else if (history === 0 || (tasks != null && tasks > 0 && num(coverage.no_history) != null && num(coverage.no_history) >= tasks)) { reasonKind = "no_history"; reason = "No delivery history to sample"; detail = "There is no delivery history to sample for this backlog."; }
-  else if (forecast.schedulable_subset && unsupportedTail) {
-    const count = returnTailUnforecastableCount(forecast);
-    reasonKind = "return_tail_unsupported";
-    reason = "Unsupported return tail";
-    detail = count > 1
-      ? `${count} blocked tasks have waited past all recorded return history, so there is no full total.`
-      : "A blocked task has waited past all recorded return history, so there is no full total.";
+  else if (forecast.schedulable_subset) {
+    const why = forecastSubsetReason(forecast, coverage);
+    reasonKind = why.tailOnly ? "return_tail_unsupported" : "subset";
+    reason = why.tailOnly ? "Unsupported return tail" : "Not every task can be scheduled";
+    detail = why.text;
   }
-  else if (forecast.schedulable_subset) { reasonKind = "subset"; reason = "Not every task can be scheduled"; detail = "Some tasks depend on work the drain cannot start, so there is no full total."; }
   else if (tasks != null && tasks > 0 && unsupportedTail) {
     reasonKind = "return_tail_unsupported";
     reason = "Unsupported return tail";

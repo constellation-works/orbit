@@ -6,7 +6,7 @@ import {
   el, forecastView, forecastCard, pinnedInfoHint, forecastMoreSection, reportsReviewMode,
 } from './forecast-shared.js';
 import {
-  forecastBaselineFigures, forecastBoundedGap, forecastCount, forecastUnavailableInfo, formatForecastHours, formatForecastQuantileRange, formatForecastTokens, formatForecastUsd,
+  forecastBaselineFigures, forecastBoundedGap, forecastCount, forecastSubsetReason, forecastUnavailableInfo, formatForecastHours, formatForecastQuantileRange, formatForecastTokens, formatForecastUsd,
   hasUnsupportedReturnTail, num, quantilePair, recordedPoolsContainGaps,
   regressionGapReasonPhrase, regressionHistoryIsAbsent,
 } from './forecast-summary.js';
@@ -212,13 +212,14 @@ function withheldTotalsSentence(forecast) {
   const subset = forecast.schedulable_subset;
   const excluded = subset && typeof subset === "object" ? forecastCount(subset.of) - forecastCount(subset.tasks) : 0;
   if (excluded > 0) {
-    const lead = `Full totals are withheld because ${excluded} task${excluded === 1 ? "" : "s"} cannot be scheduled.`;
+    const why = forecastSubsetReason(forecast, forecastView.payload.coverage);
+    const lead = `Full totals are withheld: ${why.exclusion}.`;
     const figures = [
       quantilePair(subset.time_to_drain_hours) ? `drain ${formatForecastQuantileRange(subset.time_to_drain_hours, formatForecastHours)}` : null,
       quantilePair(subset.usd) ? `cost ${formatForecastQuantileRange(subset.usd, formatForecastUsd)}` : null,
       quantilePair(subset.tokens) ? `tokens ${formatForecastQuantileRange(subset.tokens, formatForecastTokens)}` : null,
     ].filter(Boolean);
-    if (!figures.length) return lead;
+    if (!figures.length) return [lead, why.figuresText].filter(Boolean).join(" ");
     return `${lead} The ${subset.tasks} schedulable task${subset.tasks === 1 ? "" : "s"} have a subset estimate, not a full total: ${figures.join(", ")} (p50 – p90).`;
   }
   if (hasUnsupportedReturnTail(forecast, forecastView.payload.coverage)) return "A blocked task has an unsupported return tail, so full totals are withheld.";
