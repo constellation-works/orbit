@@ -579,10 +579,9 @@ function wholeUsd(value) {
 /// rows (p50 marked on a flat line, shading out to p90, figures beside), with a
 /// freshness label for all the snapshot's figures. Counts and exact cost are
 /// in its tooltip and accessible text. When the adjusted forecast is
-/// unavailable the pre-regression baseline rows are muted without a visible
-/// label, or there are no rows; the reason, the snapshot's freshness (stored
-/// age or live, absent for a transport failure) and the baseline's caveat stay
-/// in the tooltip and accessible text [ORB-20453].
+/// unavailable the link shows that state and labels any muted rows as a
+/// pre-regression baseline. The reason, freshness and baseline caveat remain
+/// in the tooltip and accessible text.
 export function drainBacklogForecastLink(summary) {
   const unavailable = !summary || Boolean(summary.unavailable);
   const link = el("a", { class: unavailable ? "drain-backlog-forecast unavailable" : "drain-backlog-forecast" });
@@ -593,12 +592,12 @@ export function drainBacklogForecastLink(summary) {
     const detail = [reason, summary?.detail, freshness, summary?.baselineText, summary?.counts, ...(summary?.scope?.lines || [])].filter(Boolean).join(" ");
     link.title = `${detail}\nAnalytics › Forecast`;
     if (summary) link.dataset.forecastReason = summary.reasonKind || "unknown";
-    // No visible label or arrow here: with no drawable baseline the row is
-    // blank, and the reason and freshness stay in the tooltip and accessible
-    // text [ORB-20453].
     const bars = backlogBarList(summary?.baselineBars, null, "pre-regression baseline");
+    link.append(el("span", { class: "drain-section-label", text: "Backlog forecast unavailable" }));
+    link.append(el("span", { class: "drain-backlog-forecast-go", text: "›", "aria-hidden": "true" }));
     if (bars) {
       bars.classList.add("baseline");
+      link.append(el("span", { class: "drain-backlog-forecast-baseline-label", text: "Pre-regression baseline" }));
       link.append(bars);
     }
     link.append(el("span", { class: "visually-hidden", text: ` ${detail}` }));
