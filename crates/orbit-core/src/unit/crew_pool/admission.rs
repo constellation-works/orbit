@@ -2,7 +2,7 @@ use orbit_common::OrbitError;
 use orbit_config::ComplexityCrewPools;
 use orbit_store::contract::JobRunQuery;
 use orbit_types::task::{
-    CREW_ASSIGNED_EVENT, CREW_REDRAWN_EVENT, CrewAssignmentState, CrewSource,
+    CREW_ASSIGNED_EVENT, CREW_REDRAWN_EVENT, CrewAssignmentCause, CrewAssignmentState, CrewSource,
     RecordedCrewAssignment, RedrawReason, Task, TaskComment, TaskComplexity, TaskDecision,
     TaskHistoryEntry, TaskStatus,
 };
@@ -665,7 +665,8 @@ fn persist_provider_limit_reassignment(
                                 Some(replacement.to_string()),
                                 Some(CrewSource::Pool(plan.complexity)),
                             ),
-                        ),
+                        )
+                        .with_cause(CrewAssignmentCause::ProviderLimitReassignment),
                     )),
                     surface: None,
                     caller: None,
