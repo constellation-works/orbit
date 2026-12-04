@@ -245,9 +245,17 @@ An operator session reads the returned run with `orbit_run` action `show`
 using `id` and `workspace` (operator authority; denied for agent sessions);
 a session with a shell on the owning host uses `orbit run show <run-id> --json`.
 
-An operator session lists bounded history with `limit`, `job_id`, `state`
-(including `terminal`), and RFC3339 `since` (`orbit_run` action `list`);
-a session with a shell on the owning host uses `orbit run history --json`.
+An operator session lists run history with `orbit_run` action `list`; supported
+filters include `task_id`, `limit`, `job_id`, `state` (including `terminal`),
+and RFC3339 `since`. The default view accepts `task_id` directly, while the
+bounded view requires an explicit workspace selector:
+
+```json
+{"action":"list","task_id":"<task-id>"}
+{"action":"list","view":"bounded","workspace":"<selector>","task_id":"<task-id>"}
+```
+
+A session with a shell on the owning host uses `orbit run history --json`.
 Submission success means a durable run exists, not that the
 change landed. An operator session resumes with `orbit_run` action `resume`;
 it returns a new linked run; preserve both IDs.
