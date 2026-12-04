@@ -8,6 +8,7 @@ use orbit_engine::WorktreeGcResult;
 
 use crate::app::automation::{AutomationAutoTaskPort, AutomationBoardPort, AutomationReviewPort};
 use crate::app::crew_memory::CrewMemoryExperimentPort;
+use crate::app::notice::NoticeResidentPort;
 use crate::app::resident::ResidentRoutineStatusPort;
 use crate::app::review::{
     ReviewCandidateSizePort, ReviewDistributedPort, ReviewLandingDispatchPort,
@@ -44,6 +45,7 @@ pub(crate) use super::notice::{
     NoticeListFilter, NoticeStatusFilter, list_notices, select_standing_notices,
 };
 pub(crate) use super::plugin::TaskPort as TaskPluginApply;
+pub(crate) use super::resident::NoticePort as NoticeResident;
 pub(crate) use super::resident::TaskPort as TaskResident;
 pub(crate) use super::review::{
     AutomationPort as AutomationReview, JobPort as JobReview, TaskPort as TaskReview,
@@ -71,6 +73,12 @@ const _: () = {
 
     binds_distributed_admission::<DistributedAdmission<'_>>();
     binds_job_admission::<JobAdmission<'_>>();
+};
+
+const _: () = {
+    const fn binds_notice_resident<T: NoticeResidentPort>() {}
+
+    binds_notice_resident::<NoticeResident<'_>>();
 };
 
 const _: () = {

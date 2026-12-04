@@ -12,7 +12,7 @@
 //! [`Outcome`] is the effective-state listing, and a write's is the record it
 //! wrote. Each write records its own notice audit row, as it did before.
 //!
-//! Tier: composing. Names: task, resident.
+//! Tier: composing. Names: task.
 
 mod audit;
 
@@ -27,6 +27,8 @@ mod operation;
 mod post;
 
 mod read;
+
+mod resident_port;
 
 #[cfg(feature = "test-support")]
 mod test_support;
@@ -46,6 +48,7 @@ pub use super::tool_call::Input;
 use crate::Core;
 use audit::{NoticeAudit, notice_row, parse_notice_row};
 pub use authority::NoticeCaller;
+pub(crate) use authority::resident_cycle_mandate_of_run;
 pub(crate) use close::TaskPort;
 use close::linked_done_at;
 #[cfg(not(feature = "test-support"))]
@@ -65,6 +68,7 @@ pub use post::{NoticePostRawFields, NoticePostRequest, NoticePostResult};
 pub(crate) use read::{
     list_notices, notice_linked_task, resident_status_line, resident_status_lines,
 };
+pub(crate) use resident_port::NoticeResidentPort;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use test_support::{with_notice_close_snapshot_hook, with_notice_post_time};
