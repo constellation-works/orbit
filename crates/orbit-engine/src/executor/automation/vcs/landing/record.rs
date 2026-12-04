@@ -11,12 +11,12 @@ use serde_json::{Value, json};
 use super::super::completion_hold::{
     ChangedPaths, evaluate_completion_hold, record_landing_completion_hold,
 };
-use super::super::pr::diagnostics;
-use super::super::pr::{PrMergeState, PullRequestStatus};
 use super::run::LandingPass;
 use crate::context::{
     HandoffLandingStep, HandoffLandingUpdate, HostEnvironment, ReviewGate, RunLifecycle,
 };
+use crate::executor::automation::vcs::pr_answers::answers::PullRequestStatus;
+use crate::executor::automation::vcs::pr_answers::{PrMergeState, diagnostics};
 
 pub(super) fn record<H: ReviewGate + ?Sized>(
     host: &H,

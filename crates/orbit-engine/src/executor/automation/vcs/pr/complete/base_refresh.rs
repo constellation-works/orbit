@@ -15,18 +15,19 @@ use crate::executor::automation::vcs::candidate_validate::candidate_validate;
 use crate::executor::automation::vcs::claim::{
     SKIPPED_NO_REQUIRED_COMMANDS, require_clean_checkout,
 };
-use crate::executor::automation::vcs::freshness::{commit_sha, remote_branch_sha};
+use crate::executor::automation::vcs::freshness::remote_branch_sha;
+use crate::executor::automation::vcs::git::commit_sha;
 use crate::executor::automation::vcs::git::{
     base_sync_mode_from_input, git_output, git_run, git_success, is_ancestor,
     resolve_worktree_start_point,
-};
-use crate::executor::automation::vcs::pr::answers::{
-    PullRequestStatus, read_pr_status, read_pr_status_before,
 };
 use crate::executor::automation::vcs::pr::auto_fix::{
     AutoFix, record_landed_repair, record_published_repair, reserve_base_refresh, stopped,
 };
 use crate::executor::automation::vcs::pr_answers::DeliveryPin;
+use crate::executor::automation::vcs::pr_answers::answers::{
+    PullRequestStatus, read_pr_status, read_pr_status_before,
+};
 use crate::executor::automation::vcs::push::push_batch_changes;
 
 /// The pinned identities and refs for one base refresh.

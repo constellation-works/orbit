@@ -2,6 +2,7 @@
 
 mod checkpoint;
 mod divergence;
+mod pr_base;
 mod preparation;
 mod rebase;
 mod rebase_recovery;
@@ -10,9 +11,10 @@ pub(super) use checkpoint::{
     recorded_workspace_matches, recovered_head_checkpoint, recovery_run_id,
 };
 pub(super) use divergence::{
-    BranchFreshness, branch_freshness_against_ref, commit_sha, ensure_branch_fresh_against_base,
+    BranchFreshness, branch_freshness_against_ref, ensure_branch_fresh_against_base,
     original_base_sha, remote_branch_sha,
 };
+pub(super) use pr_base::{PrBase, PrBaseError, resolve_pr_base};
 pub(crate) use preparation::refreshed_input;
 pub(super) use rebase::{discard_rewrite, perform_rebase_onto_base};
 pub(in crate::executor::automation) use rebase::{prepare_pr_handoff, rebase_pr_branch};

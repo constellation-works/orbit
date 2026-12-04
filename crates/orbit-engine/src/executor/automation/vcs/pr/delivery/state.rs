@@ -3,9 +3,6 @@ use orbit_types::workflow::DeliveryRefusal;
 use serde_json::{Value, json};
 use std::path::Path;
 
-use super::super::auto_fix::UNSETTLED_BLOCKED_POLLS;
-use super::super::merge_state::{BlockedCheckRefusal, blocked_checks, has_failed_pr_check};
-use super::{PrMergeState, classify_pr_state};
 use crate::context::HostEnvironment;
 use crate::executor::automation::vcs::operations;
 use crate::executor::automation::vcs::pr_answers::answers::{
@@ -14,7 +11,17 @@ use crate::executor::automation::vcs::pr_answers::answers::{
 use crate::executor::automation::vcs::pr_answers::current_gate::{
     CurrentGatesError, PolicyGates, read_current_gates,
 };
-use crate::executor::automation::vcs::pr_answers::diagnostics;
+use crate::executor::automation::vcs::pr_answers::merge_state::{
+    BlockedCheckRefusal, blocked_checks, has_failed_pr_check,
+};
+use crate::executor::automation::vcs::pr_answers::{
+    diagnostics, {PrMergeState, classify_pr_state},
+};
+
+/// Polls a `BLOCKED` head with no failed and no running check is waited on
+/// before it counts as blocked: a freshly published head can report no
+/// checks until the provider queues them.
+pub(in crate::executor::automation::vcs::pr) const UNSETTLED_BLOCKED_POLLS: u32 = 4;
 
 /// Which consumer may refine a failed rollup into a bounded required-check wait.
 #[derive(Clone, Copy)]
@@ -445,9 +452,9 @@ pub(in crate::executor::automation::vcs) fn checked_pr_state<H: HostEnvironment 
     }
     unreported.policy_observation = match &missing {
         Ok(assessment) => json!({"state":"collected", "missing_checks":
-            super::super::diagnostics::collection(&assessment.missing, |name| super::super::diagnostics::text(name)),
+            diagnostics::collection(&assessment.missing, |name| diagnostics::text(name)),
             "pending_checks":
-            super::super::diagnostics::collection(&assessment.pending, |name| super::super::diagnostics::text(name))}),
+            diagnostics::collection(&assessment.pending, |name| diagnostics::text(name))}),
         Err(why) => {
             json!({"state":"unreadable", "reason":diagnostics::text(&why.to_string())})
         }

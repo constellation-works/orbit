@@ -5,7 +5,7 @@
 
 use orbit_types::task::{GITHUB_PR_EXTERNAL_REF_SYSTEM, Task, TaskRelationType};
 use orbit_types::workflow::{
-    CommitMessage, CommitRole, CommitType, Trailer, TrailerKey, collect_trailers, compose_subject,
+    CommitMessage, CommitType, Trailer, TrailerKey, collect_trailers, compose_subject,
     orbit_identity, orbit_role_for_email, validate_subject,
 };
 use std::collections::BTreeMap;
@@ -503,12 +503,6 @@ fn current_identity_spec(spec: &str) -> String {
         Some((name, email)) => current_identity(name, email.trim_end_matches('>')),
         None => spec.trim().to_string(),
     }
-}
-
-/// The identity a role commits under, as `GitAuthor`.
-pub(super) fn role_author(role: CommitRole, model: Option<&str>) -> GitAuthor {
-    let (name, email) = orbit_identity(role, model);
-    GitAuthor::new(name, email)
 }
 
 /// The body's summary paragraph: the first paragraph of the execution

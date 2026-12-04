@@ -282,7 +282,7 @@ pub(in crate::executor::automation::vcs) fn owner_candidate(
     let base = base.strip_prefix("origin/").unwrap_or(base);
     let origin =
         super::super::git::git_output(process_env, workspace, &["remote", "get-url", "origin"])?;
-    let Some(repository) = super::super::claim::slug(&origin) else {
+    let Some(repository) = crate::executor::automation::vcs::git::slug(&origin) else {
         return Ok(None);
     };
     let base_ref = super::super::git::resolve_worktree_start_point(

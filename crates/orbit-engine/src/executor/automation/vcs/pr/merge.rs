@@ -17,11 +17,11 @@ use super::super::completion_hold::{
 use super::super::freshness::ensure_branch_fresh_against_base;
 use super::super::git::{base_sync_mode_from_input, git_command_success, git_output};
 use super::super::operations;
-use super::answers::MergeCapabilities;
 use super::attribution::ship_done_attribution;
 use crate::context::{
     HostEnvironment, RunLifecycle, RuntimeHostProcessEnvironment, TaskAutomationUpdate,
 };
+use crate::executor::automation::vcs::pr_answers::answers::MergeCapabilities;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::executor::automation::vcs) enum MergeStrategy {

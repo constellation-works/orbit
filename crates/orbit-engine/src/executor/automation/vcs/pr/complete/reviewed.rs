@@ -5,8 +5,9 @@ use orbit_types::workflow::DeliveryRefusal;
 use serde_json::Value;
 
 use super::super::super::super::input::input_string_field;
-use super::super::answers::PullRequestStatus;
-use super::super::delivery::{DeliveryPin, UnreportedChecks};
+use crate::executor::automation::vcs::pr::delivery::UnreportedChecks;
+use crate::executor::automation::vcs::pr_answers::DeliveryPin;
+use crate::executor::automation::vcs::pr_answers::answers::PullRequestStatus;
 
 pub(super) fn merge_wait_timeout(
     pr_number: &str,
