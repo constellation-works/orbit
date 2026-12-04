@@ -8,8 +8,8 @@ use super::super::validation_tools::{self, ImplementationLane};
 use super::super::{
     CONTEXT_CREATION_RETAINED, CONTEXT_EVIDENCE_RETAINED, CONTEXT_REAUTHORIZATION_REQUIRED,
     PILOT_NORMALIZATIONS, VALIDATION_TOOL_WARNINGS, consequential, contract_conflicts, named_step,
-    normalize_evidence_gaps, post_deploy, required_machine, required_os, user_facing_ui,
-    validate_recommendations,
+    normalize_evidence_gaps, post_deploy, require_explicit_owner_machine, required_machine,
+    required_os, user_facing_ui, validate_recommendations,
 };
 use super::admission::PreparedTaskSnapshot;
 use super::task::{Assessed, Scope, Settled, refused};
@@ -110,6 +110,16 @@ pub(super) fn assess_with(
         &native_os,
         native_machine.as_ref(),
     )
+    .map_err(refused(task_id, "invalid"))?;
+    require_explicit_owner_machine(&crate::app::task::pilot::OwnerMachineCheck {
+        action,
+        task_id,
+        assessment: &assessment,
+        criteria: &current.acceptance_criteria,
+        machine: native_machine.as_ref(),
+        post_deploy: &post_deploy,
+        owner: context.runtime.automation_execution_location(),
+    })
     .map_err(refused(task_id, "invalid"))?;
     let user_facing_ui =
         user_facing_ui(action, task_id, &assessment).map_err(refused(task_id, "invalid"))?;
