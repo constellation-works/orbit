@@ -268,7 +268,7 @@ main.tasks-layout > .controls {
    so Tab goes title → crew → action; the grid draws it second. */
 .row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) var(--task-crew-width, 120px) var(--task-action-width, 72px);
+  grid-template-columns: minmax(0, 1fr) 120px var(--task-action-width, 72px);
   grid-template-rows: auto auto;
   column-gap: var(--space-12);
   row-gap: var(--space-2);
@@ -774,11 +774,11 @@ main.tasks-layout > .controls {
      row padding. */
   #tasks-body { --task-action-width: 73px; }
   #tasks-body[data-quick-actions="none"] .row {
-    grid-template-columns: minmax(0, 1fr) var(--task-crew-width, 120px);
+    grid-template-columns: minmax(0, 1fr) 120px;
   }
   #tasks-body[data-quick-actions="none"] .row .task-quick-cell { display: none; }
   /* A card with no action in any row (Blocked) does the same for itself. */
-  #tasks-body > .row.no-quick { grid-template-columns: minmax(0, 1fr) var(--task-crew-width, 120px); }
+  #tasks-body > .row.no-quick { grid-template-columns: minmax(0, 1fr) 120px; }
   #tasks-body > .row.no-quick .task-quick-cell { display: none; }
 }
 

@@ -253,5 +253,25 @@
     "identifier": "host_local",
     "doc": "docs/runbooks/RB-07-distributed-drain.md",
     "reason": "Names the `host_local` field of a requeue answer, not the removed routine list zone-conversion helper."
+  },
+  {
+    "identifier": ".complexity",
+    "doc": "crates/orbit-core/assets/skills/orbit-setup/references/auto-tasks-authoring.md",
+    "reason": "Names the auto-task template's complexity property, not the removed dashboard CSS class."
+  },
+  {
+    "identifier": ".complexity",
+    "doc": "plugin/skills/orbit-setup/references/auto-tasks-authoring.md",
+    "reason": "Names the auto-task template's complexity property, not the removed dashboard CSS class."
+  },
+  {
+    "identifier": ".complexity",
+    "doc": "docs/design/backlog-forecast/2_design.md",
+    "reason": "Names the forecast task prediction's complexity data field, not the removed dashboard CSS class."
+  },
+  {
+    "identifier": ".complexity",
+    "doc": "docs/design/user-interface/2_design.md",
+    "reason": "Names the experiment population complexity data field, not the removed dashboard CSS class."
   }
 ]
