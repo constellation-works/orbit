@@ -35,6 +35,21 @@ const MIXED: &str = "SCRIPT_FIXTURE_MIXED";
 
 const MIXED_SECRET: &str = "orchid sk-meadow-5521 quartz";
 
+/// A passed value sitting strictly inside a credential-shaped argument.
+const INNER: &str = "SCRIPT_FIXTURE_INNER";
+
+const INNER_SECRET: &str = "cedar";
+
+/// Passed values that partially overlap the start or end of credential-shaped
+/// arguments.
+const PARTIAL_HEAD: &str = "SCRIPT_FIXTURE_PARTIAL_HEAD";
+
+const PARTIAL_HEAD_SECRET: &str = "saffron sk-amber";
+
+const PARTIAL_TAIL: &str = "SCRIPT_FIXTURE_PARTIAL_TAIL";
+
+const PARTIAL_TAIL_SECRET: &str = "cobalt-8830 velvet";
+
 /// A credential shape that is no passed value: only the argv pattern redacts it.
 const PLAIN_CREDENTIAL: &str = "sk-plainkey-9988";
 
@@ -331,7 +346,12 @@ fn granted_variables_alone_reach_the_script_and_their_values_are_redacted_in_chi
 fn a_passed_value_an_argv_pattern_splits_is_masked_whole() {
     run_env_child(
         "script_env_pass::a_passed_value_an_argv_pattern_splits_is_masked_whole_in_child",
-        &[(MIXED, MIXED_SECRET)],
+        &[
+            (MIXED, MIXED_SECRET),
+            (INNER, INNER_SECRET),
+            (PARTIAL_HEAD, PARTIAL_HEAD_SECRET),
+            (PARTIAL_TAIL, PARTIAL_TAIL_SECRET),
+        ],
         &[],
     );
 }
@@ -340,9 +360,24 @@ fn a_passed_value_an_argv_pattern_splits_is_masked_whole() {
 #[ignore = "isolated child entry point"]
 fn a_passed_value_an_argv_pattern_splits_is_masked_whole_in_child() {
     assert_eq!(std::env::var(MIXED).as_deref(), Ok(MIXED_SECRET));
+    assert_eq!(std::env::var(INNER).as_deref(), Ok(INNER_SECRET));
+    assert_eq!(
+        std::env::var(PARTIAL_HEAD).as_deref(),
+        Ok(PARTIAL_HEAD_SECRET)
+    );
+    assert_eq!(
+        std::env::var(PARTIAL_TAIL).as_deref(),
+        Ok(PARTIAL_TAIL_SECRET)
+    );
+    let inner_cred = format!("sk-{INNER_SECRET}-4410");
+    let head_overlap_arg = format!("{PARTIAL_HEAD_SECRET}-7720");
+    let tail_overlap_arg = format!("sk-{PARTIAL_TAIL_SECRET}");
     let fixture = fixture(
-        &format!("    env_pass: [{MIXED}]\n"),
-        &format!("[\"{{{{input.note}}}}\", \"{PLAIN_CREDENTIAL}\"]"),
+        &format!("    env_pass: [{MIXED}, {INNER}, {PARTIAL_HEAD}, {PARTIAL_TAIL}]\n"),
+        &format!(
+            "[\"{{{{input.note}}}}\", \"{inner_cred}\", \"{head_overlap_arg}\", \
+             \"{tail_overlap_arg}\", \"{PLAIN_CREDENTIAL}\"]"
+        ),
         ScriptGrantOptions::default(),
     );
     let step = ScriptStepRequest {
@@ -382,17 +417,23 @@ fn a_passed_value_an_argv_pattern_splits_is_masked_whole_in_child() {
     let delivered = std::fs::read_to_string(&fixture.argv_file).unwrap();
     assert_eq!(
         delivered,
-        format!("{MIXED_SECRET}\n{PLAIN_CREDENTIAL}\n"),
+        format!(
+            "{MIXED_SECRET}\n{inner_cred}\n{head_overlap_arg}\n{tail_overlap_arg}\n\
+             {PLAIN_CREDENTIAL}\n"
+        ),
         "the entry received its arguments as rendered"
     );
 }
 
-/// The recorded argv masks a passed value whole, though an argv pattern matches
-/// only part of it, and redacts a credential shape that is no passed value.
+/// The recorded argv masks the full original span when passed values and argv
+/// patterns overlap in either direction, and redacts an independent credential.
 fn assert_masked_argv(argv: &[String]) {
-    let [.., note, credential] = argv else {
+    let [.., note, inner_cred, head_overlap, tail_overlap, credential] = argv else {
         panic!("the recorded argv ends with the rendered arguments: {argv:?}");
     };
     assert_eq!(note, "[REDACTED]", "{argv:?}");
+    assert_eq!(inner_cred, "[REDACTED]", "{argv:?}");
+    assert_eq!(head_overlap, "[REDACTED]", "{argv:?}");
+    assert_eq!(tail_overlap, "[REDACTED]", "{argv:?}");
     assert_eq!(credential, "[REDACTED_API_KEY]", "{argv:?}");
 }
