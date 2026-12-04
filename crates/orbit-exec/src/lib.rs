@@ -26,8 +26,6 @@
 //! - [`ExecutionResult`] — captured stdout/stderr, exit code, and duration
 //! - [`Sandbox`] / [`NoSandbox`] — sandbox strategy trait and strategy that
 //!   adds no additional Orbit sandbox
-//! - [`spawn_under_linux_landlock`] — retained Linux read-confinement primitive;
-//!   activity-scoped `proc.spawn` now inherits its enclosing worker sandbox
 //! - [`spawn_under_linux_landlock_boundary`] — Linux read + write + TCP
 //!   confinement to explicit granted roots, used by plugin backends
 //! - [`InheritedFd`] — an open descriptor handed to the child at a fixed
@@ -84,8 +82,7 @@ pub use build_sandbox::{
 pub use credential_paths::default_credential_read_denies;
 pub use linux_landlock::{
     LandlockBoundary, LandlockPathGrant, NETWORK_LANDLOCK_ABI, WRITE_LANDLOCK_ABI, grants_read,
-    linux_landlock_boundary_grants, linux_landlock_read_boundary, probe_landlock,
-    spawn_under_linux_landlock, spawn_under_linux_landlock_boundary,
+    linux_landlock_boundary_grants, probe_landlock, spawn_under_linux_landlock_boundary,
 };
 #[cfg(target_os = "linux")]
 pub use linux_sandbox::probe_bwrap_fresh_for_user;
