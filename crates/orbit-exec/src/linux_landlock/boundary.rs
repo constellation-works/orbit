@@ -1,10 +1,7 @@
-//! Compiling a confinement's grant list: the explicit plugin boundary with its
-//! read exclusions and requested rights, and the activity profile's read
-//! boundary.
+//! Compiling the explicit plugin boundary's grants and requested rights.
 
 use orbit_common::OrbitError;
 use orbit_common::tracing;
-use orbit_types::policy::ResolvedFsProfile;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -88,21 +85,6 @@ pub struct LandlockBoundary {
     /// Refuse TCP bind and connect. Requires Landlock ABI 4; an older kernel
     /// fails closed rather than spawning a child with network access.
     pub deny_tcp: bool,
-}
-
-/// The compiled read boundary for one profile: what the child may read, and
-/// which of the profile's exclusions the kernel is not holding for it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LandlockReadBoundary {
-    /// Every path grant the ruleset will carry.
-    pub grants: Vec<LandlockPathGrant>,
-    /// Read exclusions this backend cannot enforce for a path that does not
-    /// exist yet, as written in the profile.
-    ///
-    /// Reported rather than dropped so no layer describes the boundary as
-    /// whole-contract enforcement. These rules keep their full effect in the
-    /// request-time policy check, which decides a concrete path.
-    pub unenforced_exclusions: Vec<String>,
 }
 
 /// Compile the grant list for
@@ -291,32 +273,4 @@ pub(super) fn plugin_scope(
 /// made.
 fn existing_canonical(path: &Path) -> Option<PathBuf> {
     path.canonicalize().ok()
-}
-
-/// Compile every path grant a confined child needs: the host paths its own
-/// runtime requires, and the workspace paths the resolved profile allows.
-///
-/// `environment` is the child's own environment, which is what names the tool
-/// state directories named by the host read set (see `host::host_read_grants`).
-/// Nothing outside those grants is readable.
-pub fn linux_landlock_read_boundary(
-    workspace_root: &Path,
-    profile: &ResolvedFsProfile,
-    environment: &[(String, String)],
-) -> Result<LandlockReadBoundary, OrbitError> {
-    let workspace_root = workspace_root.canonicalize().map_err(|error| {
-        OrbitError::InvalidInput(format!(
-            "landlock workspace `{}` must exist and resolve canonically: {error}",
-            workspace_root.display()
-        ))
-    })?;
-
-    let workspace = workspace::workspace_read_grants(&workspace_root, profile)?;
-    let mut grants = host::host_read_grants(environment);
-    grants.extend(workspace.grants);
-
-    Ok(LandlockReadBoundary {
-        grants: dedupe(grants),
-        unenforced_exclusions: workspace.unenforced_exclusions,
-    })
 }

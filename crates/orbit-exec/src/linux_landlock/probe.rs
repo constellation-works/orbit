@@ -75,9 +75,9 @@ pub fn probe_landlock() -> LandlockProbeOutcome {
     }
 }
 
-/// Message for a host that cannot enforce an activity-scoped filesystem
-/// profile. Activity-scoped `proc.spawn` fails with this rather than running
-/// the child unconfined.
+/// Message used when a Landlock spawn is attempted on a host without a
+/// supported Landlock ABI.
+#[cfg(not(target_os = "linux"))]
 pub fn landlock_unavailable_message(probe: &LandlockProbeOutcome) -> String {
     format!(
         "activity-scoped proc.spawn cannot run here: enforcing the filesystem profile at the \
