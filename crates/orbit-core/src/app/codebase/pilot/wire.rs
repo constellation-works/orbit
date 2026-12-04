@@ -6,6 +6,34 @@ use std::collections::BTreeMap;
 use orbit_types::workflow::ActivityCrewDraw;
 use serde::Deserialize;
 
+/// Shared fallback for the JSON scalars no projection decodes: booleans,
+/// signed and unsigned numbers, floats and null. Each visitor keeps its
+/// accepted shape and its empty value stays visible at the invocation site;
+/// the five scalar spellings live here once.
+macro_rules! scalar_empty_fallback {
+    ($empty:expr) => {
+        fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+            Ok($empty)
+        }
+
+        fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+            Ok($empty)
+        }
+
+        fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+            Ok($empty)
+        }
+
+        fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+            Ok($empty)
+        }
+
+        fn visit_unit<E>(self) -> Result<Self::Value, E> {
+            Ok($empty)
+        }
+    };
+}
+
 /// The slice of a task-pilot run's pipeline state attribution reads: its
 /// frozen crew draws and, per apply step, the operation id and recorded
 /// crew of each applied task. A run's state carries every task it assessed
@@ -66,30 +94,12 @@ impl<'de> Deserialize<'de> for PilotPipeline {
                 Ok(PilotPipeline(BTreeMap::new()))
             }
 
-            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
-                Ok(PilotPipeline(BTreeMap::new()))
-            }
-
-            fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
-                Ok(PilotPipeline(BTreeMap::new()))
-            }
-
-            fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
-                Ok(PilotPipeline(BTreeMap::new()))
-            }
-
-            fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
-                Ok(PilotPipeline(BTreeMap::new()))
-            }
+            scalar_empty_fallback!(PilotPipeline(BTreeMap::new()));
 
             fn visit_str<E>(self, _: &str) -> Result<Self::Value, E>
             where
                 E: serde::de::Error,
             {
-                Ok(PilotPipeline(BTreeMap::new()))
-            }
-
-            fn visit_unit<E>(self) -> Result<Self::Value, E> {
                 Ok(PilotPipeline(BTreeMap::new()))
             }
         }
@@ -147,45 +157,15 @@ impl<'de> Deserialize<'de> for PilotTaskRef {
                 })
             }
 
-            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
-                Ok(PilotTaskRef {
-                    operation_id: None,
-                    crew: None,
-                })
-            }
-
-            fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
-                Ok(PilotTaskRef {
-                    operation_id: None,
-                    crew: None,
-                })
-            }
-
-            fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
-                Ok(PilotTaskRef {
-                    operation_id: None,
-                    crew: None,
-                })
-            }
-
-            fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
-                Ok(PilotTaskRef {
-                    operation_id: None,
-                    crew: None,
-                })
-            }
+            scalar_empty_fallback!(PilotTaskRef {
+                operation_id: None,
+                crew: None,
+            });
 
             fn visit_str<E>(self, _: &str) -> Result<Self::Value, E>
             where
                 E: serde::de::Error,
             {
-                Ok(PilotTaskRef {
-                    operation_id: None,
-                    crew: None,
-                })
-            }
-
-            fn visit_unit<E>(self) -> Result<Self::Value, E> {
                 Ok(PilotTaskRef {
                     operation_id: None,
                     crew: None,
@@ -239,25 +219,7 @@ impl<'de> Deserialize<'de> for PilotString {
                 Ok(PilotString(None))
             }
 
-            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
-                Ok(PilotString(None))
-            }
-
-            fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
-                Ok(PilotString(None))
-            }
-
-            fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
-                Ok(PilotString(None))
-            }
-
-            fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
-                Ok(PilotString(None))
-            }
-
-            fn visit_unit<E>(self) -> Result<Self::Value, E> {
-                Ok(PilotString(None))
-            }
+            scalar_empty_fallback!(PilotString(None));
         }
         deserializer.deserialize_any(StringVisitor)
     }
@@ -306,30 +268,12 @@ impl<'de> Deserialize<'de> for PilotStepOutputView {
                 Ok(PilotStepOutputView { tasks: None })
             }
 
-            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
-                Ok(PilotStepOutputView { tasks: None })
-            }
-
-            fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
-                Ok(PilotStepOutputView { tasks: None })
-            }
-
-            fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
-                Ok(PilotStepOutputView { tasks: None })
-            }
-
-            fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
-                Ok(PilotStepOutputView { tasks: None })
-            }
+            scalar_empty_fallback!(PilotStepOutputView { tasks: None });
 
             fn visit_str<E>(self, _: &str) -> Result<Self::Value, E>
             where
                 E: serde::de::Error,
             {
-                Ok(PilotStepOutputView { tasks: None })
-            }
-
-            fn visit_unit<E>(self) -> Result<Self::Value, E> {
                 Ok(PilotStepOutputView { tasks: None })
             }
         }
@@ -376,30 +320,12 @@ impl<'de> Deserialize<'de> for PilotTasks {
                 Ok(PilotTasks(None))
             }
 
-            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
-                Ok(PilotTasks(None))
-            }
-
-            fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
-                Ok(PilotTasks(None))
-            }
-
-            fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
-                Ok(PilotTasks(None))
-            }
-
-            fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
-                Ok(PilotTasks(None))
-            }
+            scalar_empty_fallback!(PilotTasks(None));
 
             fn visit_str<E>(self, _: &str) -> Result<Self::Value, E>
             where
                 E: serde::de::Error,
             {
-                Ok(PilotTasks(None))
-            }
-
-            fn visit_unit<E>(self) -> Result<Self::Value, E> {
                 Ok(PilotTasks(None))
             }
         }
