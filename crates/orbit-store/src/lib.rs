@@ -117,9 +117,22 @@ pub mod test_support {
         crate::driver::file::task_bundle::bundle_io::pending_drop_fault::set_abandon(bundle_dir);
     }
 
-    /// Arm the next `PendingWriteGuard::finish` on `bundle_dir` to invoke
-    /// `hook` after committing the envelope and before removing
-    /// `.pending-write.yaml`.
+    /// Arm the next `PendingWriteGuard::finish` on `bundle_dir` to run `hook`.
+    ///
+    /// `finish` marks the guard committed, runs the hook, then removes
+    /// `.pending-write.yaml`. The hook therefore always sees the journal on disk.
+    ///
+    /// The arm is thread-local: only a `finish` on the calling thread can take
+    /// it. A finish matches when its bundle directory canonicalizes to
+    /// `bundle_dir`; a finish for any other bundle leaves the arm in place. The
+    /// first match takes the hook and runs it once. Arming again on the same
+    /// thread replaces an arm that has not fired, dropping that hook unrun.
+    ///
+    /// A matching finish does not guarantee an envelope rewrite. `finish` also
+    /// runs while `task.yaml` still holds its pre-image: when the expected-status
+    /// check fails in `write_task_history`, and on the no-publish branches of
+    /// `write_task_history` and `update_task_document`. A hook that must observe
+    /// the post-rename state has to check the envelope bytes itself.
     pub fn pause_next_pending_write_finish(
         bundle_dir: std::path::PathBuf,
         hook: impl FnOnce() + 'static,
