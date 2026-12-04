@@ -8,7 +8,8 @@
 use orbit_common::fs::io::FileLockOptions;
 use orbit_common::test_env;
 use orbit_types::task::{
-    TaskPriority, TaskReferenceIndex, TaskStatus, TaskType, task_dependencies_ready_with_index,
+    TaskPriority, TaskReferenceIndex, TaskRelation, TaskRelationType, TaskStatus, TaskType,
+    task_dependencies_ready_with_index,
 };
 use orbit_types::workflow::ClaimFailureClass;
 use std::collections::BTreeMap;
@@ -697,6 +698,17 @@ fn create_task_with_deps(
     dependencies: Vec<String>,
     selector: &str,
 ) -> orbit_types::task::Task {
+    create_task_with_relations(store, title, status, dependencies, Vec::new(), selector)
+}
+
+fn create_task_with_relations(
+    store: &TaskV2Store,
+    title: &str,
+    status: TaskStatus,
+    dependencies: Vec<String>,
+    relations: Vec<TaskRelation>,
+    selector: &str,
+) -> orbit_types::task::Task {
     store
         .create_task(TaskCreateParams {
             actor: "codex".into(),
@@ -705,7 +717,7 @@ fn create_task_with_deps(
             description: "Detailed task description".into(),
             acceptance_criteria: vec!["First criterion".into()],
             dependencies,
-            relations: Vec::new(),
+            relations,
             tags: Vec::new(),
             hold: None,
             required_tools: Vec::new(),
@@ -1049,79 +1061,107 @@ fn assert_slow_commit_dependency_overlay(owner: &Owner, reader_tasks: &Arc<TaskV
         vec![target_g.id.clone()],
         "file:src/dep_h.rs",
     );
+    let dependent_h2 = create_task_with_deps(
+        &owner.tasks,
+        "Second dependent H",
+        TaskStatus::Backlog,
+        vec![target_g.id.clone()],
+        "file:src/dep_h2.rs",
+    );
+    let unrelated = create_task_with_deps(
+        &owner.tasks,
+        "Related target",
+        TaskStatus::Done,
+        Vec::new(),
+        "file:src/related.rs",
+    );
+    let related = create_task_with_relations(
+        &owner.tasks,
+        "Related task",
+        TaskStatus::Backlog,
+        Vec::new(),
+        vec![TaskRelation {
+            relation_type: TaskRelationType::RelatedTo,
+            target: unrelated.id.clone(),
+            regression: None,
+        }],
+        "file:src/related_task.rs",
+    );
     // Warm the new rows so the published-window listing exercises the
     // override path rather than a cold-scan fallback.
     reader_tasks
         .query_task_rows(&default_filter, 50, None, TaskListHydration::EnvelopeOnly)
         .expect("warm index stamps for E/G");
-    let run_publish_window_listing =
-        |target_id: &str,
-         dependent_id: &str,
-         from: TaskStatus,
-         expect_ready: bool,
-         expect_status: TaskStatus| {
-            let writer = owner.boundary_with(FileLockOptions {
-                timeout: HANDSHAKE_TIMEOUT,
-                warn_after: HANDSHAKE_TIMEOUT,
-                record_shared_holders: true,
-                warn_held_after: Some(Duration::ZERO),
-                prefer_exclusive_waiters: true,
+    let run_publish_window_listing = |target_id: &str,
+                                      dependent_id: &str,
+                                      from: TaskStatus,
+                                      expect_ready: bool,
+                                      expect_status: TaskStatus,
+                                      blocking: bool| {
+        let writer = owner.boundary_with(FileLockOptions {
+            timeout: HANDSHAKE_TIMEOUT,
+            warn_after: HANDSHAKE_TIMEOUT,
+            record_shared_holders: true,
+            warn_held_after: Some(Duration::ZERO),
+            prefer_exclusive_waiters: true,
+        });
+        let task_id = target_id.to_string();
+        let (applying_tx, applying) = mpsc::channel();
+        let (allow_publish_tx, allow_publish) = mpsc::channel::<()>();
+        let (published_tx, published) = mpsc::channel::<()>();
+        let (allow_unlock_tx, allow_unlock) = mpsc::channel::<()>();
+        let committer = std::thread::spawn(move || {
+            slow_apply::set(move || {
+                applying_tx.send(()).expect("signal publish-window apply");
+                allow_publish
+                    .recv_timeout(HANDSHAKE_TIMEOUT)
+                    .expect("release publish-window apply to publish");
             });
-            let task_id = target_id.to_string();
-            let (applying_tx, applying) = mpsc::channel();
-            let (allow_publish_tx, allow_publish) = mpsc::channel::<()>();
-            let (published_tx, published) = mpsc::channel::<()>();
-            let (allow_unlock_tx, allow_unlock) = mpsc::channel::<()>();
-            let committer = std::thread::spawn(move || {
-                slow_apply::set(move || {
-                    applying_tx.send(()).expect("signal publish-window apply");
-                    allow_publish
-                        .recv_timeout(HANDSHAKE_TIMEOUT)
-                        .expect("release publish-window apply to publish");
-                });
-                publish_checkpoint::set(move || {
-                    published_tx
-                        .send(())
-                        .expect("signal publish-window published");
-                    allow_unlock
-                        .recv_timeout(HANDSHAKE_TIMEOUT)
-                        .expect("release publish-window bundle lock");
-                });
-                writer
-                    .commit_task_transition(&TaskCoordinationCommitParams {
-                        task_id,
-                        actor: "codex".into(),
-                        expected_status: vec![from],
-                        status: Some(TaskStatus::Archived),
-                        ..TaskCoordinationCommitParams::default()
-                    })
-                    .expect("archive in publish window")
+            publish_checkpoint::set(move || {
+                published_tx
+                    .send(())
+                    .expect("signal publish-window published");
+                allow_unlock
+                    .recv_timeout(HANDSHAKE_TIMEOUT)
+                    .expect("release publish-window bundle lock");
             });
-            applying
-                .recv_timeout(HANDSHAKE_TIMEOUT)
-                .expect("publish-window commit reaches apply");
-            // First compact variant runs with its selection before publication
-            // and its status lookup after, via deterministic checkpoints.
-            let (at_status_tx, at_status) = mpsc::channel::<()>();
-            let (proceed_tx, proceed) = mpsc::channel::<()>();
-            let (result_tx, result) =
-                mpsc::channel::<(TaskPage, u64, Vec<BTreeMap<String, String>>)>();
-            let reader_tasks_clone = Arc::clone(reader_tasks);
-            let backlog_filter_clone = backlog_filter.clone();
-            let reader = std::thread::spawn(move || {
-                listing_status_checkpoint::set(move || {
-                    at_status_tx
-                        .send(())
-                        .expect("signal listing at status lookup");
-                    proceed
-                        .recv_timeout(HANDSHAKE_TIMEOUT)
-                        .expect("release listing status lookup after publish");
-                });
-                let before =
-                    crate::boundary::v2_bundle::LISTING_BUNDLE_READS.with(std::cell::Cell::get);
-                let (page, events) = lock_events_observed(
-                    || {
-                        reader_tasks_clone
+            writer
+                .commit_task_transition(&TaskCoordinationCommitParams {
+                    task_id,
+                    actor: "codex".into(),
+                    expected_status: vec![from],
+                    status: Some(TaskStatus::Archived),
+                    ..TaskCoordinationCommitParams::default()
+                })
+                .expect("archive in publish window")
+        });
+        applying
+            .recv_timeout(HANDSHAKE_TIMEOUT)
+            .expect("publish-window commit reaches apply");
+        // First compact variant runs with its selection before publication
+        // and its status lookup after, via deterministic checkpoints.
+        let (at_status_tx, at_status) = mpsc::channel::<()>();
+        let (proceed_tx, proceed) = mpsc::channel::<()>();
+        let (result_tx, result) =
+            mpsc::channel::<(TaskPage, u64, Vec<BTreeMap<String, String>>, [usize; 3])>();
+        let reader_tasks_clone = Arc::clone(reader_tasks);
+        let measured_id = target_id.to_string();
+        let backlog_filter_clone = backlog_filter.clone();
+        let reader = std::thread::spawn(move || {
+            listing_status_checkpoint::clear_counts();
+            listing_status_checkpoint::set(move || {
+                at_status_tx
+                    .send(())
+                    .expect("signal listing at status lookup");
+                proceed
+                    .recv_timeout(HANDSHAKE_TIMEOUT)
+                    .expect("release listing status lookup after publish");
+            });
+            let before =
+                crate::boundary::v2_bundle::LISTING_BUNDLE_READS.with(std::cell::Cell::get);
+            let (page, events) = lock_events_observed(
+                || {
+                    reader_tasks_clone
                         .query_task_rows(
                             &backlog_filter_clone,
                             50,
@@ -1134,110 +1174,149 @@ fn assert_slow_commit_dependency_overlay(owner: &Owner, reader_tasks: &Arc<TaskV
                             TaskListHydration::EnvelopeOnly,
                         )
                         .expect("ready listing across publish")
-                    },
-                    |_| {},
-                );
-                let reads = crate::boundary::v2_bundle::LISTING_BUNDLE_READS
-                    .with(std::cell::Cell::get)
-                    - before;
-                result_tx
-                    .send((page, reads, events))
-                    .expect("return publish-window listing");
+                },
+                |_| {},
+            );
+            let reads = crate::boundary::v2_bundle::LISTING_BUNDLE_READS.with(std::cell::Cell::get)
+                - before;
+            result_tx
+                .send((
+                    page,
+                    reads,
+                    events,
+                    [
+                        listing_status_checkpoint::count(&measured_id, "override_probe"),
+                        listing_status_checkpoint::count(&measured_id, "events"),
+                        listing_status_checkpoint::count(&measured_id, "history"),
+                    ],
+                ))
+                .expect("return publish-window listing");
+        });
+        at_status
+            .recv_timeout(HANDSHAKE_TIMEOUT)
+            .expect("listing reaches status lookup before publish");
+        allow_publish_tx
+            .send(())
+            .expect("let writer publish history and index");
+        published
+            .recv_timeout(HANDSHAKE_TIMEOUT)
+            .expect("writer publishes while still holding the bundle lock");
+        proceed_tx
+            .send(())
+            .expect("let listing look up statuses after publish");
+        let (page, reads, events, counts) = result
+            .recv_timeout(HANDSHAKE_TIMEOUT)
+            .expect("publish-window listing finishes");
+        assert!(
+            !events.iter().any(|event| {
+                matches!(
+                    event.get("message").map(String::as_str),
+                    Some(WAITING_FOR_LOCK) | Some(WAITING_FOR_WRITER) | Some(INDEX_FALLBACK)
+                )
+            }),
+            "must neither wait on bundle lock/writer nor scan workspace: {events:?}"
+        );
+        assert_eq!(
+            reads, 0,
+            "compact listing across publish must read no bundles"
+        );
+        assert_eq!(
+            page.status_by_id.get(target_id),
+            Some(&expect_status),
+            "publish-window status projection"
+        );
+        assert_eq!(
+            page.items.iter().any(|row| row.task.id == dependent_id),
+            expect_ready,
+            "publish-window readiness"
+        );
+        assert_eq!(counts, if blocking { [1, 1, 0] } else { [0, 0, 0] });
+        reader.join().expect("publish-window reader finishes");
+        // Remaining compact variants run after publication while the writer
+        // still holds the lock, covering the post-publication start.
+        for variant in 1..4 {
+            listing_status_checkpoint::clear_counts();
+            let (page, reads) = measure(&|| {
+                let hydration = TaskListHydration::EnvelopeOnly;
+                match variant {
+                    1 => reader_tasks
+                        .query_task_row_pages(
+                            &[(backlog_filter.clone(), 50)],
+                            Some(&ready_residual),
+                            hydration,
+                        )
+                        .map(|mut pages| pages.pop().expect("one page")),
+                    2 => reader_tasks.observe_task_rows(
+                        &backlog_filter,
+                        50,
+                        Some(&ready_residual),
+                        hydration,
+                    ),
+                    _ => reader_tasks
+                        .observe_task_row_pages(
+                            &[(backlog_filter.clone(), 50)],
+                            Some(&ready_residual),
+                            hydration,
+                        )
+                        .map(|mut pages| pages.pop().expect("one page")),
+                }
+                .expect("ready listing after publish while locked")
             });
-            at_status
-                .recv_timeout(HANDSHAKE_TIMEOUT)
-                .expect("listing reaches status lookup before publish");
-            allow_publish_tx
-                .send(())
-                .expect("let writer publish history and index");
-            published
-                .recv_timeout(HANDSHAKE_TIMEOUT)
-                .expect("writer publishes while still holding the bundle lock");
-            proceed_tx
-                .send(())
-                .expect("let listing look up statuses after publish");
-            let (page, reads, events) = result
-                .recv_timeout(HANDSHAKE_TIMEOUT)
-                .expect("publish-window listing finishes");
-            assert!(
-                !events.iter().any(|event| {
-                    matches!(
-                        event.get("message").map(String::as_str),
-                        Some(WAITING_FOR_LOCK) | Some(WAITING_FOR_WRITER) | Some(INDEX_FALLBACK)
-                    )
-                }),
-                "must neither wait on bundle lock/writer nor scan workspace: {events:?}"
+            assert_eq!(
+                listing_status_checkpoint::count(target_id, "probe"),
+                usize::from(blocking)
             );
             assert_eq!(
+                listing_status_checkpoint::count(target_id, "events"),
+                usize::from(blocking)
+            );
+            assert_eq!(listing_status_checkpoint::count(target_id, "history"), 0);
+            assert_eq!(
                 reads, 0,
-                "compact listing across publish must read no bundles"
+                "compact listing after publish must read no bundles"
             );
             assert_eq!(
                 page.status_by_id.get(target_id),
                 Some(&expect_status),
-                "publish-window status projection"
+                "post-publish status projection"
             );
             assert_eq!(
                 page.items.iter().any(|row| row.task.id == dependent_id),
                 expect_ready,
-                "publish-window readiness"
+                "post-publish readiness"
             );
-            reader.join().expect("publish-window reader finishes");
-            // Remaining compact variants run after publication while the writer
-            // still holds the lock, covering the post-publication start.
-            for variant in 1..4 {
-                let (page, reads) = measure(&|| {
-                    let hydration = TaskListHydration::EnvelopeOnly;
-                    match variant {
-                        1 => reader_tasks
-                            .query_task_row_pages(
-                                &[(backlog_filter.clone(), 50)],
-                                Some(&ready_residual),
-                                hydration,
-                            )
-                            .map(|mut pages| pages.pop().expect("one page")),
-                        2 => reader_tasks.observe_task_rows(
-                            &backlog_filter,
-                            50,
-                            Some(&ready_residual),
-                            hydration,
-                        ),
-                        _ => reader_tasks
-                            .observe_task_row_pages(
-                                &[(backlog_filter.clone(), 50)],
-                                Some(&ready_residual),
-                                hydration,
-                            )
-                            .map(|mut pages| pages.pop().expect("one page")),
-                    }
-                    .expect("ready listing after publish while locked")
-                });
-                assert_eq!(
-                    reads, 0,
-                    "compact listing after publish must read no bundles"
-                );
-                assert_eq!(
-                    page.status_by_id.get(target_id),
-                    Some(&expect_status),
-                    "post-publish status projection"
-                );
-                assert_eq!(
-                    page.items.iter().any(|row| row.task.id == dependent_id),
-                    expect_ready,
-                    "post-publish readiness"
-                );
-            }
-            allow_unlock_tx
-                .send(())
-                .expect("release publish-window bundle lock");
-            committer.join().expect("publish-window committer finishes");
-        };
+        }
+        allow_unlock_tx
+            .send(())
+            .expect("release publish-window bundle lock");
+        committer.join().expect("publish-window committer finishes");
+        listing_status_checkpoint::clear_counts();
+        let page = reader_tasks
+            .query_task_rows(
+                &backlog_filter,
+                1,
+                Some(&ready_residual),
+                TaskListHydration::EnvelopeOnly,
+            )
+            .expect("one-row ready page after unlock");
+        assert_eq!(page.status_by_id.get(target_id), Some(&expect_status));
+        assert_eq!(
+            listing_status_checkpoint::count(target_id, "probe"),
+            usize::from(blocking)
+        );
+        assert_eq!(
+            listing_status_checkpoint::count(target_id, "history"),
+            usize::from(blocking)
+        );
+        assert_eq!(listing_status_checkpoint::count(target_id, "events"), 0);
+    };
     run_publish_window_listing(
         &target_e.id,
         &dependent_f.id,
         TaskStatus::Done,
         true,
         TaskStatus::Done,
+        true,
     );
     run_publish_window_listing(
         &target_g.id,
@@ -1245,6 +1324,28 @@ fn assert_slow_commit_dependency_overlay(owner: &Owner, reader_tasks: &Arc<TaskV
         TaskStatus::Backlog,
         false,
         TaskStatus::Archived,
+        true,
+    );
+    assert!(
+        !reader_tasks
+            .query_task_rows(
+                &backlog_filter,
+                50,
+                Some(&ready_residual),
+                TaskListHydration::EnvelopeOnly
+            )
+            .expect("shared dependency listing")
+            .items
+            .iter()
+            .any(|row| row.task.id == dependent_h2.id)
+    );
+    run_publish_window_listing(
+        &unrelated.id,
+        &related.id,
+        TaskStatus::Done,
+        true,
+        TaskStatus::Archived,
+        false,
     );
 
     // 3. Also verify slow commit C (Backlog -> InProgress) keeps D unready and
