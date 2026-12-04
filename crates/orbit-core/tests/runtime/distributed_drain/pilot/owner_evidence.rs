@@ -212,9 +212,8 @@ fn an_owner_scan_still_requires_an_independent_operator_handoff() {
 
 fn explicit_owner_host_criterion_cannot_admit_follower_with_empty_required_machine() {
     let mut pair = Pair::new(0);
-    let owner_criterion = "The paired timing protocol (cli, `task list`) is run on the \
-        ws_orbit owner host and its verdict and artifacts are attached; the timing is \
-        informational, not gating.";
+    let owner_criterion = "Run the candidate timing protocol on the workspace owner host \
+        against the deployed release as the baseline.";
     let owner_task = backlog_task_with_input(
         &pair.wire.owner,
         &pair.owner_repo,
