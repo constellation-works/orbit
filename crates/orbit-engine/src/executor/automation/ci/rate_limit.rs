@@ -19,7 +19,8 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
 use super::super::read_throttle::{read_not_before, rfc3339_ms};
-use super::query::{AuthStatus, CiQueries, LogScope, RemoteBranchHeads, RunLog};
+use super::query::{CiQueries, LogScope, RemoteBranchHeads, RunLog};
+use crate::executor::automation::github_host::AuthStatus;
 
 /// GitHub rate-limited the sweep's reads; the snapshot carries `rate_limit`
 /// with the time the sweep may read again.

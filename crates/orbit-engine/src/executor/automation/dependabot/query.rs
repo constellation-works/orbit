@@ -4,8 +4,7 @@ use orbit_tools::github_cli;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
-use super::super::ci::AuthStatus;
-use super::super::github_host::{auth_status, run_gh, run_gh_process};
+use crate::executor::automation::github_host::{AuthStatus, auth_status, run_gh, run_gh_process};
 
 #[derive(Debug)]
 pub(super) enum AlertQuery {

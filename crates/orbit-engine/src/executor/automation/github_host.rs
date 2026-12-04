@@ -8,10 +8,9 @@ use orbit_common::OrbitError;
 use orbit_common::security::redaction::{redact_all, redact_all_error};
 use orbit_exec::{EnvironmentMode, ExecRequest};
 use orbit_tools::{github_cli, github_quota};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
-use super::ci::AuthStatus;
 use super::input::{canonicalize_existing_dir, input_string_field};
 use super::vcs::git::gh_environment;
 use crate::context::HostEnvironment;
@@ -19,6 +18,32 @@ use crate::context::HostEnvironment;
 /// A GitHub client was absent or unauthenticated on this host, so no
 /// evidence was gathered. Never a clean bill of health.
 pub(super) const OUTCOME_CAPABILITY_UNAVAILABLE: &str = "capability_unavailable";
+
+/// Whether a GitHub CLI exists on this host and holds usable credentials.
+///
+/// Neither answer is an error: a host that cannot reach GitHub has to be able
+/// to report *that*, and an error return would be indistinguishable from the
+/// query itself being broken.
+#[derive(Debug, Clone)]
+pub(in crate::executor::automation) struct AuthStatus {
+    pub(in crate::executor::automation) available: bool,
+    pub(in crate::executor::automation) authenticated: bool,
+    pub(in crate::executor::automation) detail: String,
+}
+
+impl AuthStatus {
+    pub(in crate::executor::automation) fn usable(&self) -> bool {
+        self.available && self.authenticated
+    }
+
+    pub(in crate::executor::automation) fn to_json(&self) -> Value {
+        json!({
+            "available": self.available,
+            "authenticated": self.authenticated,
+            "detail": self.detail,
+        })
+    }
+}
 
 /// Query from the explicit checkout when supplied, otherwise the workspace
 /// repository root. Both resolve to the same remote.
