@@ -722,6 +722,7 @@
         "migrate/task/tests/archive.rs::packing_failure_preserves_destination_and_cleans_staging_file",
         "migrate/task/tests/git.rs::git_failure_redacts_remote_credentials_in_arguments",
         "migrate/task/tests/publish.rs::concurrent_losing_push_preserves_landed_evidence_across_failed_saves",
+        "migrate/task/tests/publish.rs::inspect_refuses_snapshot_entries_swapped_after_preopen_check",
         "repository/audit/v2/tests/read.rs::delayed_insert_during_tail_read_keeps_snapshot_ranks_and_the_newest_event",
         "repository/audit/v2/tests/read.rs::run_scoped_event_type_query_uses_run_index_instead_of_workspace_event_type_index",
         "repository/friction/tests/taxonomy.rs::edit_between_read_and_stamp_is_not_cached_under_the_new_stamp",

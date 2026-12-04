@@ -8,6 +8,15 @@ const PRIVATE_FILE_MODE: u32 = 0o600;
 #[cfg(unix)]
 const PRIVATE_DIR_MODE: u32 = 0o700;
 
+/// Structured reason that a private file path failed its final-component check.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PrivateFilePathRefusal {
+    /// The final path component is a symlink.
+    Symlink,
+    /// The final path component exists but is not a regular file.
+    NonRegularFile,
+}
+
 /// Why [`create_private_dir_chain`] refused a directory chain.
 #[derive(Debug)]
 pub enum PrivateDirError {
@@ -91,6 +100,50 @@ impl std::error::Error for PrivateDirError {
             _ => None,
         }
     }
+}
+
+#[derive(Debug)]
+struct PrivateFilePathRefusalError {
+    path: PathBuf,
+    refusal: PrivateFilePathRefusal,
+}
+
+impl std::fmt::Display for PrivateFilePathRefusalError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.refusal {
+            PrivateFilePathRefusal::Symlink => write!(
+                formatter,
+                "private file path must not be a symlink: {}",
+                self.path.display()
+            ),
+            PrivateFilePathRefusal::NonRegularFile => write!(
+                formatter,
+                "private file path must be a regular file: {}",
+                self.path.display()
+            ),
+        }
+    }
+}
+
+impl std::error::Error for PrivateFilePathRefusalError {}
+
+/// Returns the structured final-component refusal carried by a private-file
+/// open error, when path validation rejected a symlink or non-regular entry.
+pub fn private_file_path_refusal(error: &io::Error) -> Option<PrivateFilePathRefusal> {
+    error
+        .get_ref()?
+        .downcast_ref::<PrivateFilePathRefusalError>()
+        .map(|refusal| refusal.refusal)
+}
+
+fn private_file_path_refusal_error(path: &Path, refusal: PrivateFilePathRefusal) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidInput,
+        PrivateFilePathRefusalError {
+            path: path.to_path_buf(),
+            refusal,
+        },
+    )
 }
 
 /// Creates a directory tree for secret-bearing Orbit state.
@@ -298,21 +351,15 @@ fn validated_private_file_path(path: &Path) -> io::Result<PathBuf> {
 
     match fs::symlink_metadata(&canonical_path) {
         Ok(metadata) if metadata.file_type().is_symlink() => {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                format!(
-                    "private file path must not be a symlink: {}",
-                    path.display()
-                ),
+            return Err(private_file_path_refusal_error(
+                path,
+                PrivateFilePathRefusal::Symlink,
             ));
         }
         Ok(metadata) if !metadata.is_file() => {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                format!(
-                    "private file path must be a regular file: {}",
-                    path.display()
-                ),
+            return Err(private_file_path_refusal_error(
+                path,
+                PrivateFilePathRefusal::NonRegularFile,
             ));
         }
         Ok(_) => {}
