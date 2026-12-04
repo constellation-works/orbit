@@ -64,16 +64,9 @@ fn error_payload_for_surface(
         return payload.clone();
     }
     // One translation for every refusal: canonical dotted tool names become
-    // the advertised names, so no message needs its own phrase on a list.
-    let stored = advertise_tool_names_for_call(
-        &err.mcp_error_message_for_surface(surface),
-        canonical_names,
-        call,
-    )
-    .replace(
-        "`orbit_task_show` with `fields: [\"artifacts\"]`",
-        "`orbit_task_show` with `field: \"artifacts\"`",
-    );
+    // the advertised names.
+    let message = artifact_listing_remedy(&err.mcp_error_message_for_surface(surface), surface);
+    let stored = advertise_tool_names_for_call(&message, canonical_names, call);
     let reader = orbit_common::source_repair_reader_text(&stored);
     let shown = reader
         .as_ref()
@@ -86,4 +79,20 @@ fn error_payload_for_surface(
         fields.insert("detail".into(), json!(text.detail));
     }
     Value::Object(fields)
+}
+
+/// Rewrite the family refusal's listing remedy to this session's spelling
+/// before name translation. The remedy is not a quote of caller input, so the
+/// echo rule in [`advertise_tool_names_for_call`] must not be what decides it:
+/// a sent `path` of the same name would otherwise keep the dotted tool.
+fn artifact_listing_remedy(message: &str, surface: McpErrorSurface) -> String {
+    const REMEDY: &str = "`orbit.task.show` with `fields: [\"artifacts\"]`";
+    if surface.task_show {
+        message.replace(REMEDY, "`orbit_task_show` with `field: \"artifacts\"`")
+    } else {
+        message.replace(
+            &format!("to list task artifacts, use {REMEDY}"),
+            "ask an operator to list task artifacts",
+        )
+    }
 }
