@@ -35,7 +35,7 @@ Live task progress is in Orbit; this board records what the feature lead last se
 | [Symbol Risk Index](./symbol-risk-index/1_overview.md) | Daniel reviews this overview and 2_design.md; implementation tasks are filed after acceptance | claude |
 | [Task Risk](./task-risk/1_overview.md) | Review estimands and evidence prerequisites before authorizing implementation. | codex |
 
-### Shipped (40)
+### Shipped (41)
 
 | Feature | Next | Lead |
 | --- | --- | --- |
@@ -53,6 +53,7 @@ Live task progress is in Orbit; this board records what the feature lead last se
 | [Executors](./executors/1_overview.md) | — | claude |
 | [Federated MCP](./federated-mcp/1_overview.md) | — | grok |
 | [Fleet Notices](./fleet-notices/1_overview.md) | — | claude |
+| [Friction](./friction/1_overview.md) | — | codex |
 | [Granted Tools](./granted-tools/1_overview.md) | — | claude |
 | [Host onboarding](./host-onboarding/1_overview.md) | — | claude |
 | [Host Registry](./host-registry/1_overview.md) | — | codex |
