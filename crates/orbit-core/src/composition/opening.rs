@@ -12,8 +12,7 @@ use super::core::{Core, core_for_command, core_for_service};
 use crate::ActorIdentity;
 use crate::runtime::workspace::catalog::WorkspaceCatalog;
 use crate::runtime::{
-    HostLifetime, OrbitRuntime, OrbitRuntimeRoots, RuntimeKernel, WorkspaceRootHint,
-    WorkspaceRuntimeBinding,
+    OrbitRuntime, OrbitRuntimeRoots, RuntimeKernel, WorkspaceRootHint, WorkspaceRuntimeBinding,
 };
 
 /// One workspace the composition tier is opening.
@@ -76,7 +75,6 @@ impl Opening {
     pub fn bound(
         roots: &OrbitRuntimeRoots,
         binding: WorkspaceRuntimeBinding,
-        host_lifetime: HostLifetime,
         task_prefix: Option<&str>,
     ) -> Result<Self, OrbitError> {
         OrbitRuntime::from_resolved_roots_with_binding_for_task_prefix(
@@ -84,7 +82,6 @@ impl Opening {
             &roots.shared_root,
             &roots.local_root,
             binding,
-            host_lifetime,
             task_prefix,
         )
         .map(Self::of)

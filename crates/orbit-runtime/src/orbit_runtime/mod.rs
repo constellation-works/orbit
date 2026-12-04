@@ -96,11 +96,3 @@ pub struct OrbitRuntimeRoots {
     pub shared_root: PathBuf,
     pub local_root: PathBuf,
 }
-
-/// Whether the constructing process retains this runtime past a single command.
-///
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HostLifetime {
-    ShortLived,
-    LongLived,
-}

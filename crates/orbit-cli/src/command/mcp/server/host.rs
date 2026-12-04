@@ -10,7 +10,6 @@ use orbit_core::app::plugin::{
     HostPluginMcpCache, HostPluginMcpSurface, execute_global_plugin_tool,
 };
 use orbit_core::app::resident::route_resident_delivery_recovery_to_broker;
-use orbit_core::app::run::HostLifetime;
 use orbit_core::app::tool::{
     GlobalAuditStoreCache, GlobalToolCall, ToolEntryPoint,
     execute_global_in_process_tool_dispatch_with_audit_writer,
@@ -501,7 +500,6 @@ impl ServerMcpHost {
                     &self.global_root,
                     &selected.workspace,
                     &selected.checkout,
-                    HostLifetime::LongLived,
                 )?;
                 tracing::debug!(
                     target: RUNTIME_OPEN_LOG_TARGET,
