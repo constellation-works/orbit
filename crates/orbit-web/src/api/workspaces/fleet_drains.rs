@@ -2,7 +2,7 @@
 
 use axum::extract::State;
 use axum::response::{IntoResponse, Json, Response};
-use orbit_core::app::run::Command as RunCommand;
+use orbit_core::app::drain;
 use orbit_core::app::workspace::FleetReadinessFacts;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashSet};
@@ -25,7 +25,7 @@ pub(in crate::api) async fn list_fleet_drains(State(state): State<DashboardState
             .iter()
             .filter(|entry| entry.active)
             .find_map(|entry| pinned.runtime_for(&entry.id).ok())
-            .and_then(|runtime| run_read(&runtime, RunCommand::fleet_readiness_facts()).ok())
+            .and_then(|runtime| run_read(&runtime, drain::fleet_readiness_facts()).ok())
             .unwrap_or_default();
         // One readiness snapshot per workspace, computed concurrently: the
         // row order stays the pinned entries' order.
@@ -67,8 +67,7 @@ fn fleet_drain_row(
             .runtime_for(&entry.id)
             .map_err(|error| orbit_common::OrbitError::Execution(format!("{error:?}")))
             .and_then(|runtime| {
-                let (payload, owner_machine) =
-                    run_read(&runtime, RunCommand::fleet_readiness(facts))?;
+                let (payload, owner_machine) = run_read(&runtime, drain::fleet_readiness(facts))?;
                 let mut payload = payload?;
                 payload["owner_machine_id"] = json!(owner_machine);
                 Ok(payload)

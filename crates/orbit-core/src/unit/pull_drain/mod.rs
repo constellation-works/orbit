@@ -21,9 +21,10 @@ pub(crate) use drain::{
 };
 pub(crate) use job_port::JobPort;
 pub(crate) use refill::{crew_window, pull_refill};
-pub use settle::{
-    deliver_recorded_pull_settlements, pending_pull_settlements, settle_orphaned_pulls,
-};
+pub use settle::{deliver_recorded_pull_settlements, pending_pull_settlements};
+
+#[cfg(feature = "test-support")]
+pub use settle::settle_orphaned_pulls;
 
 #[cfg(test)]
 mod tests;

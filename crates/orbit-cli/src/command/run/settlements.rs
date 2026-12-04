@@ -1,6 +1,7 @@
 use clap::Args;
 use orbit_core::Core;
-use orbit_core::app::run::{Command, exec};
+use orbit_core::app::drain;
+use orbit_core::app::run::exec;
 use serde_json::json;
 
 use super::format::summarize_error_message;
@@ -43,7 +44,7 @@ pub struct RunSettlementsArgs {
 impl ExecuteCore for RunSettlementsArgs {
     fn execute(self, core: &Core) -> CommandOut {
         let since = self.since.as_deref().map(parse_since).transpose()?;
-        let settlements = exec(core, Command::settlements(since, !self.no_reconcile))?.value;
+        let settlements = exec(core, drain::settlements(since, !self.no_reconcile))?.value;
         let doc = json!({ "settlements": settlements });
 
         use crate::output::common::table::{Column, Table};

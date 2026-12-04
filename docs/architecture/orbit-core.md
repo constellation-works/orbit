@@ -51,6 +51,7 @@ Names lists, in declared order, every app an app or frame module names today in 
 | `unit::backlog_forecast` | unit | chain rules |
 | `unit::sweep_filing` | unit | chain rules |
 | `unit::landing` | unit | chain rules |
+| `drain` | composing | `run` |
 | `notice` | composing | `task`, `automation` |
 | `evolution` | composing | `task` |
 | `codebase` | composing | `task`, `run`, `review` |
@@ -74,7 +75,7 @@ Names lists, in declared order, every app an app or frame module names today in 
 
 ## Main modules and types
 
-`application` (`contracts`, `task_bundle`, `tag_instructions` and other modules awaiting their move), `unit` (admission, backlog_forecast, crew_pool, distributed, landing, managed_asset, pull_drain, sweep_filing, workspace_auto), `app` (`agent`, `attention`, `audit`, `auto_task`, `automation`, `codebase`, `config`, `crew_memory`, `doctor`, `evolution`, `experiment`, `friction`, `gc`, `host`, `lease`, `notice`, `plugin`, `remote_command`, `resident`, `review`, `routine`, `run`, `search`, `skill`, `task`, `tool`, `update`, `workspace`), `adapter`, `composition` (`Core` in `crates/orbit-core/src/composition/core.rs`), `bootstrap`, `runtime` (`OrbitRuntime` in `crates/orbit-core/src/runtime/mod.rs`). See ``crates/orbit-core/src/lib.rs``.
+`application` (`contracts`, `task_bundle`, `tag_instructions` and other modules awaiting their move), `unit` (admission, backlog_forecast, crew_pool, distributed, landing, managed_asset, pull_drain, sweep_filing, workspace_auto), `app` (`agent`, `attention`, `audit`, `auto_task`, `automation`, `codebase`, `config`, `crew_memory`, `doctor`, `drain`, `evolution`, `experiment`, `friction`, `gc`, `host`, `lease`, `notice`, `plugin`, `remote_command`, `resident`, `review`, `routine`, `run`, `search`, `skill`, `task`, `tool`, `update`, `workspace`), `adapter`, `composition` (`Core` in `crates/orbit-core/src/composition/core.rs`), `bootstrap`, `runtime` (`OrbitRuntime` in `crates/orbit-core/src/runtime/mod.rs`). See ``crates/orbit-core/src/lib.rs``.
 
 ## Public face
 

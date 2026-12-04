@@ -19,6 +19,7 @@ use orbit_types::workflow::{JobRun, JobRunTrigger};
 use serde_json::Value;
 
 use super::{Command, Operation, TaskAutoFixError};
+use crate::PipelineInvokeResult;
 use crate::app::run::ScriptGrantOverview;
 use crate::app::run::{EscalationTriageSubmitError, TaskPilotSubmission, TaskPilotSubmitError};
 use crate::app::task::TerminalTaskDates;
@@ -28,11 +29,9 @@ use crate::runtime::audit::run::RunAuditStep;
 use crate::runtime::engine::ConfiguredCrewRegistryProjection;
 use crate::runtime::engine::{FirstImplementEdits, OrchestratorInvocationMetrics};
 use crate::runtime::host_resource::HostResourceMonitor;
-use crate::runtime::host_resource::accuracy::{AccuracySelection, ForecastAccuracy};
 use crate::runtime::host_resource::forecast::HostCapacity;
 use crate::runtime::host_resource::profile::ProfileSet;
 use crate::runtime::run::cost::InvocationSpend;
-use crate::{BacklogForecastHistory, FleetReadinessFacts, OrbitError, PipelineInvokeResult};
 
 /// Define dashboard read commands: each is a constructor on the `Command`
 /// whose result it names, running `$body` over the bound runtime.
@@ -94,12 +93,6 @@ dashboard_reads! {
     /// One run's change stamp.
     state_stamp(run_id: &'a str) -> Option<RunStateStamp> = "state-stamp",
         |rt| rt.run_state_stamp(run_id);
-    /// The keys whose change means an executor's readiness changed.
-    executor_readiness_keys() -> Vec<String> = "executor-readiness-keys",
-        |rt| crate::unit::workspace_auto::executor_readiness_change_keys(rt);
-    /// The phase of the workspace's drain.
-    drain_phase() -> &'static str = "drain-phase",
-        |rt| crate::unit::workspace_auto::workspace_drain_phase(rt);
 }
 
 dashboard_reads! {
@@ -166,22 +159,6 @@ dashboard_reads! {
     /// The directory holding the audit trail's blobs.
     audit_blob_root() -> PathBuf = "audit-blob-root",
         |rt| Ok(rt.data_root().join("state").join("audit").join("blobs"));
-    /// The backlog forecast.
-    backlog_forecast(
-        history: BacklogForecastHistory,
-        concurrency: Option<u32>,
-        arrivals: Option<&'a str>,
-        refresh: bool,
-    ) -> Value = "backlog-forecast",
-        |rt| {
-            crate::unit::backlog_forecast::serve_backlog_forecast(
-                rt,
-                history,
-                concurrency,
-                arrivals,
-                refresh,
-            )
-        };
     /// When each terminal task reached its terminal status.
     task_terminal_dates(since: Option<DateTime<Utc>>) -> TerminalTaskDates = "task-terminal-dates",
         |rt| task::task_terminal_dates(rt, since);
@@ -251,10 +228,6 @@ dashboard_reads! {
     /// The auto-concurrency settings.
     auto_concurrency_settings() -> AutoConcurrencySettings = "auto-concurrency-settings",
         |rt| Ok(rt.auto_concurrency_settings());
-    /// The forecast's accuracy over a selection, reported at `report_at`.
-    forecast_accuracy(selection: AccuracySelection, report_at: DateTime<Utc>) -> ForecastAccuracy
-        = "forecast-accuracy",
-        |rt| crate::unit::workspace_auto::forecast_accuracy_selected(rt, selection, report_at);
     /// The host's capacity, when it was probed.
     host_capacity() -> Option<HostCapacity> = "host-capacity",
         |rt| Ok(rt.host_capacity());
@@ -270,17 +243,6 @@ dashboard_reads! {
     /// The keys of the active task reservations.
     task_reservation_keys() -> Vec<String> = "task-reservation-keys",
         |rt| rt.active_task_reservation_keys();
-    /// The facts fleet readiness is judged from.
-    fleet_readiness_facts() -> FleetReadinessFacts = "fleet-readiness-facts",
-        |rt| Ok(crate::unit::workspace_auto::fleet_readiness_facts(rt));
-    /// This workspace's fleet readiness under `facts`, and the machine that
-    /// owns it when this checkout is a replica.
-    fleet_readiness(facts: &'a FleetReadinessFacts) -> (Result<Value, OrbitError>, Option<String>)
-        = "fleet-readiness",
-        |rt| Ok((
-            crate::unit::workspace_auto::workspace_fleet_readiness(rt, facts),
-            rt.replica_owner_machine().map(str::to_string),
-        ));
     /// Whether the workspace grants leases.
     leases_enabled() -> bool = "leases-enabled",
         |rt| Ok(rt.leases_enabled());

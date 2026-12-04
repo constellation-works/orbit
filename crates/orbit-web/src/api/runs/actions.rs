@@ -4,8 +4,7 @@ use axum::extract::{Query, State};
 use axum::response::{IntoResponse, Json, Response};
 use orbit_common::protocol::tool_input::parse_duration_seconds;
 use orbit_core::Core;
-use orbit_core::app::run::PullStartOptionsSupplied;
-use orbit_core::app::run::WorkspacePullRequest;
+use orbit_core::app::drain::{self, PullStartOptionsSupplied, WorkspacePullRequest};
 use orbit_core::app::run::{AutoDrainSubmissionProfile, ShipSubmissionProfile};
 use orbit_core::app::run::{Command, exec};
 use orbit_types::workflow::{JobRunTrigger, ReviewLayer};
@@ -419,7 +418,7 @@ fn pull_drain_start(
     let selector = orbit_cmd::hosts::pull_selector(global_root, body.host.as_deref(), pull)?;
     let receipt = exec(
         core,
-        Command::pull(
+        drain::pull(
             WorkspacePullRequest {
                 selector: &selector,
                 for_seconds,
@@ -525,7 +524,7 @@ pub(in crate::api) async fn auto_drain_readiness(
     match blocking("auto-drain readiness", move || {
         exec(
             &core,
-            Command::dashboard_readiness(
+            drain::dashboard_readiness(
                 &task_ids,
                 also_task_ids.first().map(String::as_str),
                 query.concurrency,

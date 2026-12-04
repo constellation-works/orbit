@@ -6,8 +6,9 @@
 //! `orbit tool run` reach the same application entry points, so the two
 //! surfaces cannot drift into different lifecycle checks.
 
-use super::{Command, Operation};
 use crate::OrbitRuntime;
+use crate::app::exec::Operation;
+use crate::app::run::Command;
 use crate::unit::distributed::DeclaredCallerContract;
 use orbit_common::OrbitError;
 use orbit_common::governance::drain::DrainVerb;
@@ -18,12 +19,15 @@ use orbit_store::contract::{
 use orbit_types::tool::ToolSessionContext;
 use serde_json::Value;
 
-impl<'a> Command<'a, Value> {
-    pub(crate) fn drain(session: &'a ToolSessionContext, verb: DrainVerb, input: Value) -> Self {
-        Self::new(Operation::of(verb, &input), move |core| {
-            dispatch(core.runtime(), session, verb, input)
-        })
-    }
+/// The run command for one drain operation of the owner surface.
+pub(crate) fn tool<'a>(
+    session: &'a ToolSessionContext,
+    verb: DrainVerb,
+    input: Value,
+) -> Command<'a, Value> {
+    Command::new(Operation::of(verb, &input), move |core| {
+        dispatch(core.runtime(), session, verb, input)
+    })
 }
 
 /// Run a drain operation. Compatibility precedes validation, including for

@@ -1,4 +1,5 @@
-//! Run commands and their typed results. Only this module and its flows can
+//! Run commands and their typed results. Only this module, its flows and
+//! `app::drain`, whose commands compose the drain units above this app, can
 //! construct a command, pairing its operation with the work it authorizes.
 //!
 //! Tier: core. Names: task.
@@ -43,8 +44,6 @@ mod dashboard;
 mod dashboard_drain;
 
 mod detail;
-
-mod drain;
 
 mod failure;
 
@@ -153,7 +152,6 @@ pub(crate) use delivery_attention::{
 };
 #[cfg(not(feature = "test-support"))]
 pub(crate) use delivery_attention::{delivery_attention, delivery_attention_map};
-pub(crate) use drain::prepare_input;
 pub(crate) use drain_leaf_port::JobDrainLeafPort;
 pub(crate) use drain_port::{JobDrainPort, JobPullSettlementPort};
 pub use exec::V2JobRunResult;
@@ -344,11 +342,6 @@ pub use crate::application::contracts::{
 };
 pub use crate::application::workflow::{CompletionPolicy, ShipMode, resolved_ship_mode};
 pub use crate::unit::crew_pool::TaskCrewBackfill;
-pub use crate::unit::distributed::{
-    FollowerRunObserver, LeafHydrationOutcome, LeafHydrationRequest, PULL_START_CONFLICT_ARG_IDS,
-    PULL_START_HOST_REQUIRES_ARG_ID, PullStartOptionsSupplied, WorkspacePullRequest,
-    pull_start_review_refusal,
-};
 pub use orbit_runtime::HostLifetime;
 pub use orbit_runtime::audit::run::{
     AuditStepOutcome, RunAuditEvent, RunAuditStep, RunProviderProcess, RunScriptExecution,
@@ -430,7 +423,10 @@ pub struct Command<'a, T> {
 }
 
 impl<'a, T> Command<'a, T> {
-    fn new(operation: Operation, flow: impl FnOnce(&Core) -> Result<T, Error> + 'a) -> Self {
+    pub(crate) fn new(
+        operation: Operation,
+        flow: impl FnOnce(&Core) -> Result<T, Error> + 'a,
+    ) -> Self {
         Self {
             operation,
             flow: Box::new(move |core| {
