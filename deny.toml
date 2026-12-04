@@ -52,6 +52,7 @@ allow = [
     "Zlib",              # foldhash
     "Unicode-3.0",       # icu_* / unicode-ident
     "CC0-1.0",           # notify (public-domain dedication)
+    "MIT-0",             # borrow-or-share via jsonschema -> referencing -> fluent-uri
     # Weak/file-level copyleft — acceptable because we consume these crates
     # unmodified and do not redistribute modified sources. Deliberate policy
     # decisions; flag in review if the set grows.
