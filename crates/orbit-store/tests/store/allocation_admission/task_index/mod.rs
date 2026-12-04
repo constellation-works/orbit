@@ -482,6 +482,154 @@ fn observation_reads_a_stale_row_from_its_bundle_without_scanning_the_workspace(
     );
 }
 
+/// ORB-31415: when one task's index row disagrees with its envelope, a
+/// coordinated listing (`orbit task list` / `orbit.task.list`) must return the
+/// same rows, order and totals as a clean index while reading at most the
+/// disagreeing bundle rather than scanning the whole workspace.
+#[test]
+fn coordinated_listing_reads_a_stale_row_from_its_bundle_without_scanning_the_workspace() {
+    const CLOSED: usize = 200;
+    const OPEN: usize = 5;
+    if !allocation_admission_isolated(
+        "task_index::coordinated_listing_reads_a_stale_row_from_its_bundle_without_scanning_the_workspace",
+    ) {
+        return;
+    }
+    let root = TempDir::new().unwrap();
+    let owner = Coordinated::open(root.path());
+    let open = (0..OPEN)
+        .map(|index| {
+            owner.create_task_with_status(
+                &format!("Open {index}"),
+                &["src/lib.rs"],
+                TaskStatus::Backlog,
+                None,
+            )
+        })
+        .collect::<Vec<_>>();
+    for index in 0..CLOSED {
+        owner.create_task_with_status(
+            &format!("Closed {index}"),
+            &["src/lib.rs"],
+            TaskStatus::Done,
+            None,
+        );
+    }
+    let default_filter = TaskListFilter {
+        terminal_last: true,
+        ..TaskListFilter::default()
+    };
+    let backlog_filter = TaskListFilter {
+        statuses: Some(vec![TaskStatus::Backlog]),
+        ..TaskListFilter::default()
+    };
+    let tasks = &owner.backends.task.task;
+    let clean_default = tasks
+        .query_task_rows(&default_filter, 50, None, TaskListHydration::EnvelopeOnly)
+        .unwrap();
+    let clean_backlog = tasks
+        .query_task_rows(&backlog_filter, 50, None, TaskListHydration::EnvelopeOnly)
+        .unwrap();
+    let clean_full = tasks
+        .query_task_rows(&default_filter, 10, None, TaskListHydration::Full)
+        .unwrap();
+
+    let ids_of = |page: &orbit_store::contract::TaskPage| {
+        page.items
+            .iter()
+            .map(|row| row.task.id.clone())
+            .collect::<Vec<_>>()
+    };
+
+    let stale = &open[OPEN / 2].id;
+    let sql = rusqlite::Connection::open(task_registry_path(root.path())).unwrap();
+    let bundle_reads = |op: &dyn Fn() -> orbit_store::contract::TaskPage| {
+        let before = orbit_store::test_support::listing_bundle_reads();
+        let page = op();
+        (
+            page,
+            orbit_store::test_support::listing_bundle_reads() - before,
+        )
+    };
+
+    // 1. Default listing (`terminal_last: true`, compact): reads only the 1 stale bundle.
+    sql.execute(
+        "UPDATE task_bundle_index SET status = 'done' WHERE task_id = ?1",
+        [stale],
+    )
+    .unwrap();
+    let (page, reads) = bundle_reads(&|| {
+        tasks
+            .query_task_rows(&default_filter, 50, None, TaskListHydration::EnvelopeOnly)
+            .unwrap()
+    });
+    assert_eq!(
+        reads,
+        1,
+        "default listing must read only the 1 stale bundle, not all {} tasks",
+        OPEN + CLOSED
+    );
+    assert_eq!(ids_of(&page), ids_of(&clean_default));
+    assert_eq!(page.total, clean_default.total);
+    assert_eq!(
+        page.total_without_cursor,
+        clean_default.total_without_cursor
+    );
+
+    // 2. `--status backlog` listing: reads only the 1 stale bundle after making it stale again.
+    sql.execute(
+        "UPDATE task_bundle_index SET status = 'done' WHERE task_id = ?1",
+        [stale],
+    )
+    .unwrap();
+    let (page, reads) = bundle_reads(&|| {
+        tasks
+            .query_task_rows(&backlog_filter, 50, None, TaskListHydration::EnvelopeOnly)
+            .unwrap()
+    });
+    assert_eq!(
+        reads,
+        1,
+        "status-filtered listing must read only the 1 stale bundle, not all {} tasks",
+        OPEN + CLOSED
+    );
+    assert_eq!(ids_of(&page), ids_of(&clean_backlog));
+    assert_eq!(page.total, clean_backlog.total);
+    assert_eq!(
+        page.total_without_cursor,
+        clean_backlog.total_without_cursor
+    );
+
+    // 3. Full hydration (`orbit task list` CLI shape, limit 10): reads 1 stale
+    // bundle + at most 10 page rows.
+    sql.execute(
+        "UPDATE task_bundle_index SET status = 'done' WHERE task_id = ?1",
+        [stale],
+    )
+    .unwrap();
+    let (page, reads) = bundle_reads(&|| {
+        tasks
+            .query_task_rows(&default_filter, 10, None, TaskListHydration::Full)
+            .unwrap()
+    });
+    assert!(
+        reads <= 1 + 10,
+        "full-hydrated listing must read at most the stale bundle plus the 10 page rows, got {reads}"
+    );
+    assert_eq!(ids_of(&page), ids_of(&clean_full));
+    assert_eq!(page.total, clean_full.total);
+    assert_eq!(
+        sql.query_row(
+            "SELECT status FROM task_bundle_index WHERE task_id = ?1",
+            [stale],
+            |row| row.get::<_, String>(0)
+        )
+        .unwrap(),
+        "backlog",
+        "partial repair restored the stale index row"
+    );
+}
+
 /// A restored envelope can move a child without changing scalar metadata.
 /// Both observation and repair must find it before narrowing by parent.
 #[test]
