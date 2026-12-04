@@ -306,7 +306,6 @@ pub(crate) use app::run::{
 pub(crate) use app::run::{
     DrainAdmissionsStopRequest, DrainWindowExtensionRequest, DrainWorkerLimitRequest,
 };
-pub(crate) use app::search::{GlobalSearchKind, SearchRequest, SearchRequestProfile};
 pub(crate) use application::contracts::DrainEntryPoint;
 pub(crate) use application::workflow::{
     CompletionPolicy, ShipMode, find_workflow, resolved_ship_mode,
@@ -317,7 +316,6 @@ pub(crate) use orbit_runtime::context::ActorIdentity;
 pub(crate) use orbit_store::V2AuditEventFilter;
 pub(crate) use orbit_store::skill_store as skill_catalog;
 pub(crate) use orbit_types::task::{DEFAULT_TASK_LIST_LIMIT, Task, TaskStatus};
-pub(crate) use orbit_types::telemetry::incident::FailureIncidentReport;
 pub(crate) use orbit_types::workflow::{JobRun, JobRunState, JobRunStep};
 pub(crate) use runtime::OrbitRuntime;
 pub(crate) use runtime::engine::ResolvedCrewProjection;

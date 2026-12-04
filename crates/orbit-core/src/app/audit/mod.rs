@@ -1,5 +1,5 @@
 //! The audit app: `orbit audit`, `orbit log tail`, and the dashboard's audit
-//! listing, summary and denial read models.
+//! listing, summary, incident and denial read models.
 //!
 //! Tier: composing. Names: run.
 
@@ -13,41 +13,39 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_common::protocol::tool_input::{parse_duration_seconds, parse_since_with};
-use orbit_store::contract::AuditEventFilter;
+use orbit_store::contract::{AuditEventFilter, FailureIncidentQuery};
+use orbit_types::telemetry::incident::FailureIncidentReport;
 use orbit_types::telemetry::{AuditEvent, AuditEventStatus, AuditStats};
 use orbit_types::workflow::activity_job::V2_DENIAL_EVENT_TYPES;
 
 use super::exec::{self, App, Operation};
 use crate::Core;
+
+#[cfg(not(feature = "test-support"))]
+pub(crate) use event::list_audit_events_filtered;
 pub use event::{
     AuditListingColumns, AuditListingExactIds, AuditListingHttpWindow, AuditListingPage,
     AuditListingPredicates, AuditListingProfile, AuditPolicyDenialStats,
 };
-#[cfg(feature = "test-support")]
-#[doc(hidden)]
-pub use event::{
-    audit_denials_by_operation, audit_event_count, audit_event_stats, audit_failure_incidents,
-    audit_policy_denial_stats, list_audit_events, list_audit_events_by_ids,
-    list_audit_events_filtered, list_audit_events_with_kind,
-};
-#[cfg(not(feature = "test-support"))]
-pub(crate) use event::{
-    audit_event_count, audit_failure_incidents, list_audit_events_by_ids,
-    list_audit_events_filtered,
-};
 pub use orbit_store::contract::V2AuditEventRow;
 pub use summary::{AuditSummary, AuditToolDuration};
-
-#[cfg(feature = "test-support")]
-#[doc(hidden)]
-pub use super::exec::record_audit_event;
-
 // Surface re-exports: what the CLI, dashboard and composition name from this subject.
 pub use orbit_runtime::context::ActorIdentity;
 pub use orbit_store::contract::V2AuditEventFilter;
 pub use orbit_store::{
     AuditToolAggregate, AuditToolModelAggregate, InvocationInsertParams, InvocationQuery,
     InvocationRecord,
+};
+
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use super::exec::record_audit_event;
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use event::{
+    audit_denials_by_operation, audit_event_count, audit_event_stats, audit_failure_incidents,
+    audit_policy_denial_stats, list_audit_events, list_audit_events_by_ids,
+    list_audit_events_filtered, list_audit_events_with_kind,
 };
 
 /// One audit event plus its application callback rows when it is an
@@ -128,6 +126,10 @@ pub enum Command {
         /// Maximum rows fetched per store query.
         scan_limit: usize,
     },
+    /// Group failure incidents and count all audit events in the same window.
+    FailureIncidents(FailureIncidentQuery),
+    /// Look up an unscoped audit event by its row ID.
+    EventById(i64),
     /// Resolve the unified JSONL log feed path for `orbit log tail`.
     LogTail {
         /// Explicit `--path` override, if supplied.
@@ -181,6 +183,13 @@ pub enum Outcome {
     Summary(Box<AuditSummary>),
     /// Dashboard denials read model.
     Denials(Box<AuditDenialsData>),
+    /// Grouped failure incidents and the count of all audit events in the window.
+    FailureIncidents {
+        report: FailureIncidentReport,
+        total_events: i64,
+    },
+    /// The rows matching the requested audit event ID.
+    Events(Vec<AuditEvent>),
     /// Admitted log-tail session whose audit row completes when the stream ends.
     LogTail(Box<LogTailSession>),
 }
@@ -233,6 +242,8 @@ impl App for AuditApp {
             Command::Denials { .. } => {
                 Operation::command("audit", "denials").without_invocation_audit()
             }
+            Command::FailureIncidents(_) => Operation::dashboard_read("audit", "failure-incidents"),
+            Command::EventById(_) => Operation::dashboard_read("audit", "event-by-id"),
             Command::LogTail { .. } => {
                 unreachable!("log tail uses stream admission")
             }
@@ -334,6 +345,13 @@ impl App for AuditApp {
                     sqlite_events,
                     policy_decisions,
                 }))
+            }
+            Command::FailureIncidents(query) => Outcome::FailureIncidents {
+                report: event::audit_failure_incidents(runtime, &query)?,
+                total_events: event::audit_event_count(runtime, query.since)?,
+            },
+            Command::EventById(id) => {
+                Outcome::Events(event::list_audit_events_by_ids(runtime, &[id], None)?)
             }
             Command::LogTail { .. } => unreachable!("log tail uses stream admission"),
         })

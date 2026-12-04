@@ -4,8 +4,9 @@
 //! and the higher app implementing it. Each binding exposes the implementor
 //! under its port name and asserts at compile time that it satisfies the trait.
 
+use orbit_engine::WorktreeGcResult;
+
 use crate::app::automation::{AutomationAutoTaskPort, AutomationBoardPort, AutomationReviewPort};
-use crate::app::codebase;
 use crate::app::crew_memory::CrewMemoryExperimentPort;
 use crate::app::resident::ResidentRoutineStatusPort;
 use crate::app::review::{
@@ -13,18 +14,20 @@ use crate::app::review::{
 };
 use crate::app::run::{
     JobAdmissionPort, JobAutoConcurrencyPort, JobAutoTaskPort, JobAutomationPort, JobDrainLeafPort,
-    JobDrainPort, JobExperimentPort, JobPullSettlementPort, ReviewAdmissionHook,
+    JobDrainPort, JobExperimentPort, JobGcPort, JobPullSettlementPort, ReviewAdmissionHook,
 };
 use crate::app::task::{
     TaskAutomationPort, TaskCodebasePort, TaskDistributedPort, TaskEvolutionPort,
     TaskExperimentPort, TaskNoticePort, TaskPluginApplyPort, TaskResidentPort, TaskReviewPort,
     TaskSweepFilingPort, TaskWorkspaceAutoPort,
 };
+use crate::app::{codebase, gc};
 use crate::application::tag_instructions::TagInstructionExperimentPort;
 use crate::unit::distributed::{
     DistributedAdmissionPort, DistributedAutoTaskPort, DistributedExperimentPort,
 };
 use crate::unit::landing;
+use crate::{OrbitError, OrbitRuntime};
 
 pub(crate) use super::auto_task::{
     AutomationPort as AutomationAutoTask, DistributedPort as DistributedAutoTask,
@@ -160,6 +163,22 @@ impl ResidentRoutineStatusPort for ResidentRoutineStatus<'_> {
 impl ReviewLandingDispatchPort for ReviewLandingDispatch<'_> {
     fn dispatch_recorded_landing_authority(&self) {
         landing::dispatch_recorded_authority(self.0);
+    }
+}
+
+/// Binds run lifecycle hooks to the worktree collector in `gc`.
+pub(crate) struct JobGc<'a>(pub(crate) &'a OrbitRuntime);
+
+impl JobGcPort for JobGc<'_> {
+    fn reclaim_worktrees_on_admission(&self) {
+        gc::reclaim_worktrees_on_admission(self.0);
+    }
+
+    fn cleanup_delivered_worktree(
+        &self,
+        run_id: &str,
+    ) -> Result<Option<WorktreeGcResult>, OrbitError> {
+        gc::cleanup_delivered_worktree(self.0, run_id)
     }
 }
 

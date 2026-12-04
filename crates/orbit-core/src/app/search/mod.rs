@@ -43,13 +43,12 @@ use serde_json::Value;
 
 use super::exec::{self, App, Operation};
 use super::tool_call;
-pub use super::tool_call::Input;
 use crate::Core;
 use merge::merge_round_robin;
-pub(crate) use model::{
-    GlobalSearchHit, GlobalSearchMode, GlobalSearchResponse, whitespace_query_note,
-};
-pub use model::{GlobalSearchKind, GlobalSearchParams};
+
+pub use super::tool_call::Input;
+pub(crate) use model::{GlobalSearchHit, GlobalSearchMode, whitespace_query_note};
+pub use model::{GlobalSearchKind, GlobalSearchParams, GlobalSearchResponse};
 pub(crate) use request::search_with_profile;
 // Surface re-exports: what the CLI, dashboard and composition name from this subject.
 pub use request::{SearchRequest, SearchRequestProfile};
@@ -72,6 +71,8 @@ pub enum Command {
     /// Rebuild the task search index from the task store. The fields are the
     /// query flags the invocation carried, which name its audit row.
     Reindex(Input),
+    /// Search using the dashboard's HTTP request profile.
+    DashboardSearch(SearchRequest),
 }
 
 /// What a command produced.
@@ -80,6 +81,8 @@ pub enum Outcome {
     Value(Value),
     /// What the rebuilt index holds.
     Reindexed(SearchIndexStats),
+    /// The dashboard's search response.
+    DashboardSearch(GlobalSearchResponse),
 }
 
 impl Outcome {
@@ -88,6 +91,8 @@ impl Outcome {
         match self {
             Self::Value(value) => Ok(value),
             Self::Reindexed(stats) => serde_json::to_value(stats)
+                .map_err(|error| OrbitError::Execution(error.to_string())),
+            Self::DashboardSearch(response) => serde_json::to_value(response)
                 .map_err(|error| OrbitError::Execution(error.to_string())),
         }
     }
@@ -126,6 +131,7 @@ impl App for SearchApp {
             Command::Reindex(input) => Operation::of(SearchVerb::Query, &input.fields)
                 .without_tool_row()
                 .subcommand(audit_subcommand("reindex", input)),
+            Command::DashboardSearch(_) => Operation::dashboard_read("search", "search"),
         }
     }
 
@@ -138,6 +144,11 @@ impl App for SearchApp {
                 |runtime, input, _caller| operation::dispatch(runtime, verb, input),
             )?),
             Command::Reindex(_) => Outcome::Reindexed(runtime::search_reindex(core.runtime())?),
+            Command::DashboardSearch(request) => Outcome::DashboardSearch(search_with_profile(
+                core.runtime(),
+                SearchRequestProfile::Http,
+                request,
+            )?),
         })
     }
 }

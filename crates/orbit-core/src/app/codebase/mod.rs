@@ -40,6 +40,7 @@ mod service;
 
 mod stored;
 
+use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_common::governance::codebase::CodebaseVerb;
 use orbit_config::RegressionLayerDefinition;
@@ -53,6 +54,7 @@ use crate::Core;
 // Surface re-exports: what the CLI, dashboard and composition name from this subject.
 pub use diff_stat::{DIFF_STATS_BACKFILL_DEFAULT_LIMIT, DiffStatsBackfill};
 pub use fact::CodebaseFacts;
+pub use orbit_store::contract::LandedDiffStats;
 pub use regression::RegressionFilter;
 pub use risk::{TASK_RISKINESS_ESTIMATOR_VERSION, TaskRiskinessModel};
 pub use service::{
@@ -105,6 +107,10 @@ pub enum Command {
     RelatedScan(CodebaseQuery),
     /// The dashboard's read of the workspace's `workflow.regression_layers`.
     RegressionLayers,
+    /// Diff statistics for deliveries landed since the cutoff.
+    LandedDiffStats(Option<DateTime<Utc>>),
+    /// The estimator underlying the dashboard's task riskiness scores.
+    TaskRiskinessModel,
 }
 
 /// What a command produced.
@@ -115,6 +121,10 @@ pub enum Outcome {
     Facts(CodebaseFacts),
     /// The configured regression layers.
     RegressionLayers(Vec<RegressionLayerDefinition>),
+    /// Landed delivery statistics.
+    LandedDiffStats(Vec<LandedDiffStats>),
+    /// The fitted task riskiness model.
+    TaskRiskinessModel(TaskRiskinessModel),
 }
 
 impl Outcome {
@@ -122,7 +132,10 @@ impl Outcome {
     pub fn into_value(self) -> Result<Value, crate::Error> {
         match self {
             Self::Value(value) => Ok(value),
-            Self::Facts(_) | Self::RegressionLayers(_) => Err(OrbitError::Execution(
+            Self::Facts(_)
+            | Self::RegressionLayers(_)
+            | Self::LandedDiffStats(_)
+            | Self::TaskRiskinessModel(_) => Err(OrbitError::Execution(
                 "codebase read model has no JSON document".to_string(),
             )),
         }
@@ -162,6 +175,12 @@ impl App for CodebaseApp {
             Command::Scan => Operation::dashboard_read("codebase", "scan"),
             Command::RelatedScan(_) => Operation::dashboard_read("codebase", "related-scan"),
             Command::RegressionLayers => Operation::dashboard_read("codebase", "regression-layers"),
+            Command::LandedDiffStats(_) => {
+                Operation::dashboard_read("codebase", "landed-diff-stats")
+            }
+            Command::TaskRiskinessModel => {
+                Operation::dashboard_read("codebase", "task-riskiness-model")
+            }
         }
     }
 
@@ -178,6 +197,12 @@ impl App for CodebaseApp {
             Command::RelatedScan(query) => Outcome::Facts(codebase_related_scan(runtime, &query)?),
             Command::RegressionLayers => {
                 Outcome::RegressionLayers(runtime.regression_layers().to_vec())
+            }
+            Command::LandedDiffStats(since) => {
+                Outcome::LandedDiffStats(landed_diff_stats(runtime, since)?)
+            }
+            Command::TaskRiskinessModel => {
+                Outcome::TaskRiskinessModel(task_riskiness_model(runtime)?)
             }
         })
     }

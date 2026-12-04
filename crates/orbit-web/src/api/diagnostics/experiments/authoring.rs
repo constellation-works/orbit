@@ -17,16 +17,15 @@ use orbit_common::governance::authorization::{
 };
 use orbit_core::Core;
 use orbit_core::app::experiment::{
-    EXPERIMENT_COMPLEXITIES, ExperimentActor, ExperimentChange, ExperimentDefinitionInput,
-    ExperimentView, experiment_metric_names, step_local_metric_names,
+    self, Command, EXPERIMENT_COMPLEXITIES, ExperimentActor, ExperimentChange,
+    ExperimentDefinitionInput, ExperimentView, Outcome, experiment_metric_names,
+    step_local_metric_names,
 };
-use orbit_core::app::run::Command as RunCommand;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
 use crate::api::OptionalJson;
-use crate::state::run_read;
 use crate::state::{DashboardState, Ws};
 
 /// The actor every dashboard experiment event records, as conclude does.
@@ -97,7 +96,8 @@ pub(super) fn experiment_authoring(
     let capability = |operation: &'static GovernedOperation| {
         crate::api::routines::action_capability(operation, operator_session)
     };
-    let (settings, registry) = run_read(runtime, RunCommand::experiment_authoring())?;
+    let (settings, registry) =
+        experiment::exec(runtime, Command::experiment_authoring())?.into_value();
     let crews = registry
         .crews
         .into_iter()
@@ -146,7 +146,8 @@ pub(in crate::api) async fn diagnostics_experiment_create(
     let name = body.name.take().unwrap_or_default();
     let (input, by) = body.into_input(None);
     experiment_write(runtime, "experiment create", move |runtime| {
-        run_read(runtime, RunCommand::create_experiment(&name, input, by))
+        experiment::exec(runtime, Command::create_experiment(&name, input, by))
+            .map(Outcome::into_value)
     })
     .await
 }
@@ -169,7 +170,8 @@ pub(in crate::api) async fn diagnostics_experiment_update(
     let name = body.name.take();
     let (input, by) = body.into_input(name);
     experiment_write(runtime, "experiment update", move |runtime| {
-        run_read(runtime, RunCommand::update_experiment(&id, input, by))
+        experiment::exec(runtime, Command::update_experiment(&id, input, by))
+            .map(Outcome::into_value)
     })
     .await
 }
@@ -255,7 +257,8 @@ async fn experiment_lifecycle(
     };
     let by = dashboard_actor(body.reason);
     experiment_write(runtime, label, move |runtime| {
-        run_read(runtime, RunCommand::change_experiment(&id, change, by))
+        experiment::exec(runtime, Command::change_experiment(&id, change, by))
+            .map(Outcome::into_value)
     })
     .await
 }
