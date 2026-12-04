@@ -16,7 +16,10 @@ dependencies, file locks, dispatch order, CPU and memory fit, blocked, failed
 and retried runs, review modes, and expected regression rework.
 The link's tooltip gives the cost range to the cent below $100 and to the whole
 dollar from $100, with the backlog and in-progress counts. **Analytics › Forecast**
-shows the same cost range and adds assumptions and how earlier forecasts scored.
+uses the same USD precision and adds assumptions and how earlier forecasts
+scored, but its range can differ: the Tasks card uses the default 30-day history
+with no new arrivals, while Analytics reflects its selected **History** and
+**Scenario**.
 When the adjusted forecast is unavailable the card link reads **Backlog forecast
 unavailable** and shows only the muted fallback rows with a drawable percentile,
 labelled **Pre-regression baseline**, with no **Unknown** rows;
