@@ -15,8 +15,8 @@ use crate::app::skill::{
     skill_link_roots,
 };
 use crate::app::workspace::{
-    ManagedArtifactOutcome, ProductProfile, WorkspacePreset, reconcile_workspace_catalog_copies,
-    reconcile_workspace_managed_artifacts,
+    ManagedArtifactOutcome, WorkspacePreset, claim_root, reconcile_workspace_catalog_copies,
+    reconcile_workspace_managed_artifacts, validate_roots,
 };
 use crate::application::executor::seed_default_executors;
 use crate::bootstrap::activity::seed_default_activities;
@@ -112,7 +112,7 @@ pub(crate) fn ensure_orbit_root_initialized(
     global_root: &Path,
     workspace_root: &Path,
 ) -> Result<(), OrbitError> {
-    ProductProfile::Orbit.validate_roots(&[global_root, workspace_root])?;
+    validate_roots(&[global_root, workspace_root])?;
     if !global_defaults_are_current(global_root) {
         let global_init = init_workspace_at_root(
             global_root,
@@ -219,14 +219,14 @@ pub fn init_workspace_at_root(
             Ok::<PathBuf, OrbitError>,
         )?)
     };
-    ProductProfile::Orbit.validate_roots(&[&orbit_root])?;
+    validate_roots(&[&orbit_root])?;
     if let Some(global_root) = workspace_global_root.as_deref() {
-        ProductProfile::Orbit.validate_roots(&[global_root])?;
+        validate_roots(&[global_root])?;
     }
     if options.force {
         remove_path_if_exists(&orbit_root)?;
     }
-    let claim = ProductProfile::Orbit.claim_root(&orbit_root);
+    let claim = claim_root(&orbit_root);
     ignore_denied_implicit_bootstrap_write("product marker", &orbit_root, claim)?;
     let layout = match workspace_global_root.as_deref() {
         None => prepare_global_root_layout(&orbit_root)?,

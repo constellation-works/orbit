@@ -13,7 +13,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::app::workspace::ProductProfile;
+use crate::app::workspace::validate_roots;
 use crate::bootstrap::global_defaults::global_defaults_are_current;
 use crate::bootstrap::init;
 use crate::bootstrap::policy::seed_default_policies;
@@ -56,11 +56,7 @@ impl OrbitRuntime {
         binding: Option<WorkspaceRuntimeBinding>,
         task_prefix: Option<&str>,
     ) -> Result<Self, OrbitError> {
-        ProductProfile::Orbit.validate_roots(&[
-            &roots.global_root,
-            &roots.shared_root,
-            &roots.local_root,
-        ])?;
+        validate_roots(&[&roots.global_root, &roots.shared_root, &roots.local_root])?;
         // Library consumers must also refuse before bootstrap can migrate or
         // reconcile resources under a participating persistent CLI/MCP client.
         let generation = pin_executable_generation(&roots.global_root, false)?;
@@ -240,11 +236,7 @@ impl OrbitRuntime {
         roots: OrbitRuntimeRoots,
         binding: Option<WorkspaceRuntimeBinding>,
     ) -> Result<Self, OrbitError> {
-        ProductProfile::Orbit.validate_roots(&[
-            &roots.global_root,
-            &roots.shared_root,
-            &roots.local_root,
-        ])?;
+        validate_roots(&[&roots.global_root, &roots.shared_root, &roots.local_root])?;
         let _generation = pin_executable_generation(&roots.global_root, true)?;
         let layout_report = observe_or_upgrade_layout(&roots.shared_root, true)?;
         let env = super::process_env();
@@ -345,7 +337,7 @@ fn build_runtime(
     let global_root = roots.global_root.as_path();
     let shared_root = roots.shared_root.as_path();
     let local_root = roots.local_root.as_path();
-    ProductProfile::Orbit.validate_roots(&[global_root, shared_root, local_root])?;
+    validate_roots(&[global_root, shared_root, local_root])?;
     let generation = pin_executable_generation(global_root, read_only)?;
     let write_free = generation.joined_foreign_generation();
     let authority = if write_free {
