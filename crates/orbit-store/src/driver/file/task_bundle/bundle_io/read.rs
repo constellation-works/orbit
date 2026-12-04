@@ -112,6 +112,36 @@ pub(crate) fn read_events_at(bundle_dir: &Path) -> Result<Option<Vec<TaskEventRo
     read_sidecar_at(bundle_dir, TASK_EVENTS_FILE_NAME, read_task_events)
 }
 
+/// Read a bundle's committed event log without taking its bundle lock.
+///
+/// Unlike [`read_events_at`], which returns `None` when a pending write is
+/// recorded so settled sidecar readers recover first, this reads the committed
+/// prefix recorded by `.pending-write.yaml` while the envelope is unchanged, or
+/// the full log once the envelope changed or no pending write applies. Missing
+/// envelopes, unreadable logs, and corrupt pending records still fail.
+pub(crate) fn read_committed_events_at(
+    bundle_dir: &Path,
+) -> Result<Vec<TaskEventRowV2>, OrbitError> {
+    let expected_task_id = task_id_from_bundle_dir(bundle_dir)?;
+    let events = || {
+        if !bundle_dir.join(TASK_ENVELOPE_FILE_NAME).is_file() {
+            return Err(OrbitError::not_found(
+                NotFoundKind::Task,
+                expected_task_id.clone(),
+            ));
+        }
+        if let Some(events_len) = commit::pending_committed_events_len(bundle_dir)? {
+            return commit::read_pending_events_prefix(bundle_dir, events_len);
+        }
+        let events = read_task_events(&bundle_dir.join(TASK_EVENTS_FILE_NAME))?;
+        if let Some(events_len) = commit::pending_committed_events_len(bundle_dir)? {
+            return commit::read_pending_events_prefix(bundle_dir, events_len);
+        }
+        Ok(events)
+    };
+    events().map_err(|error| corrupt_unless_missing_or_io(bundle_dir, expected_task_id, error))
+}
+
 /// [`read_events_at`] for the comment log.
 pub(crate) fn read_comments_at(
     bundle_dir: &Path,

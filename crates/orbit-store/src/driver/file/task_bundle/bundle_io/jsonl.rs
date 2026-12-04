@@ -30,7 +30,15 @@ where
 }
 
 pub(super) fn read_task_events(path: &Path) -> Result<Vec<TaskEventRowV2>, OrbitError> {
-    let events: Vec<TaskEventRowV2> = read_jsonl_file(path)?;
+    let raw = read_required_bytes(path)?;
+    parse_task_events(path, &raw)
+}
+
+pub(super) fn parse_task_events(
+    path: &Path,
+    raw: &[u8],
+) -> Result<Vec<TaskEventRowV2>, OrbitError> {
+    let events: Vec<TaskEventRowV2> = scan_jsonl_records(path, raw)?;
     for event in &events {
         event.validate()?;
     }

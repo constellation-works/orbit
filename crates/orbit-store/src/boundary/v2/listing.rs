@@ -869,23 +869,39 @@ impl TaskV2Store {
 
     /// Whether `id`'s archived history ends in an archive that reached `done`
     /// first, read without taking its bundle lock. The writer that still holds
-    /// the lock has already appended the archive transition once the index row
-    /// itself reads `archived`, so the single event-log file read sees the
-    /// complete history; a torn tail truncates to the pre-archive prefix and
-    /// keeps the dead end. Any unreadable log also keeps the dead end, never
-    /// failing the listing.
+    /// the lock has either already appended the archive transition (once the
+    /// index row itself reads `archived`) or holds a live pending document
+    /// write over a committed archive (whose committed event prefix
+    /// `.pending-write.yaml` preserves). A torn tail truncates to the
+    /// pre-archive prefix and keeps the dead end. Any unreadable log or
+    /// pending record also keeps the dead end, never failing the listing.
     fn archived_completed_unsynchronized(&self, id: &str) -> bool {
         #[cfg(test)]
         listing_status_checkpoint::record(id, "events");
         let binding = match self.registry.find_task_binding(id) {
             Ok(Some(binding)) => binding,
-            _ => return false,
+            Ok(None) => return false,
+            Err(error) => {
+                orbit_common::tracing::warn!(
+                    task_id = id,
+                    %error,
+                    "archived dependency binding unreadable; keeping it a dead end"
+                );
+                return false;
+            }
         };
-        let events = match crate::driver::file::task_bundle::bundle_io::read_events_at(
+        let events = match crate::driver::file::task_bundle::bundle_io::read_committed_events_at(
             &binding.canonical_path,
         ) {
-            Ok(Some(events)) => events,
-            _ => return false,
+            Ok(events) => events,
+            Err(error) => {
+                orbit_common::tracing::warn!(
+                    task_id = id,
+                    %error,
+                    "archived dependency history unreadable; keeping it a dead end"
+                );
+                return false;
+            }
         };
         let history = super::task_history_from_events(events);
         archived_task_completed_before_archive(&history)
