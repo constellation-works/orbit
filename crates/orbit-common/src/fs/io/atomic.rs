@@ -118,6 +118,8 @@ impl StagedTextFile {
     /// Rename the staged file into place. A durable write can report a directory sync failure
     /// after the rename succeeded.
     pub fn commit(&mut self) -> io::Result<()> {
+        #[cfg(feature = "test-support")]
+        fail_staged_commit(&self.target_path, false)?;
         fs::rename(&self.temp_path, &self.target_path)?;
         self.committed = true;
         if self.sync_parent {
@@ -126,6 +128,8 @@ impl StagedTextFile {
                     "durable staged file is missing its parent directory handle",
                 ));
             };
+            #[cfg(feature = "test-support")]
+            fail_staged_commit(&self.target_path, true)?;
             sync_parent_dir(parent_dir)?;
         }
         Ok(())
@@ -164,6 +168,35 @@ impl Drop for TempFileCleanup {
             let _ = fs::remove_file(&self.path);
         }
     }
+}
+
+/// Inject a single staged publication failure on this thread for an exact target.
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub fn fail_next_staged_commit(path: PathBuf, after_rename: bool) {
+    STAGED_FAILURE.with(|slot| *slot.borrow_mut() = Some((path, after_rename)));
+}
+
+#[cfg(feature = "test-support")]
+thread_local! {
+    static STAGED_FAILURE: std::cell::RefCell<Option<(PathBuf, bool)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(feature = "test-support")]
+fn fail_staged_commit(path: &Path, after_rename: bool) -> io::Result<()> {
+    STAGED_FAILURE.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        if slot
+            .as_ref()
+            .is_some_and(|(target, phase)| target == path && *phase == after_rename)
+        {
+            *slot = None;
+            Err(io::Error::other("injected staged publication failure"))
+        } else {
+            Ok(())
+        }
+    })
 }
 
 /// Atomically write `content` to `path`, then fsync the parent directory so

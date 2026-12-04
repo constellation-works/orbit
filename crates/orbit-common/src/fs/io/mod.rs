@@ -58,5 +58,8 @@ pub(crate) use private::{
     set_read_only_private_file_permissions,
 };
 
+#[cfg(feature = "test-support")]
+pub use atomic::fail_next_staged_commit;
+
 #[cfg(test)]
 mod tests;
