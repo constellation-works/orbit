@@ -9,7 +9,8 @@ fn retained_task_reservation_reads_do_not_scan_the_table() {
     use rusqlite::trace::{TraceEvent, TraceEventCodes};
     use std::sync::{Arc, Mutex};
 
-    let store = Store::open_in_memory().expect("open store");
+    let root = TempDir::new().expect("tempdir");
+    let store = Store::open(&root.path().join("state.sqlite")).expect("open store");
     let connection = store.connection();
     connection
         .lock()
@@ -58,6 +59,7 @@ fn retained_task_reservation_reads_do_not_scan_the_table() {
             }),
         )
         .expect("trace reservation statements");
+    let store = reservation_repository(root.path(), store);
 
     let bound = store
         .inspect_active_task_reservations("/ws", Some("ws"))
@@ -83,7 +85,7 @@ fn retained_task_reservation_reads_do_not_scan_the_table() {
     );
 
     let conflicts = store
-        .check_task_reservation_conflicts(&TaskReservationCheckParams {
+        .check_task_reservation_conflicts(TaskReservationCheckParams {
             workspace_orbit_dir: "/ws".to_string(),
             workspace_id: Some("ws".to_string()),
             requested_files: vec!["held.rs".to_string()],
@@ -98,7 +100,7 @@ fn retained_task_reservation_reads_do_not_scan_the_table() {
             .any(|row| row.reservation_id == "expired-ws")
     );
     store
-        .check_task_reservation_conflicts(&TaskReservationCheckParams {
+        .check_task_reservation_conflicts(TaskReservationCheckParams {
             workspace_orbit_dir: "/ws".to_string(),
             workspace_id: None,
             requested_files: vec!["other.rs".to_string()],
@@ -120,7 +122,7 @@ fn retained_task_reservation_reads_do_not_scan_the_table() {
     );
 
     store
-        .release_task_reservation(&TaskReservationReleaseParams {
+        .release_task_reservation(TaskReservationReleaseParams {
             workspace_orbit_dir: "/ws".to_string(),
             workspace_id: Some("ws".to_string()),
             reservation_id: "active-ws".to_string(),
@@ -129,7 +131,7 @@ fn retained_task_reservation_reads_do_not_scan_the_table() {
         })
         .expect("release");
     store
-        .release_task_reservations_by_owner_run_id(&TaskReservationReleaseByOwnerParams {
+        .release_task_reservations_by_owner_run_id(TaskReservationReleaseByOwnerParams {
             workspace_orbit_dir: "/ws".to_string(),
             workspace_id: None,
             owner_run_id: "run-absent".to_string(),
