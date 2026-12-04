@@ -293,7 +293,7 @@ fn inspect_candidate(
             return Ok(None);
         }
         // Aborted creates leave a valid ORB-* directory with no task.yaml
-        // (empty, or only `.task.yaml.lock`). That is garbage, not an
+        // (empty, or only a zero-byte `.task.yaml.lock`). That is garbage, not an
         // unresolved bundle: reap it so a healthy neighbor can still be
         // indexed. A directory missing task.yaml but holding any other
         // entry is unresolved data and must fail closed.
