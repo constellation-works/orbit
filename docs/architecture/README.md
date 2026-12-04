@@ -144,4 +144,4 @@ flowchart BT
 | orbit-types | [orbit-types.md](./orbit-types.md) |
 | orbit-web | [orbit-web.md](./orbit-web.md) |
 
-Kept current by the design-sync auto-task's weekly architecture-refresh step.
+No shipped auto-task refreshes this page. `design-sync` is demoted (`DEMOTED_DEFAULT_AUTO_TASKS` in `crates/orbit-config/src/seeding.rs`), and no shipped auto-task has an architecture-refresh step.

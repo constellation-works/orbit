@@ -50,7 +50,7 @@ static allow-list.
 
 On 2026-10-24 eleven `auto-task-catalog-2026-10-24` tasks entered ws_orbit's backlog. Each adds
 one shipped auto-task: a YAML file of its own, one line in the `DEFAULT_AUTO_TASK_FILES` list in
-`crates/orbit-core/src/app/auto_task/mod.rs`, and a regenerated
+`crates/orbit-core/src/app/plugin/seed.rs`, and a regenerated
 `crates/orbit-core/assets/auto_tasks/body-history.json`. Their own files never overlap, yet they
 run one at a time, because all eleven declare those two shared files. The same happens wherever
 work fans into a registry, a generated index or a hub config such as
