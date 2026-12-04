@@ -437,17 +437,6 @@ class RelativeImportTests(unittest.TestCase):
                 self.fail("rejected rows reported alone but not in the shared runs: "
                           f"{[row.source for row in batch.rows]}")
 
-    def check_import(self, relative, source, rejected):
-        path = self.app / relative
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(source + "\nfn probe() { let _: Option<Probe> = None; }\n")
-        try:
-            result = self.run_guard()
-            self.assertEqual(result.stderr, "", result.stderr)
-            self.assertEqual(result.returncode, 1 if rejected else 0, result.stdout)
-        finally:
-            path.unlink()
-
     @contextmanager
     def fixture_files(self, base, files):
         """Restore existing scan roots and remove newly written files after a run."""

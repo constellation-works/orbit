@@ -135,7 +135,9 @@ cmd_status() {
       done
       [[ -d "$ancestor" && -w "$ancestor" ]] && cache_usable=true
     fi
-    if [[ "$cache_usable" == true && "${ORBIT_COMPILER_CACHE:-}" != "0" ]]; then
+    if [[ "${ORBIT_COMPILER_CACHE:-}" == "0" ]]; then
+      printf '  effective:          disabled by ORBIT_COMPILER_CACHE=0; wrapper falls back to rustc\n'
+    elif [[ "$cache_usable" == true ]]; then
       printf '  effective:          enabled (wrapper will exec sccache)\n'
     else
       printf '  effective:          sccache present but cache not usable; wrapper falls back to rustc\n'

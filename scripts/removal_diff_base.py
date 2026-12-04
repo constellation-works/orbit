@@ -42,5 +42,8 @@ def comparison_base(git):
             result = git("merge-base", "HEAD", branch)
             if result.returncode == 0 and result.stdout.strip():
                 return result.stdout.strip()
-            break
+            raise ValueError(
+                f"insufficient history: no common ancestor of {branch} and HEAD "
+                "in this checkout; fetch enough history to reach it (git fetch --unshallow "
+                "in a shallow clone)")
     raise ValueError("cannot resolve agent-main; set CI_TEST_BASE to the delivery base commit")

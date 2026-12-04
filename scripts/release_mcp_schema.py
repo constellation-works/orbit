@@ -390,10 +390,10 @@ def compare_locations(name, alignment, report):
             dpath = display_path_for(loc, after_types, before.get("schema_nodes", {}))
             report(f"`{name}` `{dpath}` type constraint added")
         elif old_types is not None and new_types is None:
-            if inside_oneof(loc):
+            if inside_oneof(loc) or loc.startswith("outputSchema"):
                 dpath = display_path_for(loc, before.get("type", {}))
-                report(f"`{name}` `{dpath}` type constraint removed "
-                       "inside oneOf alternative")
+                suffix = " inside oneOf alternative" if inside_oneof(loc) else ""
+                report(f"`{name}` `{dpath}` type constraint removed{suffix}")
         elif old_types is not None and new_types is not None:
             # Output consumers may still validate against the old schema;
             # newly permitted output types can therefore break them too.
@@ -925,7 +925,9 @@ def mcp_tools(text):
     if not isinstance(tools, list):
         raise McpSnapshotError("tool catalog is not a JSON array")
     result = {}
-    for tool in tools:
+    for index, tool in enumerate(tools):
+        if not isinstance(tool, dict) or not isinstance(tool.get("name"), str):
+            raise McpSnapshotError(f"tool entry {index} must be an object with a string name")
         facts = {}
         for key in ("inputSchema", "outputSchema"):
             if key in tool:

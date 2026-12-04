@@ -155,6 +155,8 @@ assert_status_env() {
   done
 }
 cp "$FAKE_SCCACHE_ENV" "$wrapper_env"
+ORBIT_COMPILER_CACHE=0 "$ROOT/scripts/compiler-cache.sh" status >"$TMP/status-disabled.log"
+grep -Fq 'disabled by ORBIT_COMPILER_CACHE=0' "$TMP/status-disabled.log" || fail "status must identify the opt-out"
 "$ROOT/scripts/compiler-cache.sh" status >"$TMP/status-default.log"
 assert_eq "$(cat "$FAKE_SCCACHE_LOG")" '--show-stats' "status must query sccache stats"
 assert_status_env

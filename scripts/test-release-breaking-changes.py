@@ -278,6 +278,17 @@ class ReleaseBreakingChangesTest(unittest.TestCase):
     def signals(self, report):
         return {(s["task"], s["signal"], s["detail"]) for s in report["signals"]}
 
+    def test_malformed_tool_entries_stop_survey_with_snapshot_diagnostic(self):
+        for entry in ("x", {}, {"name": 3}):
+            with self.subTest(entry=entry):
+                self.repo.git("reset", "--hard", "v0.35.0")
+                self.repo.write_mcp([entry])
+                self.repo.commit("chore: malformed tool fixture")
+                error = self.refused_survey()
+                self.assertIn(MCP, error)
+                self.assertIn("tool entry 0", error)
+                self.assertNotIn("Traceback", error)
+
     def test_three_dot_range_is_refused_and_names_the_two_dot_form(self):
         result = subprocess.run(
             [sys.executable, str(SCRIPT), "--repo", str(self.repo.root),
@@ -1334,6 +1345,21 @@ class ReleaseBreakingChangesTest(unittest.TestCase):
                        '`orbit_task_show` `inputSchema.id` type "string" → "integer"'),
                       self.signals(report))
 
+    def test_removing_output_type_alone_decides_minor(self):
+        tools = self.repo.mcp()
+        tools[0]["outputSchema"] = {"type": "integer"}
+        self.repo.write_mcp(tools)
+        self.repo.commit("chore: prepare output type")
+        self.repo.git("tag", "-f", "v0.35.0")
+        del tools[0]["outputSchema"]["type"]
+        self.repo.write_mcp(tools)
+        self.repo.commit("chore: remove output type [ORB-65]")
+        report = self.report()
+        self.assertEqual(report["bump"], "minor")
+        self.assertIn(("ORB-65", "mcp-schema",
+                       "`orbit_task_show` `outputSchema` type constraint removed"),
+                      self.signals(report))
+
     def test_removing_type_inside_oneof_decides_minor_with_additive_controls(self):
         tools = self.repo.mcp()
         tools[0]["inputSchema"] = {"oneOf": [{"type": "string"}, {"type": "integer"}]}
@@ -1353,6 +1379,8 @@ class ReleaseBreakingChangesTest(unittest.TestCase):
             ("ORB-65", "mcp-schema",
              "`orbit_task_show` `inputSchema{oneOf0}` type constraint removed "
              "inside oneOf alternative"),
+            ("ORB-65", "mcp-schema",
+             "`orbit_task_show` `outputSchema` type constraint removed"),
         })
 
         tools[0]["inputSchema"]["oneOf"][0] = {"type": "string"}
