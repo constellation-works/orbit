@@ -881,6 +881,7 @@ fn live_pending_write_between_rename_and_finish_is_skipped_by_settled_envelope_r
         .observe_task_candidates(&orbit_store::contract::TaskListFilter::default(), 50)
         .unwrap();
     assert_eq!(initial.items.len(), 2);
+    let pre_image = fs::read(dir.join(orbit_types::task::TASK_ENVELOPE_FILE_NAME)).unwrap();
 
     // One-shot handshakes: each signal is sent exactly once, so capacity 1
     // always has room for it. A sender that finds the slot full waits
@@ -925,6 +926,19 @@ fn live_pending_write_between_rename_and_finish_is_skipped_by_settled_envelope_r
             dir.join(".pending-write.yaml").is_file(),
             ".pending-write.yaml must exist before pending.finish()"
         );
+        // The pause must land after the rename: the envelope on disk is the
+        // rewritten one, not the pre-image the journal recorded.
+        let paused_envelope = fs::read(dir.join(orbit_types::task::TASK_ENVELOPE_FILE_NAME))
+            .expect("read envelope inside the pause window");
+        assert_ne!(
+            pre_image, paused_envelope,
+            "writer must be paused after the envelope rewrite"
+        );
+        let paused_status =
+            serde_yaml::from_slice::<orbit_types::task::TaskEnvelopeV2>(&paused_envelope)
+                .expect("parse rewritten envelope")
+                .status;
+        assert_eq!(paused_status, TaskStatus::InProgress);
 
         let ids = std::collections::BTreeSet::from([id.clone(), sibling_id.clone()]);
         let settled = store.task.observe_task_envelopes_for_ids(&ids).unwrap();
