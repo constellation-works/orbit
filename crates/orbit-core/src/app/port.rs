@@ -5,6 +5,8 @@
 //! under its port name and asserts at compile time that it satisfies the trait.
 
 use orbit_engine::WorktreeGcResult;
+use orbit_types::workflow::handoff::LandingRetryRequest;
+use serde_json::Value;
 
 use crate::app::automation::{
     AutomationAutoTaskPort, AutomationBoardPort, AutomationNoticePort, AutomationResidentPort,
@@ -191,6 +193,20 @@ impl ResidentRoutineStatusPort for ResidentRoutineStatus<'_> {
 impl ReviewLandingDispatchPort for ReviewLandingDispatch<'_> {
     fn dispatch_recorded_landing_authority(&self) {
         landing::dispatch_recorded_authority(self.0);
+    }
+
+    fn retry_handoff_as_operator(
+        &self,
+        owner_workspace_id: &str,
+        request: &LandingRetryRequest,
+        actor: &str,
+    ) -> Result<(Value, String), OrbitError> {
+        let dispatch =
+            landing::retry_handoff_as_operator(self.0, owner_workspace_id, request, actor)?;
+        let response = serde_json::to_value(&dispatch).map_err(
+            super::tool_fields::serialize_error("serialize landing retry"),
+        )?;
+        Ok((response, dispatch.task_id))
     }
 }
 

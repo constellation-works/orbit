@@ -509,7 +509,6 @@ pub use crate::application::task_bundle::publication::{
     PublicationPublishOutcome, PublicationPublishStatus, PublicationRecoveryCompleteness,
     PublicationRenderAuthority, ScannerFailureBehavior,
 };
-pub use crate::unit::backlog_forecast::BacklogForecastHistory;
 pub use artifact_export::TaskArtifactRead;
 pub use contention::LockContentionReport;
 pub use external_merge::{ExternalMergeSettlement, ExternalMergeSettlementProfile};
