@@ -1,12 +1,12 @@
 use orbit_common::OrbitError;
-use orbit_exec::{EnvironmentMode, NoSandbox, run_process};
 use std::path::Path;
 
 use super::author::GitAuthor;
 use super::scope::exact_delivery_paths;
 use crate::executor::automation::vcs::forge_text;
 use crate::executor::automation::vcs::git::{
-    git_output, git_output_bytes_with_env_and_stdin, git_output_raw, git_request, git_success,
+    git_output, git_output_bytes_with_env_and_stdin, git_output_raw_with_env,
+    git_status_porcelain_z, git_success, parse_status_porcelain_z,
 };
 
 pub(super) fn git_commit_with_identity(
@@ -218,27 +218,7 @@ fn git_success_dynamic_with_identity(
         ("GIT_COMMITTER_EMAIL", committer.email()),
     ];
     let args_ref = args.iter().map(String::as_str).collect::<Vec<_>>();
-    let timeout_ms = super::super::git::GitTimeoutBudget::current().timeout_for(&args_ref);
-    let mut request = git_request(process_env, current_dir, &args_ref, timeout_ms);
-    if let EnvironmentMode::ClearAndSet(environment) = &mut request.environment_mode {
-        environment.extend(
-            env_overrides
-                .iter()
-                .map(|(key, value)| ((*key).to_string(), (*value).to_string())),
-        );
-    }
-    let result = run_process(process_env, &request, &NoSandbox)?;
-
-    if !result.success {
-        return Err(OrbitError::Execution(format!(
-            "git {} failed in '{}': {}",
-            args.join(" "),
-            current_dir.display(),
-            result.stderr.trim()
-        )));
-    }
-
-    Ok(())
+    git_output_raw_with_env(process_env, current_dir, &args_ref, &env_overrides).map(|_| ())
 }
 
 pub(super) fn ensure_named_branch(
@@ -260,27 +240,21 @@ pub(super) fn ensure_named_branch(
     Ok(())
 }
 
-/// Uses [`git_output_raw`] rather than [`git_output`]: the latter trims the
-/// whole output, which would misalign the index/worktree columns of a
-/// single-line result by one byte (see `git_output`'s doc comment).
+/// Reads `git status --porcelain=v1 -z` through the shared parser, so a
+/// conflict is found from either column of a rename or copy record too.
 pub(super) fn ensure_no_unmerged_changes(
     process_env: &orbit_common::Env,
     workspace_path: &Path,
 ) -> Result<(), OrbitError> {
-    let status = git_output_raw(process_env, workspace_path, &["status", "--porcelain"])?;
-    for line in status.lines() {
-        if line.len() < 2 {
-            continue;
-        }
-        let bytes = line.as_bytes();
-        let x = bytes[0] as char;
-        let y = bytes[1] as char;
-        if x == 'U' || y == 'U' || (x == 'A' && y == 'A') || (x == 'D' && y == 'D') {
-            return Err(OrbitError::Execution(format!(
-                "task worktree '{}' has unresolved merge conflicts",
-                workspace_path.display()
-            )));
-        }
+    let status = git_status_porcelain_z(process_env, workspace_path)?;
+    if parse_status_porcelain_z(&status)
+        .iter()
+        .any(|record| record.is_unmerged())
+    {
+        return Err(OrbitError::Execution(format!(
+            "task worktree '{}' has unresolved merge conflicts",
+            workspace_path.display()
+        )));
     }
     Ok(())
 }

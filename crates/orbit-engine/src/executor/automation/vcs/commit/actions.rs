@@ -414,7 +414,7 @@ where
                 reviewed_heads: &[],
             },
         )
-        .map_err(|error| OrbitError::Execution(error.to_string()))?;
+        .map_err(OrbitError::from)?;
         let (decision, committed, commit_sha) = match repaired {
             RecoveryCommit::Clean => (
                 "already_committed",

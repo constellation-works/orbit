@@ -19,12 +19,12 @@
 use orbit_common::OrbitError;
 use orbit_types::workflow::ReviewGateAdmissionOutput;
 use serde_json::Value;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use super::claim::push_candidate_ref;
-use super::commit::commit_worktree_detached;
+use super::commit::{commit_snapshot_detached, commit_worktree_detached};
 use super::commit::{is_partial_repair_message, partial_repair_message};
-use super::git::{git_command_success, git_output, git_output_raw, git_output_with_env, git_run};
+use super::git::{git_command_success, git_output, git_output_raw, git_run, working_tree_snapshot};
 use super::operations::{CANDIDATE_REF_PREFIX, valid_candidate_ref};
 use crate::context::{HostEnvironment, RuntimeHostProcessEnvironment};
 
@@ -57,10 +57,6 @@ const REVIEW_GATES: [(&str, &str, &str); 4] = [
 /// `rescue_commit` (null when nothing was kept), `partial_commit` when
 /// uncommitted changes were committed, and `failure` when keeping failed.
 pub const RESCUE_CANDIDATE_KEY: &str = "rescue_candidate";
-
-/// Scratch index for the working-tree snapshot. Distinct from the detached
-/// commit's index so a refused snapshot cannot collide with it.
-const RESCUE_SNAPSHOT_INDEX: &str = "orbit-rescue-snapshot.index";
 
 /// A review gate a run stopped inside: admitted, not settled.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -135,11 +131,14 @@ pub fn preserve_rescue_candidate(
         workspace_path,
         &["rev-parse", "--verify", "HEAD^{commit}"],
     )?;
-    refuse_distinct_staged_candidate(process_env, workspace_path, &head)?;
+    // One snapshot serves both the staged-path check and the commit.
+    let tree = working_tree_snapshot(process_env, workspace_path, None)?;
+    refuse_distinct_staged_candidate(process_env, workspace_path, &head, &tree)?;
     let message = format!(
         "rescue: candidate preserved when its worker stopped\n\nOrbit-Rescue-Run: {run_id}"
     );
-    let partial_commit = commit_worktree_detached(process_env, workspace_path, None, &message)?;
+    let partial_commit =
+        commit_snapshot_detached(process_env, workspace_path, None, &message, &tree)?;
     let commit = partial_commit.clone().unwrap_or(head);
     git_output(
         process_env,
@@ -154,22 +153,21 @@ pub fn preserve_rescue_candidate(
 }
 
 /// Refuse when the real index holds a version of a path the working-tree
-/// snapshot does not. Worktree GC refuses this same ambiguity: one tree
+/// snapshot `tree` does not. Worktree GC refuses this same ambiguity: one tree
 /// cannot be the recovery of both versions, and a ref that named only the
 /// working tree would drop the staged one.
 fn refuse_distinct_staged_candidate(
     process_env: &orbit_common::Env,
     workspace_path: &Path,
     head: &str,
+    tree: &str,
 ) -> Result<(), OrbitError> {
-    // The same comparison worktree GC uses. Skip the snapshot when the index
-    // matches HEAD: an ordinary unstaged edit has no unique staged state.
+    // The same comparison worktree GC uses. An index that matches HEAD has no
+    // unique staged state: an ordinary unstaged edit.
     let staged = super::worktree::index_changed_paths(process_env, workspace_path, head)?;
-    if staged.is_empty() {
-        return Ok(());
-    }
-    let tree = working_candidate_tree(process_env, workspace_path)?;
-    if !super::worktree::snapshot_drops_staged(process_env, workspace_path, &staged, &tree)? {
+    if staged.is_empty()
+        || !super::worktree::snapshot_drops_staged(process_env, workspace_path, &staged, tree)?
+    {
         return Ok(());
     }
     Err(OrbitError::Execution(
@@ -177,57 +175,6 @@ fn refuse_distinct_staged_candidate(
          versions, so no rescue ref was written and the branch, index and files are unchanged"
             .to_string(),
     ))
-}
-
-/// The tree `commit_worktree_detached` would commit: `HEAD` with the
-/// working tree overlaid in a scratch index. The real index is not read or
-/// written.
-fn working_candidate_tree(
-    process_env: &orbit_common::Env,
-    workspace_path: &Path,
-) -> Result<String, OrbitError> {
-    let index = rescue_snapshot_index(process_env, workspace_path)?;
-    let index_env = index.to_string_lossy().into_owned();
-    let staged = (|| {
-        let scratch = [("GIT_INDEX_FILE", index_env.as_str())];
-        git_output_with_env(
-            process_env,
-            workspace_path,
-            &["read-tree", "HEAD"],
-            &scratch,
-        )?;
-        git_output_with_env(
-            process_env,
-            workspace_path,
-            &["add", "--all", "--", "."],
-            &scratch,
-        )?;
-        git_output_with_env(process_env, workspace_path, &["write-tree"], &scratch)
-    })();
-    if let Err(error) = std::fs::remove_file(&index)
-        && error.kind() != std::io::ErrorKind::NotFound
-    {
-        tracing::warn!(index = %index.display(), %error, "rescue snapshot index left behind");
-    }
-    staged
-}
-
-/// Absolute: `--git-path` answers relative to the worktree when its Git
-/// directory is inside it.
-fn rescue_snapshot_index(
-    process_env: &orbit_common::Env,
-    workspace_path: &Path,
-) -> Result<PathBuf, OrbitError> {
-    let path = PathBuf::from(git_output(
-        process_env,
-        workspace_path,
-        &["rev-parse", "--git-path", RESCUE_SNAPSHOT_INDEX],
-    )?);
-    Ok(if path.is_absolute() {
-        path
-    } else {
-        workspace_path.join(path)
-    })
 }
 
 /// The latest review gate in `pipeline` (a run's pipeline state) whose

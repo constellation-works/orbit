@@ -356,16 +356,7 @@ pub(super) fn rebase_in_progress(
     workspace_path: &Path,
 ) -> Result<bool, OrbitError> {
     for state_dir in ["rebase-merge", "rebase-apply"] {
-        let path = PathBuf::from(super::git::git_output(
-            process_env,
-            workspace_path,
-            &["rev-parse", "--git-path", state_dir],
-        )?);
-        let path = if path.is_absolute() {
-            path
-        } else {
-            workspace_path.join(path)
-        };
+        let path = super::git::git_path(process_env, workspace_path, state_dir)?;
         if path.is_dir() {
             return Ok(true);
         }
