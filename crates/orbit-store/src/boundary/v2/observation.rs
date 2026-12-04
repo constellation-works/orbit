@@ -1,13 +1,13 @@
 //! Informational task reads for display surfaces: the dashboard board and
 //! task detail, readiness, Jobs title labels and resource profiles.
 //!
-//! Each read here answers from the settled snapshot on disk. It never enters
-//! the commit boundary, settles a pending commit, repairs the generated index
-//! or persists freshness proofs, so a display poll neither queues behind a
-//! held task writer nor holds the boundary against one. A bundle a writer
-//! holds in flight reads as absent, exactly as it would have a moment earlier
-//! or later. Admission and mutation keep the coordinated reads in
-//! `operations.rs`; nothing here may feed a decision that admits or writes.
+//! These reads use the snapshot on disk without entering the commit
+//! boundary, settling a pending commit, repairing the generated index or
+//! persisting freshness proofs. Metadata selection can use a coordinated
+//! commit's decided envelope during apply. Full page hydration can wait for
+//! the selected bundle while the boundary remains available to admissions
+//! and writers. Use the coordinated reads in `operations.rs` for decisions
+//! that admit or write.
 
 use std::collections::{BTreeMap, BTreeSet};
 

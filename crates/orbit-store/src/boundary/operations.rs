@@ -319,10 +319,10 @@ impl TaskV2Store {
     }
 
     /// [`Self::task_candidates`] for a diagnostic: an interrupted commit is
-    /// settled first, as the coordinated read would, then the selection runs
-    /// outside the boundary, so the boundary is not held for the index
-    /// freshness scan. A bundle another writer holds in flight is waited for
-    /// outside the boundary when its row is hydrated.
+    /// settled first, as the coordinated read would. The index freshness scan
+    /// and selection run outside the boundary. While a coordinated commit is
+    /// applying, its decided envelope supplies the filter fields even if its
+    /// index row still reflects the previous state.
     pub fn diagnostic_task_candidates(
         &self,
         filter: &crate::contract::TaskListFilter,
@@ -335,7 +335,8 @@ impl TaskV2Store {
     }
 
     /// [`Self::query_task_rows`] for a diagnostic, settled and then read
-    /// outside the boundary like [`Self::diagnostic_task_candidates`].
+    /// outside the boundary like [`Self::diagnostic_task_candidates`]. Full
+    /// row hydration also waits for any selected bundle outside the boundary.
     pub fn diagnostic_task_rows(
         &self,
         filter: &crate::contract::TaskListFilter,
