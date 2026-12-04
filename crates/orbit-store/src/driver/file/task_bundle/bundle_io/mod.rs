@@ -28,7 +28,7 @@ pub(crate) use artifacts::{
 pub(crate) use commit::drop_fault as pending_drop_fault;
 pub(crate) use commit::{
     PENDING_WRITE_FILE_NAME, PendingWriteGuard, pending_committed_events_len, publish_envelope,
-    recover_pending_bundle_at, recover_pending_write, truncate_jsonl_file,
+    recover_pending_bundle_at, recover_pending_write, truncate_jsonl_file, validate_log_bound,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use jsonl::append_fault as jsonl_append_fault;

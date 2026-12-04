@@ -5,8 +5,8 @@ use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_common::fs::io::{FileLockProbe, hold_step, probe_file_lock};
 use orbit_types::task::{
-    TASK_ARTIFACT_SCHEMA_VERSION, TASK_EVENTS_FILE_NAME, TaskEventRowV2, normalize_task_tags,
-    validate_os_tags,
+    TASK_ARTIFACT_SCHEMA_VERSION, TASK_COMMENTS_FILE_NAME, TASK_EVENTS_FILE_NAME, TaskEventRowV2,
+    normalize_task_tags, validate_os_tags,
 };
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -24,7 +24,9 @@ use crate::contract::{
     TaskCommitJournalState, TaskCoordinationCommit, TaskCoordinationCommitOutcome,
     TaskCoordinationCommitParams,
 };
-use crate::driver::file::task_bundle::{jsonl_valid_prefix_len, truncate_jsonl_file};
+use crate::driver::file::task_bundle::{
+    jsonl_valid_prefix_len, truncate_jsonl_file, validate_log_bound,
+};
 
 static JOURNAL_ID_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
@@ -474,6 +476,19 @@ impl TaskCommitBoundary {
                 "task commit journal '{journal_id}' uses unsupported intent schema {}",
                 intent.schema_version
             )));
+        }
+        let bundle_dir = self.bundle_store.bundle_path(&intent.task_id)?;
+        validate_log_bound(
+            &bundle_dir.join(TASK_EVENTS_FILE_NAME),
+            intent.events_len,
+            "task commit journal",
+        )?;
+        if let Some(len) = intent.evidence.comments_len {
+            validate_log_bound(
+                &bundle_dir.join(TASK_COMMENTS_FILE_NAME),
+                len,
+                "task commit journal",
+            )?;
         }
         self.apply_events(intent)?;
         self.record_task_lease_overlaps(&intent.envelope)?;

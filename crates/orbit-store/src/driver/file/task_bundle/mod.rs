@@ -12,8 +12,8 @@ pub(crate) use bundle_io::{
     publish_envelope, read_artifact_manifest_at, read_bundle_at, read_bundle_lightweight_at,
     read_comments_at, read_envelope_at, read_events_at, read_search_docs_at,
     read_verified_manifest_blob, reap_unpublished_stub, recover_pending_bundle_at,
-    recover_pending_write, replace_bundle_at, truncate_jsonl_file, write_bundle_at,
-    write_bundle_with_artifacts_at,
+    recover_pending_write, replace_bundle_at, truncate_jsonl_file, validate_log_bound,
+    write_bundle_at, write_bundle_with_artifacts_at,
 };
 pub(crate) use lock::bundle_lock_target;
 pub(crate) use types::{TaskBundleV2, TaskDocumentV2, TaskSearchDocs};
