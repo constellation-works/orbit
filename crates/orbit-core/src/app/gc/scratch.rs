@@ -9,15 +9,13 @@
 mod filesystem {
     use std::collections::BTreeSet;
     use std::ffi::{CString, OsStr};
-    use std::io;
-    use std::os::fd::AsRawFd;
     use std::os::unix::ffi::OsStrExt;
     use std::path::{Path, PathBuf};
 
     use orbit_engine::{ScratchGcEntry, ScratchGcReport};
 
     use crate::OrbitError;
-    use crate::app::gc::tmp::filesystem::{names, open_directory, walk};
+    use crate::app::gc::tmp::filesystem::{self as tmp_fs, MissingTmp};
 
     /// A whole-machine `lsof` is slow but finite. Past this the probe fails
     /// closed and every stale entry is kept.
@@ -40,28 +38,16 @@ mod filesystem {
         active_runs: &[String],
         report: &mut ScratchGcReport,
     ) -> Result<(), OrbitError> {
-        // Pin each directory separately so no symlink can redirect the walk
-        // out of `.orbit/tmp`, as `orbit gc tmp` does.
-        let root_name = CString::new(checkout.as_os_str().as_bytes())
-            .map_err(|error| OrbitError::InvalidInput(error.to_string()))?;
-        let root = open_directory(libc::AT_FDCWD, &root_name)?;
-        let orbit = match open_directory(root.as_raw_fd(), c".orbit") {
-            Ok(orbit) => orbit,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-            Err(error) => return Err(error.into()),
+        let Some(tmp) = tmp_fs::open_scratch_dir(checkout, MissingTmp::Skip)? else {
+            return Ok(());
         };
-        let tmp = match open_directory(orbit.as_raw_fd(), c"tmp") {
-            Ok(tmp) => tmp,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-            Err(error) => return Err(error.into()),
-        };
-        let mut names = names(&tmp)?;
+        let mut names = tmp_fs::names(&tmp)?;
         names.sort();
 
         let mut stale = Vec::new();
         for name in names {
             let path = report.path.join(OsStr::from_bytes(name.to_bytes()));
-            match walk(&tmp, &name, false) {
+            match tmp_fs::walk(&tmp, &name, false) {
                 Ok(tally) if tally.newest >= cutoff => report.entries_kept += 1,
                 Ok(_) => stale.push(Stale { name, path }),
                 Err(error) => skip(report, &path, format!("could not be measured: {error}")),
@@ -90,7 +76,7 @@ mod filesystem {
                 skip(report, &entry.path, reason);
                 continue;
             }
-            match walk(&tmp, &entry.name, true) {
+            match tmp_fs::walk(&tmp, &entry.name, true) {
                 Ok(tally) => {
                     report.entries_removed += 1;
                     report.bytes_reclaimed = report.bytes_reclaimed.saturating_add(tally.bytes);
@@ -220,9 +206,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use orbit_common::fs::path::orbit_scratch_dir;
 use orbit_engine::ScratchGcReport;
-use orbit_store::contract::JobRunQuery;
-use orbit_types::workflow::JobRunState;
 
+use crate::app::gc::tmp;
 use crate::{OrbitError, OrbitRuntime};
 
 /// Prune top-level `.orbit/tmp` entries whose newest mtime is more than
@@ -282,19 +267,7 @@ fn gc_scratch_before(
 /// a path an active run was handed is found wherever it appears. Observed
 /// without reconciling: a stale owner still counts as active.
 fn active_run_documents(rt: &OrbitRuntime) -> Result<Vec<String>, OrbitError> {
-    let jobs = rt.stores().jobs();
-    let mut runs = jobs.list_job_runs_filtered(&JobRunQuery {
-        active_only: true,
-        include_steps: false,
-        ..JobRunQuery::default()
-    })?;
-    // `active_only` covers pending/running. Retrying runs sleep between
-    // attempts and still need their input and saved-state scratch paths.
-    runs.extend(jobs.list_job_runs_filtered(&JobRunQuery {
-        state: Some(JobRunState::Retrying),
-        include_steps: false,
-        ..JobRunQuery::default()
-    })?);
+    let runs = tmp::active_scratch_runs(rt.stores().jobs())?;
     let mut documents = Vec::with_capacity(runs.len() * 2);
     for run in runs {
         documents.push(serde_json::to_string(&run).map_err(encode_error)?);
