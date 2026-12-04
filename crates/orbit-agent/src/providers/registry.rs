@@ -3,7 +3,8 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
-use crate::runtime::AgentRuntimeFactory;
+use crate::runtime::{AgentRuntime, AgentRuntimeFactory};
+use crate::types::AgentConfig;
 
 pub(crate) struct ProviderRegistry {
     factories: HashMap<&'static str, Arc<dyn AgentRuntimeFactory>>,
@@ -73,4 +74,14 @@ impl Default for ProviderRegistry {
         let _ = registry.register(Arc::new(crate::providers::muse::MuseFactory));
         registry
     }
+}
+
+pub(crate) fn resolve_runtime(
+    registry: &ProviderRegistry,
+    cfg: &AgentConfig,
+) -> Result<Box<dyn AgentRuntime>, OrbitError> {
+    registry
+        .get(cfg.provider_key)
+        .ok_or_else(|| OrbitError::UnsupportedAgentProvider(cfg.provider_key.to_string()))?
+        .build(cfg)
 }
