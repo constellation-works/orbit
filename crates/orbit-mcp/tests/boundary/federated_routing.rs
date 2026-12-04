@@ -5,6 +5,9 @@
 
 mod workspace_route {
     use super::*;
+    use orbit_tools::OwnerCoordinator;
+    use orbit_types::task::ExecutionLocation;
+    use orbit_types::tool::WorkerInvocation;
 
     fn destinations() -> Vec<Destination> {
         vec![
@@ -229,6 +232,107 @@ mod workspace_route {
                 .unwrap_or_else(|error| panic!("{tool} is delivered: {error}"));
         }
         assert_eq!(log.calls().len(), 4);
+    }
+
+    #[test]
+    fn worker_read_projection_arguments_cross_the_surface_gate() {
+        let response = json!({
+            "schema_version": 1, "scan_id": "a".repeat(64), "total": 0,
+            "remaining": 0, "complete": true, "next": null, "items": []
+        });
+        let probe = three_destination_probe().on_call(
+            OWNER_MACHINE,
+            "orbit.task.show",
+            ScriptedToolResult::Answer(response.clone()),
+        );
+        let log = probe.call_log();
+        let host = FederatedMcpHost::new(destinations(), Arc::new(probe));
+        let session = ToolSessionContext {
+            worker_host_call: true,
+            worker_invocation: Some(WorkerInvocation {
+                owner_machine_id: OWNER_MACHINE.into(),
+                owner_workspace_id: "ws_orbit".into(),
+                owner_destination: format!("{OWNER_MACHINE}/ws_orbit"),
+                task_id: "OWN-7".into(),
+                claim_id: "claim-1".into(),
+                execution: ExecutionLocation {
+                    machine_id: REPLICA_MACHINE.into(),
+                    machine_name: None,
+                },
+                bound_run_id: "run-1".into(),
+            }),
+            ..Default::default()
+        };
+        let page = json!({
+            "schema_version": 1, "ids": null, "scan_id": null, "cursor": null,
+            "max_rows": 128, "max_bytes": 1048576
+        });
+        let input = json!({
+            "workspace": "hm_owner/ws_orbit", "_worker_read": "task_metadata", "metadata_page": page
+        });
+        assert_eq!(
+            OwnerCoordinator::call(&host, "orbit.task.show", input.clone(), session.clone())
+                .unwrap(),
+            response
+        );
+        assert_eq!(log.calls()[0].2["metadata_page"], page);
+
+        for (projection, args) in [
+            ("comments", json!({"pilot_artifacts": true})),
+            ("terminal_transitions", json!({"since": null})),
+            ("defect_filings", json!({"since": null})),
+            ("tags", json!({"tags": ["bug"]})),
+            ("search", json!({"query": "x", "tags": []})),
+            (
+                "filtered",
+                json!({
+                    "status": null, "priority": null, "parent_id": null, "job_run_id": null,
+                    "external_ref": null, "has_external_ref_system": null
+                }),
+            ),
+        ] {
+            let mut request = args;
+            request["workspace"] = json!("hm_owner/ws_orbit");
+            request["_worker_read"] = json!(projection);
+            OwnerCoordinator::call(&host, "orbit.task.show", request, session.clone()).unwrap();
+        }
+        let delivered = log.calls().len();
+        for (request, context) in [
+            (input.clone(), ToolSessionContext::default()),
+            (
+                input.clone(),
+                ToolSessionContext {
+                    worker_host_call: false,
+                    ..session.clone()
+                },
+            ),
+            (
+                json!({
+                    "workspace": "hm_owner/ws_orbit", "_worker_read": "tags", "metadata_page": page
+                }),
+                session.clone(),
+            ),
+            (
+                json!({
+                    "workspace": "hm_owner/ws_orbit", "_worker_read": "task_metadata",
+                    "metadata_page": page, "unknown": true
+                }),
+                session.clone(),
+            ),
+            (
+                json!({
+                    "workspace": "hm_owner/ws_orbit", "_worker_read": "task_metadata",
+                    "metadata_page": page, "_unrelated": true
+                }),
+                session,
+            ),
+        ] {
+            assert!(matches!(
+                host.call_tool("orbit.task.show", request, context),
+                Err(OrbitError::ToolNotOnThisHost(_))
+            ));
+        }
+        assert_eq!(log.calls().len(), delivered);
     }
 
     /// `_meta` is a transport wrapper, not a worker projection: it stays
