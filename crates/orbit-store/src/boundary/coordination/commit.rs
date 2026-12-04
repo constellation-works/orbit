@@ -24,7 +24,7 @@ use crate::contract::{
     TaskCommitJournalState, TaskCoordinationCommit, TaskCoordinationCommitOutcome,
     TaskCoordinationCommitParams,
 };
-use crate::driver::file::task_bundle::truncate_jsonl_file;
+use crate::driver::file::task_bundle::{jsonl_valid_prefix_len, truncate_jsonl_file};
 
 static JOURNAL_ID_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
@@ -522,11 +522,7 @@ impl TaskCommitBoundary {
             .bundle_store
             .bundle_path(task_id)?
             .join(TASK_EVENTS_FILE_NAME);
-        match std::fs::metadata(&path) {
-            Ok(metadata) => Ok(metadata.len()),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(0),
-            Err(error) => Err(OrbitError::from_write_io(&path, error)),
-        }
+        jsonl_valid_prefix_len(&path)
     }
 
     pub(super) fn pending_marker_path(&self) -> PathBuf {

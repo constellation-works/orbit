@@ -24,11 +24,15 @@ use read::{read_required_bytes, read_required_text};
 pub(crate) use artifacts::{
     ManifestBlobReadFailure, copy_artifact_blobs, read_verified_manifest_blob,
 };
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use commit::drop_fault as pending_drop_fault;
 pub(crate) use commit::{
     PENDING_WRITE_FILE_NAME, PendingWriteGuard, pending_committed_events_len, publish_envelope,
     recover_pending_bundle_at, recover_pending_write, truncate_jsonl_file,
 };
-pub(crate) use jsonl::append_jsonl_rows;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use jsonl::append_fault as jsonl_append_fault;
+pub(crate) use jsonl::{append_jsonl_rows, jsonl_valid_prefix_len};
 pub(crate) use read::{
     read_artifact_manifest_at, read_bundle_at, read_bundle_lightweight_at, read_comments_at,
     read_committed_events_at, read_envelope_at, read_events_at, read_search_docs_at,

@@ -590,3 +590,259 @@ fn valid_pending_journal_recovers_through_the_ordinary_write_path() {
     assert!(!dir.join(".pending-write.yaml").exists());
     assert!(fs::read(&events).unwrap().starts_with(&before));
 }
+
+#[test]
+fn interrupted_history_write_that_repaired_a_torn_tail_reads_and_recovers_cleanly() {
+    if !support::isolated(
+        "jsonl::interrupted_history_write_that_repaired_a_torn_tail_reads_and_recovers_cleanly",
+    ) {
+        return;
+    }
+    use orbit_types::task::{TASK_COMMENTS_FILE_NAME, TASK_EVENTS_FILE_NAME};
+
+    let temp = tempdir().unwrap();
+    let store = store(&temp);
+    let id = store
+        .task
+        .create_task(create_params(
+            "Torn tail crash recovery",
+            TaskStatus::Backlog,
+        ))
+        .unwrap()
+        .id;
+    store
+        .history
+        .update_task_history(
+            &id,
+            TaskHistoryUpdateParams {
+                actor: "test".into(),
+                append_comments: vec![TaskComment {
+                    at: Utc::now(),
+                    by: "test".into(),
+                    message: "existing".into(),
+                    operation_id: None,
+                }],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+    let dir = bundle_path(&id);
+    let comments_path = dir.join(TASK_COMMENTS_FILE_NAME);
+    let events_path = dir.join(TASK_EVENTS_FILE_NAME);
+    let torn_comment = b"{\"body\":\"caf\xC3";
+    let torn_event = b"{\"event\":\"torn";
+
+    let mut expected_comments: Vec<String> = store
+        .history
+        .get_task_comments(&id)
+        .unwrap()
+        .unwrap()
+        .into_iter()
+        .map(|c| c.message)
+        .collect();
+
+    for partial_bytes in [0usize, torn_comment.len() + 8] {
+        let valid_comments = fs::read(&comments_path).unwrap();
+        let valid_events = fs::read(&events_path).unwrap();
+        let baseline_task = store.task.get_task(&id).unwrap().unwrap();
+        let baseline_history = store.history.get_task_history(&id).unwrap().unwrap();
+
+        let mut with_torn_comments = valid_comments.clone();
+        with_torn_comments.extend_from_slice(torn_comment);
+        fs::write(&comments_path, &with_torn_comments).unwrap();
+
+        let mut with_torn_events = valid_events.clone();
+        with_torn_events.extend_from_slice(torn_event);
+        fs::write(&events_path, &with_torn_events).unwrap();
+
+        orbit_store::test_support::abandon_next_pending_write(dir.clone());
+        orbit_store::test_support::fail_next_jsonl_append_after_repair(
+            comments_path.clone(),
+            partial_bytes,
+        );
+
+        let err = store
+            .history
+            .update_task_history(
+                &id,
+                TaskHistoryUpdateParams {
+                    actor: "test".into(),
+                    status: Some(TaskStatus::Proposed),
+                    append_comments: vec![TaskComment {
+                        at: Utc::now(),
+                        by: "test".into(),
+                        message: "uncommitted replacement".into(),
+                        operation_id: None,
+                    }],
+                    ..Default::default()
+                },
+            )
+            .expect_err("simulated crash after comments tail repair");
+        assert!(err.to_string().contains("injected jsonl append failure"));
+        assert!(dir.join(".pending-write.yaml").exists());
+
+        let expected_len_after_crash = valid_comments.len() as u64 + partial_bytes as u64;
+        assert_eq!(
+            fs::metadata(&comments_path).unwrap().len(),
+            expected_len_after_crash
+        );
+
+        let viewed_task = store.task.get_task(&id).unwrap().unwrap();
+        assert_eq!(viewed_task.status, baseline_task.status);
+        let viewed_comments: Vec<String> = store
+            .history
+            .get_task_comments(&id)
+            .unwrap()
+            .unwrap()
+            .into_iter()
+            .map(|c| c.message)
+            .collect();
+        assert_eq!(viewed_comments, expected_comments);
+        assert_eq!(
+            store.history.get_task_history(&id).unwrap().unwrap().len(),
+            baseline_history.len()
+        );
+        // Reading must not extend or alter either log on disk.
+        assert_eq!(
+            fs::metadata(&comments_path).unwrap().len(),
+            expected_len_after_crash
+        );
+
+        let recovered_msg = format!("recovered-{partial_bytes}");
+        store
+            .history
+            .update_task_history(
+                &id,
+                TaskHistoryUpdateParams {
+                    actor: "test".into(),
+                    append_comments: vec![TaskComment {
+                        at: Utc::now(),
+                        by: "test".into(),
+                        message: recovered_msg.clone(),
+                        operation_id: None,
+                    }],
+                    ..Default::default()
+                },
+            )
+            .expect("recover pending write and append new comment");
+
+        assert!(!dir.join(".pending-write.yaml").exists());
+        expected_comments.push(recovered_msg);
+        let final_comments: Vec<String> = store
+            .history
+            .get_task_comments(&id)
+            .unwrap()
+            .unwrap()
+            .into_iter()
+            .map(|c| c.message)
+            .collect();
+        assert_eq!(final_comments, expected_comments);
+        assert_eq!(
+            store.task.get_task(&id).unwrap().unwrap().status,
+            TaskStatus::Backlog
+        );
+        let repaired_comments = fs::read(&comments_path).unwrap();
+        assert!(repaired_comments.starts_with(&valid_comments));
+        assert!(repaired_comments.ends_with(b"\n"));
+        assert_eq!(
+            repaired_comments.iter().filter(|b| **b == b'\n').count(),
+            expected_comments.len()
+        );
+        let repaired_events = fs::read(&events_path).unwrap();
+        assert!(repaired_events.starts_with(&valid_events));
+        assert!(repaired_events.ends_with(b"\n"));
+    }
+
+    // Crash after repairing a torn tail on events.jsonl (zero and partial bytes).
+    for partial_bytes in [0usize, torn_event.len() + 8] {
+        let valid_events = fs::read(&events_path).unwrap();
+        let baseline_history = store.history.get_task_history(&id).unwrap().unwrap();
+
+        let mut with_torn_events = valid_events.clone();
+        with_torn_events.extend_from_slice(torn_event);
+        fs::write(&events_path, &with_torn_events).unwrap();
+
+        orbit_store::test_support::abandon_next_pending_write(dir.clone());
+        orbit_store::test_support::fail_next_jsonl_append_after_repair(
+            events_path.clone(),
+            partial_bytes,
+        );
+
+        store
+            .history
+            .update_task_history(
+                &id,
+                TaskHistoryUpdateParams {
+                    actor: "test".into(),
+                    status: Some(TaskStatus::Proposed),
+                    ..Default::default()
+                },
+            )
+            .expect_err("simulated crash after events tail repair");
+        assert!(dir.join(".pending-write.yaml").exists());
+
+        assert_eq!(
+            store.task.get_task(&id).unwrap().unwrap().status,
+            TaskStatus::Backlog
+        );
+        assert_eq!(
+            store.history.get_task_history(&id).unwrap().unwrap().len(),
+            baseline_history.len()
+        );
+
+        let after_msg = format!("after-events-crash-{partial_bytes}");
+        store
+            .history
+            .update_task_history(
+                &id,
+                TaskHistoryUpdateParams {
+                    actor: "test".into(),
+                    append_comments: vec![TaskComment {
+                        at: Utc::now(),
+                        by: "test".into(),
+                        message: after_msg.clone(),
+                        operation_id: None,
+                    }],
+                    ..Default::default()
+                },
+            )
+            .expect("recover events crash");
+        assert!(!dir.join(".pending-write.yaml").exists());
+        expected_comments.push(after_msg);
+        assert_eq!(
+            store.task.get_task(&id).unwrap().unwrap().status,
+            TaskStatus::Backlog
+        );
+        assert!(fs::read(&events_path).unwrap().starts_with(&valid_events));
+    }
+
+    // In-process unwind (PendingWriteGuard::drop) after tail repair + partial write.
+    let valid_comments = fs::read(&comments_path).unwrap();
+    let mut with_torn_comments = valid_comments.clone();
+    with_torn_comments.extend_from_slice(torn_comment);
+    fs::write(&comments_path, &with_torn_comments).unwrap();
+
+    orbit_store::test_support::fail_next_jsonl_append_after_repair(
+        comments_path.clone(),
+        torn_comment.len() + 8,
+    );
+    store
+        .history
+        .update_task_history(
+            &id,
+            TaskHistoryUpdateParams {
+                actor: "test".into(),
+                append_comments: vec![TaskComment {
+                    at: Utc::now(),
+                    by: "test".into(),
+                    message: "unwound replacement".into(),
+                    operation_id: None,
+                }],
+                ..Default::default()
+            },
+        )
+        .expect_err("in-process append failure");
+    assert!(!dir.join(".pending-write.yaml").exists());
+    assert_eq!(fs::read(&comments_path).unwrap(), valid_comments);
+}

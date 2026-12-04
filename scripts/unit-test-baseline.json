@@ -680,6 +680,7 @@
         "boundary/coordination/tests/claim_section.rs::a_slow_claim_apply_holds_its_bundle_and_not_its_partition",
         "boundary/coordination/tests/claim_section.rs::exclusive_claim_sections_stay_short_under_concurrent_durable_mutations",
         "boundary/coordination/tests/commit_replay.rs::a_bind_interrupted_after_its_decision_converges_to_the_committed_state",
+        "boundary/coordination/tests/commit_replay.rs::a_commit_interrupted_during_tail_repair_replays_once_and_settles",
         "boundary/coordination/tests/commit_replay.rs::journal_retention_keeps_an_interrupted_decision_for_its_replay",
         "boundary/coordination/tests/commit_replay.rs::opening_a_boundary_replays_a_decision_whose_lease_was_lost",
         "boundary/coordination/tests/diagnostic_read.rs::a_diagnostic_read_scans_no_envelopes_under_the_boundary",
