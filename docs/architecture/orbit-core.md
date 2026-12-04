@@ -61,13 +61,13 @@ Names lists, in declared order, every app an app or frame module names today in 
 | `friction` | composing | `task`, `search` |
 | `crew_memory` | composing | `task`, `agent` |
 | `experiment` | composing | `task`, `run`, `codebase`, `agent`, `crew_memory` |
-| `plugin` | composing | `skill`, `task`, `auto_task` |
+| `plugin` | composing | `skill`, `task` |
 | `auto_task` | composing | `task`, `run`, `automation`, `plugin` |
 | `config` | composing | `task`, `review`, `auto_task` |
 | `lease` | composing | `run` |
 | `routine` | composing | `task`, `run`, `automation`, `review`, `notice`, `resident`, `plugin`, `auto_task` |
 | `attention` | composing | `task`, `run`, `notice`, `resident`, `routine` |
-| `doctor` | composing | `skill`, `task`, `run`, `automation`, `review`, `gc`, `search`, `plugin`, `auto_task`, `routine`, `workspace` |
+| `doctor` | composing | `skill`, `task`, `run`, `automation`, `review`, `gc`, `search`, `plugin`, `auto_task`, `routine` |
 | `host` | composing | `run`, `doctor` |
 | `workspace` | composing | `skill`, `task`, `run`, `codebase`, `agent`, `plugin`, `auto_task`, `routine`, `doctor`, `host` |
 | `audit` | composing | `run` |
