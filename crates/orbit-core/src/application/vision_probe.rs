@@ -10,11 +10,13 @@
 //! not fail the batch. A delivery miss still fails its own step. A settled
 //! probe without its own canary check is reported as failed.
 //!
-//! The visual hold is read from the `image_canary_checked` audit events every
-//! canary check emits, probe or delivery: a crew whose newest
-//! [`VISUAL_HOLD_CONSECUTIVE_MISSES`] or more checks all missed is held for
-//! visual purposes until its last miss plus a backoff that grows like a
-//! provider failure hold's. Its next passing check clears it.
+//! The probe reports a visual hold on each crew's row from the
+//! `image_canary_checked` audit events every canary check emits, probe or
+//! delivery. When the newest [`VISUAL_HOLD_CONSECUTIVE_MISSES`] or more checks
+//! all missed, the row reports the hold until the last miss plus a backoff
+//! that grows like a provider failure hold's. This status alone does not
+//! exclude the crew from image-input dispatch. Its next passing check clears
+//! the reported hold.
 
 use chrono::{DateTime, Duration, Utc};
 use orbit_common::OrbitError;
