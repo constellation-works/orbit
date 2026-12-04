@@ -19,7 +19,7 @@
 use orbit_common::OrbitError;
 use orbit_store::contract::FrictionAddParams;
 use orbit_types::OrbitId;
-use orbit_types::record::FrictionStatus;
+use orbit_types::record::{FrictionDedupeKey, FrictionStatus};
 use orbit_types::task::{TaskComplexity, TaskPriority, TaskStatus, TaskType};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -310,7 +310,7 @@ pub(super) fn report_bundle_drift(
     rules: &BTreeSet<String>,
 ) -> Result<String, OrbitError> {
     let local = hold.local_display();
-    let key = format!(
+    let key = FrictionDedupeKey::new(format!(
         "codeql-bundle-drift:{}",
         digest(&[
             "codeql-bundle-drift",
@@ -318,7 +318,7 @@ pub(super) fn report_bundle_drift(
             &local,
             &hold.hosted_version
         ])
-    );
+    ))?;
     let rules = rules
         .iter()
         .map(|rule| format!("`{}`", display(rule)))
@@ -341,7 +341,7 @@ pub(super) fn report_bundle_drift(
         .find(|tag| known.iter().any(|candidate| candidate == *tag))
         .map(|tag| vec![(*tag).to_string()])
         .unwrap_or_default();
-    let stored = frictions.add_or_reuse(
+    let stored = frictions.add_or_reuse_with_key(
         &key,
         FrictionAddParams {
             model: "system".to_string(),

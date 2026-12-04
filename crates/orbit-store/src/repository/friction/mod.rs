@@ -9,7 +9,7 @@ pub(crate) mod taxonomy;
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_common::storage::sqlite::sqlite_store_error;
-use orbit_types::record::FrictionRecord;
+use orbit_types::record::{FrictionDedupeKey, FrictionRecord};
 use rusqlite::{Connection, OptionalExtension};
 use std::collections::BTreeMap;
 
@@ -49,7 +49,36 @@ impl<'a, 'tx> FrictionRepository<'a, Tx<'tx>> {
         seq: u32,
         legacy_path: Option<&str>,
     ) -> Result<(), OrbitError> {
-        sql_write::upsert_record(self.access, workspace_id, record, month, seq, legacy_path)
+        sql_write::upsert_record(
+            self.access,
+            workspace_id,
+            record,
+            month,
+            seq,
+            legacy_path,
+            None,
+        )
+    }
+
+    /// Insert or replace a friction row with its typed automatic dedupe key.
+    pub fn put_with_dedupe_key(
+        &self,
+        workspace_id: &str,
+        record: &FrictionRecord,
+        month: &str,
+        seq: u32,
+        legacy_path: Option<&str>,
+        automatic_dedupe_key: Option<&FrictionDedupeKey>,
+    ) -> Result<(), OrbitError> {
+        sql_write::upsert_record(
+            self.access,
+            workspace_id,
+            record,
+            month,
+            seq,
+            legacy_path,
+            automatic_dedupe_key,
+        )
     }
 
     /// Next monthly sequence for a friction row, under the writer lock.
@@ -116,13 +145,22 @@ impl<Access> FrictionRepository<'_, Access> {
         queries::foreign_owners_of(self.conn, workspace_id, id)
     }
 
-    /// Oldest row with the given literal marker in its body.
-    pub fn first_with_body_marker(
+    /// Persisted typed automatic dedupe key for one friction row, if any.
+    pub fn dedupe_key(
         &self,
         workspace_id: &str,
-        marker: &str,
+        id: &str,
+    ) -> Result<Option<FrictionDedupeKey>, OrbitError> {
+        queries::record_dedupe_key(self.conn, workspace_id, id)
+    }
+
+    /// Oldest row in `workspace_id` matching `dedupe_key`.
+    pub fn first_with_dedupe_key(
+        &self,
+        workspace_id: &str,
+        dedupe_key: &FrictionDedupeKey,
     ) -> Result<Option<StoredFrictionRecord>, OrbitError> {
-        queries::find_by_dedupe_marker(self.conn, workspace_id, marker)
+        queries::find_by_dedupe_key(self.conn, workspace_id, dedupe_key)
     }
 
     /// Record counts by status.
