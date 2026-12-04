@@ -5,6 +5,8 @@
 
 mod catalog;
 
+mod discovery_link;
+
 mod doctor;
 
 mod materialize;
@@ -13,9 +15,11 @@ use orbit_common::OrbitError;
 
 use super::exec::{self, App, Operation};
 use crate::Core;
-pub use crate::bootstrap::init::{LinkResult, UnlinkResult};
+
 pub use crate::skill_catalog::LoadedSkill;
 pub(crate) use catalog::{DEFAULT_SKILL_FILES, default_skill_ids};
+pub(crate) use discovery_link::ensure_skill_links;
+pub use discovery_link::{LinkResult, UnlinkResult};
 pub use doctor::{SkillDoctorResult, SkillDoctorStatus};
 pub(crate) use doctor::{dangling_client_skill_links, skill_link_remediation, skill_link_roots};
 pub(crate) use materialize::{
@@ -95,12 +99,10 @@ impl App for SkillApp {
                 }
                 Outcome::Diagnosed(rows)
             }
-            Command::Link => {
-                Outcome::Linked(crate::bootstrap::init::link_skills(&runtime.global_root())?)
+            Command::Link => Outcome::Linked(discovery_link::link_skills(&runtime.global_root())?),
+            Command::Unlink => {
+                Outcome::Unlinked(discovery_link::unlink_skills(&runtime.global_root())?)
             }
-            Command::Unlink => Outcome::Unlinked(crate::bootstrap::init::unlink_skills(
-                &runtime.global_root(),
-            )?),
         })
     }
 }
