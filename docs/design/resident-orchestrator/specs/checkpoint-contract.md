@@ -9,7 +9,7 @@ feature: resident-orchestrator
 tags: [resident-orchestrator, spec]
 related_features: [resident-orchestrator, activity-job, mid-run-steering]
 related_artifacts: [ORB-21229, ORB-21243, ORB-21246]
-last_updated: 2026-11-27
+last_updated: 2026-12-04
 ---
 
 # Spec: Checkpoint and resume contract
@@ -166,7 +166,7 @@ outcome and notes. This `latest_checkpoint` is the latest persisted record, so i
 Recovery checkpoints may also list action keys from `recovery_of`, since retrying a dead cycle's
 action must reuse its original key. Other cycles' action keys are refused.
 
-The deterministic observer/finalizer integration is `app::resident::set_resident_live_cycle`.
+The deterministic observer/finalizer integration is `app::resident::cycle::publish_resident_live_cycle` and `app::resident::cycle::clear_resident_live_cycle` (the `test-support` fixture entry `app::resident::set_resident_live_cycle` shares the same lock).
 After acquiring its cycle lease, observe publishes `{cycle, run_id, expires_at}` in a
 `resident_cycle_changed` history entry (`ResidentCycleChange::Started` / `Cleared`, typed in [ORB-28711]). It supplies the previous cycle id as a compare-and-set
 precondition (null when none). Finalize clears the state with its own id as that precondition;
@@ -259,5 +259,6 @@ Designed by claude (claude-opus-5-5) for [ORB-21229]; built by [ORB-21243] and [
 - [ORB-27798] — clarified that guarded resident-comment retries return the task's current snapshot
 - [ORB-28027] — preserved the cause of a rejected resident checkpoint in the synthesized `error` field
 - [ORB-28711] — typed `ResidentCycleChange::Started` and `Cleared` in `resident_cycle_changed` history
+- [ORB-31631] — separated `publish_resident_live_cycle` and `clear_resident_live_cycle` from the `test-support` setter
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
