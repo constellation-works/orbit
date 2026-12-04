@@ -123,7 +123,9 @@ pub(crate) use recovery::recover_auto_task;
 pub(crate) use reset::{
     ConsumerTeardown, consumer_teardown_refusals, tear_down_auto_task_consumer,
 };
-pub(crate) use resident_port::{AutomationResidentPort, DueMandate, MandateDue};
+pub(crate) use resident_port::{
+    AutomationResidentPort, DueMandate, MandateDue, MandateEvaluationMode,
+};
 pub(crate) use review_port::AutomationReviewPort;
 pub(crate) use source_cache::SourceCache;
 pub(crate) use stall::stalled_minutes;
