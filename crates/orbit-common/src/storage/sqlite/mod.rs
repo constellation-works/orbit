@@ -58,3 +58,35 @@ pub fn with_sqlite_busy_timeout<T>(timeout_ms: u32, operation: impl FnOnce() -> 
     let _restore = Restore(SQLITE_BUSY_TIMEOUT.with(|slot| slot.replace(Some(timeout_ms))));
     operation()
 }
+
+#[cfg(feature = "test-support")]
+thread_local! {
+    static AFTER_MODE_SELECTED: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Run `hook` once on this thread at the point an observational open has
+/// selected its read mode and not yet queried the database, for the duration
+/// of `operation`.
+#[cfg(feature = "test-support")]
+pub fn with_observation_hook_after_mode_selected<T>(
+    hook: impl FnOnce() + 'static,
+    operation: impl FnOnce() -> T,
+) -> T {
+    struct Clear;
+    impl Drop for Clear {
+        fn drop(&mut self) {
+            AFTER_MODE_SELECTED.with(|slot| slot.borrow_mut().take());
+        }
+    }
+    AFTER_MODE_SELECTED.with(|slot| *slot.borrow_mut() = Some(Box::new(hook)));
+    let _clear = Clear;
+    operation()
+}
+
+#[cfg(feature = "test-support")]
+fn run_after_mode_selected_hook() {
+    if let Some(hook) = AFTER_MODE_SELECTED.with(|slot| slot.borrow_mut().take()) {
+        hook();
+    }
+}
