@@ -4083,6 +4083,7 @@ class RemovedDashboardLabelTests(unittest.TestCase):
         scripts = self.root / "scripts"
         scripts.mkdir(parents=True)
         shutil.copy2(SCRIPTS / "check-removed-dashboard-labels.py", scripts)
+        shutil.copy2(SCRIPTS / "removal_diff_base.py", scripts)
         (scripts / "removed-dashboard-labels-allowlist.json").write_text("[]\n")
         self.panel = self.root / self.PANEL
         self.panel.parent.mkdir(parents=True)
@@ -4387,6 +4388,7 @@ class RemovedCodeIdentifierTests(unittest.TestCase):
         scripts = self.root / "scripts"
         scripts.mkdir(parents=True)
         shutil.copy2(SCRIPTS / "check-removed-code-identifiers.py", scripts)
+        shutil.copy2(SCRIPTS / "removal_diff_base.py", scripts)
         (scripts / "removed-code-identifiers-allowlist.json").write_text("[]\n")
         self.write(self.SOURCE, f'pub(crate) const {self.CONST}: &str = "task_local_pipeline";\n')
         self.write(self.REEXPORT, "pub use demo_common::fs::resolve_symlinks;\n")
