@@ -1,7 +1,6 @@
 # Dashboard theme
 
-The **Theme** control sits in the dashboard's top bar, beside **Notify** and
-**New task**. It offers three choices: **Dark**, **Light** and **System**.
+The **Theme** control offers three choices: **Dark**, **Light** and **System**.
 Orbit has used two forms of the control:
 
 - **Icon control** (post-v0.57.0 development builds that include the icon-choices change): three icon buttons.
@@ -16,20 +15,33 @@ The choice belongs to one browser. Nothing on the host stores or configures it:
 no `orbit config` key or server setting holds it. Theme selection appears in
 Orbit 0.56.0 and later; an older dashboard has no **Theme** control.
 
+## Find the control
+
+- On builds with the **icon control**, find **Theme** in the dashboard's top
+  bar on wider screens. At phone widths (760 pixels or narrower), choose
+  **More** in the bottom navigation; **Theme** is in the footer of that dialog.
+- On builds with the **dropdown**, including v0.56.0, v0.57.0 and development
+  builds before the icon-choices change, find **Theme** in the top bar at every
+  width.
+- Builds older than v0.56.0 have no **Theme** control.
+
 ## Which control you have
 
-Three icons in the top bar mean the icon control. A box showing **Dark**,
-**Light** or **System** means the dropdown (its accessible name is **Theme**).
-To confirm in the browser's developer
-console, run `document.getElementById("dashboard-theme").tagName`: it prints
-`"DIV"` for the icon control and `"SELECT"` for the dropdown.
+The icon control has three buttons: **Dark** (moon), **Light** (sun) and
+**System** (monitor). On a phone, open **More** to see them. The dropdown is a
+box labelled **Theme** that shows the current choice — **Dark**, **Light** or
+**System** — and stays in the top bar, including on phones. To confirm in the
+browser's developer console, run
+`document.getElementById("dashboard-theme").tagName`: it prints `"DIV"` for
+the icon control and `"SELECT"` for the dropdown.
 
 ## Choose a theme
 
 1. Open the dashboard. See [Dashboard](remote-access-dashboard.md#dashboard).
-2. In the top bar, choose **Dark**, **Light** or **System** in **Theme**: click
-   the icon on the icon control, or open the dropdown and pick the name. The
-   change applies at once.
+2. On an icon-control build, find **Theme** in **More** on a phone or in the
+   top bar on a wider screen, then click the **Dark**, **Light** or **System**
+   icon. On a dropdown build, open **Theme** in the top bar and pick the name.
+   The change applies at once.
 
 ## Saved choice
 
