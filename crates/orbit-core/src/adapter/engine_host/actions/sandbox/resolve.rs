@@ -1,5 +1,4 @@
 use orbit_common::Env;
-use orbit_engine::HostEnvironment;
 use orbit_engine::{DispatchError, ResolvedSandbox};
 use orbit_types::policy::{ResolvedFsProfile, UNRESTRICTED_FS_PROFILE, WorkspaceWriteScope};
 use orbit_types::workflow::ExecutorSandboxKind;
@@ -442,9 +441,7 @@ pub(super) fn codex_side_write_roots(
         return Ok(Vec::new());
     }
 
-    let config = HostEnvironment::agent_provider_config(
-        &crate::adapter::engine_host::EngineHost::new(runtime),
-    );
+    let config = crate::adapter::engine_host::runtime_host::agent::agent_provider_config(runtime);
     let Some(raw_dirs) = config.get("writable_dirs_json") else {
         return Ok(Vec::new());
     };

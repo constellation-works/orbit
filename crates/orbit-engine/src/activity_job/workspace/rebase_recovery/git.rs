@@ -9,7 +9,7 @@ use super::super::fingerprint::{
     nul_paths,
 };
 use super::super::recovery::safe_relative_path;
-use crate::context::{ReviewGate, StepRecoveryAdmission};
+use crate::context::ReviewGate;
 use crate::executor::automation::vcs::git::{BaseSyncMode, GitBytesOutcome, git_run_bytes};
 
 /// Whether the provider left the index as it found it. The fingerprint's
@@ -147,9 +147,8 @@ pub(super) fn unmerged_paths(
     Ok(paths)
 }
 
-/// Whether the live run, task and worktree still own this step recovery and
-/// its authorization stands; rechecked just before the host writes the
-/// checkout.
+/// Whether the live run, task and worktree still own this step recovery;
+/// rechecked just before the host writes the checkout.
 pub(super) fn recheck_recovery_owner(
     host: &(impl ReviewGate + ?Sized),
     run_id: &str,
@@ -164,14 +163,6 @@ pub(super) fn recheck_recovery_owner(
                 "live run/task/worktree ownership changed: {error}"
             ))
         })?;
-    if let StepRecoveryAdmission::Denied { reason } = host
-        .authorize_step_recovery(run_id, step_id)
-        .map_err(|error| invalid(&format!("recovery authorization recheck failed: {error}")))?
-    {
-        return Err(invalid(&format!(
-            "recovery authorization was revoked: {reason}"
-        )));
-    }
     Ok(())
 }
 

@@ -27,14 +27,6 @@ pub(super) fn final_recovery_log_tail(
         .and_then(|snapshot| snapshot.content))
 }
 
-pub(super) fn authorize_step_recovery(
-    _runtime: &OrbitRuntime,
-    _run_id: &str,
-    _step_id: &str,
-) -> Result<orbit_engine::StepRecoveryAdmission, OrbitError> {
-    Ok(orbit_engine::StepRecoveryAdmission::Allowed)
-}
-
 pub(super) fn validate_step_recovery_mutation(
     runtime: &OrbitRuntime,
     run_id: &str,

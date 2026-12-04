@@ -1,7 +1,6 @@
 //! Import a recovery's evidence under the host's admitted task authority.
 
 use orbit_common::OrbitError;
-use orbit_engine::RunLifecycle;
 use orbit_types::task::{TaskArtifact, canonical_artifact_path};
 use orbit_types::workflow::{JobRunState, is_reserved_review_artifact};
 use serde::Deserialize;
@@ -43,8 +42,7 @@ pub(super) fn persist_final_recovery_evidence(
     workspace: &Path,
     evidence: &Value,
 ) -> Result<(), OrbitError> {
-    let run = super::EngineHost::new(runtime)
-        .get_job_run(run_id)?
+    let run = super::claims::get_job_run(runtime, run_id)?
         .ok_or_else(|| refused("the run does not exist"))?;
     let running = run.state == JobRunState::Running;
     let admitted = crate::app::run::read_run_state(runtime, run_id)?.is_some_and(|state| {
