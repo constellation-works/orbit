@@ -41,13 +41,12 @@ pub(super) fn denials_by_operation(
             AND CASE WHEN json_valid(arguments_json)
                 THEN COALESCE(json_extract(arguments_json, '$.denial_correlation_version'), 0)
                 ELSE 0 END = 1
-              AND (json_extract(arguments_json, '$.authorization_refusal') IS NOT 1
-              OR NOT EXISTS (
+              AND NOT EXISTS (
                 SELECT 1 FROM audit_events AS auth
                 WHERE auth.command = 'authorization' AND auth.status = 'denied'
                   AND CASE WHEN json_valid(auth.arguments_json)
                     THEN json_extract(auth.arguments_json, '$.dispatch_execution_id') END = audit_events.execution_id
-              ))
+              )
               OR command = 'tool'
               AND COALESCE(tool_name, '') NOT IN (SELECT value FROM json_each(?2))
               AND CASE WHEN json_valid(arguments_json)
