@@ -18,14 +18,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 pub use self::dispatch::{
-    McpAction, McpActionContext, ProviderSelection, auto_detected_clients, init_auto_for_workspace,
-    run_action,
+    McpAction, McpActionContext, ProviderSelection, init_auto_for_workspace, run_action,
 };
-pub use self::providers::{ORBIT_FEDERATED_MCP_SERVER_ID, ServerLaunch};
+pub use self::providers::ServerLaunch;
 pub use self::workspace::{WorkspaceLayout, env_home_dir, resolve_workspace_layout};
 
 /// The server name Orbit registers under in every client's config.
-pub const ORBIT_MCP_SERVER_ID: &str = "orbit";
+pub(crate) const ORBIT_MCP_SERVER_ID: &str = "orbit";
 
 /// A supported MCP client integration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -247,7 +246,7 @@ fn grok_reads_shared_location(scope: McpClientScope, home_dir: Option<&Path>, en
 /// VS Code stores its global `mcp.json` in this user-config folder, which
 /// differs across operating systems. Centralizing the branching here keeps
 /// `cfg(target_os = ...)` out of [`client_config_paths`].
-pub fn vscode_home_user_dir(home: &Path) -> PathBuf {
+fn vscode_home_user_dir(home: &Path) -> PathBuf {
     #[cfg(target_os = "macos")]
     {
         home.join("Library")
@@ -281,7 +280,7 @@ pub fn require_home_dir(home_dir: Option<&Path>) -> Result<&Path, OrbitError> {
 /// Return client registrations for Orbit's MCP server in this workspace.
 /// Reuse the same paths that `mcp init` writes, including
 /// user-level registrations, without starting a client or touching its files.
-pub fn registered_clients_for_workspace(
+pub(crate) fn registered_clients_for_workspace(
     repo_root: &Path,
     workspace_id: Option<&str>,
     home_dir: Option<&Path>,
