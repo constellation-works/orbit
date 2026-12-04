@@ -808,7 +808,8 @@ in an interactive session, with no cost or run-time record), or **All**.
 
 From a terminal, `orbit agents scorecard --role <role>` ranks one role over
 its own `--window` (`30d` by default), and
-`orbit agents show --role <role> --crew <crew>` lists one row's tasks.
+`orbit agents show --role <role> --crew <crew> --model <model> --effort <effort> --window <window>`
+lists that row's tasks, using its model and effort and the scorecard's window.
 
 ### Experiments
 
