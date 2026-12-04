@@ -63,6 +63,11 @@ pub mod test_support {
     pub use crate::boundary::coordination::task_write_hold_hook::with_task_commit_write_hold;
     pub use crate::repository::recovery_authority::seed_legacy_authority_certificate;
 
+    /// Target path used to lock a task bundle directory.
+    pub fn bundle_lock_target(bundle_dir: &std::path::Path) -> std::path::PathBuf {
+        crate::driver::file::task_bundle::bundle_lock_target(bundle_dir)
+    }
+
     /// Canonical (artifact-hashing) task-bundle reads on this thread.
     pub fn canonical_bundle_reads() -> u64 {
         crate::boundary::v2_bundle::CANONICAL_BUNDLE_READS.with(std::cell::Cell::get)

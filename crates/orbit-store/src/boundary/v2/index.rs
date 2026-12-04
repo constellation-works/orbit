@@ -5,10 +5,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::envelope_cache;
-use super::repair_gate::{RepairEvidence, RepairGate, RepairTicket};
+use super::repair_gate::{RepairEvidence, RepairGate, RepairTicket, TaskRepairTicket};
 use super::*;
 use crate::contract::{
-    EnvelopeStampRecord, TaskCompletionByComplexity, TaskDefectFiling, TaskTerminalTransition,
+    DanglingRelationTarget, EnvelopeStampRecord, TaskCompletionByComplexity, TaskDefectFiling,
+    TaskTerminalTransition,
 };
 use crate::driver::file::task_bundle::bundle_lock_target;
 use crate::repository::task_index::{TaskIndexProofRow, TaskIndexSnapshot};
@@ -22,6 +23,11 @@ const INDEX_SNAPSHOT_STEP: &str = "index snapshot";
 const ENVELOPE_STAMP_WRITE_STEP: &str = "envelope stamp write";
 const INDEX_REPAIR_STEP: &str = "index repair";
 const INDEX_WRITER_WAIT_STEP: &str = "index writer wait";
+
+const UNRESOLVED_RELATION_REMEDIATION: &str = concat!(
+    "drop each unresolved edge through orbit.task.update relations or ",
+    "restore its target task; `orbit doctor` lists them"
+);
 
 /// Most freshness scans one read makes before it falls back to a bundle scan:
 /// the first, its confirmation, and one more when that finds another task
@@ -184,37 +190,102 @@ impl TaskV2Store {
         self.validate_index_scan(true, true)
     }
 
-    /// Best-effort partial index repair for stale rows read individually
-    /// during a listing, leaving the rest of the workspace untouched.
-    pub(super) fn repair_stale_index_rows(&self, envelopes: &[TaskEnvelopeV2]) {
-        if envelopes.is_empty() {
-            return;
+    /// Read one stale task from its settled bundle and best-effort repair its
+    /// SQLite index row while holding that task's shared bundle lock.
+    ///
+    /// Holding the shared bundle lock across both the bundle read and the
+    /// index update prevents a concurrent `with_task_lock(task_id)` writer from
+    /// committing a newer envelope to disk and SQLite in between, and
+    /// updating one task per transaction isolates unrepairable rows under
+    /// [`RepairGate`] so healthy stale siblings still repair.
+    pub(super) fn read_and_repair_stale_task_envelope(
+        &self,
+        task_id: &str,
+    ) -> Result<Option<TaskEnvelopeV2>, OrbitError> {
+        let Some(ticket) = self.admit_stale_task_repair(task_id)? else {
+            return Ok(self
+                .bundle_store
+                .read_bundle_if_settled(task_id)?
+                .map(|bundle| bundle.envelope));
+        };
+        let Some((envelope, stamp, outcome)) =
+            self.bundle_store
+                .with_settled_bundle_read_lock(task_id, |bundle| {
+                    let envelope = bundle.envelope;
+                    let stamp = self
+                        .envelope_cache
+                        .stamp(&self.bundle_store.envelope_path(task_id)?);
+                    let outcome = hold_step(INDEX_REPAIR_STEP, || {
+                        self.registry
+                            .replace_task_index(&self.workspace_id, &envelope)
+                    });
+                    Ok((envelope, stamp, outcome))
+                })?
+        else {
+            return Ok(None);
+        };
+        match outcome {
+            Ok(()) => ticket.succeeded(),
+            Err(error) => self.record_stale_task_repair_failure(ticket, &envelope, stamp, error),
         }
-        match self.registry.is_read_only() {
-            Ok(true) => return,
-            Ok(false) => {}
-            Err(error) => {
-                orbit_common::tracing::debug!(
-                    target: "orbit.store.task_v2",
-                    workspace_id = %self.workspace_id,
-                    %error,
-                    "skipped partial task index repair check",
-                );
-                return;
+        Ok(Some(envelope))
+    }
+
+    fn admit_stale_task_repair(
+        &self,
+        task_id: &str,
+    ) -> Result<Option<TaskRepairTicket>, OrbitError> {
+        if self.registry.is_read_only()? {
+            return Ok(None);
+        }
+        let gate = self.repair_gate();
+        let stamp = self
+            .envelope_cache
+            .stamp(&self.bundle_store.envelope_path(task_id)?);
+        let mut target_restored = false;
+        for target in gate.unresolved_targets_for_task(task_id) {
+            if self.registry.find_task_binding(&target)?.is_some() {
+                target_restored = true;
+                break;
             }
         }
-        if let Err(error) = self
+        Ok(gate.admit_task(task_id, stamp, target_restored))
+    }
+
+    fn record_stale_task_repair_failure(
+        &self,
+        ticket: TaskRepairTicket,
+        envelope: &TaskEnvelopeV2,
+        stamp: Option<EnvelopeStamp>,
+        error: OrbitError,
+    ) {
+        let unresolved = self
             .registry
-            .replace_task_indexes(&self.workspace_id, envelopes)
-        {
-            orbit_common::tracing::debug!(
-                target: "orbit.store.task_v2",
-                workspace_id = %self.workspace_id,
-                stale_rows = envelopes.len(),
-                %error,
-                "partial task index repair failed; continuing with bundle-backed stale rows",
-            );
-        }
+            .unresolved_relation_targets(&self.workspace_id, std::slice::from_ref(envelope))
+            .unwrap_or_default();
+        let rejected = !matches!(
+            error.storage_layer(),
+            Some(StorageLayer::Store | StorageLayer::Io)
+        );
+        let suppressed_reads = ticket.failed(
+            stamp,
+            rejected,
+            unresolved
+                .iter()
+                .map(|edge| edge.target_task_id.clone())
+                .collect(),
+        );
+        let unresolved = format_unresolved_edges(&unresolved);
+        orbit_common::tracing::warn!(
+            target: "orbit.store.task_v2",
+            task_id = %envelope.id,
+            workspace_id = %self.workspace_id,
+            %error,
+            unresolved,
+            suppressed_reads,
+            remediation = UNRESOLVED_RELATION_REMEDIATION,
+            "partial task index repair failed; continuing with bundle-backed stale row",
+        );
     }
 
     /// Older writers leave new rows' type NULL and preserve existing rows'
@@ -772,23 +843,7 @@ impl TaskV2Store {
                 .map(|edge| edge.target_task_id.clone())
                 .collect(),
         );
-        let unresolved = unresolved
-            .iter()
-            .map(|edge| {
-                format!(
-                    "{} {} -> {}{}",
-                    edge.source_task_id,
-                    edge.relation_type,
-                    edge.target_task_id,
-                    if edge.indexed {
-                        ""
-                    } else {
-                        " (missing from generated index)"
-                    }
-                )
-            })
-            .collect::<Vec<_>>()
-            .join("; ");
+        let unresolved = format_unresolved_edges(&unresolved);
         orbit_common::tracing::warn!(
             target: "orbit.store.task_v2",
             workspace_id = %self.workspace_id,
@@ -796,7 +851,7 @@ impl TaskV2Store {
             %error,
             unresolved,
             suppressed_reads,
-            remediation = "drop each unresolved edge through orbit.task.update relations or restore its target task; `orbit doctor` lists them",
+            remediation = UNRESOLVED_RELATION_REMEDIATION,
             "generated task index repair failed; reads serve from a bundle scan and retry once a bundle or target changes",
         );
     }
@@ -918,4 +973,24 @@ impl TaskV2Store {
             self.bundle_store.with_bundle_write_lock(id, || op(claimed))
         })
     }
+}
+
+fn format_unresolved_edges(unresolved: &[DanglingRelationTarget]) -> String {
+    unresolved
+        .iter()
+        .map(|edge| {
+            format!(
+                "{} {} -> {}{}",
+                edge.source_task_id,
+                edge.relation_type,
+                edge.target_task_id,
+                if edge.indexed {
+                    ""
+                } else {
+                    " (missing from generated index)"
+                }
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
 }

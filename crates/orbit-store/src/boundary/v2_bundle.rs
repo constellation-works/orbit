@@ -80,6 +80,29 @@ impl TaskBundleStoreV2 {
         }
     }
 
+    /// Read one registered bundle on the lightweight listing path while holding
+    /// its shared bundle lock across `op`, skipping it when a concurrent
+    /// writer has it in flight or the bundle no longer exists.
+    pub(crate) fn with_settled_bundle_read_lock<T, F>(
+        &self,
+        task_id: &str,
+        op: F,
+    ) -> Result<Option<T>, OrbitError>
+    where
+        F: FnOnce(TaskBundleV2) -> Result<T, OrbitError>,
+    {
+        let bundle_dir = self.bundle_path(task_id)?;
+        if !bundle_dir.try_exists()? {
+            return Ok(None);
+        }
+        with_shared_file_lock(&bundle_lock_target(&bundle_dir), "task artifact v2", || {
+            let Some(bundle) = read_bundle_tolerating_in_flight(&bundle_dir)? else {
+                return Ok(None);
+            };
+            op(bundle).map(Some)
+        })
+    }
+
     pub(crate) fn bundle_path(&self, task_id: &str) -> Result<PathBuf, OrbitError> {
         self.registry
             .canonical_task_bundle_path(&self.workspace_id, task_id)

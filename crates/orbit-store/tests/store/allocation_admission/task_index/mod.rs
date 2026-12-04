@@ -1343,3 +1343,421 @@ fn batched_pages_fall_back_per_page_when_the_index_is_incomplete() {
         "the repaired index serves the batch"
     );
 }
+
+#[test]
+fn partial_stale_repair_holds_bundle_lock_across_index_update() {
+    if !allocation_admission_isolated(
+        "task_index::partial_stale_repair_holds_bundle_lock_across_index_update",
+    ) {
+        return;
+    }
+    use orbit_common::fs::io::try_with_exclusive_file_lock;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Barrier, mpsc};
+
+    struct PauseBetweenBundleReadAndRepair {
+        armed: AtomicBool,
+        entered: Mutex<Option<mpsc::Sender<()>>>,
+        proceed: Mutex<Option<mpsc::Receiver<()>>>,
+    }
+
+    impl<S> Layer<S> for PauseBetweenBundleReadAndRepair
+    where
+        S: tracing::Subscriber + for<'lookup> tracing_subscriber::registry::LookupSpan<'lookup>,
+    {
+        fn on_close(&self, id: tracing::span::Id, ctx: Context<'_, S>) {
+            let Some(span) = ctx.span(&id) else {
+                return;
+            };
+            if span.name() != "task_bundle_lightweight_read"
+                || !self.armed.swap(false, Ordering::SeqCst)
+            {
+                return;
+            }
+            if let Some(tx) = self.entered.lock().unwrap().take() {
+                let _ = tx.send(());
+            }
+            if let Some(rx) = self.proceed.lock().unwrap().take() {
+                let _ = rx.recv();
+            }
+        }
+    }
+
+    let root = TempDir::new().unwrap();
+    let owner = Coordinated::open(root.path());
+    let stale =
+        owner.create_task_with_status("Stale target", &["src/lib.rs"], TaskStatus::Backlog, None);
+    owner.create_task_with_status("Control", &["src/lib.rs"], TaskStatus::Done, None);
+    owner
+        .task_store()
+        .query_task_rows(
+            &TaskListFilter::default(),
+            50,
+            None,
+            TaskListHydration::EnvelopeOnly,
+        )
+        .unwrap();
+
+    // Make `stale` disagree with SQLite while keeping the row count intact so
+    // the listing routes through `resolve_override_envelopes` partial repair.
+    let sql = rusqlite::Connection::open(task_registry_path(root.path())).unwrap();
+    sql.execute(
+        "UPDATE task_bundle_index SET status = 'done' WHERE task_id = ?1",
+        [&stale.id],
+    )
+    .unwrap();
+
+    let lock_target = orbit_store::test_support::bundle_lock_target(&owner.bundle_path(&stale.id));
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let (proceed_tx, proceed_rx) = mpsc::channel();
+    let layer = PauseBetweenBundleReadAndRepair {
+        armed: AtomicBool::new(true),
+        entered: Mutex::new(Some(entered_tx)),
+        proceed: Mutex::new(Some(proceed_rx)),
+    };
+    let dispatch = tracing::Dispatch::new(Registry::default().with(layer));
+
+    let writer_owner = Coordinated::open(root.path());
+    let writer_ready = Barrier::new(2);
+
+    std::thread::scope(|scope| {
+        let reader = scope.spawn(|| {
+            tracing::dispatcher::with_default(&dispatch, || {
+                owner
+                    .task_store()
+                    .query_task_rows(
+                        &TaskListFilter::default(),
+                        50,
+                        None,
+                        TaskListHydration::EnvelopeOnly,
+                    )
+                    .unwrap()
+            })
+        });
+
+        entered_rx.recv().unwrap();
+
+        // The listing thread must still hold the shared bundle lock across the
+        // window between reading the bundle and updating SQLite, so no
+        // `with_task_lock` writer can acquire the exclusive lock in between.
+        let probe =
+            try_with_exclusive_file_lock(&lock_target, "probe lock", || Ok::<_, OrbitError>(()))
+                .unwrap();
+
+        let writer = scope.spawn(|| {
+            writer_ready.wait();
+            writer_owner
+                .backends
+                .task
+                .document
+                .update_task_document(
+                    &stale.id,
+                    TaskDocumentUpdateParams {
+                        actor: "operator".to_string(),
+                        priority: Some(TaskPriority::Low),
+                        tags: Some(vec!["updated".to_string()]),
+                        ..Default::default()
+                    },
+                )
+                .unwrap()
+        });
+
+        writer_ready.wait();
+        proceed_tx.send(()).unwrap();
+
+        reader.join().unwrap();
+        writer.join().unwrap();
+        assert!(
+            probe.is_none(),
+            "shared bundle lock must remain held between bundle read and SQLite index update"
+        );
+    });
+
+    let (status, priority): (String, String) = sql
+        .query_row(
+            "SELECT status, priority FROM task_bundle_index WHERE task_id = ?1",
+            [&stale.id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(status, "backlog");
+    assert_eq!(
+        priority, "low",
+        "partial stale repair must not clobber the newer concurrent write"
+    );
+
+    let updated = owner
+        .task_store()
+        .list_tasks_by_tags(&["updated".to_string()])
+        .unwrap();
+    assert_eq!(
+        updated.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
+        vec![stale.id.as_str()]
+    );
+    let stale_tagged = owner
+        .task_store()
+        .list_tasks_by_tags(&["task-artifacts".to_string()])
+        .unwrap();
+    assert!(!stale_tagged.iter().any(|t| t.id == stale.id));
+}
+
+#[test]
+fn stale_unrepairable_row_isolates_healthy_siblings_and_suppresses_retries() {
+    if !allocation_admission_isolated(
+        "task_index::stale_unrepairable_row_isolates_healthy_siblings_and_suppresses_retries",
+    ) {
+        return;
+    }
+    use orbit_types::task::{TaskRelation, TaskRelationType};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    struct CountStoreWarnings(Arc<AtomicU64>);
+    impl<S: tracing::Subscriber> Layer<S> for CountStoreWarnings {
+        fn on_event(&self, event: &tracing::Event<'_>, _: Context<'_, S>) {
+            let metadata = event.metadata();
+            if *metadata.level() == tracing::Level::WARN
+                && metadata.target() == "orbit.store.task_v2"
+            {
+                self.0.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+    }
+
+    let store_warnings = |op: &dyn Fn() -> orbit_store::contract::TaskPage| {
+        let count = Arc::new(AtomicU64::new(0));
+        let dispatch = tracing::Dispatch::new(
+            Registry::default().with(CountStoreWarnings(Arc::clone(&count))),
+        );
+        let value = tracing::dispatcher::with_default(&dispatch, op);
+        (value, count.load(Ordering::SeqCst))
+    };
+
+    const RETIRED_PARTITION: &str = "orbit-retired-123456";
+    let root = TempDir::new().unwrap();
+    let owner = Coordinated::open(root.path());
+    let retired = Coordinated::open_bound(root.path(), RETIRED_PARTITION, None);
+
+    let target = retired.create_task("Retired provenance").id;
+    let healthy_before = owner
+        .create_task_with_status("Healthy before", &["src/lib.rs"], TaskStatus::Backlog, None)
+        .id;
+    let source = owner
+        .task_store()
+        .create_task(TaskCreateParams {
+            relations: vec![TaskRelation {
+                relation_type: TaskRelationType::SpawnedFrom,
+                target: target.clone(),
+                regression: None,
+            }],
+            status: TaskStatus::Done,
+            ..task_params("Spawned", &["src/lib.rs"])
+        })
+        .unwrap()
+        .id;
+    let healthy_after = owner
+        .create_task_with_status("Healthy after", &["src/lib.rs"], TaskStatus::Backlog, None)
+        .id;
+    let in_progress = owner
+        .create_task_with_status("Active", &["src/lib.rs"], TaskStatus::InProgress, None)
+        .id;
+
+    let target_dir = owner
+        .registry
+        .find_task_binding(&target)
+        .unwrap()
+        .unwrap()
+        .canonical_path;
+    assert!(
+        owner
+            .registry
+            .unregister_task_bundle(&target, RETIRED_PARTITION)
+            .unwrap()
+    );
+
+    // Keep all rows in `task_bundle_index` so `validate_index_tolerating_stale`
+    // routes all three stale rows through `usable.stale`, with `source`
+    // flanked by two healthy stale siblings.
+    let sql = rusqlite::Connection::open(task_registry_path(root.path())).unwrap();
+    for id in [&healthy_before, &source, &healthy_after] {
+        sql.execute(
+            "UPDATE task_bundle_index SET status = 'proposed' WHERE task_id = ?1",
+            [id],
+        )
+        .unwrap();
+    }
+
+    let count = Arc::new(AtomicU64::new(0));
+    let dispatch =
+        tracing::Dispatch::new(Registry::default().with(CountStoreWarnings(Arc::clone(&count))));
+    let pages = tracing::dispatcher::with_default(&dispatch, || {
+        owner
+            .task_store()
+            .query_task_row_pages(
+                &[
+                    (
+                        TaskListFilter {
+                            statuses: Some(vec![TaskStatus::Backlog]),
+                            ..Default::default()
+                        },
+                        50,
+                    ),
+                    (
+                        TaskListFilter {
+                            statuses: Some(vec![TaskStatus::Done]),
+                            ..Default::default()
+                        },
+                        50,
+                    ),
+                    (
+                        TaskListFilter {
+                            statuses: Some(vec![TaskStatus::InProgress]),
+                            ..Default::default()
+                        },
+                        50,
+                    ),
+                ],
+                None,
+                TaskListHydration::EnvelopeOnly,
+            )
+            .unwrap()
+    });
+    assert_eq!(
+        pages[0]
+            .items
+            .iter()
+            .map(|r| r.task.id.as_str())
+            .collect::<Vec<_>>(),
+        vec![healthy_after.as_str(), healthy_before.as_str()]
+    );
+    assert_eq!(
+        pages[1]
+            .items
+            .iter()
+            .map(|r| r.task.id.as_str())
+            .collect::<Vec<_>>(),
+        vec![source.as_str()]
+    );
+    assert_eq!(
+        pages[2]
+            .items
+            .iter()
+            .map(|r| r.task.id.as_str())
+            .collect::<Vec<_>>(),
+        vec![in_progress.as_str()]
+    );
+    assert_eq!(
+        count.load(Ordering::SeqCst),
+        1,
+        "one warning for the unrepairable stale row"
+    );
+
+    let indexed_status = |id: &str| {
+        sql.query_row(
+            "SELECT status FROM task_bundle_index WHERE task_id = ?1",
+            [id],
+            |row| row.get::<_, String>(0),
+        )
+        .unwrap()
+    };
+    assert_eq!(
+        indexed_status(&healthy_before),
+        "backlog",
+        "healthy stale sibling before the failing row must be repaired"
+    );
+    assert_eq!(
+        indexed_status(&healthy_after),
+        "backlog",
+        "healthy stale sibling after the failing row must be repaired"
+    );
+    assert_eq!(
+        indexed_status(&source),
+        "proposed",
+        "unrepairable stale row keeps its old index row without blocking siblings"
+    );
+
+    // Subsequent coordinated listings suppress retries and warnings for `source`
+    // while reading only the 1 remaining stale bundle.
+    let reopened = owner.reopen();
+    let bundle_reads = |op: &dyn Fn() -> orbit_store::contract::TaskPage| {
+        let before = orbit_store::test_support::listing_bundle_reads();
+        let page = op();
+        (
+            page,
+            orbit_store::test_support::listing_bundle_reads() - before,
+        )
+    };
+    for _ in 0..3 {
+        let (page, warnings) = store_warnings(&|| {
+            let (page, reads) = bundle_reads(&|| {
+                reopened
+                    .task_store()
+                    .query_task_rows(
+                        &TaskListFilter {
+                            statuses: Some(vec![TaskStatus::Done]),
+                            ..Default::default()
+                        },
+                        50,
+                        None,
+                        TaskListHydration::EnvelopeOnly,
+                    )
+                    .unwrap()
+            });
+            assert_eq!(reads, 1, "only the remaining stale row is read");
+            page
+        });
+        assert_eq!(
+            page.items
+                .iter()
+                .map(|r| r.task.id.as_str())
+                .collect::<Vec<_>>(),
+            vec![source.as_str()]
+        );
+        assert_eq!(warnings, 0, "suppressed stale retries emit no warnings");
+    }
+
+    // Restoring the missing target re-admits `source` and completes the repair.
+    owner
+        .registry
+        .register_task_bundle(&target, RETIRED_PARTITION, &target_dir)
+        .unwrap();
+    let (page, reads) = bundle_reads(&|| {
+        owner
+            .task_store()
+            .query_task_rows(
+                &TaskListFilter {
+                    statuses: Some(vec![TaskStatus::Done]),
+                    ..Default::default()
+                },
+                50,
+                None,
+                TaskListHydration::EnvelopeOnly,
+            )
+            .unwrap()
+    });
+    assert_eq!(
+        page.items
+            .iter()
+            .map(|r| r.task.id.as_str())
+            .collect::<Vec<_>>(),
+        vec![source.as_str()]
+    );
+    assert_eq!(reads, 1);
+    assert_eq!(indexed_status(&source), "done");
+
+    let (_, reads) = bundle_reads(&|| {
+        owner
+            .task_store()
+            .query_task_rows(
+                &TaskListFilter {
+                    statuses: Some(vec![TaskStatus::Done]),
+                    ..Default::default()
+                },
+                50,
+                None,
+                TaskListHydration::EnvelopeOnly,
+            )
+            .unwrap()
+    });
+    assert_eq!(reads, 0, "repaired index serves compact listing directly");
+}
