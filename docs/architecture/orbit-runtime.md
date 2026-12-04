@@ -13,7 +13,7 @@ Runtime kernel: `RuntimeKernel`, stores, engine handles, event bus, audit, claim
 
 ## Main modules and types
 
-`base` (`Base`, `Role`, config, paths, actor, binding, event log, authorization policy data, process role, managed-run env parsing), `stored` (`Stored`, stores, persistence, authorization audit, `task_access`, `job_runs`, `workspace`, `audit`, `recovery_authority`, `locks`, `friction`), `host` (`Host`, `forge`, `signal`, `resource`, `admission`, `application_consent`, `probes`, `exec`, `plugin`, execution assets, context assembly, tool authorization), `run` (`Run`, `worker_coordination`, `transport` with `ClaimOwner`, `engine`, `recovery_decision`, `run_input`, `upgrade_handover`, `cost`, `task_coupling`, execution identity and the drain owner transport), `orbit_runtime` (`RuntimeKernel`), `builder`. See ``crates/orbit-runtime/src/lib.rs``.
+`base` (`Base`, `Role`, config, paths, actor, binding, event log, authorization policy data, process role, managed-run env parsing), `stored` (`Stored`, stores, persistence, execution identity, authorization audit, `task_access`, `job_runs`, `workspace`, `audit`, `recovery_authority`, `locks`, `friction`), `host` (`Host`, `forge`, `signal`, `resource`, `admission`, `application_consent`, `probes`, `exec`, `plugin`, execution assets, context assembly, tool authorization), `run` (`Run`, `worker_coordination`, `transport` with `ClaimOwner`, `engine`, `recovery_decision`, `run_input`, `upgrade_handover`, `cost`, `task_coupling` and the drain owner transport), `orbit_runtime` (`RuntimeKernel`), `builder`. See ``crates/orbit-runtime/src/lib.rs``.
 
 ## Dependencies
 
