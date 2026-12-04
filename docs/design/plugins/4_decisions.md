@@ -46,7 +46,8 @@ STD-05 §R9 governs state Orbit loads. The granted workspace file is repository 
 
 **Recorded:** 2026-12 · [ORB-31382]
 **Updated:** 2026-12 · [ORB-31777]
-**Code anchors:** `crates/orbit-tools/src/plugin/schema.rs::compile_validator`, `crates/orbit-config/src/plugins.rs::compile_schema`, `crates/orbit-store/src/json_schema.rs::validate_schema_document`
+**Updated:** 2026-12 · [ORB-31803]
+**Code anchors:** `crates/orbit-tools/src/plugin/schema.rs::compile_validator`, `crates/orbit-tools/src/plugin/schema.rs::refuse_unresolvable_refs`, `crates/orbit-config/src/plugins.rs::compile_schema`, `crates/orbit-store/src/json_schema.rs::validate_schema_document`
 
 ### Context
 
@@ -58,7 +59,7 @@ Each compile site detects the draft itself and passes it explicitly: no `$schema
 
 ### Consequences
 
-- Existing manifests and skills keep their meaning. A schema that names 2019-09 or 2020-12 now gets that draft's semantics, including `dependentRequired` and `format` as an annotation unless the draft's format-assertion vocabulary is used. `prefixItems` is 2020-12 only: a 2019-09 schema that uses it has the keyword ignored with no error, so a 2019-09 tuple must use array-form `items`.
+- Existing manifests and skills keep their meaning. A schema that names 2019-09 or 2020-12 now gets that draft's semantics, including `dependentRequired` and `format` as an annotation unless the draft's format-assertion vocabulary is used. `prefixItems` is 2020-12 only: the 2019-09 validator ignores that keyword with no error, so a 2019-09 tuple must use array-form `items`. The no-error claim covers keyword validation only. Orbit's tool-schema reference preflight (`refuse_unresolvable_refs`) is draft-independent and runs before the validator is built, so it visits every subschema, `prefixItems` included: a `$ref` that resolves to nothing under an ignored `prefixItems` still refuses the plugin at load. A tuple with no unresolvable `$ref` still loads and is ignored by the validator.
 - Alternative refused: taking the crate's 2020-12 default would remove the helper but would change what unversioned schemas accept without an error (a `prefixItems` tuple, for one) and would fail to load any that use array-form `items`.
 - Cost: three crates each carry the same few lines of draft selection, and a schema author must write a versioned `$schema` to opt into a newer draft. The crate maps the versionless URI to its moving default (2020-12 today), which would change what a pre-upgrade document accepts, so the sites resolve it to Draft 7 themselves.
 
@@ -67,5 +68,6 @@ Each compile site detects the draft itself and passes it explicitly: no `$schema
 - [ORB-25145] — extended the exact-file write grant to a workspace root file that is a symlink inside the worktree, with the spawn-time re-check and conformance file creation.
 - [ORB-31382] — upgraded `jsonschema` to 0.64 and kept Draft 7 for schemas without a known `$schema`.
 - [ORB-31776] — kept Draft 7 for the versionless `json-schema.org/schema` URI the crate maps to its moving default.
+- [ORB-31803] — scoped the Draft 2019-09 `prefixItems` no-error claim to keyword validation and recorded that the reference preflight still walks `prefixItems`.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
