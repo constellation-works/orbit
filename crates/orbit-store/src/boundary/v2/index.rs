@@ -214,7 +214,7 @@ impl TaskV2Store {
             .into_iter()
             .map(super::task_from_bundle)
             .collect::<Vec<_>>();
-        sort_by_created_desc_id_asc(&mut tasks, |task| &task.created_at, |task| &task.id);
+        sort_task_created_desc_id_asc(&mut tasks, |task| &task.created_at, |task| &task.id);
         Ok(tasks)
     }
 
