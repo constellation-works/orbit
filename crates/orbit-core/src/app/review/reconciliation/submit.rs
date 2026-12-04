@@ -19,7 +19,7 @@ use orbit_types::workflow::{
 use serde_json::{Value, json};
 
 use super::observe::{contract, observe};
-use super::{RECONCILIATION_AUDIT, next_step};
+use super::{Change, RECONCILIATION_AUDIT, next_step, update_reconciliation};
 use crate::OrbitRuntime;
 use crate::app::run::PipelineSubmission;
 use crate::app::task;
@@ -328,45 +328,25 @@ pub(super) fn bind_attempt_run(
     attempt: u32,
     run_id: &str,
 ) -> Result<ReviewReconciliation, OrbitError> {
-    let workspace_id = runtime.workspace_id()?;
-    let store = runtime.sqlite_store()?;
-    let mut last_error = None;
-    for _ in 0..5 {
-        let mut record = store
-            .read()
-            .and_then(|snapshot| {
-                snapshot
-                    .review()
-                    .reconciliation(&workspace_id, reconciliation_id)
-            })?
-            .ok_or_else(|| {
-                OrbitError::InvalidInput(format!("reconciliation {reconciliation_id} not found"))
-            })?;
-        let current = record.attempts.last_mut().filter(|a| a.attempt == attempt);
-        let Some(current) = current else {
+    update_reconciliation(runtime, reconciliation_id, |record| {
+        let Some(current) = record.attempts.last_mut().filter(|a| a.attempt == attempt) else {
             return Err(OrbitError::InvalidInput(format!(
                 "attempt {attempt} is not the current attempt of reconciliation \
                  {reconciliation_id}"
             )));
         };
         match &current.run_id {
-            Some(bound) if bound == run_id => return Ok(record),
-            Some(bound) => {
-                return Err(OrbitError::InvalidInput(format!(
-                    "attempt {attempt} of reconciliation {reconciliation_id} already runs as \
-                     {bound}"
-                )));
+            Some(bound) if bound == run_id => Ok(Change::Unchanged),
+            Some(bound) => Err(OrbitError::InvalidInput(format!(
+                "attempt {attempt} of reconciliation {reconciliation_id} already runs as \
+                 {bound}"
+            ))),
+            None => {
+                current.run_id = Some(run_id.to_string());
+                Ok(Change::Changed)
             }
-            None => current.run_id = Some(run_id.to_string()),
         }
-        match store.write(|tx| {
-            crate::app::review::ledger::update_reconciliation(tx, &workspace_id, &record)
-        }) {
-            Ok(updated) => return Ok(updated),
-            Err(error) => last_error = Some(error),
-        }
-    }
-    Err(last_error.unwrap_or_else(|| OrbitError::Store("reconciliation update failed".into())))
+    })
 }
 
 /// The current attempt's run while it has not stopped.
