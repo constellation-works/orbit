@@ -22,6 +22,7 @@ pub const CREW_PURPOSE_TAG_PREFIX: &str = "crew-purpose:";
 
 /// Names [`CrewPurpose::SweepTasks`] had as three purposes, which tasks
 /// filed before they merged still record.
+// compat-until: 2026-11-17 (fe505cbee017, ORB-16775)
 const LEGACY_SWEEP_PURPOSE_NAMES: &[&str] =
     &["ci_failure_sweep", "merged_head_repair", "dependabot"];
 

@@ -37,6 +37,7 @@ impl TaskHistoryEntry {
 ///   `…: run=<id>;`.
 ///
 /// Any other event names no run here.
+// compat-until: 2026-12-07 (d9e52e798432)
 fn legacy_note_run_id<'a>(event: &str, note: &'a str) -> Option<&'a str> {
     const FINAL_RECOVERY_PREFIX: &str = "final recovery (run_id=";
     match event {

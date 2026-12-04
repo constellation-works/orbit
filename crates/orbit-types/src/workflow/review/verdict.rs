@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 /// those labels still read, so stored ledgers and certificates stay readable.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+// compat-until: 2026-11-03 (3a2332d4d427)
 pub enum ReviewVerdict {
     /// No findings: the candidate is accepted as implemented.
     #[serde(alias = "passed_without_repairs")]

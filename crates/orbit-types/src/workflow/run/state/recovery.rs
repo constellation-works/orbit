@@ -432,6 +432,7 @@ impl<'de> Deserialize<'de> for FinalRecoveryCheckpointOutcome {
             Typed(TypedOutcome),
         }
 
+        // compat-until: 2026-12-08 (81533a8bc6cb)
         fn legacy_detail<'a>(stored: &'a str, prefix: &str) -> Option<&'a str> {
             stored
                 .strip_prefix(prefix)

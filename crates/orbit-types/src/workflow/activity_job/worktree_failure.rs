@@ -139,6 +139,7 @@ fn quoted_bounded_path(path: &str) -> String {
 
 /// Split the historical message format without losing its original JSON.
 /// Unrelated messages and malformed diagnostics are left unchanged.
+// compat-until: 2026-12-15 (2942efc921af)
 pub fn legacy_worktree_failure(message: &str) -> Option<(String, Value)> {
     let (_, tail) = message.split_once("worktree integrity violation `")?;
     let (code, payload) = tail.split_once("`: ")?;

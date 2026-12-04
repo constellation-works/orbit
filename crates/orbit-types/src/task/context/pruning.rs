@@ -23,6 +23,7 @@ const PRUNED_NOTE_SUFFIX: &str = " (selector anchor not found in workspace)";
 
 /// The selectors one legacy pruning history entry recorded as dropped.
 #[derive(Debug, Clone, PartialEq, Eq)]
+// compat-until: 2026-12-16 (d59ee3cb6508)
 pub struct LegacyContextPruningRecord {
     /// Selectors the pruning entry recorded as dropped, in recorded order.
     pub selectors: Vec<String>,
