@@ -117,7 +117,7 @@ pub fn desktop_task_write(
         if let Some(task) = rt.stores().tasks().lookup_desktop_creation(&key, &digest)? {
             return desktop_write_result(rt, &task.id, true, None, session);
         }
-        let task = task::add_task_admitted_guarded(
+        let (task, _) = task::add_task_with_options(
             rt,
             TaskAddParams {
                 title,
@@ -128,10 +128,12 @@ pub fn desktop_task_write(
                 crew,
                 ..Default::default()
             },
-            agent,
-            model,
-            Some(&key),
-            Some(&digest),
+            task::TaskAddOptions {
+                agent,
+                model,
+                action_key: Some(&key),
+                request_digest: Some(&digest),
+            },
         )?;
         return desktop_write_result(rt, &task.id, false, None, session);
     }

@@ -233,7 +233,7 @@ fn task_detail_names_recorded_crews_for_stored_attribution() {
         || {
             let fixture = Fixture::new();
             let add = |title: &str, agent: &str, model: &str, crew: &str| {
-                task::add_task_with_identity(
+                task::add_task_with_options(
                     &fixture.runtime,
                     TaskAddParams {
                         title: title.into(),
@@ -244,9 +244,13 @@ fn task_detail_names_recorded_crews_for_stored_attribution() {
                         plan: "Plan.".into(),
                         ..Default::default()
                     },
-                    Some(agent.into()),
-                    Some(model.into()),
+                    task::TaskAddOptions {
+                        agent: Some(agent.into()),
+                        model: Some(model.into()),
+                        ..Default::default()
+                    },
                 )
+                .map(|(task, _)| task)
                 .unwrap()
             };
             let set = |id: &str, planned: &str, implemented: &str| {

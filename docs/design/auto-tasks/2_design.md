@@ -708,7 +708,7 @@ template-supplied status.
 It also carries the template's explicit complexity; a template that omits the
 field receives the compatibility fallback `unassessed` at this one mapping.
 
-Title provenance is enforced by `app::task::add_task_with_identity`, the
+Title provenance is enforced by `app::task::add_task_with_options`, the
 shared creation boundary used by CLI, MCP, dashboard, scheduler, and internal
 callers. An `auto-task:<name>` tag maps to `[auto-task] ` and takes precedence
 for scheduler-minted parent tasks. Otherwise finding tags use this fixed,

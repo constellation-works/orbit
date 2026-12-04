@@ -297,8 +297,14 @@ impl Host<'_> {
             if fire.revision.is_empty() { "-" } else { &fire.revision },
             fire.depth,
         ));
-        let task =
-            task::add_task_admitted(self.runtime, params, None, None, Some(&fire.action_key))?;
+        let (task, _) = task::add_task_with_options(
+            self.runtime,
+            params,
+            task::TaskAddOptions {
+                action_key: Some(&fire.action_key),
+                ..Default::default()
+            },
+        )?;
         self.stamp_origin(&task.id, fire)?;
         Ok(task.id)
     }

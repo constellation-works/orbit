@@ -147,8 +147,7 @@ use crate::application::task_bundle::publication::PublicationRestoreOutcome;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use crate::runtime::base::path::declared_context::DeclaredContextFiles;
 #[cfg(not(feature = "test-support"))]
-pub(crate) use add::{add_task, validate_required_tools};
-pub(crate) use add::{add_task_admitted, add_task_admitted_guarded};
+pub(crate) use add::{TaskAddOptions, add_task, add_task_with_options, validate_required_tools};
 pub(crate) use agent_port::TaskAgentPort;
 pub(crate) use automation_port::{SourceGit, TaskAutomationPort};
 pub(crate) use base_revision::{commit_at, read_blob_at};
@@ -526,7 +525,7 @@ pub use transient_infra::TransientInfraBlockedTask;
 
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
-pub use add::{add_task, add_task_with_identity, validate_required_tools};
+pub use add::{TaskAddOptions, add_task, add_task_with_options, validate_required_tools};
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use blocked_recovery::{

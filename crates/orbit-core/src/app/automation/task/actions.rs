@@ -75,8 +75,15 @@ pub(crate) fn mint(
         ));
     }
 
-    task::add_task_admitted(runtime, params, None, None, Some(&attempt.action_key))
-        .map(|task| task.id)
+    task::add_task_with_options(
+        runtime,
+        params,
+        task::TaskAddOptions {
+            action_key: Some(&attempt.action_key),
+            ..Default::default()
+        },
+    )
+    .map(|(task, _)| task.id)
 }
 
 /// The admitted task's outcome as settlement sees it.
