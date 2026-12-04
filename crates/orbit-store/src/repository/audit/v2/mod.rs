@@ -94,6 +94,18 @@ impl<Access> V2AuditRepository<'_, Access> {
         )
     }
 
+    /// Newest matching envelope rows for one `body_kind` and payload `crew`,
+    /// independently of other crews' records.
+    pub fn list_for_body_kind_crew(
+        &self,
+        workspace_id: &str,
+        body_kind: &str,
+        crew: &str,
+        limit: Option<usize>,
+    ) -> Result<Vec<V2AuditEventRow>, OrbitError> {
+        read::list_for_body_kind_crew(self.conn, workspace_id, body_kind, crew, limit)
+    }
+
     /// Run ids among `run_ids` that have at least one reconstructable envelope.
     pub fn run_ids_with_events(
         &self,

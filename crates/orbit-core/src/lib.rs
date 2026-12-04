@@ -152,6 +152,11 @@ pub mod test_support {
     pub use crate::application::tool_name_migration::plugin_manifest_publish_hook::fail_next_plugin_manifest_restore;
     /// Run a competing plugin migration before this thread publishes a manifest.
     pub use crate::application::tool_name_migration::plugin_manifest_publish_hook::with_plugin_manifest_publish_hook;
+    /// Fail this thread's next managed auto-task manifest digest write.
+    pub use crate::application::tool_name_migration::plugin_manifest_publish_hook::{
+        fail_next_auto_task_manifest_restore, fail_next_auto_task_manifest_write,
+        with_auto_task_publish_hook,
+    };
     pub use crate::runtime::{
         with_host_load_sampling_wait, with_owner_read_retry_wait, with_pipeline_poll_wait,
     };
