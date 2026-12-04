@@ -23,10 +23,8 @@
 //! leaves today's fail-closed path in place.
 
 use orbit_common::OrbitError;
-use orbit_types::identity::lower_hex;
 use orbit_types::task::Task;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use std::fmt;
 use std::path::Path;
 
@@ -140,7 +138,7 @@ pub(crate) fn task_scope_digest(task: &Task) -> String {
         "description": task.description,
         "acceptance_criteria": task.acceptance_criteria,
     });
-    lower_hex(Sha256::digest(scope.to_string().as_bytes()))
+    orbit_types::identity::sha256_hex(scope.to_string().as_bytes())
 }
 
 /// The paths the candidate `original_base..original_head` changed, and the

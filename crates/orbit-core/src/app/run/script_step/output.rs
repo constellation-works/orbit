@@ -584,7 +584,7 @@ pub(crate) fn read_verified_script_output(
         Ok(content)
     };
     let content = read().map_err(|error| format!("lost file `{}`: {error}", file.name))?;
-    let sha256 = orbit_types::identity::lower_hex(Sha256::digest(&content));
+    let sha256 = orbit_types::identity::sha256_hex(&content);
     if content.len() as u64 != file.bytes || sha256 != file.sha256 {
         return Err(format!(
             "file `{}` changed: recorded {} bytes sha256 {}, found {} bytes sha256 {sha256}",

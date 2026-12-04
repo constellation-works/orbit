@@ -7,10 +7,8 @@
 //! resolving host, the claim receipt and the audit trail share.
 
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
 use super::error::TagInstructionError;
-use crate::identity::lower_hex;
 
 /// Schema version of [`CapturedTagInstructions`].
 pub const TAG_INSTRUCTIONS_SCHEMA_VERSION: u32 = 1;
@@ -156,7 +154,7 @@ impl TagInstruction {
             tag: tag.to_string(),
             role,
             source,
-            sha256: lower_hex(Sha256::digest(bytes)),
+            sha256: crate::identity::sha256_hex(bytes),
             text: text.to_string(),
         })
     }

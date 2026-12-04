@@ -443,13 +443,9 @@ pub(in super::super) fn dispatch_prepared_provider(
     audit.emit_lossy(V2AuditEventKind::CliInvocationStarted {
         provider: provider.clone(),
         reasoning_effort: config.reasoning_effort.map(|effort| effort.to_string()),
-        configuration_fingerprint: serde_json::to_vec(spec).ok().map(|bytes| {
-            use sha2::{Digest, Sha256};
-            format!(
-                "sha256:{}",
-                orbit_types::identity::lower_hex(Sha256::digest(bytes))
-            )
-        }),
+        configuration_fingerprint: serde_json::to_vec(spec)
+            .ok()
+            .map(|bytes| format!("sha256:{}", orbit_types::identity::sha256_hex(bytes))),
         task_scope_blob_ref,
         argv_redacted: staged_argv.argv_redacted.clone(),
         stdin_blob_ref: staged_argv.stdin_blob_ref.clone(),

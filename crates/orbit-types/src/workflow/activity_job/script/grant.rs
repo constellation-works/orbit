@@ -92,9 +92,7 @@ pub struct ScriptGrant {
 
 /// SHA-256 of one byte string, lowercase hex.
 pub fn script_sha256_hex(bytes: &[u8]) -> String {
-    let mut hasher = Sha256::new();
-    hasher.update(bytes);
-    lower_hex(hasher.finalize())
+    crate::identity::sha256_hex(bytes)
 }
 
 /// The digest a grant binds: `sha256("orbit.script.grant.v1\n" ‖ manifest
