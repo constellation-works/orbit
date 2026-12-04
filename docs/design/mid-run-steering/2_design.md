@@ -2,7 +2,7 @@
 title: Mid-Run Operator Steering — Design
 owner: codex
 created_date: 2026-10-17
-updated_date: 2026-11-27
+updated_date: 2026-12-03
 last_validated: 2026-11-06
 status: Implemented
 feature: mid-run-steering
@@ -83,7 +83,7 @@ The isolated runtime [replay suite](../../../crates/orbit-core/tests/runtime/mid
 
 ### Proposed delivery on the next Orbit tool result
 
-With the proposed `workflow.mid_run_steering.tool_result_comments` setting enabled alongside mid-run steering, Orbit appends pending human or operator guidance to the next tool result returned to the bound implementer. The existing Orbit invocation handles delivery directly. It shares the owner log, watermark and promotion gate with checkpoint steering. The [tool-result contract](./specs/implementer-comment-hook.md) specifies the toggle, response compatibility, idle cost and retry behavior.
+With the proposed [Orbit hooks registry](../orbit-hook/2_design.md) and its `pending_task_comments` rule enabled alongside mid-run steering, Orbit appends pending human or operator guidance to the next tool result returned to the bound implementer. The existing Orbit invocation handles delivery directly. It shares the owner log, watermark and promotion gate with checkpoint steering. The [tool-result contract](./specs/implementer-comment-hook.md) specifies the toggle, response compatibility, idle cost and retry behavior.
 
 ## 6. Concerns & Honest Limitations
 

@@ -17,12 +17,12 @@ works across agent providers and costs no extra Orbit process per call.
 
 ## Operator control and timing
 
-Add the boolean workspace setting
-`workflow.mid_run_steering.tool_result_comments`, default `false`. It follows
-the existing configuration layering and takes effect at the next eligible
-call when both it and `workflow.mid_run_steering.enabled` are true. Disabling
-the response path leaves pending comments available to ordinary checkpoint
-steering. Re-enabling resumes from the authoritative watermark.
+Register the `pending_task_comments` built-in under the proposed
+[Orbit hooks configuration](../../orbit-hook/2_design.md#1-configure-a-hook).
+The registry and its rule must be enabled alongside the existing
+`workflow.mid_run_steering.enabled` policy. The rule's own switch is the
+comment-delivery toggle. Disabling the response path leaves pending comments
+available to ordinary checkpoint steering. Re-enabling resumes from the authoritative watermark.
 
 Deliver on the next registered Orbit tool result returned to the bound
 implementer after the comment commits, even when the tool is unrelated to
@@ -63,6 +63,12 @@ until a compatible call or checkpoint. Implementations must verify the
 agent-facing transport before enabling receipt advancement for that path.
 
 ## Cost, receipts and failure
+
+Read comments through the authoritative task store API. The current
+[task bundle design](../../task-artifacts/2_design.md) stores comments in
+`comments.jsonl`. ORB-28173 proposes moving comments and events to SQLite.
+Preserve append order and existing delivery watermarks across that cutover.
+The handler must never open a sidecar or SQLite database directly.
 
 Maintain a cheap pending high-water mark on eligible append. Reuse owner
 steering marks and existing recovery/claim fences. The disabled path exits
