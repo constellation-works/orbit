@@ -116,7 +116,7 @@ pub(super) fn providers(core: &Core) -> Result<Providers, OrbitError> {
             def.sandbox
                 .is_some_and(|kind| kind.as_str() == "linux-bwrap")
         })
-        .then(crate::bootstrap::linux_sandbox_host::probe_bwrap_fresh);
+        .then(orbit_exec::probe_bwrap_fresh);
     // [ORB-14698] The same provider-limit rows `orbit doctor` reports, under
     // the executor of the provider each concerns.
     let limit_findings = provider_limit_findings(runtime);
