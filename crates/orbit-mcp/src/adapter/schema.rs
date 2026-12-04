@@ -464,13 +464,17 @@ fn split_sentences(text: &str) -> Vec<String> {
     let mut start = 0usize;
     let bytes = trimmed.as_bytes();
     let mut brackets = Vec::new();
-    let mut in_backtick = false;
     let mut index = 0usize;
     while index < bytes.len() {
         match bytes[index] {
-            b'`' => in_backtick = !in_backtick,
-            b'(' | b'[' | b'{' if !in_backtick => brackets.push(bytes[index]),
-            b')' | b']' | b'}' if !in_backtick => {
+            // A code span is opaque: nothing inside it opens a bracket or ends a sentence.
+            b'`' => {
+                let run = backtick_run_len(bytes, index);
+                index = code_span_end(bytes, index).unwrap_or(index + run);
+                continue;
+            }
+            b'(' | b'[' | b'{' => brackets.push(bytes[index]),
+            b')' | b']' | b'}' => {
                 let expected = match bytes[index] {
                     b')' => b'(',
                     b']' => b'[',
@@ -480,7 +484,7 @@ fn split_sentences(text: &str) -> Vec<String> {
                     brackets.pop();
                 }
             }
-            b'.' if !in_backtick && brackets.is_empty() => {
+            b'.' if brackets.is_empty() => {
                 let mut next = index + 1;
                 while next < bytes.len() && bytes[next] == b' ' {
                     next += 1;
@@ -512,6 +516,53 @@ fn split_sentences(text: &str) -> Vec<String> {
     sentences
 }
 
+/// Length of the backtick run starting at `start`.
+fn backtick_run_len(bytes: &[u8], start: usize) -> usize {
+    bytes[start..]
+        .iter()
+        .take_while(|&&byte| byte == b'`')
+        .count()
+}
+
+/// End (exclusive) of the code span that the backtick run at `open` starts.
+///
+/// As in CommonMark, only a run of the same length closes a span, so the
+/// two-backtick span in ``foo`bar`` holds one literal backtick. `None` when
+/// nothing closes it: the opening run is then literal text.
+fn code_span_end(bytes: &[u8], open: usize) -> Option<usize> {
+    let run = backtick_run_len(bytes, open);
+    let mut index = open + run;
+    while index < bytes.len() {
+        if bytes[index] != b'`' {
+            index += 1;
+            continue;
+        }
+        let len = backtick_run_len(bytes, index);
+        if len == run {
+            return Some(index + len);
+        }
+        index += len;
+    }
+    None
+}
+
+/// Whether `text` holds a backtick run that no run of the same length closes,
+/// so a cut at its end would leave a code span open.
+fn has_unclosed_backtick(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let mut index = 0usize;
+    while index < bytes.len() {
+        if bytes[index] != b'`' {
+            index += 1;
+        } else if let Some(end) = code_span_end(bytes, index) {
+            index = end;
+        } else {
+            return true;
+        }
+    }
+    false
+}
+
 /// Latin abbreviations (`e.g.`, `i.e.`) introduce examples or clarifications and
 /// never terminate a sentence.
 fn ends_with_abbreviation(prefix: &str) -> bool {
@@ -534,7 +585,7 @@ fn is_complete_candidate(head: &str) -> bool {
     if candidate.chars().count() < 10 {
         return false;
     }
-    if !candidate.matches('`').count().is_multiple_of(2) {
+    if has_unclosed_backtick(candidate) {
         return false;
     }
     let opens = candidate.matches('(').count();
