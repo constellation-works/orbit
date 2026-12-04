@@ -49,11 +49,15 @@ mod skill;
 
 mod visibility;
 
+use std::collections::BTreeMap;
+use std::ffi::OsStr;
 use std::path::PathBuf;
 
 use orbit_common::OrbitError;
 use orbit_common::governance::authorization::DASHBOARD_PLUGIN_PAGE_ACTION;
 use orbit_tools::ToolContext;
+use orbit_tools::plugin::{LoadedPlugin, resolve_declared_programs};
+use orbit_types::plugin::{PluginGrantSet, PluginProvenance};
 use serde_json::Value;
 
 use super::exec::{self, App, DashboardRow, Operation};
@@ -541,6 +545,25 @@ impl<'a> App for PluginApp<'a> {
 /// Authorize, audit and run one plugin command.
 pub fn exec(core: &Core, command: Command<'_>) -> Result<Outcome, crate::Error> {
     exec::run::<PluginApp<'_>>(core, command)
+}
+
+/// Describe the declared backend from a manifest, before any operator consent.
+/// Unresolved declared programs are dropped as they are in both preview paths;
+/// installed plugins instead use their recorded grants and program paths.
+fn manifest_preview_backend_inputs(
+    plugin: &LoadedPlugin,
+    search_path: Option<&OsStr>,
+) -> (PluginProvenance, PluginGrantSet, BTreeMap<String, PathBuf>) {
+    let grants = PluginGrantSet::from_grants(plugin.manifest.required_grants());
+    let provenance = PluginProvenance {
+        name: plugin.namespace().to_string(),
+        version: plugin.manifest.metadata.version.clone(),
+        manifest_digest: plugin.manifest_digest.clone(),
+        grants: grants.to_recorded(),
+    };
+    let (program_paths, _) =
+        resolve_declared_programs(&plugin.manifest.spec.requires.programs, search_path);
+    (provenance, grants, program_paths)
 }
 
 #[cfg(test)]

@@ -8,13 +8,12 @@ use orbit_tools::plugin::{
     DeliveredPluginSecret, LoadedPlugin, LoadedPluginTestFile, PluginBackend, PluginConfigSection,
     PluginSecretSource, PluginTool, PluginToolBinding, PluginValidationPolicy, load_plugin_dir,
     manifest_refusal, physical_with_missing_tail, refuse_covering_fs_write_roots,
-    resolve_declared_programs, resolve_plugin_root, validate_loaded_plugin,
+    resolve_plugin_root, validate_loaded_plugin,
 };
 use orbit_tools::{Tool, ToolContext};
 use orbit_types::plugin::{
     FIXTURE_SECRET_VERSION, PluginGrant, PluginGrantSet, PluginManifest, PluginNetworkPermission,
-    PluginProvenance, PluginSandbox, PluginTestCase, PluginTestExpectation, parse_grants,
-    plugin_tool_name,
+    PluginSandbox, PluginTestCase, PluginTestExpectation, parse_grants, plugin_tool_name,
 };
 use serde_json::Value;
 
@@ -132,32 +131,21 @@ pub fn test_plugin_dir(
             .map_err(|error| OrbitError::Io(format!("create {}: {error}", dir.display())))?;
     }
     let config = conformance_fixture_config(&plugin, options, &workspace_root)?;
-    // A conformance run exercises the profile the *manifest* asks for, so
-    // every grant it builds is the unscoped form. Operator consent above
-    // decides whether the run happens, not how wide its profile is.
-    let grants = PluginGrantSet::from_grants(plugin.manifest.required_grants());
+    // Consent decides whether the manifest's requested, unscoped profile runs.
+    let (provenance, grants, program_paths) = crate::app::plugin::manifest_preview_backend_inputs(
+        &plugin,
+        runtime.execution_env_policy().process_env().path(),
+    );
     let fixture_secrets = Arc::new(FixtureSecrets::default());
     let backend = build_plugin_backend(
         &plugin,
         PluginBackendContext {
-            provenance: PluginProvenance {
-                name: plugin.namespace().to_string(),
-                version: plugin.manifest.metadata.version.clone(),
-                manifest_digest: plugin.manifest_digest.clone(),
-                grants: grants.to_recorded(),
-            },
+            provenance,
             state_dir,
             global_root,
             grants,
             config,
-            // No operator has consented yet, so the programs resolve against this
-            // process's `PATH`, exactly as `orbit plugin enable` from here would
-            // record them.
-            program_paths: resolve_declared_programs(
-                &plugin.manifest.spec.requires.programs,
-                runtime.execution_env_policy().process_env().path(),
-            )
-            .0,
+            program_paths,
             // The goldens' fixtures, swapped in per case; never the host store.
             secrets: Some(Arc::clone(&fixture_secrets) as Arc<dyn PluginSecretSource>),
         },
