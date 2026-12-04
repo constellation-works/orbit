@@ -161,7 +161,7 @@ by a flood of failures says what they were.
 
 ### Network flakes are rerun
 
-Network-inconclusive output (HTTP status `000`; a curl connect, resolve, timeout, TLS or receive error such as `curl: (6)`, `(7)`, `(28)`, `(35)`, `(56)`; a DNS resolution failure; a TLS handshake timeout) reruns the command up to twice, after 2 s and 6 s. Only the last attempt counts; the log records `network_retries`. If owner `candidate_validate` still sees network-inconclusive candidate output after those retries and the base passes, it returns a transient failure because the candidate was not judged. A candidate-attributable failure with a passing base remains a candidate failure for step recovery. Claimed `claim_validate` keeps its existing transient result for network-inconclusive candidate failures.
+Network-inconclusive output (HTTP status `000`; a curl connect, resolve, timeout, TLS or receive error such as `curl: (6)`, `(7)`, `(28)`, `(35)`, `(56)`; a DNS resolution failure; a TLS handshake timeout) reruns the command up to twice, after 2 s and 6 s. Only the last attempt counts; the log records `network_retries`. Owner `candidate_validate` and claimed `claim_validate` follow the same rule. If the candidate still shows network-inconclusive output after those retries and the base passes, the result is a transient failure because the candidate was not judged. A candidate-attributable failure with a passing base remains a candidate failure for step recovery. The exception is a base run the supervisor stopped: on both routes it is a validation-environment failure (`[validation_environment]`), not transient, and the candidate is not judged. A network-inconclusive base run cannot establish a red-base hold ([verdicts below](#a-red-base-is-held-not-blocked)).
 
 ### Delivery refusals are held
 
@@ -286,7 +286,8 @@ The integration branch has no merge gates, so a command may already fail on the 
 | Neither run names identities, but complete normalized diagnostics and exit status match, with no timeout or coverage refusal | The task is held, with a diagnostic fingerprint as its failure identity. |
 | Fails with different or additional candidate identities, unmatched diagnostics, identities missing on only one side, or a timeout | Matching failures are unconfirmed; candidate repair remains enabled, with both logs preserved. |
 | Passes | A candidate-attributable failure remains a candidate failure; a candidate still network-inconclusive after its retries is transient because it was not judged. |
-| Inconclusive (missing tool or network) | The base comparison is inconclusive, so the candidate failure remains unconfirmed; nothing is cached. |
+| Inconclusive (missing tool or network) | The base comparison is inconclusive, so the candidate failure remains unconfirmed and cannot establish a hold; nothing is cached. |
+| Stopped by the supervisor | A validation-environment failure (`[validation_environment]`), not a red base: the candidate is not held, and nothing is cached. |
 | Not comparable (below) | Candidate failure; the `baseline` record's `decision` is `not_comparable`. |
 
 For `make ci-guards`, a complete, unambiguous stale feature-index failure is fingerprinted from its named guard and diagnostic, so differing successful guard summaries and timings do not prevent a hold. Other named guard failures or incomplete evidence cannot use this special comparison. Output marked as truncated cannot supply a diagnostic fingerprint.
