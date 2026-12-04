@@ -724,6 +724,7 @@
         "repository/audit/v2/tests/read.rs::delayed_insert_during_tail_read_keeps_snapshot_ranks_and_the_newest_event",
         "repository/audit/v2/tests/read.rs::run_scoped_event_type_query_uses_run_index_instead_of_workspace_event_type_index",
         "repository/friction/tests/taxonomy.rs::edit_between_read_and_stamp_is_not_cached_under_the_new_stamp",
+        "repository/friction/tests/taxonomy.rs::reconciliation_preserves_operator_save_after_file_read",
         "repository/invocation/records/tests/query.rs::succeeded_candidates_probe_later_invocations_by_run",
         "repository/job_run/tests/queries.rs::live_run_scans_seek_the_state_index_instead_of_walking_history",
         "repository/job_run/tests/queries.rs::recency_pages_walk_an_index_instead_of_sorting_the_workspace",

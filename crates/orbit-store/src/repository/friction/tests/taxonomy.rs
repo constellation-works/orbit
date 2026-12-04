@@ -1,7 +1,7 @@
 use orbit_common::fs::io::atomic_write_text;
 
 use crate::repository::friction::taxonomy::{
-    load_tag_taxonomy_with_descriptions, set_after_read_hook,
+    load_tag_taxonomy_with_descriptions, set_after_read_hook, set_after_taxonomy_file_read_hook,
 };
 
 #[test]
@@ -30,5 +30,34 @@ fn edit_between_read_and_stamp_is_not_cached_under_the_new_stamp() {
     assert!(
         !after.contains_key("old-tag"),
         "stale tag must not be served"
+    );
+}
+
+#[test]
+fn reconciliation_preserves_operator_save_after_file_read() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("tags.yaml");
+    atomic_write_text(&path, "custom: Old description\n").expect("initial taxonomy");
+    let edited = "# operator formatting\ncustom: New description\nnew-tag: New category\n";
+    let hook_path = path.clone();
+    set_after_taxonomy_file_read_hook(move || {
+        atomic_write_text(&hook_path, edited).expect("operator save");
+    });
+
+    let first = load_tag_taxonomy_with_descriptions(dir.path()).expect("racing load");
+    assert!(first.len() > 1, "missing defaults are available in memory");
+    assert_eq!(
+        std::fs::read_to_string(&path).expect("read saved file"),
+        edited
+    );
+    let next = load_tag_taxonomy_with_descriptions(dir.path()).expect("later load");
+    assert_eq!(
+        next.get("custom").map(String::as_str),
+        Some("New description")
+    );
+    assert!(next.contains_key("new-tag"));
+    assert_eq!(
+        std::fs::read_to_string(&path).expect("read saved file"),
+        edited
     );
 }
