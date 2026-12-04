@@ -407,7 +407,7 @@ impl TaskBundleStoreV2 {
                         "artifact manifest sha256 mismatch for {}",
                         blob_path.display()
                     )),
-                    ManifestBlobReadFailure::Error(error) => error,
+                    ManifestBlobReadFailure::Error(error) => error.into(),
                 })
             })
         })

@@ -2,7 +2,7 @@
 
 use orbit_common::OrbitError;
 use orbit_engine::{HandoffLandingContext, HandoffLandingStep, HandoffLandingUpdate};
-use orbit_store::contract::{ClaimMutation, HandoffObservation};
+use orbit_store::contract::{ClaimMutation, HandoffObservation, LandingStopDisposition};
 use orbit_types::workflow::handoff::AcceptedHandoff;
 use orbit_types::workflow::handoff::HandoffDelivery;
 use serde_json::{Value, json};
@@ -144,8 +144,11 @@ pub(crate) fn record_handoff_landing(
             ClaimMutation::StopLanding {
                 handoff_id: update.handoff_id.clone(),
                 reason: update.evidence.clone(),
-                repairable: *repairable,
-                requeue: false,
+                disposition: if *repairable {
+                    LandingStopDisposition::Repair
+                } else {
+                    LandingStopDisposition::Hold
+                },
             },
         ),
         HandoffLandingStep::StopForRequeue => (
@@ -153,8 +156,7 @@ pub(crate) fn record_handoff_landing(
             ClaimMutation::StopLanding {
                 handoff_id: update.handoff_id.clone(),
                 reason: update.evidence.clone(),
-                repairable: false,
-                requeue: true,
+                disposition: LandingStopDisposition::Requeue,
             },
         ),
     };

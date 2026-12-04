@@ -35,8 +35,7 @@ pub(super) struct LandingCommit<'a> {
 /// An operator's landing stop: its reason and how the candidate may be recovered.
 pub(super) struct LandingStopRequest<'a> {
     pub(super) reason: &'a str,
-    pub(super) repairable: bool,
-    pub(super) requeue: bool,
+    pub(super) disposition: LandingStopDisposition,
 }
 
 /// What an operator reports of a pull request merged outside Orbit.
@@ -604,8 +603,7 @@ impl TaskCommitBoundary {
     ) -> Result<LandingStop, OrbitError> {
         let LandingStopRequest {
             reason,
-            repairable,
-            requeue,
+            disposition,
         } = stop;
         let LandingCommit { params, effects } = commit;
         if !auth.operator || state.claim.phase != ExecutionClaimPhase::HandedOff {
@@ -631,10 +629,10 @@ impl TaskCommitBoundary {
             .push((old, row(ATTEMPT, handoff_id, &attempt)?));
         params.status_note = Some(displayed.clone());
         params.status_event = Some("landing_stopped".into());
-        if requeue {
+        if disposition == LandingStopDisposition::Requeue {
             return self.requeue_landing_repair(auth, state, &displayed, params, effects);
         }
-        if !repairable {
+        if disposition == LandingStopDisposition::Hold {
             return Ok(LandingStop::Stopped);
         }
         let accepted = self.accepted_handoff(&auth.claim_id)?;
