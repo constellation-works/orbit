@@ -153,6 +153,11 @@ pub(super) fn candidate_resume_identity_refusals_name_their_predicate() {
 pub(super) fn requeue_refuses_a_push_with_no_pr_open_checkpoint() {
     let mut f = Fixture::new();
     publication(&mut f);
+    assert!(f.source.input.as_ref().is_none_or(|input| {
+        input
+            .get(orbit_types::workflow::SOURCE_REPAIR_KEY)
+            .is_none()
+    }));
     let mut state = f.state.clone();
     assert!(state.pipeline.get("push").is_some_and(|v| !v.is_null()));
     assert!(
@@ -174,6 +179,18 @@ pub(super) fn requeue_refuses_a_push_with_no_pr_open_checkpoint() {
     assert!(
         reason.contains(": pr_checkpoint_missing ("),
         "the refusal names the missing PR checkpoint: {reason}"
+    );
+    let requests = task::get_task_decision_requests(&f.runtime, &f.task).unwrap();
+    let action = requests
+        .iter()
+        .find_map(|request| request.human_action.as_deref())
+        .expect("the refusal asks for an operator action");
+    assert!(
+        action.contains("--discard-candidate")
+            && action.contains("no authenticated pull request")
+            && action.contains("Without inherited source-repair input")
+            && action.contains("explicit source repair cannot adopt it"),
+        "the first-publication action is to discard and retry fresh: {action}"
     );
     let history = task::get_task_history(&f.runtime, &f.task).unwrap();
     assert!(
