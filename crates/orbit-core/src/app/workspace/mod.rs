@@ -183,8 +183,8 @@ pub enum Command<'a> {
         /// The calling model.
         model: Option<String>,
     },
-    /// Report layout and schema migration status after applying migrations on open.
-    MigrateStatus,
+    /// Complete explicit store backfills and report migration status.
+    ApplyMigrations,
     /// Backfill landed diff stats for done tasks.
     BackfillDiffStats(usize),
     /// Backfill task crews from latest delivery selections.
@@ -432,7 +432,7 @@ impl<'a> App for WorkspaceApp<'a> {
             }
             Command::AggregateTasks(_) => "aggregate-tasks",
             Command::Claim { verb, input, .. } => return Operation::of(*verb, input),
-            Command::MigrateStatus
+            Command::ApplyMigrations
             | Command::BackfillDiffStats(_)
             | Command::BackfillTaskCrews
             | Command::BackfillDispatchEffort
@@ -527,7 +527,7 @@ impl<'a> App for WorkspaceApp<'a> {
                     WorkspaceClaimVerb::Show => crate::runtime::workspace::claim::show(runtime)?,
                 })
             }
-            Command::MigrateStatus => Outcome::MigrateStatus(Box::new(migrate::status(core)?)),
+            Command::ApplyMigrations => Outcome::MigrateStatus(Box::new(migrate::apply(core)?)),
             Command::BackfillDiffStats(limit) => {
                 Outcome::DiffStatsBackfill(codebase::backfill_landed_diff_stats(runtime, limit)?)
             }

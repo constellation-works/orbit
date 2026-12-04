@@ -208,9 +208,10 @@ impl ExecuteCore for MigrateCommand {
             };
             return claimed_effort_backfill_payload(&report);
         }
-        // Apply path: opening the workspace (before this command ran) already
-        // applied everything pending; report the outcome.
-        let Outcome::MigrateStatus(status) = workspace::exec(core, Command::MigrateStatus)? else {
+        // The runtime applied the schema on open. Finish the explicit data
+        // migration before reporting status.
+        let Outcome::MigrateStatus(status) = workspace::exec(core, Command::ApplyMigrations)?
+        else {
             return Err(OrbitError::Execution(
                 "migrate status answered an unexpected outcome".to_string(),
             ));

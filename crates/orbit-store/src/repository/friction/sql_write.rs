@@ -7,7 +7,9 @@ use orbit_types::record::FrictionRecord;
 use super::queries::encode_timestamp;
 use crate::Tx;
 
-/// Writes the record row and replaces its denormalized tag rows.
+/// Writes the record row and replaces its denormalized tag rows. The
+/// `friction_records` triggers assign any missing hub identity as part of the
+/// same statement, including writes from legacy import and rehome.
 ///
 /// `friction_record_tags` exists so a tag filter is an index probe instead of
 /// a JSON scan; `tags_json` stays the ordered source of truth for the record's

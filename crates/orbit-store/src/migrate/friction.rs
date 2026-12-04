@@ -1,5 +1,5 @@
-//! One-time per-workspace import of the legacy Markdown friction tree
-//! (ORB-10680).
+//! Friction identity backfill and one-time import of each workspace's legacy
+//! Markdown tree.
 //!
 //! The import is transactional and idempotent. Everything it does — the
 //! discovery walk, every insert, and the completion marker — lives in one
@@ -12,6 +12,7 @@
 //! Legacy files are never modified or deleted: after the marker commits they
 //! are read-only rollback evidence.
 
+mod identity;
 mod submission;
 
 use orbit_common::storage::sqlite::{sqlite_error, sqlite_store_error};
@@ -25,6 +26,7 @@ use crate::FileStore;
 use crate::driver::file::friction_store::LegacyFrictionDir;
 use crate::{Store, Tx};
 
+pub use identity::backfill_friction_identities;
 pub use submission::{add, add_or_reuse, next_friction_sequence, submit};
 pub(crate) use submission::{allocate, project_committed_friction};
 

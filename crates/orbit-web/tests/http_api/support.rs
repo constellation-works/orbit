@@ -1013,11 +1013,12 @@ pub(super) fn error_code(response: Response, status: u16, code: &str) -> Value {
 
 /// Restore the pre-retention-analytics store shape so the public open path
 /// must backfill existing rows, rewinding the later executor census, crew
-/// account readings, handoff write guards, task-run ownership and worker
-/// resource evidence and agent execution identities with it. The fixture records
-/// invocations with the current binary before the upgrade, so its nullable
-/// `invocations.account` and `invocations.agent_execution_id` columns stay.
-/// Fixture-only; every caller runs in a child.
+/// account readings, handoff write guards, task-run ownership, worker
+/// resource evidence, agent execution identities and friction identities
+/// with it. The fixture records invocations with the current binary before
+/// the upgrade, so its nullable `invocations.account` and
+/// `invocations.agent_execution_id` columns stay. Fixture-only; every caller
+/// runs in a child.
 pub(super) fn rewind_retention_analytics(fixture: &Fixture) {
     fixture
         .runtime
@@ -1034,6 +1035,9 @@ pub(super) fn rewind_retention_analytics(fixture: &Fixture) {
              DROP TABLE IF EXISTS assistance_work;
              DROP TABLE IF EXISTS automation_condition_audit;
              DROP TABLE IF EXISTS automation_condition_states;
+             DROP TRIGGER IF EXISTS friction_identity_on_insert;
+             DROP TRIGGER IF EXISTS friction_identity_on_update;
+             DROP TABLE IF EXISTS friction_identity;
              DELETE FROM schema_meta WHERE key LIKE 'migration.v%' AND key >= 'migration.v0054';
              DROP TABLE landed_diff_stats;
              DROP TRIGGER job_run_tasks_insert;

@@ -3,9 +3,9 @@ use orbit_store::contract::TaskCreateParams;
 use orbit_types::task::{ExternalRef, TaskComment, TaskPriority, TaskStatus, TaskType};
 use std::process::Command;
 
-/// Remove v72/v73/v77/v78 tables and the v75 counter with its triggers before fixtures
-/// replay their migrations from an older schema: a `job_runs` trigger names
-/// `run_resource_minutes`, which those fixtures drop.
+/// Remove replayed migration tables before fixtures replay their migrations
+/// from an older schema. A `job_runs` trigger names `run_resource_minutes`,
+/// which those fixtures drop, and v99 owns the friction identity objects.
 pub fn drop_replayed_migration_tables(connection: &rusqlite::Connection) -> rusqlite::Result<()> {
     connection.execute_batch(
         "DROP TRIGGER IF EXISTS delivery_runs_stamp_run_insert;
@@ -22,7 +22,10 @@ pub fn drop_replayed_migration_tables(connection: &rusqlite::Connection) -> rusq
          DROP TABLE IF EXISTS assistance_budgets;
          DROP TABLE IF EXISTS assistance_work;
          DROP TABLE IF EXISTS automation_condition_audit;
-         DROP TABLE IF EXISTS automation_condition_states;",
+         DROP TABLE IF EXISTS automation_condition_states;
+         DROP TRIGGER IF EXISTS friction_identity_on_insert;
+         DROP TRIGGER IF EXISTS friction_identity_on_update;
+         DROP TABLE IF EXISTS friction_identity;",
     )
 }
 pub fn isolated(test: &str) -> bool {

@@ -10,7 +10,7 @@ use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_common::storage::sqlite::sqlite_store_error;
 use orbit_types::record::FrictionRecord;
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 use std::collections::BTreeMap;
 
 use crate::contract::{FrictionListFilter, FrictionReportedCount, StoredFrictionRecord};
@@ -75,6 +75,24 @@ impl<Access> FrictionRepository<'_, Access> {
         id: &str,
     ) -> Result<Option<StoredFrictionRecord>, OrbitError> {
         queries::show_record(self.conn, workspace_id, id)
+    }
+
+    /// Resolve a legacy key in an already-authorized workspace to its hub ID.
+    /// A historical row can lack an identity until its backfill batch commits.
+    pub fn canonical_id(
+        &self,
+        workspace_id: &str,
+        legacy_id: &str,
+    ) -> Result<Option<String>, OrbitError> {
+        self.conn
+            .query_row(
+                "SELECT canonical_id FROM friction_identity
+                 WHERE workspace_id = ?1 AND friction_id = ?2",
+                rusqlite::params![workspace_id, legacy_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(sqlite_store_error)
     }
 
     /// Whether a workspace already holds the ID, without decoding its row.
