@@ -185,7 +185,7 @@ impl PatternRedactor {
             ),
             PatternRule::new(
                 Regex::new(
-                    r#"(?i)(^|[^\p{L}\p{N}_-])(((?:[a-z0-9]+[_-])*api[_-]?key)["'\)\]]?[ \t]*[:=][ \t]*)(?:\[REDACTED[A-Z_]+\]|[^\s"',;\]\)}]+)"#,
+                    r#"(?i)(^|[^\p{L}\p{N}_-])(((?:[a-z0-9]+[_-])*api[_-]?key)["'\)\]]?[ \t]*[:=][ \t]*)(?:\[REDACTED[A-Z_]*\]|\[|[^\s"',;\[\]\)}]+)+"#,
                 )
                 .expect("valid regex"),
                 "${1}${2}[REDACTED_AUTH]",
@@ -193,7 +193,7 @@ impl PatternRedactor {
             ),
             PatternRule::new(
                 Regex::new(
-                    r#"(^|[^\p{L}\p{N}_-])((?:[A-Za-z0-9_-]*?(?:[a-z0-9](?:Api|API)|[A-Z]Api|API)(?i:key))["'\)\]]?[ \t]*[:=][ \t]*)(?:\[REDACTED[A-Z_]+\]|[^\s"',;\]\)}]+)"#,
+                    r#"(^|[^\p{L}\p{N}_-])((?:[A-Za-z0-9_-]*?(?:[a-z0-9](?:Api|API)|[A-Z]Api|API)(?i:key))["'\)\]]?[ \t]*[:=][ \t]*)(?:\[REDACTED[A-Z_]*\]|\[|[^\s"',;\[\]\)}]+)+"#,
                 )
                 .expect("valid regex"),
                 "${1}${2}[REDACTED_AUTH]",
@@ -229,7 +229,7 @@ impl PatternRedactor {
             // is matched whole so it is replaced by itself, not truncated
             // at its closing bracket.
             PatternRule::new(
-                Regex::new(r#"(?i)([?&]key=)(?:\[REDACTED[A-Z_]*\]|[^&\s"',;\]\)}]+)"#)
+                Regex::new(r#"(?i)([?&]key=)(?:\[REDACTED[A-Z_]*\]|\[|[^&\s"',;\[\]\)}]+)+"#)
                     .expect("valid regex"),
                 "${1}[REDACTED_AUTH]",
                 OP_KEEP1_REDACT_AUTH,
@@ -324,6 +324,15 @@ impl PatternRedactor {
                     .expect("valid regex"),
                 "${1}[REDACTED_SECRET]",
                 OP_KEEP1_REDACT_SECRET,
+            )
+            // When an inner literal secret is masked to `[REDACTED]`, match
+            // across it while enforcing the 20-char tail floor (`sk-` + 20)
+            // against the original span so short non-secret strings are not
+            // expanded into matches.
+            .with_literal_regex(
+                Regex::new(r"(^|[^\p{L}\p{N}_-])sk-(?:\[REDACTED\]|[A-Za-z0-9_\-])+")
+                    .expect("valid regex"),
+                Some(23),
             ),
             PatternRule::new(
                 Regex::new(r"AIza[0-9A-Za-z_\-]{35}").expect("valid regex"),
@@ -398,14 +407,21 @@ impl PatternRedactor {
 
     fn compile_argv_secrets() -> Self {
         let mut me = default_pattern_redactor().clone();
-        me.patterns.push(PatternRule::new(
-            Regex::new(r"(^|[^\p{L}\p{N}_-])sk-[A-Za-z0-9_\-]+").expect("valid regex"),
-            "${1}[REDACTED_API_KEY]",
-            &[
-                MatchOp::KeepGroup(1),
-                MatchOp::RedactGap("[REDACTED_API_KEY]"),
-            ],
-        ));
+        me.patterns.push(
+            PatternRule::new(
+                Regex::new(r"(^|[^\p{L}\p{N}_-])sk-[A-Za-z0-9_\-]+").expect("valid regex"),
+                "${1}[REDACTED_API_KEY]",
+                &[
+                    MatchOp::KeepGroup(1),
+                    MatchOp::RedactGap("[REDACTED_API_KEY]"),
+                ],
+            )
+            .with_literal_regex(
+                Regex::new(r"(^|[^\p{L}\p{N}_-])sk-(?:\[REDACTED\]|[A-Za-z0-9_\-])+")
+                    .expect("valid regex"),
+                None,
+            ),
+        );
         me
     }
 
@@ -431,7 +447,7 @@ impl PatternRedactor {
             start: 0,
             end: input.len(),
         }];
-        self.apply_to_segments(input, segments)
+        self.apply_to_segments(input, segments, SegmentPassMode::OriginalText)
     }
 
     /// Match again with literal spans masked, preserving their original offsets.
@@ -462,20 +478,27 @@ impl PatternRedactor {
                 end: input.len(),
             });
         }
-        self.apply_to_segments(input, segments)
+        self.apply_to_segments(input, segments, SegmentPassMode::LiteralMasked)
     }
 
     fn apply_to_segments(
         &self,
         input: &str,
         mut segments: Vec<RedactionSegment>,
+        mode: SegmentPassMode,
     ) -> Vec<RedactionSegment> {
         let mut cur = String::new();
         for segment in &segments {
             segment.push_text(input, &mut cur);
         }
         for rule in &self.patterns {
-            let mut matches = rule.regex.captures_iter(&cur).peekable();
+            let regex = match mode {
+                SegmentPassMode::OriginalText => &rule.regex,
+                SegmentPassMode::LiteralMasked => {
+                    rule.literal_regex.as_ref().unwrap_or(&rule.regex)
+                }
+            };
+            let mut matches = regex.captures_iter(&cur).peekable();
             if matches.peek().is_none() {
                 continue;
             }
@@ -487,10 +510,21 @@ impl PatternRedactor {
             };
             let mut next_segments = Vec::with_capacity(segments.len());
             let mut pos = 0usize;
+            let mut changed = false;
             for caps in matches {
                 let Some(full) = caps.get(0) else {
                     continue;
                 };
+                if let Some(min_bytes) = rule.min_tail_origin_bytes
+                    && matches!(mode, SegmentPassMode::LiteralMasked)
+                {
+                    let tail_start = caps.get(1).map_or(full.start(), |prefix| prefix.end());
+                    let (orig_start, orig_end) = view.origin_span(tail_start, full.end());
+                    if orig_end.saturating_sub(orig_start) < min_bytes {
+                        continue;
+                    }
+                }
+                changed = true;
                 view.slice_into(pos, full.start(), &mut next_segments);
                 apply_match_ops(
                     &view,
@@ -500,6 +534,9 @@ impl PatternRedactor {
                     &mut next_segments,
                 );
                 pos = full.end();
+            }
+            if !changed {
+                continue;
             }
             view.slice_into(pos, cur.len(), &mut next_segments);
             segments = next_segments;
@@ -518,9 +555,17 @@ impl Default for PatternRedactor {
     }
 }
 
+#[derive(Clone, Copy)]
+enum SegmentPassMode {
+    OriginalText,
+    LiteralMasked,
+}
+
 #[derive(Clone)]
 struct PatternRule {
     regex: Regex,
+    literal_regex: Option<Regex>,
+    min_tail_origin_bytes: Option<usize>,
     replacement: &'static str,
     ops: &'static [MatchOp],
 }
@@ -529,9 +574,21 @@ impl PatternRule {
     fn new(regex: Regex, replacement: &'static str, ops: &'static [MatchOp]) -> Self {
         Self {
             regex,
+            literal_regex: None,
+            min_tail_origin_bytes: None,
             replacement,
             ops,
         }
+    }
+
+    fn with_literal_regex(
+        mut self,
+        literal_regex: Regex,
+        min_tail_origin_bytes: Option<usize>,
+    ) -> Self {
+        self.literal_regex = Some(literal_regex);
+        self.min_tail_origin_bytes = min_tail_origin_bytes;
+        self
     }
 }
 
