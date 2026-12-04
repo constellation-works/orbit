@@ -317,7 +317,7 @@ pub fn browser_kit_backlog_waits(rt: &OrbitRuntime) -> Result<Vec<String>, Orbit
     let candidates = rt
         .stored()
         .task()
-        .metadata_covering(&filter)?
+        .observe_metadata_covering(&filter)?
         .into_iter()
         .filter(|task| {
             task.status == TaskStatus::Backlog

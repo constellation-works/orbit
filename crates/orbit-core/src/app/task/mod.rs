@@ -168,7 +168,7 @@ pub(crate) use blocked_recovery::{
 #[cfg(not(feature = "test-support"))]
 pub(crate) use blocked_recovery::{
     BLOCKED_TASK_RECOVERY_JOB, BlockedRecoveryInput, EpisodeDisposition, FinalRecoveryRecord,
-    blocked_next_step, blocked_recovery_view,
+    blocked_next_step, blocked_recovery_views,
 };
 #[cfg(not(feature = "test-support"))]
 pub(crate) use contention::task_lock_contention;
@@ -462,7 +462,7 @@ pub(crate) use transition::{
 #[cfg(not(feature = "test-support"))]
 pub(crate) use transition::{
     EXTERNAL_MERGE_SETTLED_EVENT, TaskStartRequest, archive_task_as_operator, delete_task_guarded,
-    infra_blocked_tasks, reject_task, requeue_cleared_infra_blocked_tasks,
+    infra_blocked_in_rows, infra_blocked_tasks, reject_task, requeue_cleared_infra_blocked_tasks,
     start_task_with_identity_and_crew,
 };
 pub(crate) use update::{
@@ -516,7 +516,8 @@ pub use add::{add_task, add_task_with_identity, validate_required_tools};
 #[doc(hidden)]
 pub use blocked_recovery::{
     BLOCKED_TASK_RECOVERY_JOB, BlockedRecoveryInput, EpisodeDisposition, FinalRecoveryRecord,
-    RecheckKind, blocked_next_step, blocked_recovery_view, recheck_blocked_tasks,
+    RecheckKind, blocked_next_step, blocked_recovery_view, blocked_recovery_views,
+    recheck_blocked_tasks,
 };
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
@@ -601,7 +602,7 @@ pub use screened::{
 #[doc(hidden)]
 pub use transition::{
     EXTERNAL_MERGE_SETTLED_EVENT, TaskStartRequest, approve_task, archive_task_as_operator,
-    delete_task, delete_task_guarded, infra_blocked_tasks, reject_task,
+    delete_task, delete_task_guarded, infra_blocked_in_rows, infra_blocked_tasks, reject_task,
     requeue_cleared_infra_blocked_tasks, start_task, start_task_with_identity_and_crew,
 };
 #[cfg(feature = "test-support")]

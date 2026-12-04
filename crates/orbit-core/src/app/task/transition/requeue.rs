@@ -1,6 +1,7 @@
 use chrono::{DateTime, Utc};
 use orbit_engine::WORKFLOW_RUN_FAILED_EVENT;
 use orbit_engine::activity_job::cli_runner::missing_launcher_in;
+use orbit_store::contract::TaskRow;
 use orbit_types::task::TaskHistoryEntry;
 use std::path::PathBuf;
 
@@ -46,6 +47,19 @@ pub fn infra_blocked_tasks(rt: &OrbitRuntime) -> Result<Vec<InfraBlockedTask>, O
     Ok(infra_blocked)
 }
 
+/// The blocked tasks among `rows` whose block is a missing provider
+/// launcher, each with where `locate` resolves that launcher now. A diagnostic
+/// reads the rows once, outside the commit boundary, instead of one
+/// coordinated read per task; this never feeds a requeue.
+pub fn infra_blocked_in_rows(
+    rows: &[TaskRow],
+    locate: &dyn Fn(&str) -> Option<PathBuf>,
+) -> Vec<InfraBlockedTask> {
+    rows.iter()
+        .filter_map(|row| infra_block_in(&row.task, &row.history, locate))
+        .collect()
+}
+
 /// Classify one task's current block; `None` unless it is blocked by a
 /// missing provider launcher.
 pub fn infra_block_of(
@@ -56,11 +70,23 @@ pub fn infra_block_of(
         return Ok(None);
     }
     let history = task::get_task_history(rt, &task.id)?;
-    let Some((entry, program, provider)) = launcher_block(&history) else {
-        return Ok(None);
-    };
-    let launcher = rt.locate_provider_launcher(&program);
-    Ok(Some(InfraBlockedTask {
+    Ok(infra_block_in(task, &history, &|program| {
+        rt.locate_provider_launcher(program)
+    }))
+}
+
+/// [`infra_block_of`] over a history the caller already read.
+fn infra_block_in(
+    task: &Task,
+    history: &[TaskHistoryEntry],
+    locate: &dyn Fn(&str) -> Option<PathBuf>,
+) -> Option<InfraBlockedTask> {
+    if task.status != TaskStatus::Blocked {
+        return None;
+    }
+    let (entry, program, provider) = launcher_block(history)?;
+    let launcher = locate(&program);
+    Some(InfraBlockedTask {
         task_id: task.id.clone(),
         title: task.title.clone(),
         blocked_at: entry.at,
@@ -68,7 +94,7 @@ pub fn infra_block_of(
         program,
         provider,
         launcher,
-    }))
+    })
 }
 
 /// Return every task blocked by a missing provider launcher that now

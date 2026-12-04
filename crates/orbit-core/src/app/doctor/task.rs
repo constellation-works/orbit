@@ -144,8 +144,12 @@ pub(super) fn doctor_check_orphan_task_stores(
 /// longer reproduce and names the command that requeues them. Blocks caused
 /// by the task's own work are not listed.
 pub(super) fn doctor_check_infra_blocked_tasks(runtime: &OrbitRuntime) -> WorkspaceDoctorResult {
-    let infra_blocked = match task::infra_blocked_tasks(runtime) {
-        Ok(infra_blocked) => infra_blocked,
+    // A diagnostic read: it settles an interrupted commit, then reads outside
+    // the task commit boundary instead of holding it for the whole scan.
+    let infra_blocked = match runtime.stored().task().observe_blocked_rows() {
+        Ok(rows) => {
+            task::infra_blocked_in_rows(&rows, &|program| runtime.locate_provider_launcher(program))
+        }
         Err(error) => {
             return check(
                 "infra-blocked-tasks",
@@ -224,8 +228,8 @@ pub(super) fn doctor_check_blocked_task_recovery(runtime: &OrbitRuntime) -> Work
     if let Some(reason) = task::blocked_task_recovery_disabled_reason(runtime) {
         return check(NAME, WorkspaceDoctorStatus::Skipped, reason);
     }
-    let views = match task::blocked_recovery_view(runtime, chrono::Utc::now()) {
-        Ok(views) => views,
+    let views = match runtime.stored().task().observe_blocked_rows() {
+        Ok(rows) => task::blocked_recovery_views(&rows, chrono::Utc::now()),
         Err(error) => {
             return check(
                 NAME,

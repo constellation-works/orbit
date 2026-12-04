@@ -4,8 +4,8 @@
 use chrono::{DateTime, Duration, Utc};
 use orbit_common::OrbitError;
 use orbit_common::fs::git::{GIT_CHECKOUT_TIMEOUT, run_git, run_git_within};
-use orbit_store::contract::JobRunQuery;
-use orbit_types::task::TaskStatus;
+use orbit_store::contract::{JobRunQuery, TaskRow};
+use orbit_types::task::{ArtifactManifestFileV2, Task, TaskComment, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::{
     FAULT_JUDGED_BY_FIELD, FailureHandoffDecision, FinalRecoveryDecision, JobRun, JobRunState,
     JobRunTrigger, MAX_DECISION_TEXT_CHARS, RecoveryFault, TASK_PR_PIPELINE_JOB,
@@ -70,21 +70,50 @@ pub fn blocked_recovery_view(
         };
         let comments = task::get_task_comments(rt, &task.id)?;
         let artifacts = task::get_task_artifact_manifest(rt, &task.id)?;
-        let disposition = episode_disposition(
-            &episode,
-            task.updated_at,
-            &history,
-            &comments,
-            &artifacts,
-            now,
-        );
-        views.push(BlockedRecoveryView {
-            episode,
-            disposition,
-        });
+        views.push(view_of(
+            &task, episode, &history, &comments, &artifacts, now,
+        ));
     }
     views.sort_by_key(|view| view.episode.blocked_at);
     Ok(views)
+}
+
+/// [`blocked_recovery_view`] over blocked-task rows already read, for a
+/// diagnostic: one read outside the commit boundary replaces a coordinated
+/// read per task and per sidecar. The tick never dispatches from it.
+pub fn blocked_recovery_views(rows: &[TaskRow], now: DateTime<Utc>) -> Vec<BlockedRecoveryView> {
+    let mut views = rows
+        .iter()
+        .filter_map(|row| {
+            let episode = BlockEpisode::current(&row.task, &row.history)?;
+            Some(view_of(
+                &row.task,
+                episode,
+                &row.history,
+                &row.comments,
+                &row.artifacts,
+                now,
+            ))
+        })
+        .collect::<Vec<_>>();
+    views.sort_by_key(|view| view.episode.blocked_at);
+    views
+}
+
+fn view_of(
+    task: &Task,
+    episode: BlockEpisode,
+    history: &[TaskHistoryEntry],
+    comments: &[TaskComment],
+    artifacts: &[ArtifactManifestFileV2],
+    now: DateTime<Utc>,
+) -> BlockedRecoveryView {
+    let disposition =
+        episode_disposition(&episode, task.updated_at, history, comments, artifacts, now);
+    BlockedRecoveryView {
+        episode,
+        disposition,
+    }
 }
 
 /// One backstop tick: settle recovery runs that ended without a decision,
