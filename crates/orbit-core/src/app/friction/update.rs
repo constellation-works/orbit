@@ -57,10 +57,16 @@ pub(super) fn update(runtime: &OrbitRuntime, input: &OperationInput) -> Result<V
         || edits.tags.is_some()
         || edits.body.is_some()
         || edits.title.is_some();
+    let moving = matches!(rehome_to, Some(Some(_))) && move_record != Some(false);
+    // A replica's only friction mutation is resolving an existing host-local
+    // legacy record. Refuse every other update before reference resolution so
+    // a missing ID cannot turn an unauthorized write into a not-found oracle.
+    if runtime.role().is_replica() && !(edits.status == Some(FrictionStatus::Resolved) && !moving) {
+        runtime.ensure_coordination_task_write_permitted()?;
+    }
     let target = Target::resolve(runtime, &id)?;
     // A replica may close its local legacy records with supporting evidence,
     // including a recorded owner disposition, but may not move or reopen them.
-    let moving = matches!(rehome_to, Some(Some(_))) && move_record != Some(false);
     if moving {
         target.require_local("re-home")?;
     }
