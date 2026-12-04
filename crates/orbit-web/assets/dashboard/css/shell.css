@@ -1214,6 +1214,14 @@ button.provider-usage:focus-visible { outline: 2px solid var(--accent); outline-
   .phone-more > header .esc-close { height: 44px; }
   #phone-more-entries { overflow: auto; padding: var(--space-4) var(--space-8) var(--space-8); overscroll-behavior: contain; }
   .phone-more .tab { min-height: 44px; }
+  .phone-more-theme {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: var(--space-4) var(--space-4) var(--space-4) var(--space-12);
+    border-top: 1px solid var(--hair);
+    color: var(--fg-soft);
+  }
   .phone-health-heading { display: flex; align-items: center; min-height: 44px; padding-inline: var(--space-10); }
   .phone-more .rail-subtabs {
     display: flex;

@@ -16,9 +16,10 @@ As Orbit matures, the extreme constraints of the "Trading Terminal" aesthetic (p
 ## Design Tokens
 
 The dashboard defaults to Dark. The header's Theme picker also offers Light
-and System. Only an explicit choice is stored in the browser. System follows
-the device's appearance live. The active palette sets `color-scheme` for native
-form controls and scrollbars.
+and System; on a phone it sits at the foot of the More sheet, so the header's
+width goes to the host and workspace names. Only an explicit choice is stored
+in the browser. System follows the device's appearance live. The active
+palette sets `color-scheme` for native form controls and scrollbars.
 
 ### Background & Elevation
 Both palettes layer cool blue-grey surfaces. In Light, the canvas is
