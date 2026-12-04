@@ -313,28 +313,12 @@ pub enum Outcome {
     Dashboard(DashboardWritten),
 }
 
-/// Why a review command failed.
-#[derive(Debug, thiserror::Error)]
-pub enum Error {
-    /// A flow refused or failed the command.
-    #[error(transparent)]
-    Flow(#[from] OrbitError),
-}
-
-impl From<Error> for crate::Error {
-    fn from(error: Error) -> Self {
-        match error {
-            Error::Flow(error) => error,
-        }
-    }
-}
-
 struct ReviewApp;
 
 impl App for ReviewApp {
     type Command = Command;
     type Outcome = Outcome;
-    type Error = Error;
+    type Error = crate::Error;
 
     fn operation(command: &Command) -> Operation {
         // Consent verbs are audited under the admin role the command line
@@ -358,7 +342,7 @@ impl App for ReviewApp {
         }
     }
 
-    fn run(core: &Core, command: Command) -> Result<Outcome, Error> {
+    fn run(core: &Core, command: Command) -> Result<Outcome, crate::Error> {
         let runtime = core.runtime();
         Ok(match command {
             Command::ConsentApplication {

@@ -394,28 +394,12 @@ impl Outcome {
     }
 }
 
-/// Why a workspace command failed.
-#[derive(Debug, thiserror::Error)]
-pub enum Error {
-    /// The flow failed.
-    #[error(transparent)]
-    Flow(#[from] OrbitError),
-}
-
-impl From<Error> for crate::Error {
-    fn from(error: Error) -> Self {
-        match error {
-            Error::Flow(error) => error,
-        }
-    }
-}
-
 struct WorkspaceApp<'a>(std::marker::PhantomData<&'a ()>);
 
 impl<'a> App for WorkspaceApp<'a> {
     type Command = Command<'a>;
     type Outcome = Outcome;
-    type Error = Error;
+    type Error = crate::Error;
 
     fn operation(command: &Self::Command) -> Operation {
         let subcommand = match command {
@@ -463,7 +447,7 @@ impl<'a> App for WorkspaceApp<'a> {
         Operation::command("workspace", subcommand).target(Some("workspace"), None)
     }
 
-    fn run(core: &Core, command: Self::Command) -> Result<Outcome, Error> {
+    fn run(core: &Core, command: Self::Command) -> Result<Outcome, crate::Error> {
         let runtime = core.runtime();
         Ok(match command {
             Command::List => Outcome::Listed(registry::list(core)?),

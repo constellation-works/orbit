@@ -1382,36 +1382,20 @@ impl Outcome {
     }
 }
 
-/// Why a task command failed.
-#[derive(Debug, thiserror::Error)]
-pub enum Error {
-    /// The flow that ran the command failed.
-    #[error(transparent)]
-    Flow(#[from] OrbitError),
-}
-
-impl From<Error> for crate::Error {
-    fn from(error: Error) -> Self {
-        match error {
-            Error::Flow(error) => error,
-        }
-    }
-}
-
 struct TaskApp<'a>(PhantomData<&'a ()>);
 
 impl<'a> App for TaskApp<'a> {
     type Command = Command<'a>;
     type Outcome = Outcome;
-    type Error = Error;
+    type Error = crate::Error;
 
     fn operation(command: &Command<'a>) -> Operation {
         surface::operation(command)
     }
 
-    fn run(core: &Core, command: Command<'a>) -> Result<Outcome, Error> {
+    fn run(core: &Core, command: Command<'a>) -> Result<Outcome, crate::Error> {
         let runtime = core.runtime();
-        let outcome = match command {
+        match command {
             Command::Operation(verb, input) => match input.request {
                 Request::Tool(fields, call) => operation::dispatch(runtime, *call, verb, fields)
                     .map(|(value, persisted)| Outcome::ToolAnswer(value, persisted)),
@@ -1459,8 +1443,7 @@ impl<'a> App for TaskApp<'a> {
             Command::Publication(command) => publication::run(runtime, command),
             Command::Record(write) => web::write(runtime, write),
             Command::Read(read) => web::read(runtime, read),
-        };
-        outcome.map_err(Error::Flow)
+        }
     }
 
     fn exit_code(outcome: &Outcome) -> i32 {

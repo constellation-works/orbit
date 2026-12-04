@@ -152,35 +152,18 @@ impl<T> Outcome<T> {
     }
 }
 
-/// Why an experiment command failed.
-#[derive(Debug, thiserror::Error)]
-pub enum Error {
-    /// A flow, or the tool entry in front of it, refused or failed the
-    /// command.
-    #[error(transparent)]
-    Flow(#[from] OrbitError),
-}
-
-impl From<Error> for crate::Error {
-    fn from(error: Error) -> Self {
-        match error {
-            Error::Flow(error) => error,
-        }
-    }
-}
-
 struct ExperimentApp<'a, T>(PhantomData<&'a T>);
 
 impl<'a, T: 'a> App for ExperimentApp<'a, T> {
     type Command = Command<'a, T>;
     type Outcome = Outcome<T>;
-    type Error = Error;
+    type Error = crate::Error;
 
     fn operation(command: &Self::Command) -> Operation {
         command.operation.clone()
     }
 
-    fn run(core: &Core, command: Self::Command) -> Result<Self::Outcome, Error> {
+    fn run(core: &Core, command: Self::Command) -> Result<Self::Outcome, crate::Error> {
         Ok(Outcome((command.flow)(core)?))
     }
 }

@@ -267,28 +267,12 @@ pub struct Providers {
     pub limit_findings: Vec<(Option<String>, WorkspaceDoctorResult)>,
 }
 
-/// Why a doctor command failed.
-#[derive(Debug, thiserror::Error)]
-pub enum Error {
-    /// The command refused or failed.
-    #[error(transparent)]
-    Flow(#[from] OrbitError),
-}
-
-impl From<Error> for crate::Error {
-    fn from(error: Error) -> Self {
-        match error {
-            Error::Flow(error) => error,
-        }
-    }
-}
-
 struct DoctorApp<'a>(std::marker::PhantomData<&'a ()>);
 
 impl<'a> App for DoctorApp<'a> {
     type Command = Command<'a>;
     type Outcome = Outcome;
-    type Error = Error;
+    type Error = crate::Error;
 
     /// The row the command line recorded before: the `doctor` noun as an
     /// admin action, never decided against a governance row.
@@ -313,7 +297,7 @@ impl<'a> App for DoctorApp<'a> {
         operation.audit_role("admin").without_command_row()
     }
 
-    fn run(core: &Core, command: Command<'a>) -> Result<Outcome, Error> {
+    fn run(core: &Core, command: Command<'a>) -> Result<Outcome, crate::Error> {
         Ok(match command {
             Command::Report {
                 repairs,

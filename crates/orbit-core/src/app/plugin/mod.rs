@@ -297,27 +297,12 @@ pub enum Outcome {
     InstalledChanged(bool),
 }
 
-/// Why a plugin command failed.
-#[derive(Debug, thiserror::Error)]
-pub enum Error {
-    #[error(transparent)]
-    Flow(#[from] OrbitError),
-}
-
-impl From<Error> for crate::Error {
-    fn from(error: Error) -> Self {
-        match error {
-            Error::Flow(error) => error,
-        }
-    }
-}
-
 struct PluginApp<'a>(std::marker::PhantomData<&'a ()>);
 
 impl<'a> App for PluginApp<'a> {
     type Command = Command<'a>;
     type Outcome = Outcome;
-    type Error = Error;
+    type Error = crate::Error;
 
     fn operation(command: &Self::Command) -> Operation {
         let (verb, target) = match command {
@@ -361,7 +346,7 @@ impl<'a> App for PluginApp<'a> {
             .audit_role("admin")
     }
 
-    fn run(core: &Core, command: Self::Command) -> Result<Outcome, Error> {
+    fn run(core: &Core, command: Self::Command) -> Result<Outcome, crate::Error> {
         let runtime = core.runtime();
         let outcome = match command {
             Command::Add { source, options } => {
@@ -381,7 +366,7 @@ impl<'a> App for PluginApp<'a> {
                     return Err(OrbitError::InvalidInput(
                             "--grant is only valid with host scope; workspace scope never records grants"
                                 .into(),
-                        ).into());
+                        ));
                 }
                 enable_plugin_in_workspace(runtime, &name, options.force)?
             } else {
@@ -400,8 +385,7 @@ impl<'a> App for PluginApp<'a> {
                 if !confirmed {
                     return Err(OrbitError::InvalidInput(format!(
                         "removing plugin '{name}' is irreversible; pass --confirm to proceed"
-                    ))
-                    .into());
+                    )));
                 }
                 let state_dir = runtime.global_root().join("state/plugins").join(&name);
                 remove_plugin(runtime, &name, &options)?;
@@ -437,7 +421,7 @@ impl<'a> App for PluginApp<'a> {
                         "a secret value is never taken from the command line, where other processes and \
                          shell history can read it; pipe it on stdin (`orbit plugin secret set {plugin} {name} < \
                          file`) or run the command in a terminal to be prompted"
-                    )).into());
+                    )));
                 }
                 ensure_plugin_state_visible(runtime)?;
                 Outcome::SecretSet(set_plugin_secret(runtime, &plugin, &name, &read()?)?)
@@ -513,8 +497,7 @@ impl<'a> App for PluginApp<'a> {
                 if core.caller() != Caller::Tool {
                     return Err(OrbitError::PolicyDenied(
                         "plugin tools must use the tool entry".into(),
-                    )
-                    .into());
+                    ));
                 }
                 Outcome::ToolOutput(runtime.run_tool_with_enforcement(
                     call.name,

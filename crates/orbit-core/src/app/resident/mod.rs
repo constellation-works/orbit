@@ -67,11 +67,9 @@ mod wake;
 
 mod worktree;
 
-use std::path::PathBuf;
-
-use orbit_common::OrbitError;
 use orbit_common::governance::resident::ResidentVerb;
 use serde_json::{Map, Value};
+use std::path::PathBuf;
 
 use super::exec::{self, App, DashboardOrigin, DashboardRow, Operation};
 use super::tool_call;
@@ -238,29 +236,12 @@ impl Outcome {
     }
 }
 
-/// Why a resident command failed.
-#[derive(Debug, thiserror::Error)]
-pub enum Error {
-    /// A flow, or the tool entry in front of it, refused or failed the
-    /// command.
-    #[error(transparent)]
-    Flow(#[from] OrbitError),
-}
-
-impl From<Error> for crate::Error {
-    fn from(error: Error) -> Self {
-        match error {
-            Error::Flow(error) => error,
-        }
-    }
-}
-
 struct ResidentApp;
 
 impl App for ResidentApp {
     type Command = Command;
     type Outcome = Outcome;
-    type Error = Error;
+    type Error = crate::Error;
 
     fn operation(command: &Command) -> Operation {
         match command {
@@ -274,7 +255,7 @@ impl App for ResidentApp {
         }
     }
 
-    fn run(core: &Core, command: Command) -> Result<Outcome, Error> {
+    fn run(core: &Core, command: Command) -> Result<Outcome, crate::Error> {
         Ok(match command {
             Command::Operation(verb, input) => Outcome::Value(tool_call::run(
                 core,

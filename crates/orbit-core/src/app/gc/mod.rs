@@ -23,7 +23,6 @@ mod tmp;
 
 mod worktree;
 
-use orbit_common::OrbitError;
 use orbit_engine::WorktreeGcResult;
 
 use super::exec::{self, App, Operation};
@@ -144,28 +143,12 @@ pub enum Outcome {
     Journal(JournalGcReport),
 }
 
-/// Why a gc command failed.
-#[derive(Debug, thiserror::Error)]
-pub enum Error {
-    /// The collection refused or failed.
-    #[error(transparent)]
-    Flow(#[from] OrbitError),
-}
-
-impl From<Error> for crate::Error {
-    fn from(error: Error) -> Self {
-        match error {
-            Error::Flow(error) => error,
-        }
-    }
-}
-
 struct GcApp;
 
 impl App for GcApp {
     type Command = Command;
     type Outcome = Outcome;
-    type Error = Error;
+    type Error = crate::Error;
 
     fn operation(command: &Command) -> Operation {
         let class = command.class();
@@ -179,7 +162,7 @@ impl App for GcApp {
         }
     }
 
-    fn run(core: &Core, command: Command) -> Result<Outcome, Error> {
+    fn run(core: &Core, command: Command) -> Result<Outcome, crate::Error> {
         let runtime = core.runtime();
         Ok(match command {
             Command::Worktrees {

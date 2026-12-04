@@ -190,22 +190,6 @@ pub enum Outcome {
     Changed(Box<HostChange>),
 }
 
-/// Why a host command failed.
-#[derive(Debug, thiserror::Error)]
-pub enum Error {
-    /// The command refused or failed.
-    #[error(transparent)]
-    Flow(#[from] OrbitError),
-}
-
-impl From<Error> for crate::Error {
-    fn from(error: Error) -> Self {
-        match error {
-            Error::Flow(error) => error,
-        }
-    }
-}
-
 /// One host as `orbit host list` and `show` report it.
 #[derive(Debug, Clone, Serialize)]
 pub struct HostRow {
@@ -304,7 +288,7 @@ pub struct PullDrainDependent {
 /// Run one machine-global host command without selecting a workspace. A
 /// dependents read may inspect matching replica checkouts read-only; this app
 /// writes no audit row.
-pub fn run(ports: Ports<'_>, command: Command) -> Result<Outcome, Error> {
+pub fn run(ports: Ports<'_>, command: Command) -> Result<Outcome, crate::Error> {
     Ok(match command {
         Command::List { global_root, probe } => {
             Outcome::Listed(list_hosts(ports, &global_root, probe)?)
