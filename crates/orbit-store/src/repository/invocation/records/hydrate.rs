@@ -81,20 +81,19 @@ pub(super) fn map_invocation_record(row: &rusqlite::Row<'_>) -> rusqlite::Result
     let long_prompt_requests = long_prompt_requests(row.get(15)?);
     let tool_calls_incomplete = row.get::<_, i64>(18)? != 0;
 
-    let derived_cost_usd = model.as_deref().and_then(|model| {
-        derive_cost_usd(
-            model,
-            ts,
-            &TokenUsage {
-                input: input_tokens,
-                cache_read: cache_read_tokens,
-                cache_create: cache_create_tokens,
-                cache_create_1h: cache_create_1h_tokens,
-                output: output_tokens,
-            },
-            long_prompt_requests.as_deref(),
-        )
-    });
+    let usage = TokenUsage {
+        input: input_tokens,
+        cache_read: cache_read_tokens,
+        cache_create: cache_create_tokens,
+        cache_create_1h: cache_create_1h_tokens,
+        output: output_tokens,
+    };
+    let derived_cost_usd = derived_cost(
+        model.as_deref(),
+        ts,
+        &usage,
+        long_prompt_requests.as_deref(),
+    );
 
     Ok(InvocationRecord {
         execution: execution_identity(row.get(16)?)?,
@@ -135,20 +134,19 @@ pub(super) fn map_invocation_accounting_fact(
     let output_tokens = row.get::<_, i64>(7)? as u64;
     let provider_cost_usd = row.get(8)?;
     let long_prompt_requests = long_prompt_requests(row.get(12)?);
-    let derived_cost_usd = model.as_deref().and_then(|model| {
-        derive_cost_usd(
-            model,
-            ts,
-            &TokenUsage {
-                input: input_tokens,
-                cache_read: cache_read_tokens,
-                cache_create: cache_create_tokens,
-                cache_create_1h: cache_create_1h_tokens,
-                output: output_tokens,
-            },
-            long_prompt_requests.as_deref(),
-        )
-    });
+    let usage = TokenUsage {
+        input: input_tokens,
+        cache_read: cache_read_tokens,
+        cache_create: cache_create_tokens,
+        cache_create_1h: cache_create_1h_tokens,
+        output: output_tokens,
+    };
+    let derived_cost_usd = derived_cost(
+        model.as_deref(),
+        ts,
+        &usage,
+        long_prompt_requests.as_deref(),
+    );
 
     Ok(InvocationAccountingFact {
         execution: execution_identity(row.get(13)?)?,
@@ -275,4 +273,18 @@ fn execution_identity(
         })
     })
     .transpose()
+}
+
+/// Derived cost of one invocation. An all-zero usage is unmeasured, not free,
+/// so it gets no derived cost even when the model has a price row.
+fn derived_cost(
+    model: Option<&str>,
+    ts: chrono::DateTime<chrono::Utc>,
+    usage: &TokenUsage,
+    long_prompt_requests: Option<&[TokenUsage]>,
+) -> Option<f64> {
+    if usage.is_unmeasured() {
+        return None;
+    }
+    derive_cost_usd(model?, ts, usage, long_prompt_requests)
 }
