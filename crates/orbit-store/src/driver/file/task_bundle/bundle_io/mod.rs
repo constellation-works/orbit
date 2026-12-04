@@ -140,7 +140,7 @@ pub(super) fn open_bundle_file_no_follow(
     options: &mut OpenOptions,
 ) -> io::Result<File> {
     let canonical_path = validated_bundle_file_path(path)?;
-    apply_no_follow_flags(options);
+    crate::fs::apply_no_follow_flags(options);
     let file = options.open(&canonical_path)?;
     let metadata = file.metadata()?;
     check_bundle_regular_file(&canonical_path, &metadata)?;
@@ -181,26 +181,6 @@ fn check_bundle_regular_file(path: &Path, metadata: &fs::Metadata) -> io::Result
         ));
     }
     Ok(())
-}
-
-fn apply_no_follow_flags(options: &mut OpenOptions) {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-
-        options.custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-
-        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
-        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
-    }
-    #[cfg(not(any(unix, windows)))]
-    {
-        let _ = options;
-    }
 }
 
 #[cfg(test)]

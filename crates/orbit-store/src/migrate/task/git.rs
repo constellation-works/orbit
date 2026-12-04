@@ -204,6 +204,31 @@ impl<'a> GitRunner<'a> {
         Ok(parent)
     }
 
+    /// Verify the cache's `origin` remote matches `expected_remote`.
+    pub(super) fn assert_cache_origin(
+        &self,
+        git_dir: &Path,
+        expected_remote: &str,
+        cache_kind: &str,
+        remote_kind: &str,
+    ) -> Result<(), OrbitError> {
+        let observed = self.run(&[
+            "--git-dir",
+            path_str(git_dir, self.label)?,
+            "remote",
+            "get-url",
+            "origin",
+        ])?;
+        if remotes_match(expected_remote, &observed) {
+            return Ok(());
+        }
+        Err(self.error(format!(
+            "{cache_kind} '{}' does not match {remote_kind} '{}'",
+            redact_git_remote(&observed),
+            redact_git_remote(expected_remote)
+        )))
+    }
+
     pub(super) fn error(&self, message: impl Into<String>) -> OrbitError {
         OrbitError::InvalidInput(format!("{}: {}", self.label, message.into()))
     }

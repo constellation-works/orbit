@@ -9,6 +9,7 @@
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_common::fs::io::create_private_dir_all;
+use orbit_common::fs::open_read_only_no_follow;
 use orbit_types::identity::{validate_machine_id, validate_registry_identifier};
 use orbit_types::task::{TASK_ARTIFACT_FILES_DIR_NAME, TASK_ARTIFACTS_DIR_NAME, TaskEnvelopeV2};
 use orbit_types::workspace::{
@@ -21,10 +22,11 @@ use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 use tempfile::TempDir;
 
-use super::git::{GitRunner, field_mismatch, remote_has_password, remotes_match, short_branch};
+use super::git::{GitRunner, field_mismatch, remote_has_password, short_branch};
 use super::publication::{
     AttachmentPolicyKind, PUBLICATION_ENVELOPE_FILE_NAME, PUBLICATION_TASKS_DIR_NAME,
-    PublicationEnvelope, assert_envelope_parent_lineage, validate_jsonl_files,
+    PublicationEnvelope, PublicationPairing, assert_envelope_parent_lineage,
+    assert_publication_pairing, validate_jsonl_files,
 };
 use crate::driver::file::task_bundle::{TaskBundleV2, read_bundle_at};
 use crate::fs::lock::{LockOptions, acquire_exclusive_with};
@@ -172,7 +174,22 @@ pub(super) fn load_validated_publication(
     let fetched = fetch_publication(env, &request)?;
     let tree_dir = fetched.tree.path();
     let envelope = read_envelope(tree_dir)?;
-    assert_pairing(&request, &envelope, &fetched.branch)?;
+    assert_publication_pairing(
+        INSPECT_LABEL,
+        PublicationPairing {
+            workspace_id: &request.workspace_id,
+            source_repository_fingerprint: &request.source_repository_fingerprint,
+            publication_id: &request.publication_id,
+            authority_machine_id: &request.authority_machine_id,
+        },
+        &envelope,
+    )?;
+    field_mismatch(
+        INSPECT_LABEL,
+        "branch",
+        &request.publication_branch,
+        &fetched.branch,
+    )?;
     assert_envelope_parent_lineage(&envelope, fetched.git_parent.as_deref(), INSPECT_LABEL)?;
     let tasks = read_validated_tasks(tree_dir, &envelope)?;
     let label = PublicationInspectLabel {
@@ -270,7 +287,7 @@ fn fetch_publication(
     let trees_dir = cache.join(SNAPSHOT_TREES_DIR_NAME);
     create_private_dir_all(&trees_dir)
         .map_err(|error| OrbitError::from_write_io(&trees_dir, error))?;
-    let tree = private_tree(&trees_dir)?;
+    let tree = crate::fs::create_private_tempdir_in(&trees_dir, "snapshot-")?;
     let git_dir_s = path_str(&git_dir)?;
     let tree_dir_s = path_str(tree.path())?;
     // The bare repository, its HEAD and index, and the attributes file the
@@ -286,7 +303,12 @@ fn fetch_publication(
         },
     )?;
     if git_dir.join("HEAD").is_file() {
-        assert_cache_origin(env, &git_dir, &request.publication_remote)?;
+        GitRunner::new(env, INSPECT_LABEL).assert_cache_origin(
+            &git_dir,
+            &request.publication_remote,
+            "consumer cache origin",
+            "requested remote",
+        )?;
         let refspec = format!(
             "{}:{}",
             request.publication_branch, request.publication_branch
@@ -392,19 +414,6 @@ fn fetch_publication(
     })
 }
 
-fn private_tree(trees_dir: &Path) -> Result<TempDir, OrbitError> {
-    let mut builder = tempfile::Builder::new();
-    builder.prefix("snapshot-");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        builder.permissions(fs::Permissions::from_mode(0o700));
-    }
-    builder
-        .tempdir_in(trees_dir)
-        .map_err(|error| OrbitError::from_write_io(trees_dir, error))
-}
-
 fn read_envelope(tree_dir: &Path) -> Result<PublicationEnvelope, OrbitError> {
     let path = tree_dir.join(PUBLICATION_ENVELOPE_FILE_NAME);
     let raw = read_bounded_snapshot_text(&path, PUBLICATION_ENVELOPE_FILE_NAME)?;
@@ -426,7 +435,8 @@ fn read_bounded_snapshot_text(path: &Path, rel: &str) -> Result<String, OrbitErr
         Err(error) => return Err(OrbitError::from_write_io(path, error)),
     };
     refuse_regular_snapshot_file(rel, &metadata)?;
-    let file = open_no_follow(path).map_err(|error| map_snapshot_open(path, rel, error))?;
+    let file =
+        open_read_only_no_follow(path).map_err(|error| map_snapshot_open(path, rel, error))?;
     let opened = file
         .metadata()
         .map_err(|error| OrbitError::from_write_io(path, error))?;
@@ -442,29 +452,26 @@ fn read_bounded_snapshot_text(path: &Path, rel: &str) -> Result<String, OrbitErr
     Ok(raw)
 }
 
-fn open_no_follow(path: &Path) -> std::io::Result<fs::File> {
-    let mut options = fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
-        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
-    }
-    options.open(path)
-}
-
 fn map_snapshot_open(path: &Path, rel: &str, error: std::io::Error) -> OrbitError {
     if error.kind() == std::io::ErrorKind::NotFound {
         return missing_envelope();
     }
     if is_symlink_open_refusal(&error) {
         return symlink_entry(rel);
+    }
+    if error.kind() == std::io::ErrorKind::InvalidInput
+        && error
+            .to_string()
+            .starts_with("private file path must not be a symlink:")
+    {
+        return symlink_entry(rel);
+    }
+    if error.kind() == std::io::ErrorKind::InvalidInput
+        && error
+            .to_string()
+            .starts_with("private file path must be a regular file:")
+    {
+        return special_entry(rel);
     }
     OrbitError::from_write_io(path, error)
 }
@@ -659,43 +666,6 @@ fn malformed_listing() -> OrbitError {
     inspect_error("publication snapshot listing is malformed")
 }
 
-fn assert_pairing(
-    request: &ValidatedRequest,
-    envelope: &PublicationEnvelope,
-    fetched_branch: &str,
-) -> Result<(), OrbitError> {
-    field_mismatch(
-        INSPECT_LABEL,
-        "workspace",
-        &request.workspace_id,
-        &envelope.workspace_id,
-    )?;
-    field_mismatch(
-        INSPECT_LABEL,
-        "source repository fingerprint",
-        &request.source_repository_fingerprint,
-        &envelope.source_repository_fingerprint,
-    )?;
-    field_mismatch(
-        INSPECT_LABEL,
-        "publication id",
-        &request.publication_id,
-        &envelope.publication_id,
-    )?;
-    field_mismatch(
-        INSPECT_LABEL,
-        "authority",
-        &request.authority_machine_id,
-        &envelope.authority_machine_id,
-    )?;
-    field_mismatch(
-        INSPECT_LABEL,
-        "branch",
-        &request.publication_branch,
-        fetched_branch,
-    )
-}
-
 fn read_validated_tasks(
     tree_dir: &Path,
     envelope: &PublicationEnvelope,
@@ -802,31 +772,6 @@ fn published_task_ids(tasks_root: &Path) -> Result<Vec<String>, OrbitError> {
     }
     ids.sort();
     Ok(ids)
-}
-
-fn assert_cache_origin(
-    env: &orbit_common::Env,
-    git_dir: &Path,
-    expected_remote: &str,
-) -> Result<(), OrbitError> {
-    let observed = git(
-        env,
-        &[
-            "--git-dir",
-            path_str(git_dir)?,
-            "remote",
-            "get-url",
-            "origin",
-        ],
-    )?;
-    if remotes_match(expected_remote, &observed) {
-        return Ok(());
-    }
-    Err(inspect_error(format!(
-        "consumer cache origin '{}' does not match requested remote '{}'",
-        redact_git_remote(&observed),
-        redact_git_remote(expected_remote)
-    )))
 }
 
 fn git(env: &orbit_common::Env, args: &[&str]) -> Result<String, OrbitError> {
