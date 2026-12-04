@@ -34,14 +34,9 @@ impl SearchCommand {
 
 impl Args for SearchCommand {
     fn augment_args(cmd: Command) -> Command {
-        let mut cmd =
-            augment_operation_args(cmd.next_display_order(Some(1)), SearchVerb::Query.spec())
-                .subcommand_precedence_over_arg(true)
-                .mut_arg("query", |arg| arg.value_name("query"));
-        // These flags have always been inherited by the maintenance subcommand.
-        for name in ["kind", "limit", "tag", "all", "status"] {
-            cmd = cmd.mut_arg(name, |arg| arg.global(true));
-        }
+        let cmd = augment_operation_args(cmd.next_display_order(Some(1)), SearchVerb::Query.spec())
+            .subcommand_precedence_over_arg(true)
+            .mut_arg("query", |arg| arg.value_name("query"));
         SearchSubcommand::augment_subcommands(cmd)
     }
     fn augment_args_for_update(cmd: Command) -> Command {
@@ -53,6 +48,14 @@ impl FromArgMatches for SearchCommand {
     fn from_arg_matches(matches: &ArgMatches) -> Result<Self, clap::Error> {
         let spec = SearchVerb::Query.spec();
         let command = if matches.subcommand().is_some() {
+            for name in ["kind", "limit", "tag", "all", "status"] {
+                if matches.value_source(name) == Some(clap::parser::ValueSource::CommandLine) {
+                    return Err(clap::Error::raw(
+                        clap::error::ErrorKind::ArgumentConflict,
+                        format!("--{name} cannot be used with search reindex"),
+                    ));
+                }
+            }
             Some(SearchSubcommand::from_arg_matches(matches)?)
         } else {
             None
