@@ -14,6 +14,7 @@ pub const RETIRED_BACKEND_MIGRATION: &str = "agent execution runs through the CL
 
 /// Provider ids retired by ORB-18096. They are refused for new configuration
 /// and dispatch, but keep deserializing so persisted history still reads.
+// compat-until: 2026-11-23 (8c3ce4c2a2bf)
 pub const RETIRED_PROVIDER_IDS: [&str; 3] = ["cursor", "pi", "opencode"];
 
 /// Remedy text shared by every surface that refuses a retired provider.
@@ -422,6 +423,7 @@ impl Provider {
     /// CLI; `meta` must not become an alias for it. The retired `cursor`,
     /// `pi` and `opencode` ids are refused by [`retired_provider_id`] rather
     /// than resolved here (ORB-18096).
+    // compat-until: 2026-08-09 (5e5131598a21)
     pub const ALIASES: &'static [ProviderAlias] = &[
         ProviderAlias {
             alias: "anthropic",

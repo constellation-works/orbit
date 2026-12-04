@@ -91,6 +91,7 @@ pub enum TaskStatus {
     /// Actively being worked on.
     #[cfg_attr(feature = "clap", value(name = "in-progress", alias = "in_progress"))]
     #[serde(alias = "in-progress")]
+    // compat-until: 2026-06-18 (ff4066472de4)
     InProgress,
     /// Implementation complete; awaiting review/merge.
     Review,

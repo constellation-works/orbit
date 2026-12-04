@@ -182,6 +182,7 @@ impl RecordedCrewAssignment {
 ///   redraw shape.
 ///
 /// Everything else is unknown.
+// compat-until: 2026-12-11 (8cd25f1fe988)
 fn legacy_crew_assignment(note: Option<&str>) -> RecordedCrewAssignment {
     use CrewAssignmentField::{AfterCrew, AfterSource, BeforeCrew, BeforeSource};
     let mut recorded = RecordedCrewAssignment {

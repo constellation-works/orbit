@@ -100,6 +100,7 @@ macro_rules! literal_enum {
 
 /// The message collectors before [`CiErrorGap`] wrote for
 /// [`CiErrorGap::NoFailedJobs`]; read only by the legacy reader.
+// compat-until: 2026-12-28 (e167b2783777, ORB-30149)
 const LEGACY_NO_FAILED_JOBS_MESSAGE: &str = "failed run returned no failed jobs";
 
 /// Byte cap on a complete bound `runner_command` diagnostic unit.
