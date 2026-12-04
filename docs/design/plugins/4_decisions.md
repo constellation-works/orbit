@@ -2,17 +2,17 @@
 title: Plugins — Decisions
 owner: claude
 created_date: 2026-11-15
-updated_date: 2026-11-28
+updated_date: 2026-12-04
 last_validated: 2026-11-15
 status: Draft
 feature: plugins
 doc_role: decisions
 type: design
-summary: "Plugins — Decisions: why an exact-file write grant may follow a final symlink inside the worktree, a deliberate departure from STD-05 §R7"
+summary: "Plugins — Decisions: why an exact-file write grant may follow a final symlink inside the worktree, a deliberate departure from STD-05 §R7, and why plugin and skill schemas without a known $schema stay Draft 7"
 tags: [plugins]
 paths: ["crates/orbit-tools/**"]
 related_features: [plugins]
-related_artifacts: [ORB-25145]
+related_artifacts: [ORB-25145, ORB-31382]
 ---
 
 # Plugins — Decisions
@@ -42,8 +42,28 @@ STD-05 §R9 governs state Orbit loads. The granted workspace file is repository 
 - Alternative refused: refusing every link would honour `STD-05 §R7` literally but would refuse Orbit's own `AGENTS.md` layout, which is the case the grant exists for. A `{{workspace}}` directory grant minus `.git` and `.orbit` was also rejected; see [2_design.md](./2_design.md) (*Workspace root files*).
 - Cost: the granted file follows whatever the worktree's link names at each admission. A checkout that retargets `AGENTS.md` changes which file is granted, and the manifest digest binds the spelled path, not the link's target in a given worktree.
 
+## Schemas without a known `$schema` stay Draft 7
+
+**Recorded:** 2026-12 · [ORB-31382]
+**Code anchors:** `crates/orbit-tools/src/plugin/schema.rs::compile_validator`, `crates/orbit-config/src/plugins.rs::compile_schema`, `crates/orbit-store/src/json_schema.rs::validate_schema_document`
+
+### Context
+
+Plugin tool and config schemas and stored skill output schemas compile with the `jsonschema` crate. Through 0.18 a schema with no `$schema`, or with one the crate did not recognize, was Draft 7; the workspace built without the crate's 2019-09 and 2020-12 features, so even those URIs ran as Draft 7. From 0.25 the crate defaults to Draft 2020-12 and refuses an unrecognized `$schema`. Under 2020-12 `format` is only an annotation, the array form of `items` and `dependencies` stop applying, and published manifests that relied on them would quietly admit inputs they used to refuse.
+
+### Decision
+
+Each compile site detects the draft itself and passes it explicitly: no `$schema`, or an unrecognized one, compiles as Draft 7; a Draft 7, 2019-09 or 2020-12 URI compiles as that draft, with that draft's semantics. The skill-schema check still refuses Draft 3 to 6. Apply the same rule to any new site that compiles a schema an author wrote.
+
+### Consequences
+
+- Existing manifests and skills keep their meaning. A schema that names 2019-09 or 2020-12 now gets it, including `prefixItems`, `dependentRequired` and `format` as an annotation unless the draft's format-assertion vocabulary is used.
+- Alternative refused: taking the crate's 2020-12 default would remove the helper but would change, without an error, what every unversioned schema accepts.
+- Cost: three crates each carry the same few lines of draft selection, and a schema author must write `$schema` to opt into a newer draft.
+
 ## Task References
 
 - [ORB-25145] — extended the exact-file write grant to a workspace root file that is a symlink inside the worktree, with the spawn-time re-check and conformance file creation.
+- [ORB-31382] — upgraded `jsonschema` to 0.64 and kept Draft 7 for schemas without a known `$schema`.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
