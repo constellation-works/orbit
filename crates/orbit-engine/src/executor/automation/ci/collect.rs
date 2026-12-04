@@ -26,7 +26,9 @@
 use orbit_common::OrbitError;
 use orbit_common::security::redaction::redact_all;
 use orbit_tools::github_cli;
-use orbit_types::workflow::{CiErrorOperation, CiErrorStage, CiRetryableError};
+use orbit_types::workflow::{
+    CiErrorOperation, CiErrorStage, CiRetryableError, is_inconclusive_cancellation,
+};
 use serde_json::{Value, json};
 
 use super::history::{Observed, PERSISTENT_AFTER_SWEEPS, RetryableHistory};
@@ -34,8 +36,8 @@ use super::investigate::{
     inconclusive_cancellation_findings, investigate, mark_concurrency_cancellations,
 };
 use super::partition::{
-    RunPartition, is_actionable_current_failure, is_inconclusive_cancellation, is_landing_failure,
-    partition_runs, run_branch, run_is_cancelled, run_is_completed, sort_current_failures,
+    RunPartition, is_actionable_current_failure, is_landing_failure, partition_runs, run_branch,
+    run_is_cancelled, run_is_completed, sort_current_failures,
     supersede_older_when_cancelled_run_is_actionable, superseded_cancellation_entry,
 };
 use super::pending::{Supersession, hold_for_in_flight_descendants};

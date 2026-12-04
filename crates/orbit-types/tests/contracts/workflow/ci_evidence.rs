@@ -256,3 +256,55 @@ fn bound_failure_regions_round_trip_wire_order_and_reject_contradictions() {
         .is_none()
     );
 }
+
+#[test]
+fn inconclusive_cancellation_rule_classifies_jobs_and_runs() {
+    use orbit_types::workflow::{
+        CONCURRENCY_CANCELLATION_FIELD, is_inconclusive_cancellation, job_concurrency_cancellation,
+        job_is_inconclusive_cancellation,
+    };
+
+    let step = json!(["build"]);
+    let no_steps = json!({"conclusion": "cancelled", "failed_steps": []});
+    let missing_steps = json!({"conclusion": "cancelled"});
+    let non_array_steps = json!({"conclusion": "cancelled", "failed_steps": "build"});
+    let real_failure = json!({"conclusion": "cancelled", "failed_steps": step});
+    let concurrency = json!({
+        "conclusion": "cancelled", "failed_steps": step,
+        CONCURRENCY_CANCELLATION_FIELD: "superseded",
+    });
+    let string_only = json!({"conclusion": "cancelled", "failed_steps": step,
+        CONCURRENCY_CANCELLATION_FIELD: 7});
+    let failed = json!({"conclusion": "failure", "failed_steps": []});
+
+    assert!(job_is_inconclusive_cancellation(&no_steps));
+    assert!(job_is_inconclusive_cancellation(&missing_steps));
+    assert!(job_is_inconclusive_cancellation(&non_array_steps));
+    assert!(job_is_inconclusive_cancellation(&concurrency));
+    assert!(!job_is_inconclusive_cancellation(&real_failure));
+    assert!(!job_is_inconclusive_cancellation(&string_only));
+    assert!(!job_is_inconclusive_cancellation(&failed));
+    assert_eq!(
+        job_concurrency_cancellation(&concurrency),
+        Some("superseded")
+    );
+    assert_eq!(job_concurrency_cancellation(&string_only), None);
+
+    assert!(is_inconclusive_cancellation(
+        &json!({"evidence_state": "inconclusive"})
+    ));
+    assert!(is_inconclusive_cancellation(
+        &json!({"failed_jobs": [no_steps, concurrency]})
+    ));
+    assert!(!is_inconclusive_cancellation(
+        &json!({"failed_jobs": [no_steps, real_failure], "conclusion": "cancelled",
+            "investigated": true})
+    ));
+    for failed_jobs in [json!([]), Value::Null] {
+        let investigated = json!({"failed_jobs": failed_jobs, "conclusion": "cancelled",
+            "investigated": true});
+        let uninvestigated = json!({"failed_jobs": failed_jobs, "conclusion": "cancelled"});
+        assert!(is_inconclusive_cancellation(&investigated));
+        assert!(!is_inconclusive_cancellation(&uninvestigated));
+    }
+}
