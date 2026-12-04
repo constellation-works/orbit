@@ -24,21 +24,8 @@ impl TaskV2Store {
         filter: &TaskListFilter,
         limit: usize,
     ) -> Result<TaskCandidates, OrbitError> {
-        self.ensure_recovered()?;
-        let filter = filter.normalized();
-        if let Some(usable) = self.validate_index_tolerating_stale()? {
-            return self.candidates_from_usable_index(&filter, limit, &usable, true);
-        }
-        // The scan validates task fields on every encountered bundle
-        // (envelope, bodies, events, event/envelope status) and fails on any
-        // error; only the index repair it feeds is gated and best effort.
-        // Artifact payload hashing is deferred.
-        let envelopes = self
-            .scan_and_repair_index("missing or stale index")?
-            .into_iter()
-            .map(|bundle| bundle.envelope)
-            .collect::<Vec<_>>();
-        Ok(select_candidates(envelopes, &filter, limit))
+        let (candidates, _) = self.select_task_candidates_bare(filter, limit, false)?;
+        Ok(candidates)
     }
 
     /// Settled tasks whose status is in `statuses` or whose `updated_at` is at
@@ -130,7 +117,9 @@ impl TaskV2Store {
     ) -> Result<TaskCandidates, OrbitError> {
         let filter = filter.normalized();
         if let Some(usable) = usable {
-            return self.candidates_from_usable_index(&filter, limit, usable, false);
+            let (candidates, _) =
+                self.candidates_from_usable_index(&filter, limit, usable, false)?;
+            return Ok(candidates);
         }
         let envelopes = match scanned {
             Some(envelopes) => envelopes.clone(),
@@ -148,6 +137,8 @@ impl TaskV2Store {
     }
 
     /// Hydrate the page `candidates` select for the normalized `filter`.
+    /// `override_envelopes` supplies authoritative statuses for in-flight or
+    /// unrepaired stale tasks whose SQLite index rows still lag behind disk.
     pub(super) fn page_from_candidates(
         &self,
         filter: &TaskListFilter,
@@ -155,11 +146,12 @@ impl TaskV2Store {
         residual: TaskResidualFilter<'_>,
         hydration: TaskListHydration,
         candidates: TaskCandidates,
+        override_envelopes: &[TaskEnvelopeV2],
     ) -> Result<TaskPage, OrbitError> {
         let mut selected = candidates.items;
         let mut status_by_id = BTreeMap::new();
         if let Some(matches) = residual {
-            status_by_id = self.listing_status_index(&selected)?;
+            status_by_id = self.listing_status_index(&selected, override_envelopes)?;
             // The residual is decidable from envelope metadata (see
             // [`TaskResidualFilter`]), so selection applies it to every
             // candidate here and only the survivors that fit the page pay for
@@ -239,7 +231,7 @@ impl TaskV2Store {
             // Full hydration can wait for a commit selected by its decided
             // envelope. Read dependency statuses after that wait so the
             // projection reflects the index after apply.
-            status_by_id = self.listing_status_index(&selected)?;
+            status_by_id = self.listing_status_index(&selected, override_envelopes)?;
         }
         let total = if residual.is_some() {
             selected_total
@@ -307,6 +299,33 @@ impl TaskV2Store {
             }
         }
         Ok(envelopes)
+    }
+
+    pub(super) fn resolve_usable_overrides(
+        &self,
+        usable: &IndexUsable,
+        repair_stale: bool,
+    ) -> Result<Option<Vec<TaskEnvelopeV2>>, OrbitError> {
+        if usable.stale.is_empty() && usable.in_flight.is_empty() {
+            return Ok(None);
+        }
+        self.resolve_override_envelopes(usable, repair_stale)
+            .map(Some)
+    }
+
+    pub(super) fn select_usable_index_candidates(
+        &self,
+        filter: &TaskListFilter,
+        limit: usize,
+        usable: &IndexUsable,
+        overrides: Option<&[TaskEnvelopeV2]>,
+    ) -> Result<TaskCandidates, OrbitError> {
+        match overrides {
+            Some(overrides) => {
+                self.indexed_candidates_with_overrides(filter, limit, usable, overrides)
+            }
+            None => self.indexed_candidates(filter, limit, usable.unsettled.clone()),
+        }
     }
 
     /// Selection over a validated index. SQL answers every predicate it
@@ -379,12 +398,11 @@ impl TaskV2Store {
         limit: usize,
         usable: &IndexUsable,
         repair_stale: bool,
-    ) -> Result<TaskCandidates, OrbitError> {
-        if usable.stale.is_empty() && usable.in_flight.is_empty() {
-            return self.indexed_candidates(filter, limit, usable.unsettled.clone());
-        }
-        let overrides = self.resolve_override_envelopes(usable, repair_stale)?;
-        self.indexed_candidates_with_overrides(filter, limit, usable, &overrides)
+    ) -> Result<(TaskCandidates, Vec<TaskEnvelopeV2>), OrbitError> {
+        let overrides = self.resolve_usable_overrides(usable, repair_stale)?;
+        let candidates =
+            self.select_usable_index_candidates(filter, limit, usable, overrides.as_deref())?;
+        Ok((candidates, overrides.unwrap_or_default()))
     }
 
     /// Resolve the current envelopes for rows that disagreed with the index:
@@ -624,9 +642,12 @@ impl TaskV2Store {
         } else {
             filter.clone()
         };
-        let candidates =
-            self.task_candidates_bare(&selection_filter, Self::selection_limit(limit, residual))?;
-        self.page_from_candidates(&filter, limit, residual, hydration, candidates)
+        let (candidates, overrides) = self.select_task_candidates_bare(
+            &selection_filter,
+            Self::selection_limit(limit, residual),
+            true,
+        )?;
+        self.page_from_candidates(&filter, limit, residual, hydration, candidates, &overrides)
     }
 
     /// [`Self::query_task_rows`] for several pages of one request, in
@@ -655,11 +676,7 @@ impl TaskV2Store {
                 })
                 .collect();
         };
-        let overrides = if usable.stale.is_empty() && usable.in_flight.is_empty() {
-            None
-        } else {
-            Some(self.resolve_override_envelopes(&usable, true)?)
-        };
+        let overrides = self.resolve_usable_overrides(&usable, true)?;
         pages
             .iter()
             .map(|(filter, limit)| {
@@ -670,20 +687,20 @@ impl TaskV2Store {
                     filter.clone()
                 };
                 let selection_limit = Self::selection_limit(*limit, residual);
-                let candidates = match &overrides {
-                    Some(overrides) => self.indexed_candidates_with_overrides(
-                        &selection_filter,
-                        selection_limit,
-                        &usable,
-                        overrides,
-                    )?,
-                    None => self.indexed_candidates(
-                        &selection_filter,
-                        selection_limit,
-                        usable.unsettled.clone(),
-                    )?,
-                };
-                self.page_from_candidates(&filter, *limit, residual, hydration, candidates)
+                let candidates = self.select_usable_index_candidates(
+                    &selection_filter,
+                    selection_limit,
+                    &usable,
+                    overrides.as_deref(),
+                )?;
+                self.page_from_candidates(
+                    &filter,
+                    *limit,
+                    residual,
+                    hydration,
+                    candidates,
+                    overrides.as_deref().unwrap_or(&[]),
+                )
             })
             .collect()
     }
@@ -696,9 +713,15 @@ impl TaskV2Store {
     ) -> Result<TaskPage, OrbitError> {
         let unbounded = filter.without_cursor();
         let mut bundles = self.bundle_store.list_bundles()?;
+        let scanned_envelopes = bundles
+            .iter()
+            .map(|bundle| bundle.envelope.clone())
+            .collect::<Vec<_>>();
         bundles.retain(|bundle| unbounded.matches(&bundle.envelope));
-        let status_by_id =
-            self.listing_status_index(bundles.iter().map(|bundle| &bundle.envelope))?;
+        let status_by_id = self.listing_status_index(
+            bundles.iter().map(|bundle| &bundle.envelope),
+            &scanned_envelopes,
+        )?;
         let mut items = Vec::with_capacity(bundles.len());
         for bundle in bundles {
             let row = self.row_from_bundle(bundle)?;
@@ -731,13 +754,16 @@ impl TaskV2Store {
 
     /// The dependency-status projection one listing needs: this workspace
     /// plus every relation target the selected envelopes name, resolved
-    /// wherever it is registered (see `TaskRegistryStore::task_status_index_for`).
+    /// wherever it is registered (see `TaskRegistryStore::task_status_index_for`),
+    /// overlaid with any in-flight or unrepaired stale `override_envelopes`
+    /// before checking `satisfy_completed_archived_dependencies`.
     /// Archived `blocked_by` targets that reached `done` first project as
     /// `done` (see `satisfy_completed_archived_dependencies`).
     /// A residual predicate needs this before hydration so it can run row by row.
     fn listing_status_index<'a>(
         &self,
         selected: impl IntoIterator<Item = &'a TaskEnvelopeV2>,
+        override_envelopes: &[TaskEnvelopeV2],
     ) -> Result<BTreeMap<String, TaskStatus>, OrbitError> {
         let relations = selected
             .into_iter()
@@ -750,6 +776,16 @@ impl TaskV2Store {
         let mut status_by_id = self
             .registry
             .task_status_index_for(&self.workspace_id, &targets)?;
+        let whole_workspace =
+            targets.is_empty() || targets.len() > crate::repository::task_index::ID_CHUNK;
+        for envelope in override_envelopes {
+            if whole_workspace
+                || targets.contains(&envelope.id)
+                || status_by_id.contains_key(&envelope.id)
+            {
+                status_by_id.insert(envelope.id.clone(), envelope.status);
+            }
+        }
         let dependencies = relations
             .iter()
             .filter(|relation| relation.relation_type == TaskRelationType::BlockedBy)
@@ -840,6 +876,34 @@ impl TaskV2Store {
             history: super::sidecars::task_history_from_events(events),
             artifacts,
         })
+    }
+
+    fn select_task_candidates_bare(
+        &self,
+        filter: &TaskListFilter,
+        limit: usize,
+        keep_scan_overrides: bool,
+    ) -> Result<(TaskCandidates, Vec<TaskEnvelopeV2>), OrbitError> {
+        self.ensure_recovered()?;
+        let filter = filter.normalized();
+        if let Some(usable) = self.validate_index_tolerating_stale()? {
+            return self.candidates_from_usable_index(&filter, limit, &usable, true);
+        }
+        // The scan validates task fields on every encountered bundle
+        // (envelope, bodies, events, event/envelope status) and fails on any
+        // error; only the index repair it feeds is gated and best effort.
+        // Artifact payload hashing is deferred.
+        let envelopes = self
+            .scan_and_repair_index("missing or stale index")?
+            .into_iter()
+            .map(|bundle| bundle.envelope)
+            .collect::<Vec<_>>();
+        let overrides = if keep_scan_overrides {
+            envelopes.clone()
+        } else {
+            Vec::new()
+        };
+        Ok((select_candidates(envelopes, &filter, limit), overrides))
     }
 }
 

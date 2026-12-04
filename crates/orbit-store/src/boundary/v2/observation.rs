@@ -110,6 +110,11 @@ impl TaskV2Store {
             return Ok(Vec::new());
         }
         let usable = self.observe_index_tolerating_stale()?;
+        let overrides = usable
+            .as_ref()
+            .map(|usable| self.resolve_usable_overrides(usable, false))
+            .transpose()?
+            .flatten();
         let mut scanned = None;
         pages
             .iter()
@@ -120,13 +125,38 @@ impl TaskV2Store {
                 } else {
                     filter.clone()
                 };
+                let selection_limit = Self::selection_limit(*limit, residual);
+                if let Some(usable) = usable.as_ref() {
+                    let candidates = self.select_usable_index_candidates(
+                        &selection_filter,
+                        selection_limit,
+                        usable,
+                        overrides.as_deref(),
+                    )?;
+                    return self.page_from_candidates(
+                        &filter,
+                        *limit,
+                        residual,
+                        hydration,
+                        candidates,
+                        overrides.as_deref().unwrap_or(&[]),
+                    );
+                }
                 let candidates = self.observed_candidates(
                     &selection_filter,
-                    Self::selection_limit(*limit, residual),
-                    usable.as_ref(),
+                    selection_limit,
+                    None,
                     &mut scanned,
                 )?;
-                self.page_from_candidates(&filter, *limit, residual, hydration, candidates)
+                let page_overrides = scanned.as_deref().unwrap_or(&[]);
+                self.page_from_candidates(
+                    &filter,
+                    *limit,
+                    residual,
+                    hydration,
+                    candidates,
+                    page_overrides,
+                )
             })
             .collect()
     }

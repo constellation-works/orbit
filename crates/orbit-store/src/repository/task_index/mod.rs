@@ -47,6 +47,7 @@ pub use crate::contract::{
 pub use crate::driver::sqlite::task_index::{task_registry_path, task_workspaces_dir};
 pub(crate) use allocator::parse_orb_task_number;
 pub(crate) use index::{TaskIndexProofRow, TaskIndexSnapshot};
+pub(crate) use listing::ID_CHUNK;
 pub use store::TaskRegistryStore;
 
 struct VersionedConnection<T> {
