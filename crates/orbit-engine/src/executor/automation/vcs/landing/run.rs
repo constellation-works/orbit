@@ -153,9 +153,13 @@ pub fn handoff_land<
     let budget = LandingBudget::from_input(input)?;
     let mut passes = 1;
     loop {
+        let context = match host.handoff_landing_context(&handoff_id) {
+            Ok(context) => context,
+            Err(error) => return Err(hold_unloaded_context(&handoff_id, passes, error)),
+        };
         let pass = LandingPass::new(
-            host.handoff_landing_context(&handoff_id)?,
-            super::super::pr_merge_attribution(input),
+            context,
+            crate::executor::automation::vcs::pr_merge_attribution(input),
         );
         let error = match land(host, &pass, input, &budget) {
             Ok(landed) => return Ok(landed),
@@ -182,6 +186,39 @@ pub fn handoff_land<
             continue;
         }
         return Err(settle_failure(host, &pass, passes, error));
+    }
+}
+
+/// The owner's task store stayed locked past its deadline while the landing
+/// context was read, so no pass exists and no stop can be recorded against
+/// one. Nothing was decided and nothing external was written: hold the run
+/// with the same retryable outcome a locked stop gets. Any other error keeps
+/// failing the run.
+fn hold_unloaded_context(handoff_id: &str, passes: u32, error: OrbitError) -> OrbitError {
+    if !error.is_lock_busy() {
+        return error;
+    }
+    let tries = if passes > 1 {
+        format!(" after {passes} tries")
+    } else {
+        String::new()
+    };
+    let detail = error.to_string();
+    let detail = detail.strip_prefix("handoff_land: ").unwrap_or(&detail);
+    tracing::warn!(
+        %error,
+        handoff_id,
+        "handoff_land: the owner's task store stayed locked while loading the landing context; \
+         holding the run"
+    );
+    OrbitError::DeliveryRefused {
+        refusal: DeliveryRefusal::ForgeObservationUnavailable,
+        message: format!(
+            "handoff_land: handoff {handoff_id} could not be landed{tries}: {detail}; the \
+             owner's task store stayed locked before any merge or other external write was \
+             sent, so the candidate stays in review; retry the handoff with Retry landing or \
+             `orbit task retry-handoff`"
+        ),
     }
 }
 
@@ -345,6 +382,25 @@ fn hold_forge_unavailable<H: ReviewGate + ?Sized>(
         reason,
     ) {
         Ok(held) => held,
+        // The same lock that forced the hold also kept the stop from being
+        // recorded. No intent stands open, so nothing external is owed
+        // reconciliation: the hold is still the retryable outcome, and the
+        // next attempt rechecks the pinned candidate before it may merge.
+        Err(refused) if refused.is_lock_busy() && !pass.intent_open.get() => {
+            tracing::warn!(
+                %refused,
+                %error,
+                handoff_id = %pass.handoff_id,
+                "handoff_land: the held run's stop could not be recorded; holding without it"
+            );
+            OrbitError::DeliveryRefused {
+                refusal: DeliveryRefusal::ForgeObservationUnavailable,
+                message: format!(
+                    "handoff_land: {reason}; the owner's task store stayed locked while \
+                     recording the stop ({refused})"
+                ),
+            }
+        }
         Err(refused) => {
             tracing::warn!(
                 %refused,
