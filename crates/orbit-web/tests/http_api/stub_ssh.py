@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stub `ssh` with OpenSSH's `-L` argv contract, for the host-forward tests.
+"""Stub `ssh` with OpenSSH's TCP and Unix `-L` argv contract, for the host-forward tests.
 
 `ssh.json` beside this file configures it:
 
@@ -104,6 +104,15 @@ def main():
     if host_config is None:
         sys.stderr.write(f"stub ssh: unknown host {host}\n")
         sys.exit(255)
+    if isinstance(local_port, tuple):
+        local_path, remote_path = local_port
+        assert not os.stat(Path(local_path).parent).st_mode & 0o077
+        listener = socket.socket(socket.AF_UNIX)
+        listener.bind(local_path)
+        listener.listen(64)
+        while True:
+            client, _ = listener.accept()
+            threading.Thread(target=proxy, args=(client, remote_path), daemon=True).start()
     if host_config.get("exit") is not None:
         if host_config.get("hold"):
             wait_for(Path(config["release"]))
@@ -219,7 +228,9 @@ def parse_forward(argv):
             parts = argv[index + 1].split(":")
             if len(parts) == 4:
                 return int(parts[1])
-    sys.stderr.write("stub ssh: expected -L host:local:host:remote\n")
+            if len(parts) == 2 and all(part.startswith("/") for part in parts):
+                return tuple(parts)
+    sys.stderr.write("stub ssh: expected -L host:local:host:remote or local:remote\n")
     sys.exit(255)
 
 
@@ -229,7 +240,12 @@ def proxy(client, target):
         client.close()
         return
     try:
-        remote = socket.create_connection(("127.0.0.1", target), timeout=5)
+        if isinstance(target, str):
+            remote = socket.socket(socket.AF_UNIX)
+            remote.settimeout(5)
+            remote.connect(target)
+        else:
+            remote = socket.create_connection(("127.0.0.1", target), timeout=5)
         remote.settimeout(None)
     except OSError as error:
         phase("remote_failed", errno=error.errno)

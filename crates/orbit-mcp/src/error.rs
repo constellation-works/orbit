@@ -5,7 +5,7 @@ use orbit_common::{McpErrorSurface, OrbitError};
 use rmcp::model::CallToolResult;
 use serde_json::{Value, json};
 
-use crate::name_map::advertise_tool_names;
+use crate::name_map::{CallLiterals, advertise_tool_names_for_call};
 
 /// Map an [`OrbitError`] into a structured MCP error result.
 pub(crate) fn tool_error_result(err: &OrbitError) -> CallToolResult {
@@ -13,19 +13,22 @@ pub(crate) fn tool_error_result(err: &OrbitError) -> CallToolResult {
         err,
         McpErrorSurface::default(),
         &[],
+        CallLiterals::default(),
     ))
 }
 
 /// Render recovery hints against the tools this session advertises and can execute.
 ///
 /// `canonical_names` are the session's canonical tool names; any of them the
-/// message mentions is rewritten to the name `tools/list` advertises.
+/// message mentions is rewritten to the name `tools/list` advertises, except
+/// where the message quotes the caller's own input back (`call`).
 pub(crate) fn tool_error_result_for_surface(
     err: &OrbitError,
     surface: McpErrorSurface,
     canonical_names: &[&str],
+    call: CallLiterals<'_>,
 ) -> CallToolResult {
-    let mut payload = error_payload_for_surface(err, surface, canonical_names);
+    let mut payload = error_payload_for_surface(err, surface, canonical_names, call);
     if let Some(message) = payload
         .get("message")
         .and_then(Value::as_str)
@@ -55,17 +58,22 @@ fn error_payload_for_surface(
     err: &OrbitError,
     surface: McpErrorSurface,
     canonical_names: &[&str],
+    call: CallLiterals<'_>,
 ) -> Value {
     if let OrbitError::RemoteTool { payload, .. } = err {
         return payload.clone();
     }
     // One translation for every refusal: canonical dotted tool names become
     // the advertised names, so no message needs its own phrase on a list.
-    let stored = advertise_tool_names(&err.mcp_error_message_for_surface(surface), canonical_names)
-        .replace(
-            "`orbit_task_show` with `fields: [\"artifacts\"]`",
-            "`orbit_task_show` with `field: \"artifacts\"`",
-        );
+    let stored = advertise_tool_names_for_call(
+        &err.mcp_error_message_for_surface(surface),
+        canonical_names,
+        call,
+    )
+    .replace(
+        "`orbit_task_show` with `fields: [\"artifacts\"]`",
+        "`orbit_task_show` with `field: \"artifacts\"`",
+    );
     let reader = orbit_common::source_repair_reader_text(&stored);
     let shown = reader
         .as_ref()

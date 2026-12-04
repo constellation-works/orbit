@@ -35,8 +35,8 @@ use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::Dispatch;
 use orbit_engine::ResolvedSandbox;
 use orbit_exec::{
-    LinuxBwrapCommand, LinuxBwrapMask, LinuxBwrapMountAuthority,
-    compile_linux_bwrap_argv_with_authority, prepare_linux_bwrap_write_grants,
+    LinuxBwrapCommand, LinuxBwrapMask, LinuxBwrapMountAuthority, compile_linux_bwrap_scoped_argv,
+    prepare_linux_bwrap_write_grants,
 };
 use orbit_types::workflow::{ExecutorDef, ExecutorSandboxKind, ExecutorType};
 use std::io::Read;
@@ -329,7 +329,7 @@ fn bwrap_lines(sandbox: &ResolvedSandbox, cwd: &Path) -> Vec<String> {
         targets: mask.targets.clone(),
         files: mask.files.clone(),
     });
-    let plan = compile_linux_bwrap_argv_with_authority(
+    let plan = compile_linux_bwrap_scoped_argv(
         &orbit_common::Env::capture(),
         &sandbox.fs_profile,
         &LinuxBwrapCommand {
@@ -340,6 +340,7 @@ fn bwrap_lines(sandbox: &ResolvedSandbox, cwd: &Path) -> Vec<String> {
         },
         authority,
         mask.as_ref(),
+        sandbox.workspace_write_scope.as_ref(),
     )
     .expect("compile Bubblewrap plan");
     let mut lines: Vec<String> = Vec::new();
@@ -366,7 +367,7 @@ fn bwrap_lines(sandbox: &ResolvedSandbox, cwd: &Path) -> Vec<String> {
             after_separator = true;
         }
         // A descriptor number depends on what else the process has open.
-        let rendered = if previous == "--bind-fd" {
+        let rendered = if matches!(previous, "--bind-fd" | "--ro-bind-fd") {
             "<fd>"
         } else {
             arg.as_str()
