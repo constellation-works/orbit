@@ -2,7 +2,7 @@
 title: Fleet Notices — Overview
 owner: claude
 created_date: 2026-11-01
-updated_date: 2026-11-26
+updated_date: 2026-12-04
 last_validated: 2026-11-26
 status: Draft
 stage: shipped
