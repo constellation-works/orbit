@@ -230,10 +230,12 @@ Read-only derivation never invokes resume, cancel or claim recovery, including d
 
 For `resident_stalled`, a disabled resident cycle routine changes `next`: `wake` cannot fire a cycle while the routine is off, so the item instead suggests `orbit.routine.control` toggling the observed routine to enabled, with an empty `needs` list. The stall reason names the disabled routine as the cause, and `detail` carries `cycle_routine_disabled` and `cycle_routine_name` alongside `stall` and `last_checkpoint_at`.
 
-`run_failed` fingerprints run id and state. `run_stuck` fingerprints run id and cause
-(`dead_owner` or `wall_clock_bound`, with dead owner taking precedence). `claim_stale`
-fingerprints claim id, phase and sorted diagnostics. Severity is included by the shared
-fingerprint rule; clock ticks and last-event timestamp alone do not change a fingerprint.
+`run_failed` fingerprints run id and state. `run_stuck` fingerprints run id, cause
+(`dead_owner` or `wall_clock_bound`, with dead owner taking precedence), owner liveness
+(`alive`, `stopped` or `unknown`), and `current_step_id`, `current_step_status` and
+`current_step_source`. `claim_stale` fingerprints claim id, phase and sorted diagnostics.
+Severity is included by the shared fingerprint rule; clock ticks and last-event timestamp
+alone do not change a fingerprint.
 
 `next` is a suggestion with the right shape, never an action the tool takes. Choosing among
 `also` answers, supplying `needs`, and running the call are the operator's.
