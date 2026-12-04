@@ -191,10 +191,13 @@ pub(super) fn run_in_scratch(plan: RunPlan<'_>) -> Result<ScriptStepRan, Refusal
     );
     argv.extend(args.iter().cloned());
 
+    // Passed values are masked before the argv patterns run. A pattern that
+    // matches part of a passed value would otherwise rewrite that part first,
+    // and the literal scan would then miss the rest of the value's span.
     let secrets = passed.values();
     record.argv = argv
         .iter()
-        .map(|argument| redact_secret_values_text(&argv_redactor().apply_str(argument), &secrets))
+        .map(|argument| argv_redactor().apply_str(&redact_secret_values_text(argument, &secrets)))
         .collect();
 
     let mut env = script_env_with_env(process_env, request, asset.digest.as_str(), grant, &mount);

@@ -8,7 +8,8 @@
 //! rewrite that file nor rename anything over it, whatever its write policy
 //! binds. Nothing else is ever executed as the wrapper.
 
-use super::*;
+use orbit_common::OrbitError;
+use std::path::{Path, PathBuf};
 
 /// The distribution's Bubblewrap. Preferred whenever it advertises both
 /// `--bind-fd` and `--ro-bind-fd`.

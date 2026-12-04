@@ -4,20 +4,19 @@ use orbit_common::OrbitError;
 use orbit_common::fs::path::home_dir;
 use std::path::Path;
 
-use super::converge::clear_clock_reload_pending;
 use super::inspect::probe_program_version;
 use super::install::{
-    launchd_plist_path, migrate_stale_systemd_service, migrate_stale_systemd_timer,
-    reload_launchd_unit, systemd_daemon_reload_command, systemd_enable_command,
-    systemd_restart_command, write_launchd_unit,
+    migrate_stale_systemd_service, migrate_stale_systemd_timer, reload_launchd_unit,
+    systemd_daemon_reload_command, systemd_enable_command, systemd_restart_command,
+    write_launchd_unit,
 };
 use super::manager::{ClockCommandRunner, ClockPlatform, ManagerCommand, NativeClockCommandRunner};
-use super::settings::{SYSTEMD_UNIT, load_clock_settings};
+use super::path::{SYSTEMD_UNIT, clear_clock_reload_pending, launchd_plist_path};
+use super::settings::load_clock_settings;
 use super::status::{
-    ClockStatus, LaunchdHealthProbe, clock_manager_probe_error, clock_manager_unavailable_error,
-    clock_status_from, launchd_health_issue, launchd_manager_probe_command,
-    launchd_reports_not_loaded, manager_command_error, manager_status_command, monotonic_usec,
-    query_systemd_clock_details, systemd_reports_disabled_or_missing, systemd_reports_missing,
+    ClockStatus, LaunchdHealthProbe, clock_status_from, launchd_health_issue,
+    manager_command_error, monotonic_usec, observe_clock_enabled_for_enable,
+    observe_clock_enabled_for_pause, query_systemd_clock_details,
     systemd_schedulability_with_health, systemd_unschedulable_error,
 };
 
@@ -112,12 +111,7 @@ fn apply_clock_enabled(
     let (current, missing) = if enabled {
         // Systemd always repairs and verifies below. A loaded launchd agent
         // also needs health inspection before enable can be an idempotent no-op.
-        (
-            runner
-                .run(&manager_status_command(platform))
-                .unwrap_or(false),
-            false,
-        )
+        (observe_clock_enabled_for_enable(platform, runner), false)
     } else {
         observe_clock_enabled_for_pause(platform, runner)?
     };
@@ -228,51 +222,4 @@ fn apply_clock_enabled(
     Ok(clock_status_from(
         settings, enabled, enabled, platform, None, None,
     ))
-}
-
-/// Observe enough native-manager state to make pause safe and idempotent.
-/// A failed status command is disabled or missing only when the manager's
-/// diagnostic names that state; transport and ambiguous failures
-/// must stop before the control path can mutate the manager.
-pub(super) fn observe_clock_enabled_for_pause(
-    platform: ClockPlatform,
-    runner: &dyn ClockCommandRunner,
-) -> Result<(bool, bool), OrbitError> {
-    let status_command = manager_status_command(platform);
-    let status_output = runner
-        .probe(&status_command)
-        .map_err(|error| clock_manager_probe_error(platform, &status_command, &error))?;
-    if status_output.success {
-        return Ok((true, false));
-    }
-
-    match platform {
-        ClockPlatform::Systemd if systemd_reports_disabled_or_missing(&status_output) => {
-            Ok((false, systemd_reports_missing(&status_output)))
-        }
-        ClockPlatform::Systemd => Err(clock_manager_unavailable_error(
-            platform,
-            &[(&status_command, &status_output)],
-            None,
-        )),
-        ClockPlatform::Launchd if launchd_reports_not_loaded(&status_output) => Ok((false, false)),
-        ClockPlatform::Launchd => {
-            let manager_command = launchd_manager_probe_command();
-            let manager_output = runner
-                .probe(&manager_command)
-                .map_err(|error| clock_manager_probe_error(platform, &manager_command, &error))?;
-            if manager_output.success {
-                Ok((false, false))
-            } else {
-                Err(clock_manager_unavailable_error(
-                    platform,
-                    &[
-                        (&status_command, &status_output),
-                        (&manager_command, &manager_output),
-                    ],
-                    None,
-                ))
-            }
-        }
-    }
 }

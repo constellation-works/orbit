@@ -1,10 +1,4 @@
-//! Listener-only configuration and response-lifetime permits.
-
-use axum::body::{Body, Bytes};
-use axum::response::Response;
-use hyper::body::Frame;
-use std::pin::Pin;
-use std::task::{Context, Poll};
+//! Listener-only configuration.
 
 /// The former `lease.listener.limits.address_per_minute` default, fixed
 /// when the key was removed [ORB-22808].
@@ -89,48 +83,4 @@ impl Default for LeaseListenerLimits {
             max_tracked_keys: LEASE_LISTENER_MAX_TRACKED_KEYS,
         }
     }
-}
-
-struct AllowanceBody<G> {
-    body: Body,
-    guard: Option<G>,
-}
-
-// The guard has no pin-sensitive operations and is never projected as pinned.
-impl<G> Unpin for AllowanceBody<G> {}
-
-impl<G: Send + 'static> hyper::body::Body for AllowanceBody<G> {
-    type Data = Bytes;
-    type Error = axum::Error;
-
-    fn poll_frame(
-        self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-    ) -> Poll<Option<Result<Frame<Bytes>, Self::Error>>> {
-        let this = self.get_mut();
-        let frame = Pin::new(&mut this.body).poll_frame(cx);
-        if matches!(&frame, Poll::Ready(None | Some(Err(_)))) || this.body.is_end_stream() {
-            this.guard.take();
-        }
-        frame
-    }
-
-    fn is_end_stream(&self) -> bool {
-        self.body.is_end_stream()
-    }
-    fn size_hint(&self) -> hyper::body::SizeHint {
-        self.body.size_hint()
-    }
-}
-
-pub(crate) fn retain_response_allowance<G: Send + 'static>(
-    response: Response,
-    guard: G,
-) -> Response {
-    response.map(|body| {
-        Body::new(AllowanceBody {
-            body,
-            guard: Some(guard),
-        })
-    })
 }

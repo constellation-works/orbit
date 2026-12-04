@@ -53,6 +53,8 @@ pub mod adapter;
 pub(crate) mod adapter;
 pub mod app;
 
+mod fan_out;
+
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub mod application;
@@ -324,9 +326,7 @@ pub(crate) use orbit_types::task::{DEFAULT_TASK_LIST_LIMIT, Task, TaskStatus};
 pub(crate) use orbit_types::workflow::{JobRun, JobRunState, JobRunStep};
 pub(crate) use runtime::OrbitRuntime;
 pub(crate) use runtime::engine::ResolvedCrewProjection;
-pub(crate) use unit::backlog_forecast::BacklogForecastHistory;
-pub(crate) use unit::distributed::WorkspacePullRequest;
-pub(crate) use unit::workspace_auto::{FleetReadinessFacts, IDLE_WITH_WORK_DAYS, IdleWithWork};
+pub(crate) use unit::workspace_auto::{IDLE_WITH_WORK_DAYS, IdleWithWork};
 
 #[cfg(test)]
 #[path = "../tests/support/admission.rs"]

@@ -12,7 +12,6 @@ use orbit_engine::{
     DispatchError, DispatchOutcome, V2AuditWriter, V2DispatchInput, dispatch_v2_activity,
 };
 use orbit_types::resource::{EXECUTOR_RESOURCE_SCHEMA_VERSION, ExecutorResource};
-use orbit_types::workflow::ExecutorDef;
 use orbit_types::workflow::activity_job::{ActivityV2Spec, AgentLoopSpec, Provider};
 use std::path::{Path, PathBuf};
 
@@ -163,12 +162,10 @@ fn fixture_runtime(root: &Path, config: &str, program: &Path) -> OrbitRuntime {
 
     let resource = claude_resource();
     assert_eq!(resource.schema_version, EXECUTOR_RESOURCE_SCHEMA_VERSION);
-    let mut def = ExecutorDef::from_resource_spec(
-        resource.metadata.name.clone(),
-        resource.spec.clone(),
-        resource.spec.created_at,
-        resource.spec.updated_at,
-    );
+    let mut def = resource
+        .spec
+        .clone()
+        .into_executor_def(resource.metadata.name.clone());
     def.command = Some(program.to_string_lossy().into_owned());
     def.sandbox = None;
     runtime

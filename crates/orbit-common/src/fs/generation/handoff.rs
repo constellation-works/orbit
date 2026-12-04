@@ -10,11 +10,12 @@
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::sync::Mutex;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, SystemTime};
 
 use crate::OrbitError;
+use crate::process::run_bounded_capped_complete_typed;
 
 /// An `orbit mcp serve` process resumes its stdio session across the exec.
 pub const RESUME_MCP_STDIO: &str = "mcp-stdio-v1";
@@ -26,6 +27,10 @@ pub const RESUME_CAPABILITIES: &[&str] = &[RESUME_MCP_STDIO, RESUME_DRAIN_ADOPT]
 
 /// How long the candidate may take to describe its contract.
 pub(super) const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The most of a candidate's answer that is read. Output past it is cut and
+/// marked, so it is not valid contract JSON and refuses.
+const CONTRACT_OUTPUT_LIMIT: usize = 64 * 1024;
 
 /// A refused candidate: its path, modification time and length.
 type RefusedKey = (PathBuf, Option<SystemTime>, u64);
@@ -207,49 +212,27 @@ pub(super) fn judge_candidate(
 
 /// Run `path update --contract --json`, bounded by `timeout`.
 pub(super) fn contract_report(path: &Path, timeout: Duration) -> Report {
-    let Ok(mut child) = Command::new(path)
-        .args(["update", "--contract", "--json"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
+    let mut command = Command::new(path);
+    command.args(["update", "--contract", "--json"]);
+    // Both pipes are drained while the candidate runs and the group is swept
+    // before this returns; a spawn failure, a timeout and any other run
+    // failure all leave the candidate unanswered.
+    let Ok(output) =
+        run_bounded_capped_complete_typed(&mut command, timeout, CONTRACT_OUTPUT_LIMIT)
     else {
         return Report::Unanswered;
     };
-    let deadline = Instant::now() + timeout;
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if Instant::now() < deadline => {
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Report::Unanswered;
-            }
-        }
-    };
     // Death by signal is no answer; an exit code is, even a failing one: a
     // binary that predates `--contract` rejects the flag.
-    if status.code().is_none() {
+    if output.status.code().is_none() {
         return Report::Unanswered;
     }
     // A completed process that is not a successful contract report refuses.
     let refusal = Report::Answered(serde_json::Value::Null);
-    if !status.success() {
+    if !output.status.success() {
         return refusal;
     }
-    let Some(mut stdout) = child.stdout.take() else {
-        return Report::Unanswered;
-    };
-    let mut raw = Vec::new();
-    if std::io::Read::read_to_end(&mut std::io::Read::take(&mut stdout, 64 * 1024), &mut raw)
-        .is_err()
-    {
-        return Report::Unanswered;
-    }
-    serde_json::from_slice(&raw).map_or(refusal, Report::Answered)
+    serde_json::from_slice(&output.stdout).map_or(refusal, Report::Answered)
 }
 
 /// Replace this process image with `executable`, running `args` with this

@@ -21,15 +21,11 @@ use super::super::{
     operations,
     remote_probe::{exact_remote_ref_sha, fixed_wait, remote_ref_output},
 };
-use super::read_pr_status;
 use crate::context::{
     HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment, TaskAutomationUpdate,
 };
-
-// `mismatches` and its projections live in `pr_answers::identity`. This
-// re-export keeps `pr::source_identity::mismatches` compiling for concurrently
-// merging callers. Retire it with the ORB-25311 `pr` read-model shim.
-pub(in crate::executor::automation::vcs) use identity::mismatches;
+use crate::executor::automation::vcs::pr_answers::answers::read_pr_status;
+use crate::executor::automation::vcs::pr_answers::identity::mismatches;
 
 const OBSERVED: &str = "source_repair_publication_observed";
 

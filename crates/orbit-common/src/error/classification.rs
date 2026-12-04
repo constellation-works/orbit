@@ -458,6 +458,7 @@ impl OrbitError {
             Self::InvalidInputDiagnostic {
                 message: message.into(),
                 did_you_mean,
+                unknown_config_key: false,
             }
         }
     }

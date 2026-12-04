@@ -35,7 +35,9 @@ use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::legacy_decision;
 use crate::app::task::pilot::{PILOT_VERIFIED_NO_DIFF, VerifiedNoDiff};
-use crate::app::task::{AdmissionClosure, PromotionDecision, TaskAutomationPort, TaskJobPort};
+use crate::app::task::{
+    AdmissionClosure, PromotionDecision, TaskAutomationPort, TaskDispatchPort, TaskRunReadPort,
+};
 
 use super::apply::admission::{AppliedTaskMaterial, PreparedTaskSnapshot, ValidatedTask};
 use super::persist::{assessed_material_drift, with_task_locks};

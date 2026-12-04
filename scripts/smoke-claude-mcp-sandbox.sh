@@ -14,8 +14,11 @@
 # exit does not qualify. Success still does not establish production confinement.
 set -euo pipefail
 
+# Resolve before the cd: a relative $0 is relative to the caller's cwd.
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
+source "$SCRIPT_DIR/smoke-claude-mcp-audit.sh"
 
 # --- preflight ---
 if [[ ! -f .mcp.json ]]; then
@@ -72,13 +75,13 @@ cat "$PROFILE"
 echo "----------------------------------------"
 
 # --- baseline ---
-before_id=$(sqlite3 "$DB" "SELECT COALESCE(MAX(id), 0) FROM audit_events;")
+before_id=$(smoke_audit_before_id "$DB")
 echo "baseline audit max id: $before_id (attributing only orbit.task.list rows after it, bound to this invocation)"
 
 prompt='Use the Orbit MCP server to call orbit.task.list with input {"limit": 3}. Use its MCP tool, not Bash or the orbit CLI. After it returns, reply with a one-line summary: "tasks_returned=<N>" where N is the count of items in the result.'
 
 # --- run claude under sandbox-exec ---
-helper="$(cd "$(dirname "$0")" && pwd)/smoke-claude-mcp-invoke.py"
+helper="$SCRIPT_DIR/smoke-claude-mcp-invoke.py"
 echo "--- invoking claude under sandbox-exec ---"
 set +e
 out=$(python3 "$helper" --merge-stderr -- sandbox-exec -f "$PROFILE" claude -p \
@@ -104,20 +107,13 @@ if [[ "$rc" -ne 0 ]]; then
 fi
 
 # --- verdict ---
-# An empty observation is a real answer. Do not emit SQL `IN ()`.
-pids="$(grep -E '^[0-9]+$' "$observed" | sort -u | paste -sd, - || true)"
-if [[ -z "$pids" ]]; then
-  delta=0
-else
-  delta=$(sqlite3 "$DB" "SELECT count(*) FROM audit_events WHERE id > $before_id AND subcommand='run-mcp' AND tool_name='orbit.task.list' AND status='success' AND exit_code=0 AND pid IN ($pids);")
-fi
+pids=$(smoke_audit_read_pids "$observed")
+delta=$(smoke_audit_count "$DB" "$before_id" "$pids")
 echo "--- audit delta: $delta new invocation-bound orbit.task.list rows after id $before_id ---"
 
 if [[ "$delta" -gt 0 ]]; then
-  sqlite3 -header -column "$DB" \
-    "SELECT timestamp, subcommand, tool_name, status, exit_code, pid FROM audit_events
-     WHERE id > $before_id AND subcommand='run-mcp' AND tool_name='orbit.task.list' AND status='success' AND exit_code=0 AND pid IN ($pids)
-     ORDER BY id DESC LIMIT $delta;"
+  smoke_audit_display "$DB" "$before_id" "$pids" \
+    "timestamp, subcommand, tool_name, status, exit_code, pid" "$delta"
   echo "PASS: claude reached orbit MCP under sandbox"
   exit 0
 fi

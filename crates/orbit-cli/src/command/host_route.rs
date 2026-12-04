@@ -70,6 +70,7 @@ pub(crate) fn preflight(
     cli: &mut Cli,
     env: &Env,
     resolved: &Resolved,
+    command_changed: &mut bool,
 ) -> Result<Preflight, OrbitError> {
     let host = requested_host(&cli.command);
     if host.is_none() && !may_route(cli) {
@@ -143,6 +144,7 @@ pub(crate) fn preflight(
     {
         if let Some(pull) = auto.pull.as_mut() {
             *pull = hosts::pull_selector(global_root, auto.host.as_deref(), pull)?;
+            *command_changed = true;
         }
         return Ok(Preflight::Local);
     }
@@ -165,6 +167,7 @@ pub(crate) fn preflight(
             HostWorkspaceRoute::Remote { selector, .. } => selector,
         };
         set_workspace_value(cli, resolved)?;
+        *command_changed = true;
     }
     let Some(task_id) = routed_task_id(&cli.command)? else {
         return deliver_by_selector(cli, global_root, env);

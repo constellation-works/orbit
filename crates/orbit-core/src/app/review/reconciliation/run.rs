@@ -22,9 +22,9 @@ use orbit_types::workflow::{
 };
 use serde_json::{Value, json};
 
-use super::RECONCILIATION_AUDIT;
 use super::observe::observe;
 use super::submit::bind_attempt_run;
+use super::{Change, RECONCILIATION_AUDIT, update_reconciliation};
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::{TaskAddParams, TaskListFilter, TaskUpdateParams};
@@ -238,10 +238,11 @@ pub(crate) fn validate(
             .map(|command| command.command.clone())
             .collect::<Vec<_>>(),
     });
-    update(runtime, &admitted.record.reconciliation_id, |record| {
+    update_reconciliation(runtime, &admitted.record.reconciliation_id, |record| {
         if record.validation.is_none() {
             record.validation = Some(validation.clone());
         }
+        Ok(Change::Changed)
     })?;
     Ok(summary)
 }
@@ -378,10 +379,11 @@ pub(crate) fn settle(
                     recorded_at: Utc::now(),
                 };
                 let recorded = review.clone();
-                update(runtime, &admitted.record.reconciliation_id, |record| {
+                update_reconciliation(runtime, &admitted.record.reconciliation_id, |record| {
                     if record.review.is_none() {
                         record.review = Some(recorded.clone());
                     }
+                    Ok(Change::Changed)
                 })?;
                 review
             }
@@ -423,11 +425,12 @@ pub(crate) fn settle(
         )?)
     };
     let outcome = decision.outcome;
-    let record = update(runtime, &admitted.record.reconciliation_id, |record| {
+    let record = update_reconciliation(runtime, &admitted.record.reconciliation_id, |record| {
         if record.outcome.is_none() {
             record.outcome = Some(outcome.clone());
             record.follow_up_task_id = follow_up.clone();
         }
+        Ok(Change::Changed)
     })?;
     conclude(runtime, &record, &admitted.run_id)?;
     Ok(outcome_view(&record))
@@ -660,10 +663,11 @@ fn refuse(
         reason: reason.to_string(),
         next_step: next_step.to_string(),
     };
-    let record = update(runtime, &admitted.record.reconciliation_id, |record| {
+    let record = update_reconciliation(runtime, &admitted.record.reconciliation_id, |record| {
         if record.outcome.is_none() {
             record.outcome = Some(outcome.clone());
         }
+        Ok(Change::Changed)
     })?;
     conclude(runtime, &record, &admitted.run_id)?;
     Ok(record)
@@ -732,34 +736,6 @@ fn conclude(
         }),
         None,
     )
-}
-
-fn update(
-    runtime: &OrbitRuntime,
-    reconciliation_id: &str,
-    change: impl Fn(&mut ReviewReconciliation),
-) -> Result<ReviewReconciliation, OrbitError> {
-    let workspace_id = runtime.workspace_id()?;
-    let store = runtime.sqlite_store()?;
-    let mut last_error = None;
-    for _ in 0..5 {
-        let mut record = store
-            .read()
-            .and_then(|snapshot| {
-                snapshot
-                    .review()
-                    .reconciliation(&workspace_id, reconciliation_id)
-            })?
-            .ok_or_else(|| refused(format!("reconciliation {reconciliation_id} not found")))?;
-        change(&mut record);
-        match store.write(|tx| {
-            crate::app::review::ledger::update_reconciliation(tx, &workspace_id, &record)
-        }) {
-            Ok(updated) => return Ok(updated),
-            Err(error) => last_error = Some(error),
-        }
-    }
-    Err(last_error.unwrap_or_else(|| OrbitError::Store("reconciliation update failed".into())))
 }
 
 fn outcome_view(record: &ReviewReconciliation) -> Value {

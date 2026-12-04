@@ -2,8 +2,9 @@
 
 use chrono::Utc;
 use orbit_types::workflow::{
-    ChildCancellation, ChildCancellationPolicy, ChildDispatch, FinalRecoveryCheckpoint,
-    FinalRecoveryCheckpointOutcome, FinalRecoveryKey, PipelineState, PullDrainState,
+    ChildCancellation, ChildCancellationPolicy, ChildDispatch, FailureHandoffDecision,
+    FinalRecoveryCheckpoint, FinalRecoveryCheckpointOutcome, FinalRecoveryKey, PipelineState,
+    PullDrainState,
 };
 
 fn state() -> PipelineState {
@@ -194,4 +195,77 @@ fn pre_grouping_state_files_keep_their_exact_bytes() {
             "{name}: persisted names, order, values and omission rules must survive grouping"
         );
     }
+}
+
+#[test]
+fn published_through_pipeline_checks_push_and_pr_open_only() {
+    let mut empty = state();
+    assert!(!empty.published_through_pipeline());
+
+    empty.pipeline = serde_json::json!({
+        "commit": { "head_sha": "abc" },
+        "landing_push": { "phase": "push" },
+        "push": null,
+        "pr_open": null
+    });
+    assert!(!empty.published_through_pipeline());
+
+    let mut pushed = state();
+    pushed.record_pipeline_output("push", serde_json::json!({ "phase": "push" }));
+    assert!(pushed.published_through_pipeline());
+
+    let mut opened = state();
+    opened.record_pipeline_output("pr_open", serde_json::json!({ "pr_number": "17" }));
+    assert!(opened.published_through_pipeline());
+}
+
+#[test]
+fn failure_handoff_decision_predicates_partition_kept_and_blocked_pr_outcomes() {
+    let all = [
+        FailureHandoffDecision::BlockedByAgent,
+        FailureHandoffDecision::HeldOwnerSignoff,
+        FailureHandoffDecision::BlockedValidationEnvironment,
+        FailureHandoffDecision::HeldProviderFailure,
+        FailureHandoffDecision::HeldUpgradePending,
+        FailureHandoffDecision::HeldChildTimeout,
+        FailureHandoffDecision::HeldBaselineRed,
+        FailureHandoffDecision::LandingReviewFailure,
+        FailureHandoffDecision::ReviewCompletionFailure,
+        FailureHandoffDecision::ForeignRebaseRefused,
+        FailureHandoffDecision::AwaitingReviewEvidence,
+        FailureHandoffDecision::BlockedReviewGate,
+        FailureHandoffDecision::IncompleteReviewTimeout,
+        FailureHandoffDecision::ReviewRepairAfterMerge,
+        FailureHandoffDecision::NoCandidate,
+        FailureHandoffDecision::BlockedConflictPr,
+        FailureHandoffDecision::BlockedFailurePr,
+    ];
+    for decision in all {
+        let output = serde_json::json!({ "decision": decision.as_str() });
+        assert_eq!(FailureHandoffDecision::from_output(&output), Some(decision));
+        assert_eq!(
+            decision.keeps_pipeline_publication(),
+            matches!(
+                decision,
+                FailureHandoffDecision::ReviewCompletionFailure
+                    | FailureHandoffDecision::LandingReviewFailure
+            )
+        );
+        assert_eq!(
+            decision.is_blocked_pull_request(),
+            matches!(
+                decision,
+                FailureHandoffDecision::BlockedFailurePr
+                    | FailureHandoffDecision::BlockedConflictPr
+            )
+        );
+    }
+    assert_eq!(
+        FailureHandoffDecision::from_output(&serde_json::json!({})),
+        None
+    );
+    assert_eq!(
+        FailureHandoffDecision::from_output(&serde_json::json!({ "decision": "unknown" })),
+        None
+    );
 }

@@ -1,4 +1,5 @@
 use orbit_common::OrbitError;
+use orbit_common::fs::path::is_executable_file;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 
@@ -111,19 +112,5 @@ where
     candidates
         .into_iter()
         .map(|candidate| candidate.as_ref().to_path_buf())
-        .find(|candidate| candidate.is_absolute() && is_executable(candidate))
-}
-
-#[cfg(unix)]
-fn is_executable(path: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    match std::fs::metadata(path) {
-        Ok(meta) => meta.is_file() && (meta.permissions().mode() & 0o111) != 0,
-        Err(_) => false,
-    }
-}
-
-#[cfg(not(unix))]
-fn is_executable(path: &Path) -> bool {
-    path.is_file()
+        .find(|candidate| candidate.is_absolute() && is_executable_file(candidate))
 }

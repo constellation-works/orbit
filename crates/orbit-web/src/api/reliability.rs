@@ -23,11 +23,12 @@ use orbit_core::app::run::{
     BucketOutcomeRow, Command, JobOutcomeRow, MetricsWindow, OutcomeCounts, Rate,
     ReliabilityWindow, RuntimeReliability, exec,
 };
+use orbit_core::app::workspace::{available_workers, fan_out};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::blocking;
-use super::workspaces::fan_out::{fan_out, read_opened};
+use super::workspaces::fan_out::read_opened;
 use crate::state::DashboardState;
 
 /// Window used when `?window=` is omitted. Long enough that the rates carry a
@@ -80,12 +81,16 @@ fn pipeline_reliability_json(
         .iter()
         .filter(|entry| entry.active)
         .collect();
-    let opened = fan_out(entries.len(), |index| {
-        let entry = entries[index];
-        pinned
-            .core_for(&entry.id)
-            .map_err(|error| format!("{error:?}"))
-    });
+    let opened = fan_out(
+        entries.len(),
+        available_workers(super::workspaces::MAX_AGGREGATE_FAN_OUT),
+        |index| {
+            let entry = entries[index];
+            pinned
+                .core_for(&entry.id)
+                .map_err(|error| format!("{error:?}"))
+        },
+    );
     let reads = read_opened(opened, |first, others| {
         exec(first, Command::fleet_reliability(&window, others)).map(|outcome| outcome.value)
     })?;

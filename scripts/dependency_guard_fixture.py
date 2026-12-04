@@ -50,6 +50,12 @@ SCAN_DIRECTORIES = (
     "crates/orbit-core/src/app/task/transition",
     "crates/orbit-core/src/app/task/update",
     "crates/orbit-core/src/app/auto_task",
+    # [ORB-31699] The app/skill-to-bootstrap guard fails closed without this root.
+    "crates/orbit-core/src/app/skill",
+    # [ORB-31663] The adapter-free app loop of check-dependency-direction.sh
+    # requires these roots to exist, as it does for task and auto_task above.
+    "crates/orbit-core/src/app/workspace",
+    "crates/orbit-core/src/app/attention",
     "crates/orbit-core/src/app/automation",
     "crates/orbit-core/src/unit/crew_pool",
     "crates/orbit-core/src/unit/distributed",
@@ -74,6 +80,8 @@ SCAN_DIRECTORIES = (
     "crates/orbit-core/src/app/search",
     "crates/orbit-core/src/app/evolution",
     "crates/orbit-core/src/app/crew_memory",
+    "crates/orbit-core/src/app/host",
+    "crates/orbit-core/src/app/doctor",
     "crates/orbit-core/src/composition",
     "crates/orbit-core/src/runtime",
     "crates/orbit-core/src/adapter",
@@ -83,6 +91,7 @@ SCAN_DIRECTORIES = (
     "crates/orbit-runtime/src/stored",
     "crates/orbit-runtime/src/host",
     "crates/orbit-automation/src",
+    "crates/orbit-store/src/boundary",
     "crates/orbit-store/src/contract",
     "crates/orbit-store/src/driver/file",
     "crates/orbit-store/src/driver/sqlite",
@@ -122,6 +131,16 @@ SCAN_FILES = (
     f"{VCS}/commit/already/resolved.rs",
     f"{VCS}/push.rs",
     f"{VCS}/claim/published.rs",
+    # The hosted-check module order scans these files and their parent directories.
+    *(f"{VCS}/checks/{module}.rs" for module in (
+        "annotations", "base_tip", "base_update", "changed_path", "classify",
+        "dependency_excerpt", "failure", "failure_ledger", "head", "history",
+        "inherited", "jobs", "log", "log_cache", "read_wait", "rerun_diagnostic",
+        "rerun_request", "review_watch", "suspect",
+        "recovery/act", "recovery/classify", "recovery/dependency", "recovery/state",
+        "rerun/classification", "rerun/conclusion", "rerun/plan", "rerun/send",
+        "rerun/step", "rerun/unreadable_log",
+    )),
     "crates/orbit-engine/src/context/dispatch_contract.rs",
     # The sandboxed spawn leaf the ORB-26097 executor/automation and
     # sandbox_spawn guards scan directly.

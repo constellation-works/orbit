@@ -172,7 +172,7 @@ fn try_skip_resident_cycle_before_start(
     {
         let mut worktree_removal_error = None;
         if let Some(dead) = &due.dead_cycle {
-            super::cycle::set_resident_live_cycle(rt, task_id, Some(&dead.cycle), None)?;
+            super::cycle::clear_resident_live_cycle(rt, task_id, &dead.cycle)?;
             worktree_removal_error = discard_other_cycle_worktree(rt, dead, run_id);
         }
         let mut result = skipped(task_id, "handoff_settled");
@@ -382,7 +382,7 @@ fn record_unchanged_heartbeat_skip(
         conversation_ref: None,
     };
     append_system_resident_checkpoint(rt, task_id, record, now)?;
-    super::cycle::set_resident_live_cycle(rt, task_id, Some(&grant.cycle), None)?;
+    super::cycle::clear_resident_live_cycle(rt, task_id, &grant.cycle)?;
     Ok(skipped(task_id, "unchanged"))
 }
 
@@ -743,7 +743,7 @@ pub fn finish_resident_cycle(rt: &OrbitRuntime, run_id: &str) -> Result<Value, O
         "unknown: the cycle ended without a valid checkpoint",
         None,
     )?;
-    super::cycle::set_resident_live_cycle(rt, &task_id, Some(&live.cycle), None)?;
+    super::cycle::clear_resident_live_cycle(rt, &task_id, &live.cycle)?;
     // Best-effort: without it the next due check compares against what
     // observe saw, so the cycle's own actions may wake it once more.
     if let Err(error) = super::due::record_resident_wake_settled(rt, &task_id, &live.cycle) {
@@ -931,18 +931,9 @@ pub(crate) fn append_resident_history(
         task_id,
         TaskRecordUpdateParams {
             actor: "system".into(),
-            append_history: vec![TaskHistoryEntry {
-                at: Utc::now(),
-                by: "system".into(),
-                event: event.into(),
-                note: Some(note),
-                from_status: None,
-                to_status: None,
-                operation_id: None,
-                decision: None,
-                surface: None,
-                caller: None,
-            }],
+            append_history: vec![
+                TaskHistoryEntry::new(Utc::now(), "system", event).with_note(Some(note)),
+            ],
             ..Default::default()
         },
     )?;

@@ -30,6 +30,18 @@ pub struct TokenUsage {
 }
 
 impl TokenUsage {
+    /// Whether all five counters are zero. A provider that reports no usage
+    /// at all leaves exactly this shape, so it carries no measurement: cost
+    /// and normalized totals derived from it would be a false `$0.00` / `0`.
+    #[must_use]
+    pub fn is_unmeasured(&self) -> bool {
+        self.input == 0
+            && self.cache_read == 0
+            && self.cache_create == 0
+            && self.cache_create_1h == 0
+            && self.output == 0
+    }
+
     /// Whether this one request's prompt may reach
     /// [`LONG_PROMPT_CAPTURE_FLOOR_TOKENS`]. The prompt is bounded from above
     /// by every input-side bucket: exact where input excludes the cache

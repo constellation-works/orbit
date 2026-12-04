@@ -1,10 +1,14 @@
 //! The kernel's builders and derived runtimes, returning [`OrbitRuntime`].
 
+#[cfg(any(test, feature = "test-support"))]
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
-use orbit_runtime::{context, host_resource, host_signal, task_pr_forge, workspace};
+use orbit_runtime::{context, workspace};
+#[cfg(any(test, feature = "test-support"))]
+use orbit_runtime::{host_resource, host_signal, task_pr_forge};
 use orbit_types::task::HostOs;
 use orbit_types::tool::WorkerInvocation;
+#[cfg(any(test, feature = "test-support"))]
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -41,10 +45,12 @@ impl OrbitRuntime {
         Self::from_kernel(self.kernel.with_drain_owner_transport(transport))
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn with_host_os(self, os: Option<HostOs>) -> Self {
         Self::from_kernel(self.kernel.with_host_os(os))
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn with_machine_labels(self, labels: Vec<String>) -> Self {
         Self::from_kernel(self.kernel.with_machine_labels(labels))
     }
@@ -56,22 +62,27 @@ impl OrbitRuntime {
         Self::from_kernel(self.kernel.with_registered_host_oses(hosts))
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn with_browser_kit_home(self, home: &Path) -> Self {
         Self::from_kernel(self.kernel.with_browser_kit_home(home))
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn with_host_signal_probe(self, probe: Arc<dyn host_signal::HostSignalProbe>) -> Self {
         Self::from_kernel(self.kernel.with_host_signal_probe(probe))
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn with_host_shutdown_hold_minutes(self, minutes: u32) -> Self {
         Self::from_kernel(self.kernel.with_host_shutdown_hold_minutes(minutes))
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn with_worktree_parked_reclaim_after_hours(self, hours: u64) -> Self {
         Self::from_kernel(self.kernel.with_worktree_parked_reclaim_after_hours(hours))
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn with_auto_concurrency_head_guard(
         self,
         max_wait_minutes: u32,
@@ -83,10 +94,12 @@ impl OrbitRuntime {
         )
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn with_task_pr_forge(self, forge: Arc<dyn task_pr_forge::TaskPrForge>) -> Self {
         Self::from_kernel(self.kernel.with_task_pr_forge(forge))
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn with_host_resource_probe(
         self,
         probe: Arc<dyn host_resource::HostResourceProbe>,
@@ -94,6 +107,7 @@ impl OrbitRuntime {
         Self::from_kernel(self.kernel.with_host_resource_probe(probe))
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn with_host_load_proc_root(self, proc_root: PathBuf) -> Self {
         Self::from_kernel(self.kernel.with_host_load_proc_root(proc_root))
     }
@@ -140,6 +154,7 @@ impl OrbitRuntime {
         Self::from_kernel(self.kernel.admission_policy_snapshot())
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn with_ci_failure_time(self, now: DateTime<Utc>) -> Self {
         Self::from_kernel(self.kernel.with_ci_failure_time(now))
     }

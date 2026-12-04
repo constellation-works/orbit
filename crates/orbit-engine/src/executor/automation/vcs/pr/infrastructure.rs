@@ -8,11 +8,11 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 use super::super::{completion_deadline::Deadline, operations, remote_probe::exact_remote_ref_sha};
-use super::{
-    answers::{PullRequestStatus, RequiredChecks},
-    auto_fix::{hold_auto_fix_stop, stopped, stopped_by},
-};
+use super::auto_fix::{hold_auto_fix_stop, stopped, stopped_by};
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::executor::automation::vcs::pr_answers::answers::{
+    CheckState, PullRequestStatus, RequiredChecks,
+};
 
 pub(super) enum InfrastructureStep {
     None,
@@ -218,7 +218,7 @@ pub(super) fn recover<
     }
     // Existing required failures retain the ordinary code-repair path.
     if status.status_checks.iter().flatten().any(|check| {
-        check.state == Some(super::answers::CheckState::Failed)
+        check.state == Some(CheckState::Failed)
             && check
                 .name
                 .as_ref()

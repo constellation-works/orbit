@@ -5,17 +5,12 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use crate::credential_paths::{
-    USER_KEYCHAINS_SUBPATH, cargo_home_dir, credential_read_denies, non_empty_env_path,
+    CARGO_PACKAGE_CACHE_LOCK_FILES, CARGO_WRITABLE_CACHE_SUBDIRS, USER_KEYCHAINS_SUBPATH,
+    cargo_home_dir, credential_read_denies, non_empty_env_path, profile_grants_write,
 };
 
 /// Host scratch trees every confined process may write.
 const HOST_SCRATCH_WRITE_ROOTS: [&str; 3] = ["/tmp", "/private/tmp", "/private/var/folders"];
-
-/// Subdirectories of `$CARGO_HOME` a sandboxed build must be able to write.
-const CARGO_WRITABLE_CACHE_SUBDIRS: &[&str] = &["registry", "git"];
-
-/// `$CARGO_HOME` lock files a sandboxed build must be able to create and take.
-const CARGO_PACKAGE_CACHE_LOCK_FILES: &[&str] = &[".package-cache", ".package-cache-mutate"];
 
 /// Env inputs that influence per-provider state-directory allowances in the
 /// compiled SBPL profile. The public compiler resolves them from the host
@@ -434,13 +429,6 @@ fn emit_default_credential_read_denies(
             emit_read_deny_subpath(&path, out);
         }
     }
-}
-
-/// Whether the resolved profile grants any write at all. A profile whose
-/// `modify` rules are all negated confines the CLI to a read-only filesystem,
-/// and no convenience grant may quietly turn it into a writer.
-fn profile_grants_write(rules: &ResolvedFsProfile) -> bool {
-    rules.modify.iter().any(|rule| !rule.starts_with('!'))
 }
 
 /// Deny writes to each existing writable ancestor entry of a `modify` deny.

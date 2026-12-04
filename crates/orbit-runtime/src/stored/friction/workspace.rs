@@ -5,6 +5,7 @@ use orbit_store::Store;
 use orbit_store::contract::{FrictionListFilter, StoredFrictionRecord};
 use orbit_store::friction_taxonomy::{load_tag_taxonomy, load_tag_taxonomy_with_descriptions};
 use orbit_types::identity::validate_friction_id;
+use orbit_types::record::FrictionDedupeKey;
 use std::path::PathBuf;
 
 /// Application operations scoped to the workspace that owns the records.
@@ -47,6 +48,18 @@ impl WorkspaceFrictions {
         self.store.read()?.friction().get(&self.workspace_id, id)
     }
 
+    /// Oldest friction in this workspace matching `dedupe_key`, consulting the
+    /// legacy body marker only on pre-migration rows without a typed key.
+    pub fn find_by_dedupe_key(
+        &self,
+        dedupe_key: &FrictionDedupeKey,
+    ) -> Result<Option<StoredFrictionRecord>, OrbitError> {
+        self.store
+            .read()?
+            .friction()
+            .first_with_dedupe_key(&self.workspace_id, dedupe_key)
+    }
+
     /// Other workspaces on this host that already hold `id`.
     ///
     /// Returns IDs only — never another workspace's body — so callers can
@@ -58,6 +71,23 @@ impl WorkspaceFrictions {
             .read()?
             .friction()
             .foreign_owners_of(&self.workspace_id, id)
+    }
+
+    /// The workspace partition these operations are bound to.
+    pub fn workspace_id(&self) -> &str {
+        &self.workspace_id
+    }
+
+    /// Canonical hub IDs of monthly IDs in this partition. A report whose
+    /// backfill has not committed yet is absent from the map.
+    pub fn canonical_ids(
+        &self,
+        ids: &[&str],
+    ) -> Result<std::collections::BTreeMap<String, String>, OrbitError> {
+        self.store
+            .read()?
+            .friction()
+            .canonical_ids(&self.workspace_id, ids)
     }
 
     pub fn tags(&self) -> Result<Vec<String>, OrbitError> {

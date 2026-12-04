@@ -137,12 +137,26 @@ function disableActionControls(detail) {
   };
 }
 
+// Submit a ship run for the task and return its notice text. The caller holds
+// the task's ship in-flight guard; it is released once the server answers or
+// refuses, so a failed submit leaves the task shippable.
+export async function postShip(task, visit) {
+  const requestPath = visit.path(taskWorkspacePath(task, "/api/workflows/ship"));
+  try {
+    const result = await postJson(requestPath, { task_ids: [task.id] });
+    const runId = result && result.run_id ? result.run_id : "(no run id)";
+    const state = result && result.state ? result.state : "submitted";
+    return [`${task.id}: ship run ${runId} ${state}`, ...submissionNoticeLines(result)].join("\n");
+  } finally {
+    taskState.shipInFlightTaskIds.delete(taskShared.taskDispatchIdentity(task));
+  }
+}
+
 async function shipTask(task, detail, btnNode, context) {
   const visit = captureWorkspaceVisit();
   const dispatchKey = taskShared.taskDispatchIdentity(task);
-  const requestPath = visit.path(taskWorkspacePath(task, "/api/workflows/ship"));
   if (!canMutateTask(task)) return;
-  if (taskState.shipInFlightTaskIds.has(taskShared.taskDispatchIdentity(task))) return;
+  if (taskState.shipInFlightTaskIds.has(dispatchKey)) return;
   taskState.shipInFlightTaskIds.add(dispatchKey);
   const prior = detail.querySelector(".action-error");
   if (prior) prior.remove();
@@ -151,17 +165,13 @@ async function shipTask(task, detail, btnNode, context) {
   btnNode.innerHTML = `<span class="spinner"></span>wait`;
   let dispatched = false;
   try {
-    const result = await postJson(requestPath, { task_ids: [task.id] });
-    taskState.shipInFlightTaskIds.delete(dispatchKey);
+    const notice = await postShip(task, visit);
     dispatched = true;
     if (!visit.isCurrent()) return;
-    const runId = result && result.run_id ? result.run_id : "(no run id)";
-    const state = result && result.state ? result.state : "submitted";
-    taskState.taskActionNotice = [`${task.id}: ship run ${runId} ${state}`, ...submissionNoticeLines(result)].join("\n");
+    taskState.taskActionNotice = notice;
     collapseTask(task.id, task.workspace_id);
     await refreshTasks(context);
   } catch (error) {
-    if (!dispatched) taskState.shipInFlightTaskIds.delete(dispatchKey);
     if (!visit.isCurrent()) return;
     if (dispatched) {
       reportRefreshFailure(task, context, refreshFailureText("Ship", error));
@@ -310,12 +320,17 @@ async function archiveTaskWithForce(task, detail, btnNode, context) {
     if (btnNode && btnNode.tagName === "BUTTON") btnNode.textContent = oldText;
   };
   let archived = false;
-  try {
-    await postJson(requestPath, {});
+  // One archive submit: post, then collapse and refresh. `archived` marks the
+  // server's acceptance so a refresh failure is reported as such.
+  const submitArchive = async (body) => {
+    await postJson(requestPath, body);
     archived = true;
     if (!visit.isCurrent()) return;
     collapseTask(task.id, task.workspace_id);
     await refreshTasks(context);
+  };
+  try {
+    await submitArchive({});
   } catch (error) {
     if (!visit.isCurrent()) return;
     if (archived) {
@@ -339,11 +354,7 @@ async function archiveTaskWithForce(task, detail, btnNode, context) {
       return;
     }
     try {
-      await postJson(requestPath, { force: true });
-      archived = true;
-      if (!visit.isCurrent()) return;
-      collapseTask(task.id, task.workspace_id);
-      await refreshTasks(context);
+      await submitArchive({ force: true });
     } catch (retryError) {
       if (!visit.isCurrent()) return;
       if (archived) {
@@ -374,32 +385,19 @@ async function runAction(task, kind, detail, body, btnNode, context, opts = {}) 
   if (prior) prior.remove();
   let accepted = false;
   try {
-    const res = await fetch(requestPath, {
-      method: opts.method || "POST",
-      headers: body ? { "content-type": "application/json" } : undefined,
-      body: body ? JSON.stringify(body) : undefined,
-    });
-    if (!res.ok) {
-      let msg = `${kind} failed: HTTP ${res.status}`;
-      let remedy = null;
-      try {
-        const errBody = await res.json();
-        if (errBody && errBody.error) msg = `${kind} failed: ${errBody.error}`;
-        // A typed refusal (the handoff approval's stale or uncertain-merge
-        // conflicts) names what to do next; dropping it leaves the operator
-        // with a refusal and no way forward.
-        if (errBody && typeof errBody.remedy === "string" && errBody.remedy) remedy = errBody.remedy;
-      } catch (_) {
-        /* keep generic msg */
-      }
-      throw Object.assign(new Error(msg), remedy ? { remedy } : {});
+    try {
+      await postJson(requestPath, body || {}, { ignoreSuccessBody: true });
+    } catch (error) {
+      // A typed refusal (the handoff approval's stale or uncertain-merge
+      // conflicts) names what to do next; keep its remedy with the message.
+      throw Object.assign(new Error(`${kind} failed: ${error.message || String(error)}`), error && error.remedy ? { remedy: error.remedy } : {});
     }
     accepted = true;
     if (!visit.isCurrent()) return;
     // The submitted draft (the reject form) is spent: let the next render
     // rebuild the detail, including a full-page task that does not collapse.
     delete detail.dataset.draft;
-    if (opts.collapseOnSuccess !== false) collapseTask(task.id, task.workspace_id);
+    collapseTask(task.id, task.workspace_id);
     if (opts.successNotice) taskState.taskActionNotice = opts.successNotice;
     await refreshTasks(context);
   } catch (err) {
@@ -411,9 +409,48 @@ async function runAction(task, kind, detail, body, btnNode, context, opts = {}) 
     }
     restoreControls();
     if (btnNode && btnNode.tagName === "BUTTON") btnNode.textContent = oldText;
-    if (opts.onFailure) opts.onFailure();
     detail.prepend(actionErrorNode(String(err.message || err), err && err.remedy));
   }
+}
+
+const reviewApprovalKey = (task, visit) => `${visit.revision}:${task.id}`;
+
+/// True while an approval of this review task is in progress, from its claim
+/// read through the POST and the refresh. Both the detail's Approve and a row's
+/// Approve check it.
+export function reviewApprovalInFlight(task, visit) {
+  return reviewApprovalsInFlight.has(reviewApprovalKey(task, visit));
+}
+
+/// Take the shared approval guard for this review task and visit. Returns the
+/// release function, or null when an approval already holds it. The holder
+/// releases it once its approval settles, so the other control stays refused
+/// for the whole claim read, POST and refresh.
+export function holdReviewApproval(task, visit) {
+  const key = reviewApprovalKey(task, visit);
+  if (reviewApprovalsInFlight.has(key)) return null;
+  reviewApprovalsInFlight.add(key);
+  return () => { reviewApprovalsInFlight.delete(key); };
+}
+
+/// Read the claim state that decides how a review task is approved. Resolves
+/// null when no claim is readable: the ordinary path then reports the owner's
+/// answer. The caller holds the approval guard (`holdReviewApproval`).
+export async function readReviewClaim(task) {
+  try {
+    return await claimedReviewApproval(task.id);
+  } catch (_) {
+    return null;
+  }
+}
+
+/// The handoff approval request for a claimed review task, or null when the
+/// ordinary approval applies. Building it invalidates the distributed console.
+export function handoffApproval(task, claimed) {
+  if (!claimed || !claimed.claim) return null;
+  const request = handoffApprovalRequest(claimed.claim);
+  invalidateDistributedConsole();
+  return { path: request.path, body: request.body, notice: `${task.id}: handoff approved; the owner landing job completes it` };
 }
 
 /// Approve a review task. A task delivered by a distributed claim is approved
@@ -423,34 +460,33 @@ async function runAction(task, kind, detail, body, btnNode, context, opts = {}) 
 async function approveReviewTask(task, detail, btnNode, context) {
   if (isAggregateView() || !canMutateTask(task)) return;
   const visit = captureWorkspaceVisit();
-  const admission = `${visit.revision}:${task.id}`;
-  if (reviewApprovalsInFlight.has(admission)) return;
-  reviewApprovalsInFlight.add(admission);
-  btnNode.disabled = true;
-  let claimed = null;
+  const release = holdReviewApproval(task, visit);
+  if (!release) return;
   try {
-    claimed = await claimedReviewApproval(task.id);
-  } catch (_) {
-    claimed = null; // No readable claim state: the ordinary path reports the owner's answer.
+    if (btnNode) btnNode.disabled = true;
+    let claimed;
+    try {
+      claimed = await readReviewClaim(task);
+    } finally {
+      if (btnNode) btnNode.disabled = false;
+    }
+    // Admission is asynchronous; a task detail from an earlier workspace visit
+    // must not approve a same-named task through the new ambient workspace.
+    if (!visit.isCurrent()) return;
+    if (!claimed) return await runAction(task, "approve", detail, null, btnNode, context, { visit });
+    if (claimed.refusal) {
+      const prior = detail.querySelector(".action-error");
+      if (prior) prior.remove();
+      detail.prepend(actionErrorNode(`approve: ${claimed.refusal}`));
+      return undefined;
+    }
+    const handoff = handoffApproval(task, claimed);
+    return await runAction(task, "approve", detail, handoff.body, btnNode, context, {
+      visit,
+      path: handoff.path,
+      successNotice: handoff.notice,
+    });
   } finally {
-    reviewApprovalsInFlight.delete(admission);
-    btnNode.disabled = false;
+    release();
   }
-  // Admission is asynchronous; a task detail from an earlier workspace visit
-  // must not approve a same-named task through the new ambient workspace.
-  if (!visit.isCurrent()) return;
-  if (!claimed) return runAction(task, "approve", detail, null, btnNode, context, { visit });
-  if (claimed.refusal) {
-    const prior = detail.querySelector(".action-error");
-    if (prior) prior.remove();
-    detail.prepend(actionErrorNode(`approve: ${claimed.refusal}`));
-    return undefined;
-  }
-  const request = handoffApprovalRequest(claimed.claim);
-  invalidateDistributedConsole();
-  return runAction(task, "approve", detail, request.body, btnNode, context, {
-    visit,
-    path: request.path,
-    successNotice: `${task.id}: handoff approved; the owner landing job completes it`,
-  });
 }

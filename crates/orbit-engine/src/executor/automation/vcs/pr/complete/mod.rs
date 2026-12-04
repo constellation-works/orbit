@@ -93,6 +93,7 @@
 
 mod absent_check_runs;
 mod audited_refresh;
+mod base_advance_note;
 mod base_refresh;
 mod ci_rerun_hold;
 mod conflict;

@@ -11,10 +11,6 @@ use super::super::super::checks::{
     CheckRecoveryStep, ReadWait, failed_checks, landing_log_read_wait, landing_read_wait,
     recover_failed_checks,
 };
-use super::super::super::pr::diagnostics;
-use super::super::super::pr::{
-    BlockedCheckWait, OwedHostedChecks, PrMergeState, PullRequestStatus, checked_pr_state,
-};
 use super::super::super::remote_probe::fixed_wait as sleep;
 use super::super::observe::landing_tip;
 use super::super::record::{behind_base, describe, refuse_pr};
@@ -23,7 +19,12 @@ use super::poll::{LandingPoll, Step};
 use crate::context::{
     HandoffLandingStep, HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
 };
+use crate::executor::automation::vcs::pr::{BlockedCheckWait, OwedHostedChecks, checked_pr_state};
+use crate::executor::automation::vcs::pr_answers::answers::{
+    CheckState, PullRequestStatus, ReviewDecision,
+};
 use crate::executor::automation::vcs::pr_answers::current_gate::read_current_gates;
+use crate::executor::automation::vcs::pr_answers::{PrMergeState, diagnostics};
 
 impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>
     LandingPoll<'a, H>
@@ -71,13 +72,14 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvi
         self.waiting_for_checks = matches!(state, PrMergeState::Pending)
             && failed_checks(status).is_empty()
             && (self.unreported.awaiting_policy_checks()
-                || status.status_checks.iter().flatten().any(|check| {
-                    check.state == Some(super::super::super::pr::CheckState::Pending)
-                }))
+                || status
+                    .status_checks
+                    .iter()
+                    .flatten()
+                    .any(|check| check.state == Some(CheckState::Pending)))
             && matches!(
                 status.review_decision,
-                super::super::super::pr::ReviewDecision::Approved
-                    | super::super::super::pr::ReviewDecision::NotApplicable
+                ReviewDecision::Approved | ReviewDecision::NotApplicable
             );
         Ok(state)
     }

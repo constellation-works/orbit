@@ -85,7 +85,8 @@ use crate::app::task::SYSTEM_ACTOR_LABEL;
 use crate::app::task::legacy_decision;
 use admission::pilot_native_hold_ignoring_pilot_skip;
 use assessment::{
-    SelectorCheck, ValidatedSelectors, contract_conflicts, normalize_evidence_gaps,
+    OwnerMachineCheck, SelectorCheck, ValidatedSelectors, contract_conflicts, criteria_label,
+    explicit_owner_host_criteria, normalize_evidence_gaps, require_explicit_owner_machine,
     required_machine, required_os, retained_review_evidence, review_filed, reviewed_evidence_drops,
     routing_os, unauthorized_missing_targets, user_facing_ui, validate_after_selectors,
     validate_recommendations,
@@ -101,10 +102,11 @@ use reuse::task_pilot_scheduling_assessment;
 
 pub(crate) use admission::{
     HostOperationalHold, MachineRequirement, NativeOsHold, NativeOsRequirement,
-    OperatorValidationHold, OperatorValidationRequirement, PilotAdmissionHold,
-    load_backlog_handoff_rows, operator_validation_requirements, pilot_admission_hold,
-    pilot_admission_hold_from_row, pilot_admission_hold_in, pilot_admission_hold_with_audit,
-    pilot_hold_resolution, record_backlog_pilot_operator_handoffs, record_host_operational_hold,
+    OperatorValidationHold, OperatorValidationRequirement, OwnerHostClaimContext,
+    PilotAdmissionHold, explicit_owner_host_claim_hold, load_backlog_handoff_rows,
+    operator_validation_requirements, pilot_admission_hold, pilot_admission_hold_from_row,
+    pilot_admission_hold_in, pilot_admission_hold_with_audit, pilot_hold_resolution,
+    record_backlog_pilot_operator_handoffs, record_host_operational_hold,
     record_operator_validation_hold, record_pilot_admission_as_human,
     record_pilot_handoffs_from_rows, task_pilot_assessed,
 };
@@ -245,20 +247,11 @@ pub(super) const PILOT_NORMALIZATIONS: &str = "pilot_normalizations";
 /// undecided. The note keeps the JSON text history views have always shown;
 /// readers take the run from the typed decision.
 pub(crate) fn unresolved_pilot_entry(run_id: &str, at: DateTime<Utc>) -> TaskHistoryEntry {
-    TaskHistoryEntry {
-        at,
-        by: SYSTEM_ACTOR_LABEL.to_string(),
-        event: UNRESOLVED_PILOT_EVENT.to_string(),
-        note: Some(json!({ "pilot_run_id": run_id }).to_string()),
-        from_status: None,
-        to_status: None,
-        operation_id: None,
-        decision: Some(TaskDecision::PilotUnresolved {
+    TaskHistoryEntry::new(at, SYSTEM_ACTOR_LABEL, UNRESOLVED_PILOT_EVENT)
+        .with_note(Some(json!({ "pilot_run_id": run_id }).to_string()))
+        .with_decision(Some(TaskDecision::PilotUnresolved {
             pilot_run_id: run_id.to_string(),
-        }),
-        surface: None,
-        caller: None,
-    }
+        }))
 }
 
 /// The run an undecided-pilot record names: its typed decision, or the JSON

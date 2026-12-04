@@ -129,7 +129,8 @@ impl<'de> Deserialize<'de> for ProviderLimitThreshold {
 
 /// What admission does with a task whose explicit crew is limited
 /// (`workflow.provider_limit_explicit_crews`).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ProviderLimitExplicitCrews {
     /// The task waits in the backlog until the limit lifts.
     #[default]
@@ -195,7 +196,8 @@ impl Default for ProviderLimitPolicy {
 
 /// How a task's automatic crew draw weighs its pool members
 /// (`workflow.crew_selection`).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum CrewSelection {
     /// Draw on the configured weights alone.
     #[default]
@@ -383,27 +385,25 @@ pub(crate) fn admit_overrides(raw: Option<Vec<String>>) -> Result<Vec<String>, O
 }
 
 /// Admit `workflow.crew_selection`, `static` when unset.
-pub(crate) fn admit_crew_selection(raw: Option<String>) -> Result<String, OrbitError> {
+pub(crate) fn admit_crew_selection(raw: Option<String>) -> Result<CrewSelection, OrbitError> {
     let value = raw.as_deref().map_or("static", str::trim);
-    CrewSelection::parse(value)
-        .map(|selection| selection.as_str().to_string())
-        .ok_or_else(|| {
-            OrbitError::InvalidInput(format!(
-                "{CREW_SELECTION_KEY} has invalid value '{value}'; expected one of: {}",
-                CrewSelection::CHOICES.join(", ")
-            ))
-        })
+    CrewSelection::parse(value).ok_or_else(|| {
+        OrbitError::InvalidInput(format!(
+            "{CREW_SELECTION_KEY} has invalid value '{value}'; expected one of: {}",
+            CrewSelection::CHOICES.join(", ")
+        ))
+    })
 }
 
 /// Admit `workflow.provider_limit_explicit_crews`, `wait` when unset.
-pub(crate) fn admit_explicit_crews(raw: Option<String>) -> Result<String, OrbitError> {
+pub(crate) fn admit_explicit_crews(
+    raw: Option<String>,
+) -> Result<ProviderLimitExplicitCrews, OrbitError> {
     let value = raw.as_deref().map_or("wait", str::trim);
-    ProviderLimitExplicitCrews::parse(value)
-        .map(|policy| policy.as_str().to_string())
-        .ok_or_else(|| {
-            OrbitError::InvalidInput(format!(
-                "{EXPLICIT_CREWS_KEY} has invalid value '{value}'; expected one of: {}",
-                ProviderLimitExplicitCrews::CHOICES.join(", ")
-            ))
-        })
+    ProviderLimitExplicitCrews::parse(value).ok_or_else(|| {
+        OrbitError::InvalidInput(format!(
+            "{EXPLICIT_CREWS_KEY} has invalid value '{value}'; expected one of: {}",
+            ProviderLimitExplicitCrews::CHOICES.join(", ")
+        ))
+    })
 }

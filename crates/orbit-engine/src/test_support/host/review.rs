@@ -6,15 +6,6 @@ macro_rules! __orbit_test_host_review {
     ($($implementation:tt)*) => {
         $crate::__orbit_test_host_impl! {
             $($implementation)*;
-            fn authorize_step_recovery(
-                &self,
-                _run_id: &str,
-                _step_id: &str,
-            ) -> Result<$crate::StepRecoveryAdmission, fixture::OrbitError>
-            {
-                Ok($crate::StepRecoveryAdmission::Allowed)
-            }
-
             fn allocate_step_recovery_decision(
                 &self,
                 _request: &$crate::StepRecoveryDecisionRequest,

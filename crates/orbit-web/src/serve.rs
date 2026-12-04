@@ -306,6 +306,7 @@ fn run_server(args: &ServeArgs, state: state::DashboardState, env: &Env) -> Resu
     let mut write_shutdown = host_tunnels.closing();
     let remote_access = state.remote_access();
     let app = build_app(state)?;
+    let lifecycle_env = env.clone();
 
     let tokio_runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -376,7 +377,7 @@ fn run_server(args: &ServeArgs, state: state::DashboardState, env: &Env) -> Resu
         let shutdown = async move {
             tokio::select! {
                 () = signal => {}
-                target = lifecycle_boundary() => {
+                target = lifecycle_boundary(lifecycle_env) => {
                     if let Ok(mut slot) = handover_target.lock() {
                         *slot = target;
                     }
@@ -478,17 +479,16 @@ pub(crate) fn teardown_runtime(runtime: tokio::runtime::Runtime) {
 /// executable to hand over to when a newer one replaced it, or `None` to
 /// exit so a pending breaking upgrade can proceed (a supervisor restarts it
 /// under the new binary).
-async fn lifecycle_boundary() -> Option<std::path::PathBuf> {
+async fn lifecycle_boundary(env: Env) -> Option<std::path::PathBuf> {
     use orbit_common::fs::generation;
     let mut interval = tokio::time::interval(LIFECYCLE_INTERVAL);
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         interval.tick().await;
-        let decision = tokio::task::spawn_blocking(|| {
+        let env = env.clone();
+        let decision = tokio::task::spawn_blocking(move || {
             generation::process_participation()?;
-            if let Some(executable) =
-                generation::handover_target(&orbit_core::app::host::composition_env(), None)
-            {
+            if let Some(executable) = generation::handover_target(&env, None) {
                 return Some(Some(executable));
             }
             generation::pending_switch_for_this_process().map(|_| None)

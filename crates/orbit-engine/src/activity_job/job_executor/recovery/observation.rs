@@ -7,8 +7,7 @@
 //! the run's base ref, or the environment required validation runs with.
 //! Otherwise the rerun would meet the cause that just failed it.
 
-use orbit_types::identity::lower_hex;
-use sha2::{Digest, Sha256};
+use orbit_types::identity::sha256_hex;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -69,7 +68,7 @@ impl ObservedState {
         let worktree = git_fingerprint(&ctx.host.process_env(), workspace_root)
             .ok()
             .and_then(|fingerprint| serde_json::to_vec(&fingerprint).ok())
-            .map(|bytes| hex_sha256(&bytes));
+            .map(sha256_hex);
         let base = base_ref.and_then(|base_ref| {
             git_output(
                 &ctx.host.process_env(),
@@ -100,7 +99,7 @@ fn validation_environment_fingerprint(
     }
     serde_json::to_vec(&(variables, &environment.build_output_env))
         .ok()
-        .map(|bytes| hex_sha256(&bytes))
+        .map(sha256_hex)
 }
 
 /// The base ref the failed step works against: its own rendered input's
@@ -137,8 +136,4 @@ pub(super) fn recovery_base_ref(ctx: &ExecCtx<'_>, input: &Value) -> Option<Stri
 /// Both sides observed and different.
 fn changed(before: &Option<String>, after: &Option<String>) -> bool {
     matches!((before, after), (Some(before), Some(after)) if before != after)
-}
-
-fn hex_sha256(bytes: &[u8]) -> String {
-    lower_hex(Sha256::digest(bytes))
 }

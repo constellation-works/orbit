@@ -83,23 +83,7 @@ impl TokenAccumulator {
     fn add(&mut self, fact: &InvocationAccountingFact) {
         self.summary.invocation_count = self.summary.invocation_count.saturating_add(1);
         self.linked_task_ids.extend(fact.task_ids.iter().cloned());
-        let Some(model) = fact.model.as_deref() else {
-            self.uncovered_task_ids
-                .extend(fact.task_ids.iter().cloned());
-            self.summary.unknown_input_basis_or_model_count = self
-                .summary
-                .unknown_input_basis_or_model_count
-                .saturating_add(1);
-            return;
-        };
-        let usage = TokenUsage {
-            input: fact.input_tokens,
-            cache_read: fact.cache_read_tokens,
-            cache_create: fact.cache_create_tokens,
-            cache_create_1h: fact.cache_create_1h_tokens,
-            output: fact.output_tokens,
-        };
-        let Some(usage) = normalize_token_usage(model, fact.ts, &usage) else {
+        let Some(usage) = normalized_usage(fact) else {
             self.uncovered_task_ids
                 .extend(fact.task_ids.iter().cloned());
             self.summary.unknown_input_basis_or_model_count = self
@@ -177,23 +161,14 @@ impl BucketAccumulator {
         self.output_tokens = self.output_tokens.saturating_add(fact.output_tokens);
         self.linked_task_ids.extend(fact.task_ids.iter().cloned());
         self.normalized_tokens.add(fact);
-        if let Some(model) = fact.model.as_deref() {
-            let usage = TokenUsage {
-                input: fact.input_tokens,
-                cache_read: fact.cache_read_tokens,
-                cache_create: fact.cache_create_tokens,
-                cache_create_1h: fact.cache_create_1h_tokens,
-                output: fact.output_tokens,
-            };
-            if let Some(usage) = normalize_token_usage(model, fact.ts, &usage) {
-                let model_tokens = self.models.entry(model.to_string()).or_default();
-                model_tokens.summary.invocation_count =
-                    model_tokens.summary.invocation_count.saturating_add(1);
-                model_tokens
-                    .linked_task_ids
-                    .extend(fact.task_ids.iter().cloned());
-                model_tokens.add_usage(&usage, !fact.task_ids.is_empty());
-            }
+        if let (Some(model), Some(usage)) = (fact.model.as_deref(), normalized_usage(fact)) {
+            let model_tokens = self.models.entry(model.to_string()).or_default();
+            model_tokens.summary.invocation_count =
+                model_tokens.summary.invocation_count.saturating_add(1);
+            model_tokens
+                .linked_task_ids
+                .extend(fact.task_ids.iter().cloned());
+            model_tokens.add_usage(&usage, !fact.task_ids.is_empty());
         }
 
         let provider = fact.provider_cost_usd.filter(|cost| valid_cost(*cost));
@@ -793,17 +768,10 @@ fn valid_cost(cost: f64) -> bool {
     cost.is_finite() && cost >= 0.0
 }
 
-/// The fact's normalized token total, or `None` when its model is missing
-/// or not covered by the normalization table.
+/// The fact's normalized token total, or `None` when it is unmeasured (see
+/// [`normalized_usage`]).
 fn normalized_token_total(fact: &InvocationAccountingFact) -> Option<u64> {
-    let usage = TokenUsage {
-        input: fact.input_tokens,
-        cache_read: fact.cache_read_tokens,
-        cache_create: fact.cache_create_tokens,
-        cache_create_1h: fact.cache_create_1h_tokens,
-        output: fact.output_tokens,
-    };
-    let usage = normalize_token_usage(fact.model.as_deref()?, fact.ts, &usage)?;
+    let usage = normalized_usage(fact)?;
     Some(
         usage
             .input
@@ -812,4 +780,21 @@ fn normalized_token_total(fact: &InvocationAccountingFact) -> Option<u64> {
             .saturating_add(usage.cache_create_1h)
             .saturating_add(usage.output),
     )
+}
+
+/// The fact's cache-exclusive usage, or `None` when it is unmeasured: the
+/// model is missing or uncovered by the normalization table, or all five
+/// counters are zero (no reported usage, not a verified `0`).
+fn normalized_usage(fact: &InvocationAccountingFact) -> Option<TokenUsage> {
+    let usage = TokenUsage {
+        input: fact.input_tokens,
+        cache_read: fact.cache_read_tokens,
+        cache_create: fact.cache_create_tokens,
+        cache_create_1h: fact.cache_create_1h_tokens,
+        output: fact.output_tokens,
+    };
+    if usage.is_unmeasured() {
+        return None;
+    }
+    normalize_token_usage(fact.model.as_deref()?, fact.ts, &usage)
 }

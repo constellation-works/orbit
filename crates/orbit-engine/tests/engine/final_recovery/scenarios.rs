@@ -763,17 +763,23 @@ fn a_github_rate_limit_is_requeued_without_an_agent() {
                    repos/{owner}/{repo} failed: gh: API rate limit exceeded for user ID 270255973. \
                    If you reach out to GitHub Support for help, please include the request ID \
                    DE78:121DB1:92BAD8:9B7940:6AFFAFC1 (HTTP 403)";
+    let graphql_limited = "execution failed: private automation VCS PR list failed: \
+                           GraphQL: API rate limit already exceeded for user ID 270255973.";
     // The adapter's own error, and the same error inside an auto-fix stop.
     let stopped = format!(
         "auto_fix_stopped: pull request #42 cannot be repaired automatically ({limited}); no \
          repair agent runs, the pull request stays open and the task stays in review"
     );
-    for message in [limited.to_string(), stopped] {
+    for (action, message) in [
+        ("reserve_locks", limited.to_string()),
+        ("reserve_locks", stopped),
+        ("reserve_locks", graphql_limited.to_string()),
+    ] {
         let host = RecoveryHost::new([
-            ("reserve_locks", vec![Reply::Diagnostic(message.clone())]),
+            (action, vec![Reply::Diagnostic(message.clone())]),
             ("decide", vec![escalate()]),
         ]);
-        let limited_run = run(&pipeline_acting("reserve_locks", false), &host, None);
+        let limited_run = run(&pipeline_acting(action, false), &host, None);
         assert!(limited_run.result.is_err(), "{message}");
         assert_eq!(
             host.count("decide"),
@@ -793,24 +799,40 @@ fn a_github_rate_limit_is_requeued_without_an_agent() {
         );
     }
 
-    let host = RecoveryHost::new([
+    for (case, action, message, input) in [
         (
+            "validation output",
             "review_reconciliation_validate",
-            vec![Reply::Diagnostic(limited.into())],
+            limited,
+            json!({ "task_ids": ["T-1"] }),
         ),
-        ("decide", vec![escalate()]),
-    ]);
-    let quoted_run = run(
-        &pipeline_acting("review_reconciliation_validate", false),
-        &host,
-        None,
-    );
-    assert!(quoted_run.result.is_err());
-    assert_eq!(
-        host.count("decide"),
-        1,
-        "validation output goes to the agent"
-    );
+        (
+            "claimed leaf",
+            "reserve_locks",
+            graphql_limited,
+            json!({ "task_ids": ["T-1"], "claimed": true }),
+        ),
+        (
+            "quoted local refusal",
+            "reserve_locks",
+            "validation quoted: gh pr list refused locally without calling GitHub: GitHub's `graphql` API quota is exhausted",
+            json!({ "task_ids": ["T-1"] }),
+        ),
+    ] {
+        let host = RecoveryHost::new([
+            (action, vec![Reply::Diagnostic(message.into())]),
+            ("decide", vec![escalate()]),
+        ]);
+        let run = run_with_input(
+            &pipeline_acting(action, false),
+            &host,
+            None,
+            Vec::new(),
+            input,
+        );
+        assert!(run.result.is_err(), "{case}");
+        assert_eq!(host.count("decide"), 1, "{case}: the agent judges it");
+    }
 }
 
 /// A `worktree_setup` failure caused by a dependency lookup `not_found` is

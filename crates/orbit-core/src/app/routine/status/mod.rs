@@ -20,7 +20,8 @@ use crate::OrbitRuntime;
 use crate::application::contracts::ScheduleDisplayState;
 use crate::application::store_opener::StoreOpener;
 pub(crate) use checkout::{
-    SelectedCheckout, checkout_edit_report, checkout_routine_statuses, toggle_checkout_routine,
+    SelectedCheckout, checkout_edit_report, checkout_routine_statuses, first_disabled_cycle_name,
+    toggle_checkout_routine,
 };
 use chrono::{DateTime, Local, Utc};
 use display::RoutineFailureStreak;

@@ -3,6 +3,7 @@
 //! registry, `orbit tool show` and the MCP adapter all speak parameters; a
 //! manifest speaks JSON Schema.
 
+use jsonschema::Draft;
 use orbit_common::governance::tool_schema::tool_input_schema_for;
 use orbit_types::tool::ToolParam;
 use serde_json::{Map, Value};
@@ -22,14 +23,14 @@ const SCHEMA_DATA_KEYWORDS: &[&str] = &["const", "enum", "default", "examples"];
 #[derive(Clone)]
 pub struct CompiledSchema {
     schema: Value,
-    validator: Arc<jsonschema::JSONSchema>,
+    validator: Arc<jsonschema::Validator>,
 }
 
 impl CompiledSchema {
     /// Check every `$ref` and compile `schema`, describing the first problem.
     pub fn compile(schema: Value) -> Result<Self, String> {
         refuse_unresolvable_refs(&schema, &schema)?;
-        let validator = jsonschema::JSONSchema::compile(&schema)
+        let validator = compile_validator(&schema)
             .map_err(|error| format!("the schema does not compile: {error}"))?;
         Ok(Self {
             schema,
@@ -45,20 +46,19 @@ impl CompiledSchema {
     /// Every way `instance` violates the schema, as one diagnostic; `None`
     /// when it validates.
     pub fn violations(&self, instance: &Value) -> Option<String> {
-        let errors = self.validator.validate(instance).err()?;
-        Some(
-            errors
-                .map(|error| {
-                    let path = error.instance_path.to_string();
-                    if path.is_empty() {
-                        error.to_string()
-                    } else {
-                        format!("{path}: {error}")
-                    }
-                })
-                .collect::<Vec<_>>()
-                .join("; "),
-        )
+        let details = self
+            .validator
+            .iter_errors(instance)
+            .map(|error| {
+                let path = error.instance_path().to_string();
+                if path.is_empty() {
+                    error.to_string()
+                } else {
+                    format!("{path}: {error}")
+                }
+            })
+            .collect::<Vec<_>>();
+        (!details.is_empty()).then(|| details.join("; "))
     }
 }
 
@@ -207,4 +207,38 @@ pub fn input_schema_from_params(tool_name: &str, params: &[ToolParam]) -> Value 
     // extra-key policy; the adapter re-applies that when it advertises.
     schema.remove("additionalProperties");
     Value::Object(schema)
+}
+
+/// Compile a plugin schema. A schema without `$schema`, with an unrecognized
+/// one or with the versionless `json-schema.org/schema` URI keeps the Draft 7
+/// semantics plugin manifests have always been checked against; a versioned
+/// draft URI selects that draft.
+pub(crate) fn compile_validator(
+    schema: &Value,
+) -> Result<jsonschema::Validator, jsonschema::ValidationError<'static>> {
+    let draft = select_draft(schema);
+    jsonschema::options().with_draft(draft).build(schema)
+}
+
+/// The draft an author's schema compiles under. No `$schema`, an unrecognized
+/// one and the versionless `json-schema.org/schema` URI (which the crate maps
+/// to its moving default, 2020-12) all keep Draft 7; a Draft 7, 2019-09 or
+/// 2020-12 URI selects that draft.
+fn select_draft(schema: &Value) -> Draft {
+    let versionless = schema
+        .get("$schema")
+        .and_then(Value::as_str)
+        .is_some_and(|uri| {
+            matches!(
+                uri.trim_end_matches('#'),
+                "http://json-schema.org/schema" | "https://json-schema.org/schema"
+            )
+        });
+    if versionless {
+        return Draft::Draft7;
+    }
+    match Draft::Draft7.detect(schema) {
+        Draft::Unknown => Draft::Draft7,
+        draft => draft,
+    }
 }

@@ -38,6 +38,7 @@ pub(super) struct ScriptInputSources<'a> {
 /// Resolve, check and digest every declared input, in manifest order. The
 /// error names the refused input.
 pub(super) fn admit_script_inputs(
+    env: &orbit_common::Env,
     inputs: &[ScriptFileInput],
     step_input: &Value,
     sources: &ScriptInputSources<'_>,
@@ -72,13 +73,9 @@ pub(super) fn admit_script_inputs(
                 sources.cwd.display()
             )));
         }
-        if let Some(protected) = script_input_conflict(
-            &orbit_common::Env::capture(),
-            &source,
-            sources.cwd,
-            sources.masked,
-            sources.home,
-        ) {
+        if let Some(protected) =
+            script_input_conflict(env, &source, sources.cwd, sources.masked, sources.home)
+        {
             return Err(refused(format!(
                 "resolves to {}, which overlaps protected state at {}",
                 source.display(),

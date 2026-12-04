@@ -3,9 +3,11 @@
 use orbit_common::OrbitError;
 use orbit_types::workflow::ShipMode;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+#[cfg(any(test, feature = "test-support"))]
+use std::sync::Mutex;
 
-use super::{HostLifetime, OrbitRuntimeRoots, RuntimeConfigLoader, RuntimeKernel};
+use super::{OrbitRuntimeRoots, RuntimeConfigLoader, RuntimeKernel};
 use crate::base::Base;
 use crate::base::binding::WorkspaceRuntimeBinding;
 use crate::builder;
@@ -22,7 +24,6 @@ use crate::stored::Stored;
 pub struct RuntimeOpenOptions<'a> {
     pub binding: Option<WorkspaceRuntimeBinding>,
     pub layout_report: orbit_store::migrate::layout::LayoutUpgradeReport,
-    pub host_lifetime: HostLifetime,
     pub read_only: bool,
     pub config_loader: RuntimeConfigLoader,
     pub task_prefix: Option<&'a str>,
@@ -33,7 +34,7 @@ struct RuntimeLayerParts {
     context: OrbitContext,
     config_loader: RuntimeConfigLoader,
     binding: Option<Arc<WorkspaceRuntimeBinding>>,
-    temp_dir: Option<Arc<builder::TempDir>>,
+    temp_dir: Option<Arc<tempfile::TempDir>>,
     layout_report: orbit_store::migrate::layout::LayoutUpgradeReport,
     host_resources: Arc<HostResourceMonitor>,
     host_signals: Arc<dyn HostSignalProbe>,
@@ -52,7 +53,6 @@ impl RuntimeKernel {
         let RuntimeOpenOptions {
             binding,
             layout_report,
-            host_lifetime,
             read_only,
             config_loader,
             task_prefix,
@@ -67,7 +67,6 @@ impl RuntimeKernel {
                 roots,
                 binding.as_ref(),
                 runtime_config,
-                host_lifetime,
                 access,
                 task_prefix,
                 store,
@@ -84,7 +83,6 @@ impl RuntimeKernel {
         binding: Option<WorkspaceRuntimeBinding>,
         runtime_config: &orbit_config::ResolvedConfig,
         layout_report: orbit_store::migrate::layout::LayoutUpgradeReport,
-        host_lifetime: HostLifetime,
         config_loader: RuntimeConfigLoader,
         store: orbit_store::Store,
     ) -> Result<Self, OrbitError> {
@@ -93,7 +91,6 @@ impl RuntimeKernel {
                 roots,
                 binding.as_ref(),
                 runtime_config,
-                host_lifetime,
                 builder::StateAccess::WriteFree,
                 None,
                 store,
@@ -111,7 +108,7 @@ impl RuntimeKernel {
         data_root: &Path,
         workspace_root: &Path,
         runtime_config: &orbit_config::ResolvedConfig,
-        temp_dir: builder::TempDir,
+        temp_dir: tempfile::TempDir,
         config_loader: RuntimeConfigLoader,
         store: orbit_store::Store,
     ) -> Result<Self, OrbitError> {
@@ -136,7 +133,6 @@ impl RuntimeKernel {
             &roots,
             Some(&binding),
             runtime_config,
-            HostLifetime::ShortLived,
             builder::StateAccess::Write,
             None,
             store,
@@ -233,6 +229,7 @@ impl RuntimeKernel {
         );
         Self {
             run: Run::new(host),
+            #[cfg(any(test, feature = "test-support"))]
             orphan_reconcile_hook: Arc::new(Mutex::new(None)),
             #[cfg(any(test, feature = "test-support"))]
             transition_read_hook: Arc::new(Mutex::new(None)),
@@ -255,6 +252,7 @@ impl RuntimeKernel {
 
     /// Set the observation clock for deterministic CI-failure filing.
     /// Without an override, filing uses the current UTC time.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn with_ci_failure_time(mut self, now: chrono::DateTime<chrono::Utc>) -> Self {
         self.base_mut().ci_failure_time = Some(now);
         self
@@ -293,20 +291,12 @@ impl RuntimeKernel {
             })
     }
 
-    /// Whether this runtime opened Orbit's state without write access, for
-    /// observational routine status or a live generation it cannot record into.
-    /// Reads work; operations that would repair or finalize stored state must
-    /// be skipped rather than attempted. Tool audit appends use a separate
-    /// connection without granting writes to these runtime state handles.
-    pub fn is_write_free(&self) -> bool {
-        self.stored().write_free
-    }
-
     /// Install a one-shot hook run at the start of the next orphaned-leaf
     /// reconciliation on this runtime, before that call reads admissions.
     ///
     /// The pull-refill boundary test uses it to persist a graceful cancel
     /// while reconciliation is in progress. Production never installs a hook.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn install_orphan_reconcile_hook(&self, hook: impl FnOnce() + Send + 'static) {
         *self
             .orphan_reconcile_hook
@@ -314,6 +304,7 @@ impl RuntimeKernel {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Box::new(hook));
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn run_orphan_reconcile_hook(&self) {
         let hook = self
             .orphan_reconcile_hook

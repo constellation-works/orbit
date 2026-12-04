@@ -8,5 +8,5 @@
 mod lexical;
 pub use lexical::{
     LexicalIndex, SOURCE_KIND_TASK, SearchIndexStats, TaskSidecarSearchText, bm25_or_page,
-    bm25_page, bm25_top_k,
+    bm25_page,
 };

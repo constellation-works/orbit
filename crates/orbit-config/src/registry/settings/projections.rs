@@ -8,8 +8,8 @@ use std::collections::BTreeMap;
 use super::ConfigSnapshot;
 use crate::crew_task_type::TaskTypeDefinition;
 use crate::provider_limit::{
-    CrewSelection, ProviderLimitBudget, ProviderLimitExplicitCrews, ProviderLimitPolicy,
-    ProviderLimitTarget, UsagePressurePolicy, stored_provider_limit_override,
+    ProviderLimitBudget, ProviderLimitPolicy, ProviderLimitTarget, UsagePressurePolicy,
+    stored_provider_limit_override,
 };
 use crate::regression_layers::RegressionLayerDefinition;
 
@@ -62,13 +62,10 @@ impl ConfigSnapshot {
             max_used_pct: crate::PROVIDER_LIMIT_MAX_USED_PCT,
             overrides,
             crew_overrides,
-            explicit_crews: ProviderLimitExplicitCrews::parse(
-                &self.workflow_provider_limit_explicit_crews,
-            )
-            .unwrap_or_default(),
+            explicit_crews: self.workflow_provider_limit_explicit_crews,
             budgets: self.provider_limit_budgets(),
             usage_pressure: UsagePressurePolicy {
-                selection: CrewSelection::parse(&self.workflow_crew_selection).unwrap_or_default(),
+                selection: self.workflow_crew_selection,
                 cap: crate::USAGE_PRESSURE_CAP,
                 strength: crate::USAGE_PRESSURE_STRENGTH,
             },

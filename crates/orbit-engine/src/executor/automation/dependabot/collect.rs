@@ -2,11 +2,11 @@ use orbit_common::OrbitError;
 use orbit_common::security::redaction::redact_all;
 use serde_json::{Map, Value, json};
 
-use super::query::{AlertQuery, DependabotQueries};
+use super::query::{AlertQuery, HostDependabotQueries};
 use super::{OUTCOME_CAPABILITY_UNAVAILABLE, OUTCOME_NO_OPEN_ALERTS, OUTCOME_OPEN_ALERTS};
-use crate::executor::automation::ci::AuthStatus;
 use crate::executor::automation::ci::bounded_u64;
 use crate::executor::automation::ci::optional_input_string;
+use crate::executor::automation::github_host::AuthStatus;
 
 const SCHEMA_VERSION: u64 = 2;
 const DEFAULT_LIMIT: u64 = 100;
@@ -30,10 +30,7 @@ impl FamilyData {
     }
 }
 
-pub(super) fn collect<Q: DependabotQueries + ?Sized>(
-    queries: &Q,
-    input: &Value,
-) -> Result<Value, OrbitError> {
+pub(super) fn collect(queries: &HostDependabotQueries, input: &Value) -> Result<Value, OrbitError> {
     let dependabot_limit = bounded_u64(input, "max_alerts", DEFAULT_LIMIT, MAX_LIMIT)?.max(1);
     let code_limit =
         bounded_u64(input, "max_code_scanning_alerts", DEFAULT_LIMIT, MAX_LIMIT)?.max(1);

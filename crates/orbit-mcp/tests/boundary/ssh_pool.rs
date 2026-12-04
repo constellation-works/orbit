@@ -23,7 +23,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Command;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const CHILD: &str = "ORBIT_SSH_POOL_FIXTURE";
 const MODE: &str = "ORBIT_SSH_POOL_MODE";
@@ -81,9 +81,129 @@ for line in sys.stdin:
     print(json.dumps({'jsonrpc': '2.0', 'id': request['id'], 'result': result}), flush=True)
 "#;
 
+/// Scripted `ssh` peer for ownership tests:
+/// - `shared-mux-group`: verifies Shared SSH did not call `process_group(0)`,
+///   then moves into a new group with a live `sleep 60` sibling so any improper
+///   `killpg` kills the sibling. Behavior is driven by `dir/scenario`.
+/// - `dedicated-descendant-timeout`: verifies Dedicated SSH passed `-S none`,
+///   `-o ControlMaster=no`, and `process_group(0)`, spawns a TERM-ignoring
+///   descendant, and hangs on `orbit/internal/drain/call`.
+/// - `dedicated-startup-exit-with-peer`: spawns a live `sleep 60` peer in its
+///   owned group, then exits 1 before `initialize` so `exit_code` reaps it.
+const OWNERSHIP_PEER: &str = r#"#!/usr/bin/env python3
+import json, os, subprocess, sys, time
+
+dir_path = os.environ['ORBIT_FIXTURE_DIR']
+mode = os.environ['ORBIT_SSH_POOL_MODE']
+pid = os.getpid()
+
+def record(name, line):
+    with open(os.path.join(dir_path, name), 'a') as file:
+        file.write(line + '\n')
+
+if mode == 'shared-mux-group':
+    with open(os.path.join(dir_path, 'caller_pgrp')) as file:
+        caller_pgrp = int(file.read().strip())
+    assert os.getpgrp() == caller_pgrp, (os.getpgrp(), caller_pgrp)
+    os.setpgrp()
+    sibling = subprocess.Popen(
+        ['sleep', '60'],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    record('sessions', f'{pid} {sibling.pid}')
+    with open(os.path.join(dir_path, 'scenario')) as file:
+        scenario = file.read().strip()
+    if scenario == 'startup-error':
+        os._exit(1)
+    for line in sys.stdin:
+        request = json.loads(line)
+        if 'id' not in request:
+            continue
+        method = request['method']
+        if method == 'initialize':
+            result = {'protocolVersion': request['params']['protocolVersion']}
+            if scenario == 'write-timeout':
+                print(json.dumps({'jsonrpc': '2.0', 'id': request['id'], 'result': result}), flush=True)
+                time.sleep(30)
+                os._exit(0)
+        elif method == 'tools/call' and request['params']['name'] == 'orbit_federated_destination_workspace_list':
+            result = {'structuredContent': {'machine_id': 'hm_fixture', 'workspaces': []}}
+        elif method == 'tools/list':
+            result = {'tools': []}
+        elif method == 'tools/call':
+            if scenario == 'read-timeout':
+                continue
+            result = {'structuredContent': {'pid': pid}}
+            print(json.dumps({'jsonrpc': '2.0', 'id': request['id'], 'result': result}), flush=True)
+            if scenario == 'pooled-exit-reap':
+                exit_flag = os.path.join(dir_path, 'exit_parked')
+                deadline = time.monotonic() + 5.0
+                while not os.path.exists(exit_flag) and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                os._exit(0)
+            continue
+        else:
+            continue
+        print(json.dumps({'jsonrpc': '2.0', 'id': request['id'], 'result': result}), flush=True)
+elif mode == 'dedicated-descendant-timeout':
+    argv = sys.argv[1:]
+    assert '-S' in argv and argv[argv.index('-S') + 1] == 'none', argv
+    assert 'ControlMaster=no' in argv, argv
+    assert os.getpgrp() == pid, (os.getpgrp(), pid)
+    descendant = subprocess.Popen(
+        ['/bin/sh', '-c', "trap '' TERM; echo ready; exec sleep 60"],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+    )
+    assert descendant.stdout.readline() == 'ready\n'
+    descendant.stdout.close()
+    record('sessions', f'{pid} {descendant.pid}')
+    for line in sys.stdin:
+        request = json.loads(line)
+        if 'id' not in request:
+            continue
+        method = request['method']
+        if method == 'initialize':
+            result = {'protocolVersion': request['params']['protocolVersion']}
+        elif method == 'orbit/internal/drain/call':
+            continue
+        else:
+            continue
+        print(json.dumps({'jsonrpc': '2.0', 'id': request['id'], 'result': result}), flush=True)
+elif mode == 'dedicated-startup-exit-with-peer':
+    assert os.getpgrp() == pid, (os.getpgrp(), pid)
+    peer = subprocess.Popen(
+        ['sleep', '60'],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    record('sessions', f'{pid} {peer.pid}')
+    os._exit(1)
+"#;
+
+struct PeerCleanup(Vec<i32>);
+
+impl Drop for PeerCleanup {
+    fn drop(&mut self) {
+        for pid in self.0.drain(..) {
+            // SAFETY: only kills child/grandchild `sleep` fixtures spawned by this test.
+            unsafe { libc::kill(pid, libc::SIGKILL) };
+        }
+    }
+}
+
 /// Run `body` in a child process whose `PATH` starts with the scripted `ssh`
 /// peer in `mode`; in the child itself, run it directly.
 fn isolated(test: &str, mode: &str, body: fn(&Path)) {
+    isolated_with_peer(test, mode, PEER, body);
+}
+
+fn isolated_with_peer(test: &str, mode: &str, script: &str, body: fn(&Path)) {
     if let Ok(dir) = std::env::var("ORBIT_FIXTURE_DIR")
         && std::env::var(CHILD).is_ok()
     {
@@ -97,7 +217,7 @@ fn isolated(test: &str, mode: &str, body: fn(&Path)) {
     let bin = fixture.path().join("bin");
     fs::create_dir(&bin).unwrap();
     let peer = bin.join("ssh");
-    fs::write(&peer, PEER).unwrap();
+    fs::write(&peer, script).unwrap();
     fs::set_permissions(&peer, fs::Permissions::from_mode(0o700)).unwrap();
     let output = orbit_common::process::run_bounded(
         Command::new(std::env::current_exe().unwrap())
@@ -136,6 +256,7 @@ fn probe_for(
     orchestrator: Option<&str>,
 ) -> SshDestinationProbe {
     SshDestinationProbe::new(
+        &orbit_common::Env::capture(),
         "hm_caller".into(),
         probe_timeout,
         delivery_timeout,
@@ -191,6 +312,17 @@ fn process_gone(pid: i32) -> bool {
     // SAFETY: signal zero observes existence without signaling a process.
     let result = unsafe { libc::kill(pid, 0) };
     result == -1 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+}
+
+fn recorded_sessions(dir: &Path) -> Vec<(i32, i32)> {
+    fs::read_to_string(dir.join("sessions"))
+        .unwrap_or_default()
+        .lines()
+        .map(|line| {
+            let (ssh_pid, peer_pid) = line.split_once(' ').unwrap();
+            (ssh_pid.parse().unwrap(), peer_pid.parse().unwrap())
+        })
+        .collect()
 }
 
 #[test]
@@ -350,6 +482,197 @@ fn parking_keeps_at_most_one_session_per_destination() {
                 (pid(&reused), count(dir, "initialize")),
                 (second_pid, 2),
                 "the surviving session serves the next call under its own key"
+            );
+        },
+    );
+}
+
+#[test]
+fn shared_ssh_cleanup_respects_group_ownership_across_discard_timeout_startup_and_reap() {
+    isolated_with_peer(
+        "shared_ssh_cleanup_respects_group_ownership_across_discard_timeout_startup_and_reap",
+        "shared-mux-group",
+        OWNERSHIP_PEER,
+        |dir| {
+            // SAFETY: getpgrp only queries the calling process's group.
+            let caller_pgrp = unsafe { libc::getpgrp() };
+            fs::write(dir.join("caller_pgrp"), caller_pgrp.to_string()).unwrap();
+            let mut cleanup = PeerCleanup(Vec::new());
+
+            // 1. Normal discard after discovery probe.
+            fs::write(dir.join("scenario"), "discard").unwrap();
+            let probe_client = probe(Duration::from_secs(5), Duration::from_secs(5));
+            probe_client
+                .probe(&destination())
+                .expect("shared discovery probe succeeds");
+            let (ssh_pid, sibling_pid) = *recorded_sessions(dir).last().unwrap();
+            cleanup.0.push(sibling_pid);
+            assert!(process_gone(ssh_pid), "shared probe ssh child is reaped");
+            assert!(
+                !process_gone(sibling_pid),
+                "shared discard must not signal an unowned process group"
+            );
+
+            // 2. Read timeout on a routed call.
+            fs::write(dir.join("scenario"), "read-timeout").unwrap();
+            let timeout_probe = probe(Duration::from_secs(5), Duration::from_millis(250));
+            let mut route = open(&timeout_probe);
+            let error = call(route.as_mut()).expect_err("read timeout");
+            assert!(matches!(error, OrbitError::OutcomeUnknown { .. }));
+            drop(route);
+            let (ssh_pid, sibling_pid) = *recorded_sessions(dir).last().unwrap();
+            cleanup.0.push(sibling_pid);
+            assert!(process_gone(ssh_pid), "timed-out shared ssh is reaped");
+            assert!(
+                !process_gone(sibling_pid),
+                "shared read timeout must not signal an unowned process group"
+            );
+
+            // 3. Write timeout on a routed call whose peer stopped reading stdin.
+            fs::write(dir.join("scenario"), "write-timeout").unwrap();
+            let write_probe = probe(Duration::from_secs(5), Duration::from_millis(200));
+            let mut route = open(&write_probe);
+            let payload = "x".repeat(2 * 1024 * 1024);
+            let error = route
+                .call_tool(
+                    "orbit.task.add",
+                    json!({"payload": payload}),
+                    ToolSessionContext::default(),
+                )
+                .expect_err("write timeout");
+            assert!(matches!(
+                error,
+                OrbitError::UnreachableDestination(_) | OrbitError::OutcomeUnknown { .. }
+            ));
+            drop(route);
+            let (ssh_pid, sibling_pid) = *recorded_sessions(dir).last().unwrap();
+            cleanup.0.push(sibling_pid);
+            assert!(
+                process_gone(ssh_pid),
+                "write-timed-out shared ssh is reaped"
+            );
+            assert!(
+                !process_gone(sibling_pid),
+                "shared write timeout must not signal an unowned process group"
+            );
+
+            // 4. Startup error before handshake completes.
+            fs::write(dir.join("scenario"), "startup-error").unwrap();
+            let err = probe_client
+                .probe(&destination())
+                .expect_err("startup error");
+            assert!(matches!(err, OrbitError::UnreachableDestination(_)));
+            let (ssh_pid, sibling_pid) = *recorded_sessions(dir).last().unwrap();
+            cleanup.0.push(sibling_pid);
+            assert!(process_gone(ssh_pid), "failed startup shared ssh is reaped");
+            assert!(
+                !process_gone(sibling_pid),
+                "shared startup error must not signal an unowned process group"
+            );
+
+            // 5. Pooled session that exits on its own and is reaped during checkout.
+            fs::write(dir.join("scenario"), "pooled-exit-reap").unwrap();
+            let pool_probe = probe(Duration::from_secs(5), Duration::from_secs(5));
+            let _ = routed_call(&pool_probe);
+            let (exited_ssh_pid, sibling_pid) = *recorded_sessions(dir).last().unwrap();
+            cleanup.0.push(sibling_pid);
+            fs::write(dir.join("exit_parked"), "1").unwrap();
+            let deadline = Instant::now() + Duration::from_secs(3);
+            #[cfg(target_os = "linux")]
+            while !matches!(
+                orbit_common::process::identity::linux_process_state(exited_ssh_pid as u32),
+                Some(('Z', _))
+            ) {
+                assert!(Instant::now() < deadline, "parked ssh never exited");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            #[cfg(not(target_os = "linux"))]
+            {
+                let _ = deadline;
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            fs::write(dir.join("scenario"), "discard").unwrap();
+            let next = open(&pool_probe);
+            drop(next);
+            let (replacement_pid, replacement_sibling) = *recorded_sessions(dir).last().unwrap();
+            cleanup.0.push(replacement_sibling);
+            assert_ne!(replacement_pid, exited_ssh_pid);
+            assert!(process_gone(exited_ssh_pid), "checked-out ssh is reaped");
+            assert!(
+                !process_gone(sibling_pid),
+                "post-reap pool discard must not signal an unowned process group"
+            );
+        },
+    );
+}
+
+#[test]
+fn dedicated_owner_probe_cleans_up_child_and_descendants_on_timeout() {
+    isolated_with_peer(
+        "dedicated_owner_probe_cleans_up_child_and_descendants_on_timeout",
+        "dedicated-descendant-timeout",
+        OWNERSHIP_PEER,
+        |dir| {
+            let probe = SshDestinationProbe::new(
+                &orbit_common::Env::capture(),
+                "hm_caller".into(),
+                Duration::from_secs(5),
+                Duration::from_millis(250),
+                None,
+                McpSessionAuthority::Agent,
+            )
+            .with_internal_drain_deadline(Instant::now() + Duration::from_secs(5));
+            let mut route = probe
+                .open_internal_drain_route(&destination())
+                .expect("dedicated owner readiness session opens");
+            let error = route
+                .call_internal_drain("orbit.task.pull", json!({}), ToolSessionContext::default())
+                .expect_err("timed out waiting for internal drain answer");
+            assert!(matches!(error, OrbitError::OutcomeUnknown { .. }));
+            drop(route);
+
+            let (ssh_pid, descendant_pid) = recorded_sessions(dir)[0];
+            assert!(process_gone(ssh_pid), "dedicated ssh leader is reaped");
+            assert!(
+                process_gone(descendant_pid),
+                "dedicated owner probe cleanup kills and drains TERM-ignoring descendants"
+            );
+        },
+    );
+}
+
+#[test]
+fn dedicated_owner_probe_never_signals_group_after_exit_code_reaps_owner() {
+    isolated_with_peer(
+        "dedicated_owner_probe_never_signals_group_after_exit_code_reaps_owner",
+        "dedicated-startup-exit-with-peer",
+        OWNERSHIP_PEER,
+        |dir| {
+            let mut cleanup = PeerCleanup(Vec::new());
+            let probe = SshDestinationProbe::new(
+                &orbit_common::Env::capture(),
+                "hm_caller".into(),
+                Duration::from_secs(5),
+                Duration::from_secs(5),
+                None,
+                McpSessionAuthority::Agent,
+            )
+            .with_internal_drain_deadline(Instant::now() + Duration::from_secs(5));
+            let error = probe
+                .open_internal_drain_route(&destination())
+                .err()
+                .expect("startup failure before initialize");
+            assert!(matches!(error, OrbitError::UnreachableDestination(_)));
+
+            let (ssh_pid, peer_pid) = recorded_sessions(dir)[0];
+            cleanup.0.push(peer_pid);
+            assert!(
+                process_gone(ssh_pid),
+                "startup error exit_code reaps dedicated ssh owner"
+            );
+            assert!(
+                !process_gone(peer_pid),
+                "dedicated cleanup must never signal its process group after exit_code reaped the owner"
             );
         },
     );

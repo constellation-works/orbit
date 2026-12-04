@@ -3,6 +3,84 @@ use serde::{Deserialize, Serialize};
 use std::fmt::{Display, Formatter};
 use std::str::FromStr;
 
+use crate::record::RecordError;
+
+/// Validated single-line dedupe key for automatic friction submissions.
+///
+/// Keyed submissions persist this value in the SQLite `automatic_dedupe_key`
+/// column so lookups do not depend on mutable report body text. Legacy records
+/// written before that column existed still match their embedded `dedupe-key:`
+/// line when the column is `NULL`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct FrictionDedupeKey(String);
+
+impl FrictionDedupeKey {
+    /// Parse a single non-empty line as an automatic friction dedupe key.
+    pub fn new(raw: impl Into<String>) -> Result<Self, RecordError> {
+        let raw = raw.into();
+        if raw.trim().is_empty() || raw.contains(['\n', '\r']) {
+            return Err(RecordError::Invalid(
+                "friction dedupe key must be a single non-empty line".to_string(),
+            ));
+        }
+        Ok(Self(raw))
+    }
+
+    /// The validated key text.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// Exact legacy body-marker line including its trailing newline.
+    ///
+    /// Legacy rows recorded before `automatic_dedupe_key` existed are matched
+    /// on this full line so a longer key sharing this prefix stays distinct.
+    pub fn legacy_body_marker_line(&self) -> String {
+        format!("dedupe-key: {}\n", self.0)
+    }
+
+    /// Consume the key and return its underlying text.
+    pub fn into_string(self) -> String {
+        self.0
+    }
+}
+
+impl Display for FrictionDedupeKey {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl AsRef<str> for FrictionDedupeKey {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl FromStr for FrictionDedupeKey {
+    type Err = RecordError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::new(s)
+    }
+}
+
+impl TryFrom<String> for FrictionDedupeKey {
+    type Error = RecordError;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        Self::new(value)
+    }
+}
+
+impl TryFrom<&str> for FrictionDedupeKey {
+    type Error = RecordError;
+
+    fn try_from(value: &str) -> Result<Self, Self::Error> {
+        Self::new(value)
+    }
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum FrictionStatus {

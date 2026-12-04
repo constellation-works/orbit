@@ -84,9 +84,7 @@ pub(super) fn state_directory_permissions_row(runtime: &OrbitRuntime) -> Workspa
 
 /// Tighten only the directories reported by the read-only probe. Worktrees,
 /// targets and child symlinks share the scanner's exclusions.
-pub(super) fn repair_state_directory_permissions(
-    runtime: &OrbitRuntime,
-) -> Result<usize, OrbitError> {
+pub fn repair_state_directory_permissions(runtime: &OrbitRuntime) -> Result<usize, OrbitError> {
     #[cfg(unix)]
     {
         let scan = inspect_state_directories(runtime)?;

@@ -3,10 +3,8 @@
 //! without a model), from [`orbit_types::workflow::orbit_identity`].
 
 use orbit_types::task::Task;
-use orbit_types::workflow::{CommitRole, Trailer, TrailerKey};
+use orbit_types::workflow::{CommitRole, Trailer, TrailerKey, orbit_identity};
 use std::collections::BTreeSet;
-
-use super::message::role_author;
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(super) struct GitAuthor {
@@ -47,6 +45,12 @@ impl GitAuthor {
     pub(super) fn co_author_trailer(&self) -> Trailer {
         Trailer::new(TrailerKey::CoAuthoredBy, self.spec())
     }
+}
+
+/// The identity a role commits under, as `GitAuthor`.
+pub(super) fn role_author(role: CommitRole, model: Option<&str>) -> GitAuthor {
+    let (name, email) = orbit_identity(role, model);
+    GitAuthor::new(name, email)
 }
 
 /// The reviewer's own identity [ORB-11333]. Repair commits are never

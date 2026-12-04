@@ -3,10 +3,12 @@
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use super::super::GENERATION_CONTRACT;
-use super::super::handoff::{RESUME_MCP_STDIO, judge_candidate};
+use crate::fs::generation::GENERATION_CONTRACT;
+use crate::fs::generation::handoff::{
+    HandoverCandidate, PROBE_TIMEOUT, RESUME_MCP_STDIO, judge_candidate,
+};
 
 /// The budget a held probe must exceed. Its candidate sleeps past it, so the
 /// timeout outcome does not depend on how fast the host runs.
@@ -76,6 +78,31 @@ fn a_probe_that_times_out_is_retried_at_the_next_boundary() {
         held_runs + 1,
         "the answering call did not probe the candidate exactly once"
     );
+}
+
+/// A candidate that writes more than any OS pipe buffer to stdout before it
+/// exits is read while it runs, so the probe returns well inside its timeout
+/// instead of leaving the child blocked on a full pipe until the timeout kills it.
+#[test]
+fn a_probe_writing_past_the_pipe_buffer_returns_before_the_timeout() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let ran = dir.path().join("ran");
+    // 4 MiB: past any pipe an unread process can fill (an unprivileged pipe
+    // holds at most `pipe-max-size`, 1 MiB by default) and past the 64 KiB
+    // retained prefix. The marker shows the candidate ran, so a spawn that
+    // failed cannot pass as a quick refusal.
+    let body = format!(
+        "echo run > '{ran}'\nhead -c 4194304 /dev/zero",
+        ran = ran.display()
+    );
+    let candidate = install(dir.path(), "orbit", &body);
+    let started = Instant::now();
+    assert!(HandoverCandidate::probe(&candidate).is_none());
+    assert!(
+        started.elapsed() < PROBE_TIMEOUT,
+        "the probe waited out its timeout on a full stdout pipe"
+    );
+    assert!(ran.exists(), "the candidate never ran");
 }
 
 /// A completed refusal — wrong contract, missing resume capability, or a

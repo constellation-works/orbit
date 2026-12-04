@@ -40,6 +40,15 @@ pub mod skill_store {
     pub use crate::driver::file::skill_store::*;
     pub use crate::repository::skill::SkillRepository;
 }
+
+/// Live friction submission and identity backfill.
+pub mod friction_submission {
+    pub use crate::repository::friction::{
+        add, add_or_reuse, add_or_reuse_with_key, backfill_friction_identities,
+        next_friction_sequence, submit,
+    };
+}
+
 /// Workspace configuration for friction tags.
 pub mod friction_taxonomy {
     pub use crate::repository::friction::taxonomy::{
@@ -62,6 +71,11 @@ pub mod test_support {
     pub use crate::boundary::coordination::lock_timeout_hook::with_task_commit_lock_timeout;
     pub use crate::boundary::coordination::task_write_hold_hook::with_task_commit_write_hold;
     pub use crate::repository::recovery_authority::seed_legacy_authority_certificate;
+
+    /// Target path used to lock a task bundle directory.
+    pub fn bundle_lock_target(bundle_dir: &std::path::Path) -> std::path::PathBuf {
+        crate::driver::file::task_bundle::bundle_lock_target(bundle_dir)
+    }
 
     /// Canonical (artifact-hashing) task-bundle reads on this thread.
     pub fn canonical_bundle_reads() -> u64 {
@@ -143,6 +157,7 @@ pub use repository::drain_intent::DrainIntentRepository;
 pub use repository::evolution::EvolutionRepository;
 pub use repository::executor_def::{ExecutorDefDirStamp, ExecutorDefRepository};
 pub use repository::experiment::{ExperimentAssignmentRepository, ExperimentRepository};
+pub use repository::friction::FrictionRepository;
 pub use repository::incident::IncidentRepository;
 pub use repository::invocation::InvocationRepository;
 pub use repository::job_run::JobRunRepository;
@@ -167,16 +182,25 @@ pub use repository::{
 };
 pub use store::{Snapshot, Tx};
 
-#[cfg(test)]
-#[path = "../tests/store/support/git.rs"]
-mod git_test_support;
-
 pub(crate) fn parse_timestamp(raw: &str) -> rusqlite::Result<DateTime<Utc>> {
     let parsed = DateTime::parse_from_rfc3339(raw)
         .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
     Ok(parsed.with_timezone(&Utc))
 }
 
+pub(crate) fn parse_timestamp_column(raw: &str, index: usize) -> rusqlite::Result<DateTime<Utc>> {
+    parse_timestamp(raw).map_err(|error| match error {
+        rusqlite::Error::ToSqlConversionFailure(source) => {
+            rusqlite::Error::FromSqlConversionFailure(index, rusqlite::types::Type::Text, source)
+        }
+        other => other,
+    })
+}
+
 pub(crate) fn now_string() -> String {
     Utc::now().to_rfc3339()
 }
+
+#[cfg(test)]
+#[path = "../tests/store/support/git.rs"]
+mod git_test_support;

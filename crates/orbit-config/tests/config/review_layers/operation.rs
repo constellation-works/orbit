@@ -439,7 +439,7 @@ fn historical_review_timing_spellings_resolve_identically() {
         for alias in aliases {
             let (config, _) = load_workspace(&format!("[review]\ntiming = {alias:?}\n"));
             assert_eq!(config.operation, expected.operation, "{alias}");
-            assert_eq!(config.snapshot.review_timing, canonical, "{alias}");
+            assert_eq!(config.snapshot.review_timing.as_str(), canonical, "{alias}");
             assert_eq!(
                 (
                     config.operation.review_before_pr.value,

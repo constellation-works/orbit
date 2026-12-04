@@ -181,10 +181,10 @@ The trace below is from code at base `1d5d716ea`. It was not run on a live host.
 **Where the owner prepares the prompt.**
 
 1. `prepare` (`crates/orbit-core/assets/jobs/task_pilot_pipeline.yaml:168-169`) selects tasks.
-   The explicit branch (`crates/orbit-core/src/app/task/pilot/prepare/run.rs:150-236`)
-   records a non-assessable status as `status_not_eligible` (`:188-196`) and reads no execution
-   claim. The automatic branch reads the live-claim set (`:256-257`) and uses it in the
-   stale-repilot check (`:288-293`).
+   The explicit branch (`select_explicit` in `crates/orbit-core/src/app/task/pilot/prepare/select.rs`)
+   records a non-assessable status as `status_not_eligible` and reads no execution
+   claim. The automatic branch (`discover_automatic`, same file) reads the live-claim set and
+   uses it in the stale-repilot check.
 2. `pilots` runs `task_pilot` (`task_pilot_pipeline.yaml:193-214`). `prepare_provider_envelope`
    builds its prompt (`crates/orbit-engine/src/activity_job/cli_runner/orchestrator/dispatch/provider/preparation.rs:35`)
    and appends the `Pilot notes` section (`preparation.rs:164-177`).
@@ -307,7 +307,7 @@ The clause needs a live claim. The test at `crates/orbit-core/tests/runtime/dist
   could register its nested worker would prepare the pilot from its own config and files, and
   the trace did not cover such a launch.
 - **A claimed task in backlog has no fence on the explicit branch.** Prepare's explicit branch
-  reads no execution claim (`crates/orbit-core/src/app/task/pilot/prepare/run.rs:150-236`),
+  reads no execution claim (`select_explicit` in `crates/orbit-core/src/app/task/pilot/prepare/select.rs`),
   and the apply fence covers only in-progress and review tasks
   (`crates/orbit-core/src/app/task/pilot/persist/reports.rs:95-105`). Whether a claimed
   task can be in backlog was not traced. This matters only if the registration block is absent.

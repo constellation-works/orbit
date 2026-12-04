@@ -4,13 +4,123 @@ use orbit_common::OrbitError;
 use orbit_types::workflow::{
     CI_CHECK_RERUN_EVENT, CI_INFRASTRUCTURE_RETRY_BACKOFF_EVENT, CiCheckRerunEvent,
     CiCheckRerunJob, CiCheckRerunRecord, CiInfrastructureRetryBackoffRecord, CiRerunAdmission,
-    CiRerunPlan,
+    CiRerunPlan, CiRerunRefusal,
 };
 use serde_json::json;
 use std::path::Path;
 
 use super::super::super::operations;
+use super::conclusion::cancellation_timeout_reason;
+use super::step::CiRerunStep;
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle};
+use crate::executor::automation::vcs::checks::history::{HistoryWrite, record_check_history};
+use crate::executor::automation::vcs::checks::rerun_request::RerunPlanRequest;
+
+/// The route-specific meaning of spending the shared rerun budget.
+pub(super) enum RerunPurpose<'a> {
+    FailedJobs,
+    ConclusionStops,
+    /// Only a later attempt on the reserved workflow run can supply this reason.
+    NoEditRepair(&'a dyn Fn(&CiRerunPlan) -> String),
+}
+
+/// Admit an authenticated plan and handle the resulting retry or durable hold.
+pub(super) fn admit_rerun<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
+    host: &H,
+    tasks: &[String],
+    handoff: Option<&str>,
+    pr: u64,
+    request: &RerunPlanRequest<'_>,
+    plan: CiRerunPlan,
+    purpose: RerunPurpose<'_>,
+) -> Result<CiRerunStep, OrbitError> {
+    match host.admit_ci_rerun(
+        tasks,
+        handoff,
+        &plan,
+        crate::executor::automation::vcs::completion_deadline::now_ms()?,
+    )? {
+        CiRerunAdmission::Backoff { not_before_ms } => {
+            let reason = format!("infrastructure CI retry backs off until {not_before_ms} ms");
+            let note =
+                CiInfrastructureRetryBackoffRecord::from_plan(&plan, not_before_ms, reason.clone())
+                    .to_history_note()
+                    .map_err(|error| OrbitError::Execution(error.to_string()))?;
+            record_check_history(
+                host,
+                tasks,
+                handoff,
+                CI_INFRASTRUCTURE_RETRY_BACKOFF_EVENT,
+                &note,
+                HistoryWrite::UniqueNote,
+            )?;
+            Ok(CiRerunStep::Backoff(reason))
+        }
+        CiRerunAdmission::InfrastructureExhausted { attempts } => {
+            let reason = format!(
+                "ci_infrastructure_retry_exhausted: classification=transient attempts={attempts} limit={}; the candidate stays in review",
+                host.run_settings()
+                    .pr_config
+                    .ci_infrastructure_retry
+                    .max_attempts
+            );
+            record_retry_exhausted(host, tasks, handoff, &plan, attempts, &reason)?;
+            Ok(CiRerunStep::BudgetSpent(reason))
+        }
+        CiRerunAdmission::Refused(CiRerunRefusal::SharedBudgetSpent)
+            if matches!(purpose, RerunPurpose::ConclusionStops) =>
+        {
+            let stop = cancellation_timeout_reason(&plan.roots);
+            record_cancellation_exhausted(host, tasks, handoff, &stop)?;
+            Ok(CiRerunStep::BudgetSpent(stop))
+        }
+        CiRerunAdmission::Refused(reason @ CiRerunRefusal::SharedBudgetSpent)
+            if matches!(purpose, RerunPurpose::NoEditRepair(_)) =>
+        {
+            Ok(CiRerunStep::BudgetSpent(format!(
+                "the no-edit repair rerun is spent: {reason}"
+            )))
+        }
+        CiRerunAdmission::Refused(reason) => {
+            Ok(CiRerunStep::Wait(format!("CI retry holds: {reason}")))
+        }
+        CiRerunAdmission::Observe(previous) => {
+            if plan.run_attempt > previous.run_attempt {
+                match purpose {
+                    RerunPurpose::ConclusionStops => {
+                        let stop = cancellation_timeout_reason(&plan.roots);
+                        record_cancellation_exhausted(host, tasks, handoff, &stop)?;
+                        return Ok(CiRerunStep::BudgetSpent(stop));
+                    }
+                    RerunPurpose::NoEditRepair(reason) if previous.run_id == plan.run_id => {
+                        return Ok(CiRerunStep::NoEditRerunFailed(reason(&plan)));
+                    }
+                    _ => {}
+                }
+            }
+            Ok(CiRerunStep::ReservedWait(format!(
+                "CI retry was reserved for run {} attempt {} on head {}; observing without resending, including after an unknown reply",
+                previous.run_id, previous.run_attempt, previous.head_sha
+            )))
+        }
+        CiRerunAdmission::Reserved => {
+            if !send_reserved_rerun(
+                host,
+                request.workspace,
+                tasks,
+                handoff,
+                pr,
+                &plan,
+                request.deadline_ms,
+            )? {
+                return Ok(CiRerunStep::Wait(
+                    "CI retry reservation or current owner authority changed before send".into(),
+                ));
+            }
+            Ok(CiRerunStep::Acted(Box::new(plan)))
+        }
+    }
+}
 
 /// Send a just-reserved failed-jobs retry once and record it. `false` when
 /// the reservation or the owner's authority changed before the send.
@@ -63,57 +173,32 @@ pub(super) fn send_reserved_rerun<H: RunLifecycle + ReviewGate + HostEnvironment
         }
         .to_history_note()
         .map_err(|error| OrbitError::Execution(error.to_string()))?;
-        if let Some(handoff) = handoff {
-            host.record_handoff_landing_history(handoff, CI_CHECK_RERUN_EVENT, &note)?;
-        } else {
-            for task in tasks {
-                host.apply_task_automation_update(
-                    task,
-                    crate::context::TaskAutomationUpdate {
-                        append_history: vec![
-                            orbit_types::task::TaskHistoryEntry::new(
-                                chrono::Utc::now(),
-                                "system",
-                                CI_CHECK_RERUN_EVENT,
-                            )
-                            .with_note(Some(note.clone())),
-                        ],
-                        ..Default::default()
-                    },
-                )?;
-            }
-        }
+        record_check_history(
+            host,
+            tasks,
+            handoff,
+            CI_CHECK_RERUN_EVENT,
+            &note,
+            HistoryWrite::Append,
+        )?;
     }
     Ok(true)
 }
 
-pub(super) fn record_cancellation_exhausted<H: RunLifecycle + ReviewGate + ?Sized>(
+fn record_cancellation_exhausted<H: RunLifecycle + ReviewGate + ?Sized>(
     host: &H,
     tasks: &[String],
     handoff: Option<&str>,
     reason: &str,
 ) -> Result<(), OrbitError> {
-    if let Some(handoff) = handoff {
-        host.record_handoff_landing_history(handoff, "ci_check_rerun_exhausted", reason)?;
-        return Ok(());
-    }
-    for task in tasks {
-        host.apply_task_automation_update(
-            task,
-            crate::context::TaskAutomationUpdate {
-                append_history: vec![
-                    orbit_types::task::TaskHistoryEntry::new(
-                        chrono::Utc::now(),
-                        "system",
-                        "ci_check_rerun_exhausted",
-                    )
-                    .with_note(Some(reason.to_string())),
-                ],
-                ..Default::default()
-            },
-        )?;
-    }
-    Ok(())
+    record_check_history(
+        host,
+        tasks,
+        handoff,
+        "ci_check_rerun_exhausted",
+        reason,
+        HistoryWrite::Append,
+    )
 }
 
 /// Read only the durable ledger while backing off; do not re-fetch completed
@@ -153,7 +238,7 @@ pub(in crate::executor::automation::vcs::checks) fn infrastructure_backoff<
     Ok(None)
 }
 
-pub(super) fn record_retry_exhausted<H: RunLifecycle + ReviewGate + ?Sized>(
+fn record_retry_exhausted<H: RunLifecycle + ReviewGate + ?Sized>(
     host: &H,
     tasks: &[String],
     handoff: Option<&str>,
@@ -165,42 +250,5 @@ pub(super) fn record_retry_exhausted<H: RunLifecycle + ReviewGate + ?Sized>(
     let note = json!({"head":plan.head_sha,"pr_number":plan.pr_number,
         "classification":"transient","attempts":attempts,"reason":reason})
     .to_string();
-    record_retry_history(host, tasks, handoff, event, &note)
-}
-
-pub(super) fn record_retry_history<H: RunLifecycle + ReviewGate + ?Sized>(
-    host: &H,
-    tasks: &[String],
-    handoff: Option<&str>,
-    event: &str,
-    note: &str,
-) -> Result<(), OrbitError> {
-    if let Some(handoff) = handoff {
-        host.record_handoff_landing_history(handoff, event, note)?;
-    } else {
-        for task in tasks {
-            if host
-                .get_task_history(task)?
-                .iter()
-                .any(|entry| entry.event == event && entry.note.as_deref() == Some(note))
-            {
-                continue;
-            }
-            host.apply_task_automation_update(
-                task,
-                crate::context::TaskAutomationUpdate {
-                    append_history: vec![
-                        orbit_types::task::TaskHistoryEntry::new(
-                            chrono::Utc::now(),
-                            "system",
-                            event,
-                        )
-                        .with_note(Some(note.to_string())),
-                    ],
-                    ..Default::default()
-                },
-            )?;
-        }
-    }
-    Ok(())
+    record_check_history(host, tasks, handoff, event, &note, HistoryWrite::UniqueNote)
 }

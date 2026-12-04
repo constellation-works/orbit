@@ -33,9 +33,15 @@ another machine, use `orbit web connect` or
 
 ## Change the theme
 
-Use the **Theme** picker in the dashboard header to choose **Dark**, **Light**,
-or **System**. The dashboard starts in Dark and remembers your choice in this
-browser. System follows your device's appearance setting as it changes.
+Choose **Dark**, **Light**, or **System** from the **Theme** picker. Where the
+picker sits depends on the window width:
+
+- **Wider than 760px:** the **Theme** picker is in the dashboard header.
+- **760px or narrower**, such as a phone: the **Theme** picker is in the footer
+  of the **More** dialog. Choose **More** in the bottom navigation bar.
+
+The dashboard starts in Dark and remembers your choice in this browser. System
+follows your device's appearance setting as it changes.
 
 ## Open it over SSH
 

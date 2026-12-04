@@ -10,7 +10,7 @@ use super::execution::{
 use super::validation::{bounded_text, criteria, invalid};
 use crate::OrbitRuntime;
 use crate::app::task;
-use crate::app::task::{TaskJobPort, TaskReviewPort};
+use crate::app::task::{TaskPublicationPort, TaskReviewPort};
 
 /// The pull request a desktop review binds to, read from the provider by its
 /// exact identity.

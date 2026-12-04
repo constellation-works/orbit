@@ -67,6 +67,29 @@ class RelativeImportTests(unittest.TestCase):
         # The mandatory scan roots are shared with test-ci-fast-guards.py.
         dependency_guard_fixture.create_scan_layout(self.root)
 
+    def test_runtime_layer_accessors_and_builder_are_directional(self):
+        runtime = self.root / "crates/orbit-runtime/src"
+        self.check_rejected_exact_rows(runtime, [
+            (f"{layer}/probe_{index}.rs", source, 1)
+            for index, (layer, source) in enumerate((
+                ("base", "fn f(runtime: RuntimeKernel) { runtime.stored(); }\n"),
+                ("base", "fn f(runtime: RuntimeKernel) { runtime.host_mut(); }\n"),
+                ("base", "fn f(runtime: RuntimeKernel) { runtime.run(); }\n"),
+                ("stored", "fn f(runtime: RuntimeKernel) { runtime.host(); }\n"),
+                ("stored", "fn f(runtime: RuntimeKernel) { runtime.task_pr_forge(); }\n"),
+                ("stored", "fn f(runtime: RuntimeKernel) { runtime.run_mut(); }\n"),
+                ("host", "fn f(runtime: RuntimeKernel) { runtime.run(); }\n"),
+                ("host", "fn f(other: RuntimeKernel) { other.run(); }\n"),
+                ("base", "use crate::builder::Thing;\n"),
+                ("stored", "use crate::{builder::Thing};\n"),
+                ("host", "use crate::builder::Thing;\n"),
+            ))
+        ])
+        self.check_files({
+            "base/allowed.rs": '// runtime.stored()\nconst X: &str = "runtime.host()";\n',
+            "host/allowed.rs": "fn f(worker: Worker) { Worker::run(worker); }\n",
+        }, rejected=False, base=runtime)
+
     def test_engine_context_dispatch_contract_direction(self):
         # RuntimeHost owns the contracts below dispatch, including its null
         # host and test fixtures. Shared orbit-types paths remain legal.
@@ -117,6 +140,11 @@ class RelativeImportTests(unittest.TestCase):
                 "use super::super::{git::Probe, landing::{Other}};",
             )
         ], rejected=True, base=vcs)
+        self.check_rejected_exact_rows(vcs, [
+            ("checks/jobs.rs", "use super::recovery::FailedJob;\n", 1),
+            ("checks/head.rs", "use super::rerun::RerunPlanRequest;\n", 1),
+            ("checks/rerun/conclusion.rs", "use super::send::admit_rerun;\n", 1),
+        ])
         self.check_rows([
             (f"{consumer}/probe.rs", source + "\n")
             for consumer in ("pr", "base", "claim")
@@ -140,6 +168,8 @@ class RelativeImportTests(unittest.TestCase):
                "use super::super::landing as l;\nuse l::Probe as Other;\n")
               for consumer in ("pr", "base", "claim")],
         ], rejected=False, base=vcs)
+        self.check_files({"checks/jobs.rs": "use super::failure::FailedJob;\n"},
+                         rejected=False, base=vcs)
 
     def test_vcs_pr_answers_dependency_direction(self):
         # The read model sits below checks, pr, landing, base, push and claim.
@@ -270,7 +300,7 @@ class RelativeImportTests(unittest.TestCase):
                     path.mkdir()
 
     def test_missing_scan_paths_fail_closed(self):
-        for relative in ("../app/task", "contracts", "../app/automation"):
+        for relative in ("../app/task", "contracts", "../app/automation", "../app/host", "../app/doctor"):
             with self.subTest(path=relative):
                 path = self.app / relative
                 # Park the tree aside: app/task holds the fixture's flow directories.
@@ -282,6 +312,25 @@ class RelativeImportTests(unittest.TestCase):
                     self.assertNotIn("dependency direction guard passed", result.stdout)
                 finally:
                     parked.rename(path)
+
+    def test_host_and_doctor_name_the_browser_kit_through_orbit_exec(self):
+        # [ORB-31629] The host and doctor apps reach the browser kit through
+        # `orbit-exec`. `crate::bootstrap::browser_kit` is a test-support alias,
+        # so a production path through it is the reversed edge. Their other
+        # bootstrap and composition imports stay outside this check.
+        self.check_rows([
+            ("../app/host/probe.rs", "use crate::bootstrap::browser_kit::KitLayout;\n"),
+            ("../app/doctor/probe.rs", "use crate::bootstrap::{\n    browser_kit::KitLayout,\n};\n"),
+            ("../app/host/nested/mod.rs",
+             "use super::super::super::bootstrap::browser_kit::KitLayout;\n"),
+        ], rejected=True)
+        self.check_rows([
+            ("../app/host/kit.rs",
+             "use orbit_exec::browser_kit::{KitLayout, PLAYWRIGHT_VERSION};\n"),
+            ("../app/host/sandbox.rs",
+             "use crate::bootstrap::linux_sandbox_host::BwrapSource;\n"),
+            ("../app/doctor/note.rs", "// crate::bootstrap::browser_kit was the old path.\n"),
+        ], rejected=False)
 
     def run_guard(self, env=None):
         """Run the public guard script once over the case's fixture tree."""

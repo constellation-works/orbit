@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 
 use crate::OrbitRuntime;
 use crate::app::task;
-use crate::app::task::{TaskAutomationPort, TaskJobPort, finding_fingerprint};
+use crate::app::task::{TaskAutomationPort, TaskCrewPoolPort, finding_fingerprint};
 
 use super::super::apply::admission::{
     Admission, AppliedTaskMaterial, PreparedTaskSnapshot, ValidatedTask,

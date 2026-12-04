@@ -76,7 +76,7 @@
 //! replacement that requires fresh page-action consent (STD-05 §R21).
 
 use orbit_common::OrbitError;
-use orbit_common::fs::io::atomic_write_text;
+use orbit_common::fs::io::{atomic_write_text, open_read_only_no_follow};
 use orbit_tools::plugin::{
     LoadedPlugin, LoadedPluginPage, ResolvedPluginTool, physical_with_missing_tail,
 };
@@ -368,12 +368,21 @@ pub fn witnessed_page_actions(
         .unwrap_or_default()
 }
 
+/// Read a host-owned witness without following a final symlink, so a planted
+/// link is refused as unreadable instead of read.
+pub(super) fn read_witness_text(path: &Path) -> std::io::Result<String> {
+    use std::io::Read;
+    let mut raw = String::new();
+    open_read_only_no_follow(path)?.read_to_string(&mut raw)?;
+    Ok(raw)
+}
+
 /// The readable witness written for `name`, at this schema.
 fn read_witness(global_root: &Path, name: &str) -> Option<GrantAuthorization> {
     if !is_valid_namespace(name) {
         return None;
     }
-    std::fs::read_to_string(plugin_grant_witness_path(global_root, name))
+    read_witness_text(&plugin_grant_witness_path(global_root, name))
         .ok()
         .and_then(|raw| serde_json::from_str::<GrantAuthorization>(&raw).ok())
         .filter(|witness| {
@@ -466,7 +475,7 @@ pub fn verify_recorded_grants(
     }
     let path = plugin_grant_witness_path(global_root, &installed.name);
     let expected = plugin_grants_digest(&installed.name, installed.enabled, &installed.grants);
-    let raw = match std::fs::read_to_string(&path) {
+    let raw = match read_witness_text(&path) {
         Ok(raw) => raw,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             if installed.grants.is_empty() {

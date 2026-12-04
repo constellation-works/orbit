@@ -44,6 +44,23 @@ Activity-job helpers declare the host capabilities they use. Script steps use `D
 - `executor/automation/vcs/pr/delivery/` separates delivery identity from check state; `executor/automation/vcs/git/` separates command execution, fetch and timeout budgets.
 - Functions in `executor/automation/` declare the host capabilities used by their call paths. Only the action dispatchers `execute_action` and `execute_engine_action`, which reach every capability, keep `RuntimeHost`. Code that runs Git locally also requires `RuntimeHostProcessEnvironment` when it reads the host's process environment.
 
+## Hosted check dependency order
+
+Modules in `executor/automation/vcs/checks/` import only from lower rows within the directory.
+
+| Responsibility | Modules, lowest row first |
+|---|---|
+| Shared evidence, Git queries and history | `base_update`, `changed_path`, `failure`, `history`, `log_cache`, `read_wait`, `rerun_request` |
+| Workflow job observations | `jobs` |
+| Job logs, untouched failures and failure history | `log`, `suspect`, `failure_ledger` |
+| Evidence for one check or comparison | `annotations`, `base_tip`, `classify`, `dependency_excerpt`, `rerun_diagnostic` |
+| Decisions on a set of checks | `head`, `inherited`, `rerun`, `review_watch` |
+| Landing recovery | `recovery` |
+
+Within `rerun`, `conclusion` and `step` sit below `send`, then `unreadable_log`, then `classification` and `plan`. Within `recovery`, `dependency` and `state` sit below `classify`, then `act`. Each `mod.rs` exposes its directory's entry points. The dependency guard checks these module boundaries.
+
+`base_tip` retains matched jobs and the fork point in its typed result. `inherited` uses those observations to verify source attribution. PR completion serializes the result at the history and refresh boundaries.
+
 ## Ownership by module
 
 - `activity_job`: v2 activity/job dispatcher, CLI provider runner, job executor, retry/recovery, and audit sinks; imports `condition`, `context`, `executor`, `sandbox_spawn`, `template`, and lower workspace crates.

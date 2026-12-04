@@ -14,7 +14,7 @@ use super::super::handoff::{
     record_failed_handoff,
 };
 use super::checkpoint::recovery_run_id;
-use super::divergence::{branch_freshness_against_ref, commit_sha, remote_branch_sha};
+use super::divergence::{branch_freshness_against_ref, remote_branch_sha};
 use super::rebase_recovery::{
     RecoveredRewrite, certify_empty_rebase, ensure_clean_for_rewrite, rebase_conflict_error,
     recover_started_rebase_timeout, recovered_rewrite, refuse_or_recover_existing_rebase,
@@ -24,6 +24,7 @@ use crate::context::{
     HostEnvironment, Recovery, ReviewGate, RunLifecycle,
     RuntimeHostProcessEnvironment as ProcessEnvironment, RuntimeHostProcessEnvironment,
 };
+use crate::executor::automation::vcs::git::commit_sha;
 
 pub(in crate::executor::automation) fn prepare_pr_handoff<
     H: RunLifecycle + ReviewGate + Recovery + RuntimeHostProcessEnvironment + ?Sized,

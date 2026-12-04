@@ -33,6 +33,15 @@ pub const FEDERATED_WORKSPACE_LIST_TOOL: &str = "orbit.workspace.list";
 /// exempt as well.
 const MUX_OWNED_ARGUMENTS: [&str; 3] = ["workspace", "model", "action"];
 
+/// Top-level keys marking a host-owned worker projection. Their fields are
+/// the projection's, not the public schema's, and the destination
+/// authenticates them. This mirrors the keys `check_worker_host_input`
+/// (`orbit-runtime`) and `execute_worker_projection` (`orbit-core`) enforce;
+/// no other `_`-prefixed key (including the `_meta` transport wrapper) is a
+/// projection.
+const HOST_OWNED_WORKER_PROJECTION_KEYS: [&str; 3] =
+    ["_worker_read", "_worker_update", "_worker_steering"];
+
 /// Names the local workspace holding a mirror of a task id, if one exists.
 ///
 /// Routing never reads that mirror itself; the name only tells a caller whose
@@ -640,20 +649,18 @@ fn ensure_on_public_surface(
     // A tool omitted only because this session cannot authorize it has no
     // advertised schema to check; it reaches the destination's own refusal.
     if tool_on_surface(&advertised, surface_name) {
-        // A `_`-prefixed key (`_worker_read`, `_worker_update`, ...) marks a
-        // host-owned worker projection: its fields are the projection's, not
-        // the public schema's, and the destination authenticates it.
-        let internal_projection = input
-            .as_object()
-            .is_some_and(|object| object.keys().any(|key| key.starts_with('_')));
+        // Projection markers reach the destination's authentication gate.
+        // Only known arguments of the matching read projection are exempt
+        // for a host-bound worker; unknown siblings still face the schema.
         let carried = input
             .as_object()
-            .filter(|_| !internal_projection)
             .into_iter()
             .flat_map(|object| object.keys().map(String::as_str))
             .filter(|argument| {
                 !MUX_OWNED_ARGUMENTS.contains(argument)
                     && !TOOL_INPUT_TRANSPORT_WRAPPER_KEYS.contains(argument)
+                    && !HOST_OWNED_WORKER_PROJECTION_KEYS.contains(argument)
+                    && !worker_projection_argument(name, input, session_context, argument)
             })
             // A spoke broker's path-free payload is undeclared by design; the
             // destination's handler authenticates it.
@@ -675,6 +682,37 @@ fn ensure_on_public_surface(
         }
     }
     Ok(())
+}
+
+/// Arguments of owner-side task read projections that are not public inputs.
+/// Keep this in step with the requests in runtime's stored task access.
+fn worker_projection_argument(
+    name: &str,
+    input: &Value,
+    context: &ToolSessionContext,
+    argument: &str,
+) -> bool {
+    if name != "orbit.task.show" || !context.worker_host_call || context.worker_invocation.is_none()
+    {
+        return false;
+    }
+    match input.get("_worker_read").and_then(Value::as_str) {
+        Some("task_metadata") => argument == "metadata_page",
+        Some("comments") => argument == "pilot_artifacts",
+        Some("terminal_transitions" | "defect_filings") => argument == "since",
+        Some("tags") => argument == "tags",
+        Some("search") => matches!(argument, "query" | "tags"),
+        Some("filtered") => matches!(
+            argument,
+            "status"
+                | "priority"
+                | "parent_id"
+                | "job_run_id"
+                | "external_ref"
+                | "has_external_ref_system"
+        ),
+        _ => false,
+    }
 }
 
 /// The arguments among `arguments` that the destination's advertised schema

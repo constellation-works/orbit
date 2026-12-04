@@ -45,7 +45,6 @@ pub(crate) use idle_with_work::drain_idle_with_work;
 pub use idle_with_work::{IDLE_WITH_WORK_DAYS, IdleWithWork};
 pub(crate) use job_port::JobPort;
 pub use limiter::forecast_accuracy_selected;
-pub use mode::run_auto_concurrency;
 pub use readiness::{
     FleetReadinessFacts, fleet_readiness_facts, workspace_auto_readiness, workspace_fleet_readiness,
 };
@@ -60,3 +59,5 @@ pub(crate) use window::drain_window;
 pub use classify::release_failure_hook::with_reservation_release_failure;
 #[cfg(feature = "test-support")]
 pub use limiter::forecast_accuracy;
+#[cfg(feature = "test-support")]
+pub use mode::run_auto_concurrency;

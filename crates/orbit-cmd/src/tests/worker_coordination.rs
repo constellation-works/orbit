@@ -414,8 +414,7 @@ fn seed_stopped_follower_repair_pending(
             ClaimMutation::StopLanding {
                 handoff_id,
                 reason: "PR #11640 conflicts with agent-main".to_string(),
-                repairable: true,
-                requeue: false,
+                disposition: orbit_store::contract::LandingStopDisposition::Repair,
             },
         ),
     ] {
@@ -489,6 +488,7 @@ fn federated_drain_owner_routes_local_repair_pull_in_process_and_keeps_remote_an
 
     // Direct self-SSH refusal on `SshDestinationProbe` must remain intact.
     let direct_ssh = SshDestinationProbe::new(
+        &orbit_common::Env::capture(),
         OWNER_MACHINE.to_string(),
         DEFAULT_PROBE_TIMEOUT,
         DEFAULT_ROUTED_DELIVERY_TIMEOUT,

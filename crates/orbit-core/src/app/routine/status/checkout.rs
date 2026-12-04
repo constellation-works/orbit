@@ -13,17 +13,7 @@ impl SelectedCheckout<'_> {
         let runtime = self.0;
         let discovered = self.discover_workspaces(&runtime.global_root()).ok()?;
         let host = collect_host_routines(&discovered);
-        let orbit_dir = std::fs::canonicalize(&runtime.paths().orbit_dir).ok()?;
-        host.collection.routines.into_iter().find_map(|routine| {
-            (std::fs::canonicalize(&routine.source_orbit_dir)
-                .ok()
-                .as_ref()
-                == Some(&orbit_dir)
-                && routine.definition.target.as_ref_string()
-                    == crate::app::resident::RESIDENT_CYCLE_ROUTINE_TARGET
-                && !routine.definition.enabled)
-                .then_some(routine.definition.name)
-        })
+        first_disabled_cycle_name(&host.collection.routines, &runtime.paths().orbit_dir)
     }
 }
 
@@ -48,6 +38,28 @@ impl RoutineWorkspaceProvider for SelectedCheckout<'_> {
             runtime.clone(),
         ))
     }
+}
+
+/// The name of the first disabled resident-cycle definition in `routines`
+/// whose canonical source is the checkout at `orbit_dir`. The full-report and
+/// discovery-only cards routes both select through this one predicate.
+pub(crate) fn first_disabled_cycle_name<'a>(
+    routines: impl IntoIterator<Item = &'a LoadedRoutine>,
+    orbit_dir: &Path,
+) -> Option<String> {
+    let orbit_dir = std::fs::canonicalize(orbit_dir).ok()?;
+    routines
+        .into_iter()
+        .find(|routine| {
+            std::fs::canonicalize(&routine.source_orbit_dir)
+                .ok()
+                .as_ref()
+                == Some(&orbit_dir)
+                && routine.definition.target.as_ref_string()
+                    == crate::app::resident::RESIDENT_CYCLE_ROUTINE_TARGET
+                && !routine.definition.enabled
+        })
+        .map(|routine| routine.definition.name.clone())
 }
 
 /// Routine status for one selected checkout, with the same replica rule the

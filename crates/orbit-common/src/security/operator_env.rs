@@ -161,25 +161,22 @@ fn secret_file_permissions(_metadata: &std::fs::Metadata) -> Result<(), SecretFi
 
 #[cfg(unix)]
 fn require_owner_only(path: &Path, metadata: &std::fs::Metadata) -> Result<(), OrbitError> {
-    use std::os::unix::fs::{MetadataExt, PermissionsExt};
-
-    let mode = metadata.permissions().mode() & 0o777;
-    if mode & 0o077 != 0 {
-        return Err(OrbitError::InvalidInput(format!(
+    match secret_file_permissions(metadata) {
+        Ok(()) => Ok(()),
+        Err(SecretFileError::Shared { mode }) => Err(OrbitError::InvalidInput(format!(
             "refusing {}: mode {mode:03o} lets other users read it; run `chmod 600 {}`",
             path.display(),
             path.display()
-        )));
-    }
-    // SAFETY: `geteuid` has no preconditions and cannot fail.
-    let euid = unsafe { libc::geteuid() };
-    if metadata.uid() != euid {
-        return Err(OrbitError::InvalidInput(format!(
+        ))),
+        Err(SecretFileError::ForeignOwner) => Err(OrbitError::InvalidInput(format!(
             "refusing {}: it is not owned by the user running this process",
             path.display()
-        )));
+        ))),
+        Err(error) => Err(OrbitError::InvalidInput(format!(
+            "refusing {}: {error}",
+            path.display()
+        ))),
     }
-    Ok(())
 }
 
 #[cfg(not(unix))]

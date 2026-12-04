@@ -23,19 +23,19 @@
 // the counted views with history.
 
 import {
-  syncNodes, fetchJson, requestPanel, panelCanRender, getWorkspaceRevision,
+  syncNodes, fetchJson, requestPanel, panelCanRender, pinnedInfoHint, getWorkspaceRevision,
   onWorkspaceChange, renderPanelPlaceholder, isAggregateView, formatDate, formatDateTime,
   bindTaskLink, relativeTime, statusPill,
 } from './common.js';
 import {
-  el, forecastView as view, forecastCard, forecastTable, forecastMoreSection, pinnedInfoHint,
+  el, forecastView as view, forecastCard, forecastTable, forecastMoreSection,
   COMPLEXITY_LABELS, scheduleShowsReview,
 } from './forecast-shared.js';
 import {
   UNREPORTED_FORECAST_REASON, forecastDrainReason, forecastMetricReason, forecastSubsetReason, schedulableSubsetFigures, forecastBoundedGap, forecastUnavailableInfo, forecastBaselineFigures, formatForecastHours,
   formatForecastQuantileRange, formatForecastTokens, formatForecastUsd, fmtParallelism, fmtRank, fmtRate,
   fmtShare, forecastCount, hasHorizonCensoringEvidence, num, quantilePair, recordedPoolsContainGaps,
-  regressionGapBecause, regressionHistoryIsAbsent, forecastDrainScope,
+  regressionGapBecause, regressionHistoryIsAbsent, forecastDrainScope, backlogForecastPath,
 } from './forecast-summary.js';
 import { dataGapsPanelNodes, openCoverageCount, otherChecksClearText } from './forecast-gaps.js';
 import { accuracyPanelNodes } from './forecast-accuracy.js';
@@ -45,16 +45,10 @@ import {
   resourceForecastLoaded, resourceForecastRoute, setResourceForecastTab,
 } from './resource-forecast.js';
 
-export {
-  backlogForecastFailureSummary, backlogForecastSummary, drainBacklogForecastLink, forecastBaselineFigures,
-  forecastBoundedGap, forecastUnavailableInfo, formatForecastHours, formatForecastQuantileRange, formatForecastTokens, formatForecastUsd,
-} from './forecast-summary.js';
-
 const $ = (id) => document.getElementById(id);
 
 const BODY = "forecast-body";
 const COUNT = "forecast-count";
-const ENDPOINT = "/api/diagnostics/backlog_forecast";
 // History selection: the default lookback (30 days, at least the newest 50
 // completions), the newest N completions whatever their age, or 90 days.
 const HISTORIES = [
@@ -151,29 +145,12 @@ function clearForecast() {
   if (count) count.textContent = "—";
 }
 
-// The default history and arrivals off omit the query, matching the stored
-// forecast. `history` is `tasks:<n>` or `days:<n>`; `refresh` computes live.
-export function backlogForecastPath({ history = "default", arrivals = "off", refresh = false } = {}) {
-  const params = new URLSearchParams();
-  const [kind, count] = String(history).split(":");
-  if (kind === "tasks" && count) params.set("history_tasks", count);
-  if (kind === "days" && count && count !== "30") params.set("lookback_days", count);
-  if (arrivals === "on") params.set("arrivals", "on");
-  if (refresh) params.set("refresh", "1");
-  const query = params.toString();
-  return query ? `${ENDPOINT}?${query}` : ENDPOINT;
-}
-
 function pathOptions() {
   return { history: view.history, arrivals: view.scenario === "arrivals" ? "on" : "off" };
 }
 
 function endpoint() {
   return backlogForecastPath(pathOptions());
-}
-
-export function fetchBacklogForecast(options) {
-  return fetchJson(backlogForecastPath(options));
 }
 
 export function placeholdForecastAggregate() {

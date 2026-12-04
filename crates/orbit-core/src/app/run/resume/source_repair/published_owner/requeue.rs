@@ -113,18 +113,21 @@ pub(crate) fn held_forge_observation_source(
 
 /// Why a requeue of `task` must not preserve `run_id`'s publication: the
 /// run published, but is not the exact owner-local single-task execution
-/// the next run's candidate resume authenticates, so a successor would
-/// only fail there. `None` when nothing is published or the source passes
-/// that identity check.
+/// the next run's candidate resume authenticates, or pushed without an
+/// authenticated `pr_open` checkpoint, so a successor would only fail
+/// there. `None` when nothing is published or the source passes both.
 pub(crate) fn published_owner_requeue_refusal(
     rt: &OrbitRuntime,
     task: &Task,
     run_id: &str,
 ) -> Result<Option<OwnerSourceIdentityRefusal>, OrbitError> {
-    match published_owner_requeue_source(rt, task, run_id)? {
-        Some(source) => owner_source_identity_refusal(rt, &source, task),
-        None => Ok(None),
+    let Some((source, pr_open)) = published_owner_requeue_source(rt, task, run_id)? else {
+        return Ok(None);
+    };
+    if let Some(reason) = owner_source_identity_refusal(rt, &source, task)? {
+        return Ok(Some(reason));
     }
+    Ok((!pr_open).then_some(OwnerSourceIdentityRefusal::PrCheckpointMissing))
 }
 
 /// Called under the final-recovery task lock; stored atomically with its
@@ -144,10 +147,16 @@ pub(crate) fn published_owner_requeue_record_with(
     run_id: &str,
     observational: bool,
 ) -> Result<Option<TaskHistoryEntry>, OrbitError> {
-    let Some(source) = published_owner_requeue_source(rt, task, run_id)? else {
+    let Some((source, pr_open)) = published_owner_requeue_source(rt, task, run_id)? else {
         return Ok(None);
     };
     owner_source_identity_with(rt, &source, task, observational)?;
+    if !pr_open {
+        return Err(refuse_operator_decision(format!(
+            "published candidate cannot be resumed: {}",
+            OwnerSourceIdentityRefusal::PrCheckpointMissing
+        )));
+    }
     let record = PreservedPublication {
         schema_version: 1,
         source_run_id: run_id.into(),
@@ -573,13 +582,17 @@ pub(crate) fn owner_source_identity_refusal_with(
     Ok(Some(reason))
 }
 
-/// `run_id`, when a requeue of `task` would preserve its publication: a
-/// local, unclaimed owner PR run that pushed or opened its pull request.
+/// `run_id`'s run, when a requeue of `task` would preserve its publication:
+/// a local, unclaimed owner PR run that pushed or opened its pull request.
+/// The flag is whether it recorded an authenticated successful `pr_open`
+/// checkpoint, the evidence adoption of a non-explicit source requires
+/// (source-repair proof): a push whose PR open failed or never ran has
+/// none, so a successor could not adopt it.
 fn published_owner_requeue_source(
     rt: &OrbitRuntime,
     task: &Task,
     run_id: &str,
-) -> Result<Option<JobRun>, OrbitError> {
+) -> Result<Option<(JobRun, bool)>, OrbitError> {
     if !rt.task_run_is_local(task) {
         return Ok(None);
     }
@@ -591,11 +604,17 @@ fn published_owner_requeue_source(
     };
     if source.job_id != workflow::TASK_PR_PIPELINE_JOB
         || source.input.as_ref().is_some_and(|i| i["claimed"] == true)
-        || !["push", "pr_open"]
-            .iter()
-            .any(|key| state.pipeline.get(key).is_some_and(|v| !v.is_null()))
+        || !state.published_through_pipeline()
     {
         return Ok(None);
     }
-    Ok(Some(source))
+    let definition = source_repair_definition(rt, &source)?;
+    let pr_open = crate::app::run::resume::source_repair::observation::authenticated_checkpoint(
+        &definition,
+        &state,
+        "pr_open",
+        "pr_open",
+    )
+    .is_ok();
+    Ok(Some((source, pr_open)))
 }

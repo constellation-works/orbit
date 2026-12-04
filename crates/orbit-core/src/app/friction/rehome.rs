@@ -5,13 +5,16 @@ use orbit_common::governance::operation::OperationInput;
 use serde_json::Value;
 
 use super::record::rehome_to_json;
+use super::reference::Target;
 use crate::OrbitRuntime;
 
 pub(super) fn rehome(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Value, OrbitError> {
-    let id = input.required_string("id")?;
+    let target = Target::resolve(runtime, &input.required_string("id")?)?;
+    target.require_local("re-home")?;
     let to_workspace = input.required_string("to_workspace")?;
     rehome_to_json(
-        runtime.rehome_friction(&id, &to_workspace, None)?,
+        runtime,
+        runtime.rehome_friction(&target.resolved.friction_id, &to_workspace, None)?,
         Vec::new(),
     )
 }

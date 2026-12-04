@@ -278,18 +278,10 @@ pub fn control_resident(
                     &task_id,
                     TaskRecordUpdateParams {
                         actor: writer.clone(),
-                        append_history: vec![TaskHistoryEntry {
-                            at,
-                            by: writer.clone(),
-                            event: RESIDENT_CONTROL_EVENT.into(),
-                            note: Some(note),
-                            from_status: None,
-                            to_status: None,
-                            operation_id: None,
-                            decision: None,
-                            surface: None,
-                            caller: None,
-                        }],
+                        append_history: vec![
+                            TaskHistoryEntry::new(at, writer.clone(), RESIDENT_CONTROL_EVENT)
+                                .with_note(Some(note)),
+                        ],
                         ..Default::default()
                     },
                 )?;
@@ -419,18 +411,10 @@ fn expire_resident_mandate_at_deadline(
             task_id,
             TaskRecordUpdateParams {
                 actor: "system".into(),
-                append_history: vec![TaskHistoryEntry {
-                    at: now,
-                    by: "system".into(),
-                    event: RESIDENT_CONTROL_EVENT.into(),
-                    note: Some(note),
-                    from_status: None,
-                    to_status: None,
-                    operation_id: None,
-                    decision: None,
-                    surface: None,
-                    caller: None,
-                }],
+                append_history: vec![
+                    TaskHistoryEntry::new(now, "system", RESIDENT_CONTROL_EVENT)
+                        .with_note(Some(note)),
+                ],
                 ..Default::default()
             },
         )?;
@@ -538,7 +522,7 @@ pub(crate) fn hand_off_stopped_resident_at(
             "unknown: the stopped cycle died before finalization (process killed or lease expired)",
             None,
         )?;
-        super::cycle::set_resident_live_cycle(rt, task_id, Some(&live.cycle), None)?;
+        super::cycle::clear_resident_live_cycle(rt, task_id, &live.cycle)?;
     }
     let comments = task::get_task_comments(rt, task_id)?;
     let recorded = checkpoints(task_id, &comments);

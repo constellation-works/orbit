@@ -5,17 +5,18 @@ use std::path::Path;
 
 use super::super::super::super::input::input_string_field;
 use super::super::super::candidate_validate::candidate_validate;
-use super::super::super::freshness::{commit_sha, remote_branch_sha};
 use super::super::super::git::{
     base_sync_mode_from_input, git_output, resolve_worktree_start_point,
 };
 use super::super::super::push::push_batch_changes;
-use super::super::delivery::DeliveryPin;
 use super::{admission, ledger, verdict};
 use crate::context::{
     HostEnvironment, Recovery, ReviewGate, RunLifecycle,
     RuntimeHostProcessEnvironment as ProcessEnvironment,
 };
+use crate::executor::automation::vcs::freshness::remote_branch_sha;
+use crate::executor::automation::vcs::git::commit_sha;
+use crate::executor::automation::vcs::pr_answers::DeliveryPin;
 
 /// What completion found on the branch before it read the pull request.
 pub(in crate::executor::automation::vcs::pr) enum LocalRepair {

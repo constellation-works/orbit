@@ -44,9 +44,12 @@ pub struct RemoteProxyArgs {
 }
 
 /// Relay this process's MCP stdio directly through one non-PTY SSH child.
-pub fn serve_mcp_remote_proxy(args: RemoteProxyArgs) -> Result<(), OrbitError> {
-    let caller_machine_id = local_caller_machine_id();
-    let mut command = ssh_command(&args, &caller_machine_id)?;
+pub fn serve_mcp_remote_proxy(
+    args: RemoteProxyArgs,
+    env: &orbit_common::Env,
+) -> Result<(), OrbitError> {
+    let caller_machine_id = local_caller_machine_id(env);
+    let mut command = ssh_command(env, &args, &caller_machine_id)?;
 
     tracing::info!(
         ssh_host = %args.ssh_host,
@@ -79,9 +82,14 @@ pub fn serve_mcp_remote_proxy(args: RemoteProxyArgs) -> Result<(), OrbitError> {
 /// `-T` is load-bearing: allocating a PTY can echo input and transform line or
 /// control bytes, corrupting the MCP JSON-RPC stream. Explicit inherited stdio
 /// keeps this process out of the protocol entirely.
-fn ssh_command(args: &RemoteProxyArgs, caller_machine_id: &str) -> Result<Command, OrbitError> {
-    let mut command = super::ssh_command(&args.ssh_host, super::SshConnection::Shared)?;
+fn ssh_command(
+    env: &orbit_common::Env,
+    args: &RemoteProxyArgs,
+    caller_machine_id: &str,
+) -> Result<Command, OrbitError> {
+    let mut command = super::ssh_command(env, &args.ssh_host, super::SshConnection::Shared)?;
     let mut remote = remote_serve_command(
+        env,
         caller_machine_id,
         args.orchestrator.as_deref(),
         args.authority,
@@ -130,12 +138,13 @@ pub(crate) fn remote_surface_args(selection: &McpToolsetSelection) -> String {
 /// `orchestrator` is the caller's attribution default for the session it is
 /// opening [ORB-11313]. Unlike the authority it grants nothing.
 pub(crate) fn remote_serve_command(
+    env: &orbit_common::Env,
     caller_machine_id: &str,
     orchestrator: Option<&str>,
     authority: McpSessionAuthority,
 ) -> String {
     let mut command = "orbit mcp serve".to_string();
-    if propagated_authority(authority) == McpSessionAuthority::Operator {
+    if propagated_authority(env, authority) == McpSessionAuthority::Operator {
         command.push_str(" --operator");
     }
     command.push_str(" --remote-caller-machine-id ");
@@ -154,10 +163,11 @@ pub(crate) fn remote_serve_command(
 ///
 /// One chokepoint for both client paths — the v1 proxy and the federated mux —
 /// so neither can forget the agent downgrade.
-fn propagated_authority(requested: McpSessionAuthority) -> McpSessionAuthority {
-    if requested == McpSessionAuthority::Operator
-        && agent_context_declared(&orbit_common::Env::capture())
-    {
+fn propagated_authority(
+    env: &orbit_common::Env,
+    requested: McpSessionAuthority,
+) -> McpSessionAuthority {
+    if requested == McpSessionAuthority::Operator && agent_context_declared(env) {
         tracing::warn!(
             target: "orbit.mcp.remote",
             "this MCP client runs as an agent, so its operator authority is not propagated to \
@@ -186,7 +196,7 @@ pub(super) fn caller_machine_id_at(global_root: Option<&Path>) -> String {
     }
 }
 
-fn local_caller_machine_id() -> String {
-    let global_root = orbit_common::fs::path::global_orbit_dir(&orbit_common::Env::capture()).ok();
+fn local_caller_machine_id(env: &orbit_common::Env) -> String {
+    let global_root = orbit_common::fs::path::global_orbit_dir(env).ok();
     caller_machine_id_at(global_root.as_deref())
 }

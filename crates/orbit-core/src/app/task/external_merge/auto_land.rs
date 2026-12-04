@@ -62,7 +62,7 @@ use super::land::{merge_delivery_pull_request, open_delivery_pull_request};
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::{
-    DeliveryCompletion, TaskJobPort, TaskRecordUpdateParams, TaskRecords, TaskReviewPort,
+    DeliveryCompletion, TaskRecordUpdateParams, TaskRecords, TaskReviewPort, TaskRunReadPort,
     TaskWorkspaceAutoPort,
 };
 
@@ -327,18 +327,15 @@ fn auto_land_one(
             &id,
             TaskRecordUpdateParams {
                 actor: AUTO_LAND_ACTOR.to_string(),
-                append_history: vec![TaskHistoryEntry {
-                    at: chrono::Utc::now(),
-                    by: AUTO_LAND_ACTOR.to_string(),
-                    event: COMPLETION_HELD_EVENT.into(),
-                    note: Some(hold.summary()),
-                    from_status: None,
-                    to_status: None,
-                    operation_id: None,
-                    decision: Some(orbit_types::task::TaskDecision::CompletionHeld(hold)),
-                    surface: None,
-                    caller: None,
-                }],
+                append_history: vec![
+                    TaskHistoryEntry::new(
+                        chrono::Utc::now(),
+                        AUTO_LAND_ACTOR,
+                        COMPLETION_HELD_EVENT,
+                    )
+                    .with_note(Some(hold.summary()))
+                    .with_decision(Some(orbit_types::task::TaskDecision::CompletionHeld(hold))),
+                ],
                 expected_status: Some(vec![TaskStatus::Review]),
                 ..Default::default()
             },

@@ -1,9 +1,10 @@
 //! Dashboard-local projections: the audit event the API serves, built on the
 //! base the CLI shares (`orbit_types::telemetry::audit_event_base_json`), and
-//! the cached [`TaskRiskinessModel`] task reads lend the task app.
+//! the cached riskiness model task reads lend the task app.
 
 use orbit_core::Core;
-use orbit_core::app::codebase::{self, Command, Outcome, TaskRiskinessModel};
+use orbit_core::app::codebase::{self, Command, Outcome};
+use orbit_core::app::task::TaskRiskinessEstimator;
 use orbit_types::telemetry::AuditEvent;
 use orbit_types::telemetry::audit_event_base_json;
 use serde_json::{Value, json};
@@ -32,7 +33,7 @@ pub(crate) fn audit_event_to_json(event: &AuditEvent) -> Value {
 pub(crate) async fn cached_riskiness_model(
     state: &DashboardState,
     runtime: &Arc<Core>,
-) -> Option<Arc<TaskRiskinessModel>> {
+) -> Option<Arc<dyn TaskRiskinessEstimator>> {
     let scan_runtime = Arc::clone(runtime);
     match state
         .riskiness_memo()

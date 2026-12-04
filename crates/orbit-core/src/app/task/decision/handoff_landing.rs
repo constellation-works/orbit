@@ -13,7 +13,7 @@ use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::EXTERNAL_MERGE_SETTLED_EVENT;
 use crate::app::task::{PullRequestMergeAttribution, audited_forge_merge};
-use crate::app::task::{TaskJobPort, TaskRecordUpdateParams, TaskRecords, TaskReviewPort};
+use crate::app::task::{TaskPublicationPort, TaskRecordUpdateParams, TaskRecords, TaskReviewPort};
 use crate::runtime::task_pr_forge::PullRequestMergeOutcome;
 
 /// The audit step an operator's handoff landing decision names; its row's run
@@ -244,21 +244,15 @@ pub(super) fn land_handoff_decision(
     let actor = &resolution.answered_by;
     let mut history = vec![answered];
     if let Some(hold) = hold {
-        history.push(TaskHistoryEntry {
-            at: resolution.answered_at,
-            by: actor.clone(),
-            event: COMPLETION_HELD_EVENT.into(),
-            note: Some(format!(
-                "{}; approved by the answering operator",
-                hold.summary()
-            )),
-            from_status: None,
-            to_status: None,
-            operation_id: Some(request.id.clone()),
-            decision: Some(TaskDecision::CompletionHeld(hold)),
-            surface: None,
-            caller: None,
-        });
+        history.push(
+            TaskHistoryEntry::new(resolution.answered_at, actor.clone(), COMPLETION_HELD_EVENT)
+                .with_note(Some(format!(
+                    "{}; approved by the answering operator",
+                    hold.summary()
+                )))
+                .with_operation_id(Some(request.id.clone()))
+                .with_decision(Some(TaskDecision::CompletionHeld(hold))),
+        );
     }
     let note = format!(
         "settled from pull request #{number}, merged into {} as {merge_commit} by owner decision",

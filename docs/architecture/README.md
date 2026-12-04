@@ -80,8 +80,8 @@ pass in `orbit-core`'s `crates/orbit-core/src/app/routine/`.
   `OrbitToolServer` and the `McpHost` trait (`crates/orbit-mcp/src/lib.rs`);
   `orbit-tools` owns tool definitions and `mcp_rules`
   (`crates/orbit-tools/src/mcp/`), while `orbit-core` owns validation and
-  auditing. `orbit-cmd`'s `mcp_clients` holds the client config-path table
-  that `orbit mcp init` writes. Design: `docs/design/mcp-bridge/`,
+  auditing. `orbit-cmd`'s `mcp_client` holds the client config-path table
+  and the reconciliation that `orbit mcp init` runs to write it. Design: `docs/design/mcp-bridge/`,
   `docs/design/federated-mcp/`.
 - **Dashboard.** `orbit-web` serves the HTTP API and embedded dashboard
   (`serve` / `serve_from_env` in `crates/orbit-web/src/serve.rs`), plus

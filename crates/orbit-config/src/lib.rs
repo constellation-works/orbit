@@ -129,7 +129,7 @@ use std::path::{Path, PathBuf};
 use crew::{auto_effort as crew_auto_effort, pools as crew_pools, task_type as crew_task_type};
 use document::{io as config_io, parse as config_toml, paths as config_document};
 
-pub use alias::deprecated_key_rewrites;
+pub use alias::{WorkerContainmentMode, deprecated_key_rewrites};
 pub use crew_auto_effort::{AUTO_EFFORT_BANDS_KEY, AutoEffortBand, AutoEffortPolicy};
 pub use crew_pools::{
     ComplexityCrewPools, CrewPoolEntry, PurposeCrewPools, TYPE_COMPLEXITY_CREWS_KEY,

@@ -24,7 +24,7 @@
 
 use orbit_common::OrbitError;
 use orbit_common::process::OwnedChild;
-use orbit_exec::{EnvironmentMode, ExecRequest, Sandbox, StdinMode};
+use orbit_exec::StdinMode;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -35,8 +35,9 @@ use std::time::{Duration, Instant};
 
 use super::backend::PluginBackendSpec;
 use super::callback::PluginCallbackSession;
-use super::envelope::{CallSecrets, apply_secret_updates, call_context, plugin_error};
+use super::envelope::{CallSecrets, apply_secret_updates, call_context};
 use super::line_queue::{LineReceiver, MAX_LINE_BYTES, line_queue};
+use super::mcp_result::{manifest_mismatch, tool_result};
 use crate::ToolContext;
 
 /// The MCP revision Orbit's own server speaks, and the one a plugin server
@@ -405,45 +406,13 @@ impl McpBackend {
     /// session key resolved for this caller's context.
     fn spawn(&self, ctx: &ToolContext, cwd: &str) -> Result<McpSession, OrbitError> {
         let cwd = cwd.to_string();
-        let mut environment = self.spec.child_environment(ctx, &cwd, None)?;
-        // The same intersection the session key carries, recorded as the
-        // child's callback ceiling: a session is shared only by callers who
-        // agree on it, so one ceiling describes every caller it serves
-        // [ORB-12801].
-        let mut callback = PluginCallbackSession::mint(
-            &self.spec.global_root,
-            &self.spec.provenance,
-            &self.spec.allowed_tools(ctx),
-        )?;
-        callback.stamp_env(&mut environment);
-        callback.bind_application(ctx.session_context.application.as_deref())?;
-        let request = ExecRequest {
-            program: self.spec.command.to_string_lossy().into_owned(),
-            args: self.spec.args.clone(),
-            current_dir: Some(cwd.clone()),
-            timeout_ms: None,
-            // A piped stdin the session keeps open for its lifetime.
-            stdin_mode: StdinMode::Bytes(Vec::new()),
-            environment_mode: EnvironmentMode::ClearAndSet(environment),
-            debug: false,
-        };
-        let profile = match &ctx.brokered_caller {
-            Some(caller) => self.spec.brokered_sandbox_profile(&ctx.env, caller)?,
-            None => self
-                .spec
-                .sandbox_profile(&ctx.env, ctx.workspace_root.as_deref())?,
-        };
-        callback.bind_spawn_context(ctx, profile.unsandboxed)?;
-        // The decision-channel callbacks read a store no plugin child may
-        // read, so the child reaches them through the spawning host for as
-        // long as the session lives.
-        callback.open_host_route(ctx.orbit_host.as_ref())?;
-        let sandbox = profile.with_callback_session(&callback);
-        sandbox.validate(&request)?;
-        let child = OwnedChild::from_spawned(sandbox.spawn(&request)?);
-        callback.bind_pid(child.pid())?;
+        // A piped stdin the session keeps open for its lifetime.
+        let mut launch =
+            self.spec
+                .prepare_launch(ctx, &cwd, None, None, StdinMode::Bytes(Vec::new()))?;
+        let child = launch.spawn_bound()?;
         let mut session = McpSession::start(child)?;
-        session.callback = Some(callback);
+        session.callback = Some(launch.into_callback());
         session.cancelled = ctx
             .broker_call
             .as_ref()
@@ -735,83 +704,6 @@ pub(crate) fn tools_call_params(
         "name": verb,
         "arguments": input,
         "_meta": { "orbit": call_context(spec, ctx, Some(tool_name), secrets) },
-    })
-}
-
-/// The first disagreement between the manifest and the server, naming the
-/// tool: a manifest tool the server lacks, a server tool the manifest never
-/// declared, or an input schema that differs.
-fn manifest_mismatch(expected: &[McpExpectedTool], advertised: &[Value]) -> Option<String> {
-    for tool in expected {
-        let Some(served) = advertised
-            .iter()
-            .find(|served| served["name"].as_str() == Some(tool.verb.as_str()))
-        else {
-            return Some(format!(
-                "the manifest declares tool '{}' but the server does not serve it",
-                tool.verb
-            ));
-        };
-        if let Some(schema) = &tool.input_schema
-            && served.get("inputSchema") != Some(schema)
-        {
-            return Some(format!(
-                "tool '{}' has a different input schema on the server than in the manifest",
-                tool.verb
-            ));
-        }
-    }
-    for served in advertised {
-        let name = served["name"].as_str().unwrap_or("<unnamed>");
-        if !expected.iter().any(|tool| tool.verb == name) {
-            return Some(format!(
-                "the server serves tool '{name}' which the manifest does not declare"
-            ));
-        }
-    }
-    None
-}
-
-/// Map a `tools/call` result onto the envelope's `output`: an `isError`
-/// result is the tool error, `structuredContent` is the output when present,
-/// otherwise the single text content parsed as JSON, or the raw text.
-pub(crate) fn tool_result(tool_name: &str, response: &Value) -> Result<Value, OrbitError> {
-    let result = &response["result"];
-    let structured = result
-        .get("structuredContent")
-        .filter(|value| !value.is_null());
-    let text = result["content"].as_array().and_then(|items| {
-        let texts: Vec<&str> = items
-            .iter()
-            .filter(|item| item["type"] == "text")
-            .filter_map(|item| item["text"].as_str())
-            .collect();
-        (texts.len() == 1).then(|| texts[0].to_string())
-    });
-    if result["isError"].as_bool().unwrap_or(false) {
-        let text_error = text
-            .as_deref()
-            .and_then(|text| serde_json::from_str::<Value>(text).ok());
-        if let Some(error) = structured
-            .or(text_error.as_ref())
-            .and_then(|value| plugin_error(tool_name, value))
-        {
-            return Err(error);
-        }
-        let message = structured
-            .and_then(|value| value["message"].as_str().map(ToOwned::to_owned))
-            .or(text)
-            .unwrap_or_else(|| "the server reported an error without a message".to_string());
-        return Err(OrbitError::Execution(format!(
-            "plugin tool '{tool_name}' failed: {message}"
-        )));
-    }
-    if let Some(structured) = structured {
-        return Ok(structured.clone());
-    }
-    Ok(match text {
-        Some(text) => serde_json::from_str(&text).unwrap_or(Value::String(text)),
-        None => result["content"].clone(),
     })
 }
 

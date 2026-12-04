@@ -2,9 +2,10 @@
 //! state (merged, closed, blocked, conflict, mergeable and pending).
 
 use orbit_common::OrbitError;
-use orbit_types::workflow::{DeliveryRefusal, PrAutoFixBaseRed, PrAutoFixBlocker};
+use orbit_types::workflow::{DeliveryRefusal, PrAutoFixBlocker};
 use serde_json::json;
 
+use super::base_advance_note::base_advance_note;
 use super::base_refresh::{LandedRefresh, refresh_landed_base};
 use super::conflict::{
     admit_conflict_repair, completion_conflict_error, has_completion_recovery_checkpoint,
@@ -22,16 +23,16 @@ use crate::context::{
 };
 use crate::executor::automation::vcs::checks::{self, CheckReadGap};
 use crate::executor::automation::vcs::operations::BASE_MODIFIED_MERGE_ATTEMPTS;
-use crate::executor::automation::vcs::pr::answers::{
-    PullRequestStatus, ReviewedMergeOutcome, read_pr_status_before,
-};
 use crate::executor::automation::vcs::pr::auto_fix::{
     self, AutoFix, BlockedStopReason, BlockedVerdict, CheckRepair, base_tip_checks,
     blocked_verdict, hold_auto_fix_stop, record_published_repair, repair_failed_checks, stopped,
 };
-use crate::executor::automation::vcs::pr::delivery::{PrMergeState, classify_pr_state};
 use crate::executor::automation::vcs::pr::merge::PermittedMerge;
-use crate::executor::automation::vcs::pr::merge_state::PrMergeBlock;
+use crate::executor::automation::vcs::pr_answers::answers::{
+    PullRequestStatus, ReviewedMergeOutcome, read_pr_status_before,
+};
+use crate::executor::automation::vcs::pr_answers::merge_state::PrMergeBlock;
+use crate::executor::automation::vcs::pr_answers::{PrMergeState, classify_pr_state};
 
 impl<'a, H: ?Sized> PollDriver<'a, H> {
     fn watched(&self, outcome: serde_json::Value) -> DispatchFlow {
@@ -237,10 +238,13 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
         let scope = &self.scope;
         let pr_number = scope.pr_number;
         let Some(auto_fix) = scope.auto_fix.filter(|_| is_blocked_merge_state(&status)) else {
-            let diagnosis = self
-                .pin
-                .base_advance_note(&scope.host.process_env(), scope.input, scope.workspace_path)
-                .unwrap_or_default();
+            let diagnosis = base_advance_note(
+                &self.pin,
+                &scope.host.process_env(),
+                scope.input,
+                scope.workspace_path,
+            )
+            .unwrap_or_default();
             let message = format!(
                 "pr_complete: pull request #{pr_number} cannot be merged ({reason}); \
                      branch protection or required reviews are unsatisfied and this run does \
@@ -317,15 +321,11 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
                 ));
             }
         };
-        if let Some(record) = base_evidence
-            .as_ref()
-            .and_then(PrAutoFixBaseRed::from_base_tip_evidence)
+        if let Some(evidence) = &base_evidence
+            && let Some(record) = evidence.red_record()
         {
             auto_fix::record_base_red(scope.host, auto_fix, &record)?;
-            return Ok(DispatchFlow::WaitPoll(Some(format!(
-                "base_red: required failures also fail on current base {}, so no repair agent runs",
-                json!(record.landed_base)
-            ))));
+            return Ok(DispatchFlow::WaitPoll(Some(evidence.base_red_reason())));
         }
         if !self.refresh.landed_attempted
             && let Some(evidence) = base_evidence

@@ -34,7 +34,19 @@ impl BelowFiles {
         let empty = empty_document();
         let path = Path::new("<built-in defaults>");
         let admit = |env_default: Option<&str>| {
-            ConfigSnapshot::admit_with_env(&empty, path, crews, env_default, false).ok()
+            ConfigSnapshot::admit(
+                &empty,
+                path,
+                crews,
+                env_default,
+                crate::registry::AdmissionOptions {
+                    require_default_crew: false,
+                    auto_memory_threshold:
+                        crate::registry::AutoConcurrencyMemoryThreshold::EffectiveLayer,
+                    scope: crate::registry::AdmissionScope::Layered,
+                },
+            )
+            .ok()
         };
         let environment_default_crew = env_default
             .and_then(|provider| admit(Some(provider)))

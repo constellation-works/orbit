@@ -1,4 +1,4 @@
-// Config tab: grouped effective settings, provenance, and inline editing
+// Config tab: grouped effective settings, provenance, and crew editing
 // [ORB-12724].
 //
 // Everything structural comes from the API: sections, their order and blurbs,
@@ -6,16 +6,16 @@
 // No key name, section name, or enum option is written here, so a key added,
 // retired, or re-typed in `orbit-config` changes this tab without a JS edit.
 //
-// Each row saves on its own — there is no pending-changes gate. A save writes
-// one key to one file and re-renders that row from the response, so provenance
-// after the write is the server's answer, never a local guess.
+// Each save writes one key or crew to one file and re-reads the view, so
+// provenance after the write is the server's answer, never a local guess.
 //
 // Topic pages (Workflow, Execution, Review, Machine, Other) live in
-// config-topics.js and the blocks every page shares in settings-ui.js; this
-// module owns the tab, Crews and the throttle panel.
+// config-topics.js, which also owns the key edit drawer every key opens
+// (throttle keys included), and the blocks every page shares in settings-ui.js;
+// this module owns the tab, Crews and the throttle panel.
 
 import { captureFocus, captureWorkspaceVisit, el, fetchJson, formatDateTime, getWorkspace, hostWriteRefusal, isAggregateView, onWorkspaceChange, renderPanelPlaceholder, requestJson, requestPanel, teardownNode } from './common.js';
-import { renderExecution, renderMachine, renderOther, renderReview, renderWorkflow, resetTopics, topicDrawerOpen, workspacePolicyMissing } from './config-topics.js';
+import { display, openDrawer, renderExecution, renderMachine, renderOther, renderReview, renderWorkflow, resetTopics, topicDrawerOpen, topicOf, workspacePolicyMissing } from './config-topics.js';
 import { fetchHostResourcePayload, hostReading, hostVerdict, onHostResources } from './host-resources.js';
 import { renderSettingsBar, settingsEditButton, settingsKeyName, settingsRow, settingsRowSource, settingsSearchField, settingsSection, settingsSource, settingsSourceIsSet } from './settings-ui.js';
 
@@ -185,7 +185,7 @@ function renderPanels(payload, body) {
     const crews = crewsPanel(payload);
     body.appendChild(crews.panel);
     bar = { lead: crews.lead, actions: [editable(payload) ? addCrewButton() : null] };
-  } else if (activeSubtab === "machine") bar = renderMachine(body, payload, ctx, systemPanel(payload));
+  } else if (activeSubtab === "machine") bar = renderMachine(body, payload, ctx, systemPanel(payload, ctx));
   else if (activeSubtab === "execution") bar = renderExecution(body, payload, ctx);
   else if (activeSubtab === "review") bar = renderReview(body, payload, ctx);
   else if (activeSubtab === "other") bar = renderOther(body, payload, ctx);
@@ -231,13 +231,6 @@ function viewContext(payload) {
   };
 }
 
-function displayValue(value) {
-  if (value == null) return NO_VALUE;
-  if (Array.isArray(value)) return value.length ? value.join(" ") : EMPTY_ARRAY;
-  if (typeof value === "string") return value === "" ? '""' : value;
-  return String(value);
-}
-
 // ----------------------------------------------------------------- editing
 
 /// An edit session. `draft` holds what the operator typed, field by field, so
@@ -248,17 +241,11 @@ function displayValue(value) {
 /// operator authority ends it.
 function startEdit(next) {
   if (!editable(lastPayload)) return;
-  if (next.kind === "key" && !keySettable(next.key, lastPayload)) return;
   editing = { ...next, error: null, pending: false, draft: {}, visit: captureWorkspaceVisit() };
   if (lastPayload) render(lastPayload);
   // The control that opened the editor is gone; land in the editor's first field.
   const field = $("config-body")?.querySelector(".config-editor input, .config-editor select, .config-editor textarea");
   if (field && typeof field.focus === "function") field.focus();
-}
-
-function keySettable(key, payload) {
-  const row = (payload?.sections || []).flatMap((section) => section.keys || []).find((entry) => entry.key === key);
-  return row?.settable !== false;
 }
 
 function cancelEdit() {
@@ -276,7 +263,7 @@ function focusEditAffordance(session) {
     $("config-controls")?.querySelector(".config-add-crew")?.focus();
     return;
   }
-  const key = session.kind === "crew" ? `crews.${session.name}` : session.key;
+  const key = `crews.${session.name}`;
   const rows = $("config-body")?.querySelectorAll("[data-key]") || [];
   for (const row of rows) {
     if (row.dataset.key !== key) continue;
@@ -306,48 +293,10 @@ function writeScope() {
   return (SUBTAB_SOURCES[activeSubtab] || SUBTAB_SOURCES.workflow).scope || "workspace";
 }
 
-function pendingError(node, key) {
-  if (!editing || editing.error == null) return null;
-  if (editing.kind === "key" && editing.key !== key) return null;
-  if (editing.kind === "crew" && `crews.${editing.name}` !== key) return null;
-  return el("div", { class: "config-row-error", text: editing.error });
-}
-
-function keyEditor(row, payload, node) {
-  const input = valueInput(row, editing.draft);
-  const target = writeScope() === "global" ? payload?.layers?.global?.path : payload?.layers?.workspace?.path;
-  const editor = el("div", { class: "config-editor" }, [
-    el("div", { class: "config-editor-head" }, [
-      el("span", { class: "config-key mono", text: row.key }),
-      el("span", {
-        class: "config-note",
-        text: `Was ${displayValue(row.value)} (${row.state === "set" ? row.source?.layer : row.state})`,
-      }),
-    ]),
-    input.node,
-    el("div", { class: "config-editor-foot" }, [
-      el("span", {
-        class: "config-note",
-        text: `Writes ${writeScope()}: ${target || "config.toml"}`,
-      }),
-      el("span", { class: "config-editor-actions" }, [
-        saveButton(() => submitKey(row, input.read())),
-        cancelButton(),
-        row.state === "set"
-          ? clearButton(() => submitKeyClear(row))
-          : null,
-      ]),
-    ]),
-    editing.error ? el("div", { class: "config-row-error", text: editing.error }) : null,
-    ...initChoices(payload, (init) => submitKey(row, input.read(), init)),
-  ]);
-  return cancelOnEscape(editor);
-}
-
 /// The fail-closed first write: when the workspace has no policy yet,
 /// the refusal is shown with the same two explicit choices `orbit config set`
 /// offers, rather than a silent file creation.
-function initChoices(payload, retry) {
+function crewInitChoices(payload, retry) {
   if (!editing?.error || !workspacePolicyMissing(payload) || writeScope() !== "workspace") {
     return [];
   }
@@ -368,10 +317,6 @@ function saveButton(onClick) {
 
 function cancelButton() {
   return actionButton("Cancel", cancelEdit, "ghost");
-}
-
-function clearButton(onClick) {
-  return actionButton("Clear", onClick, "ghost");
 }
 
 function actionButton(label, onClick, kind = "") {
@@ -398,58 +343,9 @@ function bindDraft(input, prop, draft, field, initial) {
   return sync;
 }
 
-/// An editor typed by the registry: a choice list for an enum key, a toggle
-/// for a bool, a number field for an integer, a chip list for an array, and a
-/// text field otherwise.
-function valueInput(row, draft) {
-  const options = row.options || [];
-  if (options.length) {
-    const select = el("select", { class: "settings-input mono" });
-    for (const option of options) {
-      const node = el("option", { text: option });
-      node.value = option;
-      select.appendChild(node);
-    }
-    const current = options.includes(row.value) ? row.value : options[0];
-    const sync = bindDraft(select, "value", draft, "value", current);
-    select.addEventListener("change", sync);
-    return { node: select, read: () => (sync(), select.value) };
-  }
-  if (row.value_type === "bool") {
-    const label = el("label", { class: "config-toggle" });
-    const input = el("input", {});
-    input.type = "checkbox";
-    const sync = bindDraft(input, "checked", draft, "value", row.value === true);
-    label.appendChild(input);
-    label.appendChild(el("span", { class: "mono", text: "true / false" }));
-    return { node: label, read: () => (sync(), input.checked) };
-  }
-  if (row.value_type === "integer") {
-    const input = el("input", { class: "settings-input mono" });
-    input.type = "number";
-    // The key's declared range bounds the field [ORB-22809].
-    if (row.allowed?.kind === "range") {
-      if (row.allowed.min != null) input.min = String(row.allowed.min);
-      if (row.allowed.max != null) input.max = String(row.allowed.max);
-    }
-    const sync = bindDraft(input, "value", draft, "value", row.value == null ? "" : String(row.value));
-    return {
-      node: input,
-      read: () => (sync(), input.value.trim() === "" ? null : Number(input.value)),
-    };
-  }
-  if (String(row.value_type || "").startsWith("array")) {
-    return chipListInput(Array.isArray(row.value) ? row.value : [], draft, "value");
-  }
-  const input = el("input", { class: "settings-input mono" });
-  input.type = "text";
-  const sync = bindDraft(input, "value", draft, "value", row.value == null ? "" : String(row.value));
-  return { node: input, read: () => (sync(), input.value) };
-}
-
 /// The chip list's draft is its entries plus the half-typed entry, so both
 /// survive a re-render.
-function chipListInput(initial, draft, field) {
+function crewChipList(initial, draft, field) {
   if (!Object.hasOwn(draft, field)) draft[field] = { entries: [...initial], pending: "" };
   const state = draft[field];
   const entries = state.entries;
@@ -500,33 +396,6 @@ function chipListInput(initial, draft, field) {
       return pending ? [...entries, pending] : [...entries];
     },
   };
-}
-
-async function submitKey(row, value, init) {
-  await submitConfigMutation(
-    (visit) =>
-      requestJson(`/api/config/keys/${encodeURIComponent(row.key)}`, "PUT", {
-        value,
-        scope: writeScope(),
-        ...(init ? { init } : {}),
-      }, visit),
-    undefined,
-    `Saved ${row.key}`,
-  );
-}
-
-async function submitKeyClear(row) {
-  await submitConfigMutation(
-    (visit) =>
-      requestJson(
-        `/api/config/keys/${encodeURIComponent(row.key)}?scope=${encodeURIComponent(writeScope())}`,
-        "DELETE",
-        undefined,
-        visit,
-      ),
-    undefined,
-    `Cleared ${row.key}`,
-  );
 }
 
 /// One save: apply, then re-read the view so the row shows the provenance the
@@ -626,7 +495,7 @@ function throttleRows(payload) {
 
 const VERDICT_LABELS = { open: "Open", held: "Held", disabled: "Disabled", unknown: "Unknown" };
 
-function systemPanel(payload) {
+function systemPanel(payload, ctx) {
   const rows = throttleRows(payload);
   const host = payload.host;
   const verdict = hostVerdict(host);
@@ -645,14 +514,12 @@ function systemPanel(payload) {
   }
   const enabled = rows[`${THROTTLE_PREFIX}enabled`];
   if (enabled) {
-    body.appendChild(throttleEnabledRow(enabled, payload));
-    const editor = openEditor(enabled, payload);
-    if (editor) body.appendChild(editor);
+    body.appendChild(throttleEnabledRow(enabled, payload, ctx));
   }
   const table = el("div", { class: "settings-table", role: "table", "aria-label": "Resource throttle marks" });
   table.appendChild(el("div", { class: "settings-table-row col-head", role: "row" },
     ["Resource", "Live", "Throttle at", "Resume below"].map((text) => el("div", { text, role: "columnheader" }))));
-  for (const resource of throttleResources(host)) table.append(...systemResource(resource, rows, payload, host));
+  for (const resource of throttleResources(host)) table.append(systemResource(resource, rows, payload, host, ctx));
   body.appendChild(table);
   return section;
 }
@@ -668,17 +535,17 @@ function verdictDetail(host, verdict) {
 }
 
 /// `enabled` reads like any other key row; its inline editor opens under it.
-function throttleEnabledRow(row, payload) {
+function throttleEnabledRow(row, payload, ctx) {
   const override = payload.workspace_overrides?.[row.key];
   const node = settingsRow({
     name: settingsKeyName(row.key, { prefix: THROTTLE_PREFIX, description: "New work is held while a resource stays at its throttle-at mark." }),
     value: [
-      el("div", { class: "settings-value", text: displayValue(row.value) }),
-      override ? el("div", { class: "settings-meta", title: overrideTitle(row, override) }, ["Workspace: ", el("span", { class: "mono", text: displayValue(override.value) })]) : null,
+      el("div", { class: "settings-value", text: display(row.value) }),
+      override ? el("div", { class: "settings-meta", title: overrideTitle(row, override) }, ["Workspace: ", el("span", { class: "mono", text: display(override.value) })]) : null,
     ],
     source: settingsRowSource(row),
     action: editable(payload)
-      ? el("div", { class: "settings-act" }, [settingsEditButton(() => startEdit({ kind: "key", key: row.key }), `Edit ${row.key}`)])
+      ? el("div", { class: "settings-act" }, [settingsEditButton(() => editThrottleKey(row, ctx), `Edit ${row.key}`)])
       : null,
   });
   if (override) node.classList.add("overridden");
@@ -687,30 +554,27 @@ function throttleEnabledRow(row, payload) {
 }
 
 function overrideTitle(row, override) {
-  return `The workspace file sets ${row.key} to ${displayValue(override.value)}; that value wins for this workspace's runtimes. The global value shown here applies to this host's topbar and admission.`;
+  return `The workspace file sets ${row.key} to ${display(override.value)}; that value wins for this workspace's runtimes. The global value shown here applies to this host's topbar and admission.`;
 }
 
-/// The open editor for `row`, or null; it sits under the row it belongs to.
-function openEditor(row, payload) {
-  if (!editable(payload) || !row || !editing || editing.kind !== "key" || editing.key !== row.key) return null;
-  const node = el("div", { class: "config-row editing" });
-  node.dataset.key = row.key;
-  node.appendChild(keyEditor(row, payload, node));
-  return node;
+/// The Machine page edits throttle keys in the global file; workspace values
+/// can still override them for that workspace.
+function editThrottleKey(row, ctx) {
+  openDrawer(row, ctx, true);
 }
 
 function describePressure(pressure) {
   return `${pressure.resource} ${Math.round(pressure.percent)}% ≥ ${pressure.high_percent}% since ${formatDateTime(pressure.since)}`;
 }
 
-/// One resource: its table row, then the open editor of either mark.
-function systemResource(resource, rows, payload, host) {
+/// One resource: its table row.
+function systemResource(resource, rows, payload, host, ctx) {
   const reading = hostReading(host, resource);
   const high = rows[`${THROTTLE_PREFIX}${resource}_high_percent`];
   const resume = rows[`${THROTTLE_PREFIX}${resource}_resume_percent`];
   const fixed = FIXED_THROTTLE_MARKS[resource];
   const markCell = (row, index) => {
-    if (row) return systemValueCell(row, payload, `Edit ${resource} ${index ? "resume-below" : "throttle-at"} mark`);
+    if (row) return systemValueCell(row, payload, `Edit ${resource} ${index ? "resume-below" : "throttle-at"} mark`, ctx);
     return el("div", { class: "settings-table-cell", role: "cell" }, [
       el("span", { class: "settings-value", text: fixed ? String(fixed[index]) : NO_VALUE }),
       fixed ? el("span", { class: "settings-table-note", text: "fixed" }) : null,
@@ -727,18 +591,18 @@ function systemResource(resource, rows, payload, host) {
     markCell(resume, 1),
   ]);
   node.dataset.resource = resource;
-  return [node, ...[high, resume].map((row) => openEditor(row, payload)).filter(Boolean)];
+  return node;
 }
 
 /// One mark: its value, its source where it is not the default, a note when
 /// the workspace file overrides it, and the edit pencil.
-function systemValueCell(row, payload, editLabel) {
+function systemValueCell(row, payload, editLabel, ctx) {
   const override = payload.workspace_overrides?.[row.key];
   const cell = el("div", { class: `settings-table-cell${override ? " overridden" : ""}`, role: "cell" }, [
-    el("span", { class: "settings-value", text: displayValue(row.value) }),
+    el("span", { class: "settings-value", text: display(row.value) }),
     row.state === "set" ? settingsRowSource(row) : null,
-    override ? el("span", { class: "settings-table-note", text: `Workspace ${displayValue(override.value)}`, title: overrideTitle(row, override) }) : null,
-    editable(payload) ? settingsEditButton(() => startEdit({ kind: "key", key: row.key }), editLabel, { icon: true }) : null,
+    override ? el("span", { class: "settings-table-note", text: `Workspace ${display(override.value)}`, title: overrideTitle(row, override) }) : null,
+    editable(payload) ? settingsEditButton(() => editThrottleKey(row, ctx), editLabel, { icon: true }) : null,
   ]);
   cell.dataset.key = row.key;
   return cell;
@@ -913,7 +777,8 @@ function crewRow(crew, payload) {
   const usedBy = el("span", { class: "config-crew-usage" }, referenced.length
     ? referenced.map((reference) => {
         const isKey = reference.includes(".");
-        const page = reference.includes("review") ? "review" : "workflow";
+        const topic = topicOf(reference);
+        const page = topic === "housekeeping" ? "other" : topic;
         const node = isKey ? el("a", { class: "config-crew-use", text: reference }) : el("span", { class: "config-crew-use", text: reference });
         if (isKey) node.href = `#config/${page}`;
         return node;
@@ -935,8 +800,6 @@ function crewRow(crew, payload) {
   ])));
   node.appendChild(cells);
   node.appendChild(crewDetailToggle(node, crew.name));
-  const error = pendingError(node, `crews.${crew.name}`);
-  if (error) node.appendChild(error);
   return node;
 }
 
@@ -971,7 +834,7 @@ function crewEnvLine(env) {
 }
 
 function displayCrewValue(value) {
-  return value == null || value === "" ? EMPTY_ARRAY : displayValue(value);
+  return value == null || value === "" ? EMPTY_ARRAY : display(value);
 }
 
 // [ORB-14698] The crew's tightest live usage window on this host: how much of
@@ -1052,7 +915,7 @@ function crewEditor(crew, payload, isNew) {
       continue;
     }
     if (field === "tags") {
-      const list = chipListInput(Array.isArray(current) ? current : [], draft, field);
+      const list = crewChipList(Array.isArray(current) ? current : [], draft, field);
       rows.push(fieldRow(field, list.node));
       fields[field] = list.read;
       continue;
@@ -1069,7 +932,7 @@ function crewEditor(crew, payload, isNew) {
         continue;
       }
       // An unchanged list is omitted so saving another field never rewrites it.
-      const list = chipListInput(was, draft, field);
+      const list = crewChipList(was, draft, field);
       rows.push(fieldRow(field, list.node));
       fields[field] = () => {
         const next = list.read();
@@ -1101,7 +964,7 @@ function crewEditor(crew, payload, isNew) {
       ]),
     ]),
     editing.error ? el("div", { class: "config-row-error", text: editing.error }) : null,
-    ...initChoices(payload, (init) => submitCrew(crew, fields, isNew, init)),
+    ...crewInitChoices(payload, (init) => submitCrew(crew, fields, isNew, init)),
   ]);
   return cancelOnEscape(editor);
 }
@@ -1153,5 +1016,3 @@ async function submitCrewDelete(crew) {
     `Deleted crew ${crew.name}`,
   );
 }
-
-// --------------------------------------------------------------- key table

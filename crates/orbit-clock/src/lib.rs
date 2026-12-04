@@ -18,16 +18,19 @@
 #![cfg_attr(test, allow(clippy::expect_used, clippy::unwrap_used))]
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
+mod cadence;
 mod clock_settings;
 mod converge;
 mod enable;
 mod inspect;
 mod install;
 mod manager;
+mod path;
 mod program;
 mod settings;
 mod status;
 
+pub use cadence::set_clock_cadence;
 pub use converge::{
     ClockUnitConvergence, ClockUnitDrift, ClockUnitReload, ClockUnitRewrite,
     clock_unit_drift_warning, converge_clock_unit,
@@ -36,10 +39,10 @@ pub use enable::set_clock_enabled;
 pub use inspect::{
     ClockUnitInspection, ClockUnitVerdict, RunningBinary, inspect_clock_unit, probe_program_version,
 };
-pub use install::{ClockInstallReport, install_clock, sweep_log_path};
+pub use install::{ClockInstallReport, install_clock};
+pub use path::{LAUNCHD_LABEL, SYSTEMD_UNIT, sweep_log_path};
 pub use settings::{
-    ClockSettings, DEFAULT_CLOCK_CADENCE_SECONDS, LAUNCHD_LABEL, SYSTEMD_UNIT, load_clock_settings,
-    save_clock_settings, set_clock_cadence,
+    ClockSettings, DEFAULT_CLOCK_CADENCE_SECONDS, load_clock_settings, save_clock_settings,
 };
 pub use status::{ClockHealth, ClockStatus, clock_status, doctor_clock_not_running_issue};
 

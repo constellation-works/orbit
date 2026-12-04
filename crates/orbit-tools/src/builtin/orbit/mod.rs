@@ -1,14 +1,7 @@
-mod agents;
 mod auto_task;
-mod automation;
-mod codebase;
 pub mod command;
 mod decision;
 mod domain_control;
-pub mod drain;
-mod evolution;
-mod experiment;
-mod memory;
 mod notice;
 pub mod operation;
 pub mod pipeline;
@@ -16,7 +9,6 @@ mod resident;
 pub mod search;
 pub mod task;
 mod workflow;
-pub mod workspace_claim;
 
 mod dispatch;
 mod identity;

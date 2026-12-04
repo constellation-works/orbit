@@ -9,7 +9,7 @@ use crate::app::experiment;
 use crate::application::tag_instructions::TagInstructionFailure;
 use crate::runtime::engine::paths::codex_workspace_write_writable_dirs;
 
-pub(super) fn agent_provider_config(
+pub(in crate::adapter::engine_host) fn agent_provider_config(
     runtime: &OrbitRuntime,
 ) -> std::collections::HashMap<String, String> {
     let mut config = std::collections::HashMap::new();

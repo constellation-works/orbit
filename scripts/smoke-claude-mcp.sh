@@ -9,8 +9,11 @@
 # row from another client, an older row, or a failed call does not qualify.
 set -euo pipefail
 
+# Resolve before the cd: a relative $0 is relative to the caller's cwd.
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
+source "$SCRIPT_DIR/smoke-claude-mcp-audit.sh"
 
 if [[ ! -f .mcp.json ]]; then
   echo "FAIL: .mcp.json not found in $REPO_ROOT — run 'orbit workspace init --mcp' first" >&2
@@ -36,12 +39,12 @@ export ORBIT_SMOKE_OBSERVED="$observed"
 export ORBIT_SMOKE_COMMAND_STATUS="$observed.status"
 trap 'python3 -c "from pathlib import Path; import sys; [Path(name).unlink(missing_ok=True) for name in sys.argv[1:]]" "$observed" "$ORBIT_SMOKE_COMMAND_STATUS"' EXIT
 
-before_id=$(sqlite3 "$DB" "SELECT COALESCE(MAX(id), 0) FROM audit_events;")
+before_id=$(smoke_audit_before_id "$DB")
 echo "baseline audit max id: $before_id (attributing only orbit.task.list rows after it, bound to this invocation)"
 
 prompt='Use the Orbit MCP server to call orbit.task.list with input {"limit": 3}. Use its MCP tool, not Bash or the orbit CLI. After it returns, reply with a one-line summary: "tasks_returned=<N>" where N is the count of items in the result.'
 
-helper="$(cd "$(dirname "$0")" && pwd)/smoke-claude-mcp-invoke.py"
+helper="$SCRIPT_DIR/smoke-claude-mcp-invoke.py"
 echo "--- invoking claude (this will hit the API and may take ~30-60s) ---"
 set +e
 out=$(python3 "$helper" -- claude -p \
@@ -67,21 +70,14 @@ if [[ "$rc" -ne 0 ]]; then
   exit 1
 fi
 
-# An empty observation is a real answer. Do not emit SQL `IN ()`.
-pids="$(grep -E '^[0-9]+$' "$observed" | sort -u | paste -sd, - || true)"
-if [[ -z "$pids" ]]; then
-  delta=0
-else
-  delta=$(sqlite3 "$DB" "SELECT count(*) FROM audit_events WHERE id > $before_id AND subcommand='run-mcp' AND tool_name='orbit.task.list' AND status='success' AND exit_code=0 AND pid IN ($pids);")
-fi
+pids=$(smoke_audit_read_pids "$observed")
+delta=$(smoke_audit_count "$DB" "$before_id" "$pids")
 echo "--- audit delta: $delta new invocation-bound orbit.task.list rows after id $before_id ---"
 
 if [[ "$delta" -gt 0 ]]; then
   echo "--- new rows ---"
-  sqlite3 -header -column "$DB" \
-    "SELECT timestamp, tool_name, status, exit_code, pid FROM audit_events
-     WHERE id > $before_id AND subcommand='run-mcp' AND tool_name='orbit.task.list' AND status='success' AND exit_code=0 AND pid IN ($pids)
-     ORDER BY id DESC LIMIT $delta;"
+  smoke_audit_display "$DB" "$before_id" "$pids" \
+    "timestamp, tool_name, status, exit_code, pid" "$delta"
   echo "PASS: claude reached orbit MCP server through the new args"
   exit 0
 fi

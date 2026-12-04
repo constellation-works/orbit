@@ -21,6 +21,8 @@ use orbit_common::Env;
 use std::ffi::OsStr;
 use std::io::IsTerminal;
 
+use super::wrap::{display_width, wrap_prose_lines};
+
 /// The value of the global `--format` argument, and of `ORBIT_FORMAT`.
 ///
 /// `auto` is a request to decide from the sink; the other values name a
@@ -195,9 +197,6 @@ impl OutputSink {
     /// pipes and terminals with no known width retain the original bytes.
     /// Words wider than an entire line are split only when necessary to fit.
     pub(crate) fn wrap_prose<'a>(&self, text: &'a str) -> std::borrow::Cow<'a, str> {
-        use comfy_table::{Cell, ColumnConstraint, ContentArrangement, Table, Width, presets};
-        use unicode_width::UnicodeWidthStr;
-
         if !self.is_tty || self.mode != OutputMode::Table || self.width == 0 {
             return std::borrow::Cow::Borrowed(text);
         }
@@ -213,20 +212,11 @@ impl OutputSink {
             if indent > 0
                 && content
                     .split_whitespace()
-                    .any(|word| word.width() > width - indent)
+                    .any(|word| display_width(word) > width - indent)
             {
                 (prefix, content, indent) = ("", line, 0);
             }
-            let mut prose = Table::new();
-            prose.load_style(presets::NOTHING);
-            prose.force_no_tty();
-            prose.set_content_arrangement(ContentArrangement::Disabled);
-            prose.add_row(vec![Cell::new(content)]);
-            if let Some(column) = prose.column_mut(0) {
-                column.set_padding((indent as u16, 0));
-                column.set_constraint(ColumnConstraint::Absolute(Width::Fixed(self.width)));
-            }
-            let mut lines = prose.lines().map(|line| line.trim_end().to_string());
+            let mut lines = wrap_prose_lines(content, width, indent).into_iter();
             let Some(first) = lines.next() else {
                 return line.to_string();
             };

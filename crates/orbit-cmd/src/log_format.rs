@@ -259,8 +259,7 @@ pub fn resolve_log_path(override_path: Option<&Path>, env: &Env) -> Result<PathB
     {
         return Ok(PathBuf::from(path));
     }
-    orbit_common::observability::logging::global_jsonl_log_path(
-        &orbit_core::app::host::composition_env(),
-    )
-    .map_err(|err| OrbitError::InvalidInput(format!("cannot resolve global JSONL log path: {err}")))
+    orbit_common::observability::logging::global_jsonl_log_path(env).map_err(|err| {
+        OrbitError::InvalidInput(format!("cannot resolve global JSONL log path: {err}"))
+    })
 }

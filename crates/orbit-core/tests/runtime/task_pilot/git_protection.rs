@@ -3,7 +3,7 @@ use orbit_types::resource::ExecutorResource;
 use orbit_types::task::TaskComplexity;
 use orbit_types::workflow::GIT_OBJECT_LINK_ESCAPE_ERROR_CODE;
 use orbit_types::workflow::activity_job::{V2AuditEvent, V2AuditEventKind};
-use orbit_types::workflow::{ChildDispatch, ExecutorDef, ExecutorSandboxKind, JobRun};
+use orbit_types::workflow::{ChildDispatch, ExecutorSandboxKind, JobRun};
 use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::Path;
@@ -69,12 +69,7 @@ fn git_object_link_escape_holds_the_pilot_until_the_operator_repairs_it() {
     executor.spec.allow_fallback = true;
     workspace
         .runtime
-        .upsert_executor_def(&ExecutorDef::from_resource_spec(
-            executor.metadata.name,
-            executor.spec,
-            None,
-            None,
-        ))
+        .upsert_executor_def(&executor.spec.into_executor_def(executor.metadata.name))
         .unwrap();
 
     let run_worker = |run_id: &str| {

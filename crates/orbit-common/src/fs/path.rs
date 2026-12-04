@@ -12,6 +12,44 @@ pub use crate::env_vars::ORBIT_SCRATCH_DIR as ORBIT_SCRATCH_DIR_ENV;
 /// Runtime storage and both sandbox boundaries use this same directory.
 pub const APPLICATION_CONSENT_WITNESS_DIR: &str = "state/application-consents";
 
+/// Whether `path` names an executable regular file.
+///
+/// On Unix this follows symbolic links and returns true when the target is a
+/// regular file with any owner, group or other execute bit (`0o111`) set. It
+/// does not check whether the current user may run the file. A path whose
+/// metadata cannot be read is not executable.
+///
+/// Non-Unix targets have no execute bit, so this falls back to
+/// [`Path::is_file`]: any regular file counts, with no check for an
+/// executable extension.
+pub fn is_executable_file(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        std::fs::metadata(path)
+            .is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
+    }
+
+    #[cfg(not(unix))]
+    {
+        path.is_file()
+    }
+}
+
+/// Find the first executable `program` in a colon-separated PATH value.
+///
+/// Each non-empty entry is joined with `program` and tested with
+/// [`is_executable_file`], so the Unix execute-bit check and the non-Unix
+/// regular-file fallback both apply. Empty entries are skipped, and no suffix
+/// is added to `program`.
+pub fn find_in_colon_path(program: &str, path: &str) -> Option<PathBuf> {
+    path.split(':')
+        .filter(|entry| !entry.is_empty())
+        .map(|entry| Path::new(entry).join(program))
+        .find(|candidate| is_executable_file(candidate))
+}
+
 /// The directory that holds `path`, with the empty parent of a bare relative
 /// name (`state.json`) read as the current directory (`.`), as an atomic write
 /// target does. `None` for a path with no parent, such as a root.

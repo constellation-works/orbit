@@ -106,6 +106,7 @@ use completion::{
     empty_requirements_still_bind_completion_policy,
     managed_sync_recovery_refuses_unproven_or_changed_evidence,
     moved_base_and_empty_requirements_retry_unchanged_completion,
+    recovered_prepared_base_requires_certified_sync,
     refreshed_preparation_retry_admits_unchanged_and_refuses_drift,
     refused_receipts_stop_before_agent_or_republication,
     repeated_observation_failure_holds_after_one_retry,
@@ -146,6 +147,8 @@ use replay::lost_spawn_reply_reconciles_the_reserved_run_after_older_retries;
 use unresumable_requeue::{
     candidate_resume_identity_refusals_name_their_predicate,
     requeue_refuses_a_publication_candidate_resume_would_refuse,
+    requeue_refuses_a_push_with_no_pr_open_checkpoint,
+    requeue_reports_unreadable_source_definition,
 };
 
 fn cancelled_candidate_requires_explicit_intent_and_continues_same_branch() {
@@ -973,6 +976,8 @@ crate::scenario_table!(
 crate::scenario_table!(
     cancelled_source_repair_scenarios_02,
     requeue_refuses_a_publication_candidate_resume_would_refuse,
+    requeue_refuses_a_push_with_no_pr_open_checkpoint,
+    requeue_reports_unreadable_source_definition,
     candidate_resume_identity_refusals_name_their_predicate,
     system_crew_redraws_keep_the_preserved_publication_adoptable,
 );
@@ -1062,6 +1067,7 @@ crate::scenario_table!(
 crate::scenario_table!(
     published_completion_scenarios_retry,
     managed_sync_recovery_refuses_unproven_or_changed_evidence,
+    recovered_prepared_base_requires_certified_sync,
     repeated_observation_failure_holds_after_one_retry,
     refreshed_preparation_retry_admits_unchanged_and_refuses_drift,
     changed_base_gets_fresh_native_validation,

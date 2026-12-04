@@ -13,14 +13,15 @@
 //! expiry and revocation testable without freezing wall-clock time.
 
 use chrono::NaiveDate;
-use orbit_types::identity::lower_hex;
 use rsa::RsaPublicKey;
 use rsa::pkcs1v15::{Signature as RsaSignature, VerifyingKey};
 use rsa::pkcs8::DecodePublicKey;
 use rsa::signature::Verifier;
-use sha2::{Digest, Sha256};
+use sha2::Sha256;
 
 use crate::OrbitError;
+
+pub use orbit_types::identity::sha256_hex;
 
 /// Name of the checksum manifest published with every Orbit release.
 pub const RELEASE_CHECKSUMS_FILENAME: &str = "orbit-checksums.txt";
@@ -70,11 +71,6 @@ pub struct TrustedReleaseKey {
     pub revoked_at: Option<&'static str>,
     /// PKCS#8 SubjectPublicKeyInfo PEM block.
     pub public_key_pem: &'static str,
-}
-
-/// Lowercase hex SHA-256 of `bytes`.
-pub fn sha256_hex(bytes: &[u8]) -> String {
-    lower_hex(Sha256::digest(bytes))
 }
 
 /// Normalize a user- or manifest-supplied digest to lowercase hex, rejecting

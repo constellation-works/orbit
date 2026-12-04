@@ -2,8 +2,10 @@
 //! variables a grant's `env_pass` names reach the script, a granted name
 //! the job's process lacks stays unset and is recorded, and a passed value
 //! the script prints is redacted from the captured log, the step output, the
-//! `script_execution` audit entry and the run view `orbit run show` reads. A
-//! manifest asking for more network than its grant refuses before spawn.
+//! `script_execution` audit entry and the run view `orbit run show` reads. The
+//! recorded argv masks a passed value whole, even where an argv pattern matches
+//! only part of it. A manifest asking for more network than its grant refuses
+//! before spawn.
 //!
 //! The env cases run in a child process that holds the fixture variables,
 //! so no test mutates its own process environment.
@@ -27,15 +29,26 @@ const MISSING: &str = "SCRIPT_FIXTURE_MISSING";
 const SECRET: &str = "harbor-lantern-4217";
 const UNGRANTED_VALUE: &str = "ungranted-value-9931";
 
+/// A passed value with an `sk-…` token inside it. The argv pattern matches only
+/// the token, so the literal scan must mask the whole value before it does.
+const MIXED: &str = "SCRIPT_FIXTURE_MIXED";
+
+const MIXED_SECRET: &str = "orchid sk-meadow-5521 quartz";
+
+/// A credential shape that is no passed value: only the argv pattern redacts it.
+const PLAIN_CREDENTIAL: &str = "sk-plainkey-9988";
+
 struct Fixture {
     root: tempfile::TempDir,
     runtime: OrbitRuntime,
     repo: PathBuf,
     /// Written by the entry when it runs; must stay absent after a refusal.
     ran_marker: PathBuf,
+    /// Written by the entry with each argument on its own line.
+    argv_file: PathBuf,
 }
 
-fn fixture(requests: &str, grant: ScriptGrantOptions) -> Fixture {
+fn fixture(requests: &str, args: &str, grant: ScriptGrantOptions) -> Fixture {
     crate::scenarios::require_isolated_mutable_fixture("script_env_pass::fixture");
     let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
     let global = root.path().join("home/.orbit");
@@ -45,15 +58,18 @@ fn fixture(requests: &str, grant: ScriptGrantOptions) -> Fixture {
         std::fs::create_dir_all(dir).unwrap();
     }
     let ran_marker = marker_dir.join("ran");
+    let argv_file = marker_dir.join("argv");
     std::fs::write(
         repo.join("envcheck.sh"),
         format!(
             "#!/bin/sh\n\
              true > '{marker}' 2>/dev/null\n\
+             printf '%s\\n' \"$@\" > '{argv}' 2>/dev/null\n\
              echo \"log token=${PASSED}\" >&2\n\
              printf '{{\"token\":\"%s\",\"ungranted\":\"%s\",\"missing\":\"%s\"}}' \
              \"${PASSED}\" \"${{{UNGRANTED}:-absent}}\" \"${{{MISSING}-unset}}\"\n",
-            marker = ran_marker.display()
+            marker = ran_marker.display(),
+            argv = argv_file.display()
         ),
     )
     .unwrap();
@@ -61,7 +77,7 @@ fn fixture(requests: &str, grant: ScriptGrantOptions) -> Fixture {
         repo.join(format!(".orbit/resources/scripts/{SCRIPT}.yaml")),
         format!(
             "schemaVersion: 1\nkind: Script\nmetadata:\n  name: {SCRIPT}\nspec:\n  \
-             entry: envcheck.sh\n  interpreter: [sh]\n  requests:\n{requests}"
+             entry: envcheck.sh\n  interpreter: [sh]\n  requests:\n{requests}  args: {args}\n"
         ),
     )
     .unwrap();
@@ -90,6 +106,7 @@ fn fixture(requests: &str, grant: ScriptGrantOptions) -> Fixture {
         runtime,
         repo,
         ran_marker,
+        argv_file,
     }
 }
 
@@ -139,6 +156,7 @@ fn a_network_request_beyond_the_grant_refuses_before_spawn() {
     }
     let fixture = fixture(
         "    network: any\n",
+        "[]",
         ScriptGrantOptions {
             network: Some(ScriptNetwork::Https),
             ..Default::default()
@@ -164,11 +182,9 @@ fn a_network_request_beyond_the_grant_refuses_before_spawn() {
     assert!(!fixture.ran_marker.exists(), "nothing ran");
 }
 
-/// Spawns [`granted_variables_alone_reach_the_script_and_their_values_are_redacted_in_child`]
-/// with the fixture variables set, and one granted name absent.
-#[test]
-fn granted_variables_alone_reach_the_script_and_their_values_are_redacted() {
-    let child = "script_env_pass::granted_variables_alone_reach_the_script_and_their_values_are_redacted_in_child";
+/// Runs the isolated child test `child` in a fresh `HOME`, with `set` exported
+/// and `unset` removed, and asserts that it passed. Returns that `HOME`.
+fn run_env_child(child: &str, set: &[(&str, &str)], unset: &[&str]) -> tempfile::TempDir {
     let home = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
     let logs = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
     let mut command = Command::new(std::env::current_exe().unwrap());
@@ -186,16 +202,32 @@ fn granted_variables_alone_reach_the_script_and_their_values_are_redacted() {
         .env("HOME", home.path())
         .env("USERPROFILE", home.path())
         .env("ORBIT_TEST_TASK_FIXTURE_CHILD", child)
-        .current_dir(home.path())
-        .env(PASSED, SECRET)
-        .env(UNGRANTED, UNGRANTED_VALUE)
-        .env_remove(MISSING);
+        .current_dir(home.path());
+    for (name, value) in set {
+        command.env(name, value);
+    }
+    for name in unset {
+        command.env_remove(name);
+    }
     let output = orbit_common::test_env::run_child_test(&mut command, child, logs.path());
     orbit_common::test_env::assert_child_test_passed(
         child,
         output.status,
         &output.stdout,
         &output.stderr,
+    );
+    home
+}
+
+/// Spawns [`granted_variables_alone_reach_the_script_and_their_values_are_redacted_in_child`]
+/// with the fixture variables set, and one granted name absent.
+#[test]
+fn granted_variables_alone_reach_the_script_and_their_values_are_redacted() {
+    let child = "script_env_pass::granted_variables_alone_reach_the_script_and_their_values_are_redacted_in_child";
+    let home = run_env_child(
+        child,
+        &[(PASSED, SECRET), (UNGRANTED, UNGRANTED_VALUE)],
+        &[MISSING],
     );
     let leaked = files_holding(home.path(), SECRET.as_bytes());
     assert!(
@@ -210,6 +242,7 @@ fn granted_variables_alone_reach_the_script_and_their_values_are_redacted_in_chi
     assert_eq!(std::env::var(PASSED).as_deref(), Ok(SECRET));
     let fixture = fixture(
         &format!("    env_pass: [{PASSED}, {MISSING}]\n"),
+        "[]",
         ScriptGrantOptions::default(),
     );
 
@@ -290,4 +323,76 @@ fn granted_variables_alone_reach_the_script_and_their_values_are_redacted_in_chi
         leaked.is_empty(),
         "the passed value is not stored under the fixture root: {leaked:?}"
     );
+}
+
+/// Spawns [`a_passed_value_an_argv_pattern_splits_is_masked_whole_in_child`] with
+/// the mixed fixture variable set.
+#[test]
+fn a_passed_value_an_argv_pattern_splits_is_masked_whole() {
+    run_env_child(
+        "script_env_pass::a_passed_value_an_argv_pattern_splits_is_masked_whole_in_child",
+        &[(MIXED, MIXED_SECRET)],
+        &[],
+    );
+}
+
+#[test]
+#[ignore = "isolated child entry point"]
+fn a_passed_value_an_argv_pattern_splits_is_masked_whole_in_child() {
+    assert_eq!(std::env::var(MIXED).as_deref(), Ok(MIXED_SECRET));
+    let fixture = fixture(
+        &format!("    env_pass: [{MIXED}]\n"),
+        &format!("[\"{{{{input.note}}}}\", \"{PLAIN_CREDENTIAL}\"]"),
+        ScriptGrantOptions::default(),
+    );
+    let step = ScriptStepRequest {
+        input: json!({"note": MIXED_SECRET}),
+        ..request()
+    };
+
+    let ran = match Dispatch::run_script_step(
+        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
+        &step,
+    ) {
+        ScriptStepRun::Refused { code, message, .. }
+            if code == script_refusal::SANDBOX_UNAVAILABLE =>
+        {
+            // The probe refuses before any argv is built, so only a host that
+            // runs the script profile reaches the masking assertions below.
+            assert!(!fixture.ran_marker.exists(), "nothing ran");
+            orbit_exec::report_bwrap_deferral(
+                "a_passed_value_an_argv_pattern_splits_is_masked_whole",
+                &message,
+            );
+            return;
+        }
+        ScriptStepRun::Refused { code, message, .. } => {
+            panic!("unexpected refusal {code}: {message}")
+        }
+        ScriptStepRun::Ran(ran) => ran,
+    };
+    assert_eq!(
+        ran.end,
+        ScriptStepEnd::Exited(0),
+        "{}",
+        String::from_utf8_lossy(&ran.log)
+    );
+    assert_masked_argv(&ran.record.argv);
+    // The entry received its arguments exactly as they were rendered.
+    let delivered = std::fs::read_to_string(&fixture.argv_file).unwrap();
+    assert_eq!(
+        delivered,
+        format!("{MIXED_SECRET}\n{PLAIN_CREDENTIAL}\n"),
+        "the entry received its arguments as rendered"
+    );
+}
+
+/// The recorded argv masks a passed value whole, though an argv pattern matches
+/// only part of it, and redacts a credential shape that is no passed value.
+fn assert_masked_argv(argv: &[String]) {
+    let [.., note, credential] = argv else {
+        panic!("the recorded argv ends with the rendered arguments: {argv:?}");
+    };
+    assert_eq!(note, "[REDACTED]", "{argv:?}");
+    assert_eq!(credential, "[REDACTED_API_KEY]", "{argv:?}");
 }

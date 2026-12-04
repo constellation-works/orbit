@@ -15,18 +15,11 @@ pub(super) const OWN_PUBLICATION_KEYS: [&str; 5] =
 pub(super) fn preserved_entry(
     record: &PreservedPublication,
 ) -> Result<TaskHistoryEntry, OrbitError> {
-    Ok(TaskHistoryEntry {
-        at: Utc::now(),
-        by: "system".into(),
-        event: PRESERVED.into(),
-        note: Some(serde_json::to_string(record).map_err(|e| refuse(e.to_string()))?),
-        from_status: None,
-        to_status: None,
-        operation_id: None,
-        decision: None,
-        surface: None,
-        caller: None,
-    })
+    Ok(
+        TaskHistoryEntry::new(Utc::now(), "system", PRESERVED).with_note(Some(
+            serde_json::to_string(record).map_err(|e| refuse(e.to_string()))?,
+        )),
+    )
 }
 
 pub(super) fn parse_preserved(

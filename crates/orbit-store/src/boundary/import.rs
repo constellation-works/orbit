@@ -7,12 +7,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use super::{local_task_number, log_rollback_failure, rebuild_workspace_task_indexes_from_disk};
+use crate::contract::{
+    ImportAction, ImportConflictPolicy, ImportOutcome, ImportedTask, TaskMigrationManifest,
+};
 use crate::driver::file::task_bundle::{
     TaskBundleV2, bundle_lock_target, read_bundle_at, replace_bundle_at, write_bundle_at,
     write_bundle_with_artifacts_at,
-};
-use crate::migrate::task::{
-    ImportAction, ImportConflictPolicy, ImportOutcome, ImportedTask, TaskMigrationManifest,
 };
 use crate::repository::task_index::{
     RegisterWorkspaceParams, TaskBundleBinding, TaskRegistryStore, parse_orb_task_number,

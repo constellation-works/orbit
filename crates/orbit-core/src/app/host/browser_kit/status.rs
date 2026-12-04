@@ -1,14 +1,13 @@
 //! The kit's state as `orbit config browser-kit status` and `orbit doctor` report
 //! it, and its removal.
 
-use std::path::PathBuf;
-
-use crate::bootstrap::browser_kit::{
+use orbit_common::{Env, OrbitError};
+use orbit_exec::browser_kit::{
     KitInspection, KitLayout, PIXEL_HELPER_PACKAGE, PIXEL_HELPER_VERSION, PLAYWRIGHT_VERSION,
     WORKER_ENV_NAMES,
 };
-use orbit_common::{Env, OrbitError};
 use serde::Serialize;
+use std::path::PathBuf;
 
 use super::host::{find_on_path, require_host_operator};
 

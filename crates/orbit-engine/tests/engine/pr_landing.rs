@@ -4489,11 +4489,100 @@ fn a_network_flake_is_rerun_before_the_candidate_is_judged(sandbox: &Path) {
     host.require_commands(&[&down]);
     let message = validate_err(&fx, &host);
     assert!(!baseline_red(&message), "{message}");
+    assert!(message.contains("[transient_failure]"), "{message}");
     assert_eq!(fs::read_to_string(&offline).unwrap().lines().count(), 3);
     let log = host.run_log("0.json");
     assert_eq!(log["network_retries"], 2);
+    assert_eq!(log["failure_kind"], "transient");
     assert_eq!(log["baseline"]["decision"], "passed");
 }
+
+fn network_inconclusive_candidate_with_stopped_base_reports_environment(sandbox: &Path) {
+    let (fx, host) = fx_host(sandbox);
+    let stopped_base = "if test -e src/feature.txt; then \
+         echo 'curl: (6) Could not resolve host: forge.invalid' >&2; exit 6; \
+         else kill -KILL $$; fi";
+    host.require_commands(&[stopped_base]);
+    for (route, input) in validation_routes(&fx) {
+        let message = action_err(&host, route, &input).to_string();
+        assert!(
+            is_validation_environment_failure(None, Some(&message)),
+            "{route}: {message}"
+        );
+        assert_eq!(
+            ClaimFailureClass::of_step_failure(None, Some(&message)),
+            Some(ClaimFailureClass::Environment),
+            "{route}: {message}"
+        );
+        assert!(
+            !message.contains("[transient_failure]") && !baseline_red(&message),
+            "{route}: {message}"
+        );
+        assert!(
+            message.contains("was stopped")
+                && message.contains("process terminated with")
+                && message.contains("Could not reach the network after 2 retries")
+                && message.contains("curl: (6) Could not resolve host: forge.invalid"),
+            "{route}: step diagnostic must identify both observations: {message}"
+        );
+        let (log, base) = failed_validation_logs(&host, route);
+        assert_eq!(log["failure_kind"], "environment", "{route}: {log}");
+        assert_eq!(log["network_retries"], 2, "{route}: {log}");
+        assert_eq!(
+            log["network_evidence"], "curl: (6) Could not resolve host: forge.invalid",
+            "{route}: {log}"
+        );
+        assert_eq!(
+            log["baseline"]["decision"], "inconclusive",
+            "{route}: {log}"
+        );
+        assert_eq!(log["baseline"]["cached"], false, "{route}: {log}");
+        assert!(
+            log["baseline"]["reason"]
+                .as_str()
+                .is_some_and(|reason| reason.contains("[validation_environment]")
+                    && reason.contains("was stopped")),
+            "{route}: {log}"
+        );
+        assert!(
+            base["inconclusive"]
+                .as_str()
+                .is_some_and(|reason| reason.contains("[validation_environment]")),
+            "{route}: {base}"
+        );
+    }
+
+    let healthy_base = "if test -e src/feature.txt; then \
+         echo 'curl: (6) Could not resolve host: forge.invalid' >&2; exit 6; \
+         else exit 0; fi";
+    host.require_commands(&[healthy_base]);
+    for (route, input) in validation_routes(&fx) {
+        let message = action_err(&host, route, &input).to_string();
+        assert_eq!(
+            ClaimFailureClass::of_step_failure(None, Some(&message)),
+            Some(ClaimFailureClass::Transient),
+            "{route}: {message}"
+        );
+        assert!(
+            !is_validation_environment_failure(None, Some(&message)) && !baseline_red(&message),
+            "{route}: {message}"
+        );
+        assert!(
+            message.contains("Could not reach the network after 2 retries")
+                && message.contains("curl: (6) Could not resolve host: forge.invalid"),
+            "{route}: {message}"
+        );
+        let (log, _base) = failed_validation_logs(&host, route);
+        assert_eq!(log["failure_kind"], "transient", "{route}: {log}");
+        assert_eq!(log["network_retries"], 2, "{route}: {log}");
+        assert_eq!(
+            log["network_evidence"], "curl: (6) Could not resolve host: forge.invalid",
+            "{route}: {log}"
+        );
+        assert_eq!(log["baseline"]["decision"], "passed", "{route}: {log}");
+    }
+}
+
 fn a_claimed_candidate_on_a_red_base_fails_typed_with_both_logs(sandbox: &Path) {
     let fx = Fixture::with_red_lint(sandbox, &sandbox.join("lint-runs"));
     let host = DeliveryHost::new(&fx.repo, TaskStatus::InProgress);
@@ -5738,6 +5827,7 @@ test_groups! {
     supervisor_and_truncated_failures => [supervisor_stops_are_environment_failures_and_never_poison_the_base_cache, a_failure_only_the_truncated_middle_names_still_requires_candidate_repair],
     network_retry_and_cached_base => [
         a_network_flake_is_rerun_before_the_candidate_is_judged,
+        network_inconclusive_candidate_with_stopped_base_reports_environment,
         remote_base_transport_retries_preserve_access_refusals,
         claimed_handoff_fetch_timeout_uses_only_a_related_cached_base,
         claimed_handoff_missing_remote_ref_never_uses_the_cached_base,

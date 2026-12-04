@@ -74,11 +74,10 @@ pub(crate) use hosts::{PinnedHosts, host_error_code};
 pub(crate) use registry::RegistrySource;
 pub(crate) use remote_access::{
     ACTIVE_WINDOW_MINUTES, AlreadyRecorded, REFUSAL_WINDOW_HOURS, RefusalReason, RemoteAccess,
-    TailscaleReading,
+    TailscaleReading, retain_response_allowance,
 };
 pub(crate) use request::{
-    AgentsWs, AuditSummaryWs, CodebaseWs, ConfigFileWs, Pinned, PluginPanelWs, RefreshFailure, Ws,
-    WsCore, WsRejection, run_read,
+    CachedWs, ConfigFileWs, Pinned, RefreshFailure, Ws, WsCore, WsRejection, run_read,
 };
 pub(crate) use trusted_hosts::TrustedHosts;
 

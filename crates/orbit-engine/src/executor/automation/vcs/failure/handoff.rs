@@ -7,7 +7,6 @@ use orbit_types::workflow::{
 use serde_json::{Value, json};
 
 use super::super::commit::commit_failure_candidate;
-use super::super::freshness::{commit_sha, original_base_sha};
 use super::super::git::{
     base_sync_mode_from_input, git_command_success, git_output, resolve_worktree_start_point,
 };
@@ -42,6 +41,8 @@ use crate::context::{
 use crate::executor::automation::input::{
     canonicalize_existing_dir, input_string_field, required_input_string,
 };
+use crate::executor::automation::vcs::freshness::original_base_sha;
+use crate::executor::automation::vcs::git::commit_sha;
 
 /// Block on a merged pull request whose review repair was preserved.
 ///

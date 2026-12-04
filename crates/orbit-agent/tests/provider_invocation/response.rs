@@ -1599,7 +1599,7 @@ fn provider_schema_stays_in_claude_subset_and_parser_correlates_status() {
         .expect("claude invocation must carry --json-schema");
     assert_eq!(cli_schema, arg);
 
-    let validator = jsonschema::JSONSchema::compile(&schema).expect("schema compiles");
+    let validator = jsonschema::draft7::new(&schema).expect("schema compiles");
     let valid = [
         json!({"schemaVersion": 1, "status": "success", "result": {}}),
         json!({"schemaVersion": 1, "status": "success", "result": {}, "durationMs": 12}),
@@ -1775,7 +1775,7 @@ fn success_examples_in_provider_prompts_match_the_response_schema() {
         .expect("image probe example is JSON");
 
     let schema = response_envelope_json_schema();
-    let validator = jsonschema::JSONSchema::compile(&schema).expect("schema compiles");
+    let validator = jsonschema::draft7::new(&schema).expect("schema compiles");
     for (source, example) in [
         ("ORBIT_RESPONSE_CONTRACT", contract_success),
         ("task_pilot contradictory_reply", correction_success),

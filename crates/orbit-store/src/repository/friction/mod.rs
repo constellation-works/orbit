@@ -1,20 +1,27 @@
 //! Workspace-partitioned friction records and their legacy import codec.
 
+mod backfill;
+mod identity;
 pub(crate) mod legacy;
 mod queries;
 mod sql_write;
 mod stats;
+mod submission;
 pub(crate) mod taxonomy;
 
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_common::storage::sqlite::sqlite_store_error;
-use orbit_types::record::FrictionRecord;
+use orbit_types::record::{FrictionDedupeKey, FrictionRecord};
 use rusqlite::{Connection, OptionalExtension};
 use std::collections::BTreeMap;
 
 use crate::contract::{FrictionListFilter, FrictionReportedCount, StoredFrictionRecord};
 use crate::{Snapshot, Tx};
+
+pub use backfill::backfill_friction_identities;
+pub use submission::{add, add_or_reuse, add_or_reuse_with_key, next_friction_sequence, submit};
+pub(crate) use submission::{allocate, project_committed_friction};
 
 /// Friction records in one host-store snapshot or write transaction. Each
 /// query is explicitly scoped to a workspace because IDs are workspace-local.
@@ -49,7 +56,36 @@ impl<'a, 'tx> FrictionRepository<'a, Tx<'tx>> {
         seq: u32,
         legacy_path: Option<&str>,
     ) -> Result<(), OrbitError> {
-        sql_write::upsert_record(self.access, workspace_id, record, month, seq, legacy_path)
+        sql_write::upsert_record(
+            self.access,
+            workspace_id,
+            record,
+            month,
+            seq,
+            legacy_path,
+            None,
+        )
+    }
+
+    /// Insert or replace a friction row with its typed automatic dedupe key.
+    pub fn put_with_dedupe_key(
+        &self,
+        workspace_id: &str,
+        record: &FrictionRecord,
+        month: &str,
+        seq: u32,
+        legacy_path: Option<&str>,
+        automatic_dedupe_key: Option<&FrictionDedupeKey>,
+    ) -> Result<(), OrbitError> {
+        sql_write::upsert_record(
+            self.access,
+            workspace_id,
+            record,
+            month,
+            seq,
+            legacy_path,
+            automatic_dedupe_key,
+        )
     }
 
     /// Next monthly sequence for a friction row, under the writer lock.
@@ -95,6 +131,45 @@ impl<Access> FrictionRepository<'_, Access> {
             .map_err(sqlite_store_error)
     }
 
+    /// The legacy key a canonical sequence number names, in any partition.
+    /// The caller filters the result by the requester's reach.
+    pub fn legacy_key_of_canonical(
+        &self,
+        sequence: u64,
+    ) -> Result<Option<(String, String)>, OrbitError> {
+        identity::legacy_key(self.conn, sequence)
+    }
+
+    /// Every partition holding a monthly ID, with its canonical ID when one
+    /// is assigned. The caller filters the result by the requester's reach.
+    pub fn aliases_of(
+        &self,
+        friction_id: &str,
+    ) -> Result<Vec<(String, Option<String>)>, OrbitError> {
+        identity::aliases_of(self.conn, friction_id)
+    }
+
+    /// Whether any report is stored under `workspace_id`, including a
+    /// workspace since renamed or retired.
+    pub fn holds_workspace(&self, workspace_id: &str) -> Result<bool, OrbitError> {
+        self.conn
+            .query_row(
+                "SELECT EXISTS (SELECT 1 FROM friction_records WHERE workspace_id = ?1)",
+                [workspace_id],
+                |row| row.get(0),
+            )
+            .map_err(sqlite_store_error)
+    }
+
+    /// Canonical IDs of monthly IDs in one already-authorized partition.
+    pub fn canonical_ids(
+        &self,
+        workspace_id: &str,
+        friction_ids: &[&str],
+    ) -> Result<BTreeMap<String, String>, OrbitError> {
+        identity::canonical_ids(self.conn, workspace_id, friction_ids)
+    }
+
     /// Whether a workspace already holds the ID, without decoding its row.
     pub(crate) fn contains(&self, workspace_id: &str, id: &str) -> Result<bool, OrbitError> {
         let count: i64 = self.conn
@@ -116,13 +191,22 @@ impl<Access> FrictionRepository<'_, Access> {
         queries::foreign_owners_of(self.conn, workspace_id, id)
     }
 
-    /// Oldest row with the given literal marker in its body.
-    pub fn first_with_body_marker(
+    /// Persisted typed automatic dedupe key for one friction row, if any.
+    pub fn dedupe_key(
         &self,
         workspace_id: &str,
-        marker: &str,
+        id: &str,
+    ) -> Result<Option<FrictionDedupeKey>, OrbitError> {
+        queries::record_dedupe_key(self.conn, workspace_id, id)
+    }
+
+    /// Oldest row in `workspace_id` matching `dedupe_key`.
+    pub fn first_with_dedupe_key(
+        &self,
+        workspace_id: &str,
+        dedupe_key: &FrictionDedupeKey,
     ) -> Result<Option<StoredFrictionRecord>, OrbitError> {
-        queries::find_by_dedupe_marker(self.conn, workspace_id, marker)
+        queries::find_by_dedupe_key(self.conn, workspace_id, dedupe_key)
     }
 
     /// Record counts by status.
@@ -159,3 +243,6 @@ impl<Access> FrictionRepository<'_, Access> {
         stats::counts_by_tag_and_model(self.conn, workspace_id)
     }
 }
+
+#[cfg(test)]
+mod tests;

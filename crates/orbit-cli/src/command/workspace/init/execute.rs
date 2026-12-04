@@ -1,7 +1,6 @@
 use orbit_cmd::registry_runtime::RegisteredRuntimeFactory;
 use orbit_common::Env;
 use orbit_common::OrbitError;
-use orbit_core::app::run::HostLifetime;
 use orbit_core::app::workspace::{self, CheckoutRegistration, WorkspacePreset};
 use orbit_registry::workspace_registry;
 use orbit_types::workspace::WorkspaceCheckoutRole;
@@ -164,7 +163,6 @@ fn apply_preset_definitions(
             global_root,
             workspace,
             checkout,
-            HostLifetime::ShortLived,
         )?;
         enabled = orbit_core::app::workspace::enable_preset_definitions(&core, &preset)?;
     }

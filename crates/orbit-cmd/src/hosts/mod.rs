@@ -88,3 +88,11 @@ pub fn ports() -> Ports<'static> {
         pull_drains: &PULL_DRAINS,
     }
 }
+
+/// The environment SSH host routes read: socket directory and agent markers.
+///
+/// One seam for the host app's SSH transports, whose entry points (the
+/// `Probe` port and `routed_client`) carry no `Env` yet.
+pub(crate) fn host_route_env() -> orbit_common::Env {
+    orbit_core::app::host::composition_env()
+}

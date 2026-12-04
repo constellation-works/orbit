@@ -14,16 +14,19 @@ mod dashboard;
 
 mod invocation;
 
+use orbit_common::OrbitError;
 use orbit_store::AuditEventInsertParams;
 use orbit_types::telemetry::AuditEventStatus;
 
-pub(crate) use dashboard::{DashboardRow, GlobalDashboardAudit};
-pub(in crate::app) use invocation::{AuditGuard, StreamAudit};
-
 use self::dashboard::DashboardAudit;
+use self::invocation::defer_or_finish;
 use super::{App, Caller, Operation};
-use crate::app::invocation::defer_or_finish;
 use crate::{Core, Error};
+
+pub(crate) use dashboard::{DashboardRow, GlobalDashboardAudit};
+pub(in crate::app) use invocation::{
+    AuditGuard, DeferredAudit, StreamAudit, enter_deferral, take_deferred,
+};
 
 /// The writer an app supplies for a session's command: it records the
 /// command's one row once the outcome is known.
@@ -65,6 +68,35 @@ pub(super) fn start<A: App>(core: &Core, operation: &Operation, command: &A::Com
             Some(row) => Audit::Dashboard(Box::new(DashboardAudit::start(session, row.clone()))),
             None => A::session_audit(command).map_or(Audit::None, Audit::Session),
         },
+    }
+}
+
+/// The unredacted message of an invocation row recorded as `denied` for a
+/// typed refusal every invocation surface shares, or `None` when the error is
+/// an ordinary failure. A policy or capability refusal carries its bare
+/// message; a decision or notice refusal that is a policy denial carries its
+/// `Display` text.
+pub(crate) fn typed_refusal_message(error: &OrbitError) -> Option<String> {
+    match error {
+        OrbitError::PolicyDenied(message) | OrbitError::CapabilityDenied(message) => {
+            Some(message.clone())
+        }
+        OrbitError::DecisionRefused { code, .. } if code.is_policy_denial() => {
+            Some(error.to_string())
+        }
+        OrbitError::NoticeRefused { code, .. } if code.is_policy_denial() => {
+            Some(error.to_string())
+        }
+        _ => None,
+    }
+}
+
+/// [`typed_refusal_message`] for a command-line invocation row, which also
+/// records an authorization refusal as `denied`.
+pub(crate) fn cli_refusal_message(error: &OrbitError) -> Option<String> {
+    match error {
+        OrbitError::AuthorizationDenied(_) => Some(error.to_string()),
+        _ => typed_refusal_message(error),
     }
 }
 

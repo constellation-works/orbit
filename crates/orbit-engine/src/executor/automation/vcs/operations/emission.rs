@@ -285,7 +285,9 @@ pub(super) fn evidence(
         workspace,
         &["remote", "get-url", "origin"],
     )?;
-    if super::super::claim::slug(&origin).as_deref() != Some(current.repository.as_str()) {
+    if crate::executor::automation::vcs::git::slug(&origin).as_deref()
+        != Some(current.repository.as_str())
+    {
         return Err(unreadable("workflow repository differs from Git origin"));
     }
     let lease = git(

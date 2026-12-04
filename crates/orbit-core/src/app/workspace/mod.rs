@@ -63,7 +63,6 @@ use crate::{Core, ShipMode};
 use preset::AppliedWorkspacePreset;
 
 // Surface re-exports: what the CLI, dashboard and composition name from this subject.
-pub use crate::adapter::HubCoordinationExecutor;
 pub use crate::bootstrap::init::{
     InitOptions, allocated_task_prefix, init_global, init_workspace_at_root,
 };
@@ -72,6 +71,7 @@ pub use crate::composition::{
     Opening, WorkspaceAuthorityAdoption, adopt_workspace_layout_authority, core_for_request,
     store_opener, verify_workspace_layout_authority,
 };
+pub use crate::fan_out::{available_workers, fan_out};
 pub use crate::unit::workspace_auto::FleetReadinessFacts;
 pub use gitignore::{
     ensure_orbit_gitignore_entry, manages_checkout_local_orbit_files, orbit_gitignore_entry_needed,
@@ -85,11 +85,11 @@ pub use orbit_runtime::{
     resolve_root_path_value,
 };
 pub use preset::WorkspacePreset;
-pub(crate) use product_profile::ProductProfile;
+pub(crate) use product_profile::{claim_root, validate_roots};
 pub use register::{
-    CheckoutRegistration, DashboardRegistration, RegisterRefusal, RegisterReplicaError,
-    RegisteredCheckout, RegisteredReplica, ReplicaRegistration, ReplicaWorkspace,
-    record_register_denied, register_checkout, register_replica,
+    CheckoutRegistration, DashboardRegistration, HubCoordinationExecutor, RegisterRefusal,
+    RegisterReplicaError, RegisteredCheckout, RegisteredReplica, ReplicaRegistration,
+    ReplicaWorkspace, record_register_denied, register_checkout, register_replica,
 };
 pub use replica_report::{
     READINESS_ROWS, ReadinessRow, ReadinessState, ReplicaReadiness, refuse_non_replica,

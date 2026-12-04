@@ -46,7 +46,16 @@ pub(super) fn bound_store_at(
             repo_fingerprint: None,
         })
         .expect("bind workspace");
-    TaskV2Store::new(registry.clone(), binding.partition_id)
+    let store = crate::Store::open(&root.join("orbit.db")).expect("open store");
+    let boundary = std::sync::Arc::new(
+        crate::boundary::TaskCommitBoundary::new(
+            store,
+            registry.clone(),
+            binding.partition_id.clone(),
+        )
+        .expect("open commit boundary"),
+    );
+    TaskV2Store::with_commit_boundary(registry.clone(), binding.partition_id, boundary)
 }
 
 pub(super) fn create_params(title: &str, status: TaskStatus) -> TaskCreateParams {

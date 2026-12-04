@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::row::TaskListFilter;
 use crate::OrbitRuntime;
-use crate::app::task::TaskJobPort;
+use crate::app::task::TaskCrewPoolPort;
 
 pub(crate) type TaskHistoryResult = Result<Vec<TaskHistoryEntry>, OrbitError>;
 

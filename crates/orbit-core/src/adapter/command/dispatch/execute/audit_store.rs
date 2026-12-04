@@ -23,6 +23,7 @@ use super::finalize::finalize_successful_dispatch;
 use crate::adapter::command::dispatch::callback::{
     current_decision_apply_attribution, take_callback_plugin_provenance,
 };
+use crate::app::exec::typed_refusal_message;
 use crate::redact_sensitive_env_text;
 
 /// Largest serialized redacted argument payload an invalid-input refusal row
@@ -91,6 +92,18 @@ impl DispatchAuditFrame {
 impl Drop for DispatchAuditFrame {
     fn drop(&mut self) {
         orbit_common::observability::audit_id::pop_dispatch_execution_id();
+    }
+}
+
+/// The application rate-limit window one audited dispatch charges within.
+/// Dropping it ends the window on every exit from the dispatch, including an
+/// unwind, so a panicking call cannot leave this thread's calls charged for
+/// the next dispatch.
+struct ApplicationDispatchWindow;
+
+impl Drop for ApplicationDispatchWindow {
+    fn drop(&mut self) {
+        crate::runtime::host::application_consent::finish_application_dispatch();
     }
 }
 
@@ -200,10 +213,12 @@ where
     let refused_input = input.clone();
     // A stamp from a panicked earlier call must not land on this row.
     clear_registered_tool_denial_liveness();
-    let result = dispatch(input);
+    let result = {
+        let _application_window = ApplicationDispatchWindow;
+        dispatch(input)
+    };
     let resident_cycle_liveness = take_registered_tool_denial_liveness();
     let application = crate::runtime::host::application_consent::take_application_audit();
-    crate::runtime::host::application_consent::finish_application_dispatch();
     let plugin_secrets = take_delivered_plugin_secret_names();
     let plugin_secret_updates = take_plugin_secret_updates();
     let callback = take_callback_plugin_provenance();
@@ -218,43 +233,18 @@ where
         Ok(_) => (AuditEventStatus::Success, 0, None),
         // A refusal is not a failure: policy and capability refusals remain
         // queryable as `denied`.
-        Err(OrbitError::PolicyDenied(msg) | OrbitError::CapabilityDenied(msg)) => (
-            AuditEventStatus::Denied,
-            1,
-            Some(redact_sensitive_env_text(msg)),
-        ),
-        Err(error @ OrbitError::DecisionRefused { code, .. }) if code.is_policy_denial() => (
-            AuditEventStatus::Denied,
-            1,
-            Some(redact_sensitive_env_text(&error.to_string())),
-        ),
-        Err(error @ OrbitError::NoticeRefused { code, .. }) if code.is_policy_denial() => (
-            AuditEventStatus::Denied,
-            1,
-            Some(redact_sensitive_env_text(&error.to_string())),
-        ),
-        // A plugin switched off in this workspace is an operator decision,
-        // refused before the tool ran, not a failed call.
-        Err(err @ OrbitError::PluginDisabledInWorkspace { .. }) => (
-            AuditEventStatus::Denied,
-            1,
-            Some(redact_sensitive_env_text(&err.to_string())),
-        ),
-        Err(
-            err @ OrbitError::NotFound {
-                kind: NotFoundKind::Tool,
-                ..
-            },
-        ) if entry_point == ToolEntryPoint::Mcp => (
-            AuditEventStatus::Denied,
-            1,
-            Some(redact_sensitive_env_text(&err.to_string())),
-        ),
-        Err(err) => (
-            AuditEventStatus::Failure,
-            1,
-            Some(redact_sensitive_env_text(&err.to_string())),
-        ),
+        Err(err) => match tool_refusal_message(err, entry_point) {
+            Some(message) => (
+                AuditEventStatus::Denied,
+                1,
+                Some(redact_sensitive_env_text(&message)),
+            ),
+            None => (
+                AuditEventStatus::Failure,
+                1,
+                Some(redact_sensitive_env_text(&err.to_string())),
+            ),
+        },
     };
 
     let arguments_json = match &result {
@@ -270,6 +260,10 @@ where
             name,
             &refused_input,
             resident_cycle_liveness.unwrap_or(false),
+            matches!(
+                result,
+                Err(OrbitError::CapabilityDenied(_) | OrbitError::PolicyDenied(_))
+            ),
         )),
         _ => None,
     };
@@ -404,6 +398,22 @@ where
     finalize_successful_dispatch(name, execution_kind, value, audit_write)
 }
 
+/// The unredacted message of a tool call's refusal recorded as `denied`, or
+/// `None` for an ordinary failure. The shared typed refusals apply to every
+/// surface; a plugin switched off in this workspace is an operator decision
+/// refused before the tool ran, and an unknown tool over MCP is a refused
+/// request. A tool-side `AuthorizationDenied` stays a failure.
+fn tool_refusal_message(error: &OrbitError, entry_point: ToolEntryPoint) -> Option<String> {
+    typed_refusal_message(error).or_else(|| match error {
+        OrbitError::PluginDisabledInWorkspace { .. } => Some(error.to_string()),
+        OrbitError::NotFound {
+            kind: NotFoundKind::Tool,
+            ..
+        } if entry_point == ToolEntryPoint::Mcp => Some(error.to_string()),
+        _ => None,
+    })
+}
+
 /// The `arguments_json` of a denied registered-tool call: the family action
 /// the operation is, the mode (kept only when it is the drain `status`
 /// selector; every other mode is recorded as `null`), and whether the
@@ -412,12 +422,15 @@ fn denied_registered_tool_arguments(
     name: &str,
     input: &Value,
     resident_cycle_liveness: bool,
+    authorization_refusal: bool,
 ) -> String {
     let (action, mode) = requested_family_action_and_mode(name, input);
     serde_json::json!({
         "action": action,
         "mode": mode,
         "resident_cycle_liveness": resident_cycle_liveness,
+        "denial_correlation_version": 1,
+        "authorization_refusal": authorization_refusal,
     })
     .to_string()
 }

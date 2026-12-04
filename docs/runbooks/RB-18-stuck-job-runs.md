@@ -78,7 +78,7 @@ settlements without the flag read as false; absence is not evidence of a pending
 Each settlement's typed `accounting` (`outcome`, `counts_as_failure`, `reason`) says how a
 failure scan counts it: `review_decision_hold`, `evidence_hold`, `operator_cancel`,
 `upgrade_paused` (reason `upgrade_quiesce`: an Orbit upgrade paused the leaf),
-`delivery_hold` (reason `delivery_stale_branch`: `worktree_setup` left a retained stale branch or the owner base checkout untouched for operator inspection), and `provider_limit_hold` (reason `provider_limit`: a provider release recorded a usage-limit root cause) and `policy_decision_hold` (reason `unresolved_policy_decision`: a failed `candidate` settlement whose recorded `task_blocked_by_agent` root parses as that blocker kind with nonempty evidence; `counts_as_failure` is false) are held, while `failure`, `baseline_red` and legacy `unrecorded` settlements count. A pending flag on any
+`delivery_hold` (reason `delivery_stale_branch`: `worktree_setup` left a retained stale branch or the owner base checkout untouched for operator inspection), and `provider_limit_hold` (reason `provider_limit`: a provider release recorded a usage-limit root cause) and `policy_decision_hold` (reason `unresolved_policy_decision`: a failed `candidate` settlement whose recorded `task_blocked_by_agent` root parses as that blocker kind with nonempty evidence; `counts_as_failure` is false) and `baseline_red` (reason `baseline_red`: a `release` with `failure_class` `baseline_red` and `evidence` `baseline_red`; `counts_as_failure` is false) are held, while `failure` and legacy `unrecorded` settlements count. Baseline-red evidence on any other settlement (a failed one, or one with a missing or mismatched kind or class) is malformed and counts as a `failure`. A pending flag on any
 settlement other than a failed candidate stays a `failure` with reason
 `review_decision_pending_without_candidate_failure`. Accounting changes no claim or task.
 
@@ -1005,14 +1005,22 @@ next run's `candidate_resume` authenticates. Otherwise it blocks the task
 instead of admitting a successor that would fail before implementation: the
 diagnosis names the failed predicate, and a `final_recovery_unresumable_publication`
 history entry records it as `reason` (`source_machine`, `task_machine`,
-`claimed_input`, `task_set`, `local_pull`, `execution_claim`, `job_kind` or
-`local_identity_missing`). Discard the candidate
+`claimed_input`, `task_set`, `local_pull`, `execution_claim`, `job_kind`,
+`local_identity_missing` or `pr_checkpoint_missing`). For the identity
+refusals, discard the candidate
 (`orbit task update <task-id> --status backlog --discard-candidate`) so the
 next run implements fresh, or use explicit source repair. Owner-source
-identity refusals end with the same reason code, except
+refusals end with the same reason code, except
 `local_identity_missing`, which keeps the retained `source repair refused:
 local identity missing` refusal. That block is the requeue guard and is
-unchanged. A later `candidate_resume` that still meets an operator-decision
+unchanged. `pr_checkpoint_missing` means the run pushed without an
+authenticated successful `pr_open` checkpoint, so the successor has no
+authenticated pull request to adopt. For an initial publication without
+inherited source-repair input, discard the candidate and retry fresh; explicit
+source repair cannot admit it. The failed-open exception is limited to a
+failed `pr_open` whose failed source already carries operator source-repair
+input and whose failed attempt is authenticated. It does not widen source-
+repair admission. A later `candidate_resume` that still meets an operator-decision
 refusal (no unique requeue binding, a publication that predates the current
 binding, a pushed head that is not the reviewed publication head, a retained
 local branch that moved, a source that is not an exact

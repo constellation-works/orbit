@@ -5,10 +5,9 @@ use std::path::Path;
 use orbit_common::OrbitError;
 use orbit_tools::plugin::{
     PLUGIN_TIMEOUT_CEILING_MS, PluginValidationPolicy, load_plugin_dir, manifest_refusal,
-    refuse_covering_fs_write_roots, resolve_declared_programs, resolve_plugin_root,
-    validate_loaded_plugin,
+    refuse_covering_fs_write_roots, resolve_plugin_root, validate_loaded_plugin,
 };
-use orbit_types::plugin::{PluginGrantSet, PluginProvenance, PluginSandbox, plugin_tool_name};
+use orbit_types::plugin::{PluginSandbox, plugin_tool_name};
 
 use super::profile::{PluginRenderedProfile, render_backend_profile};
 
@@ -70,30 +69,20 @@ pub fn validate_plugin_dir_for_workspace(
         runtime.execution_env_policy().process_env(),
         &orbit_config::ConfigRoots::new(&global_root, runtime.shared_root()),
     )?;
-    // Validation reports on the manifest, which has no operator behind it
-    // yet: every grant is the unscoped form of what it requests.
-    let grants = PluginGrantSet::from_grants(plugin.manifest.required_grants());
+    // Validation reports the manifest's requested, unscoped grant set.
+    let (provenance, grants, program_paths) = crate::app::plugin::manifest_preview_backend_inputs(
+        &plugin,
+        runtime.execution_env_policy().process_env().path(),
+    );
     let backend = build_plugin_backend(
         &plugin,
         PluginBackendContext {
-            provenance: PluginProvenance {
-                name: plugin.namespace().to_string(),
-                version: plugin.manifest.metadata.version.clone(),
-                manifest_digest: plugin.manifest_digest.clone(),
-                grants: grants.to_recorded(),
-            },
+            provenance,
             state_dir: plugin_state_dir(&global_root, plugin.namespace()),
             global_root,
             grants,
             config: plugin_config_section(&plugin, &config.plugins),
-            // No operator has consented yet, so the programs resolve against this
-            // process's `PATH`, exactly as `orbit plugin enable` from here would
-            // record them.
-            program_paths: resolve_declared_programs(
-                &plugin.manifest.spec.requires.programs,
-                runtime.execution_env_policy().process_env().path(),
-            )
-            .0,
+            program_paths,
             // Validation never calls the backend, so nothing is read.
             secrets: None,
         },

@@ -392,6 +392,20 @@ impl RequiredCommandRun {
         }
     }
 
+    /// Bounded diagnostic explaining that retries still could not reach the
+    /// network, neutralizing control-plane markers in the command's own output.
+    pub(in crate::executor::automation::vcs) fn network_inconclusive_clause(
+        &self,
+    ) -> Option<String> {
+        let network = self.network_evidence.as_deref()?;
+        let network = orbit_types::workflow::neutralize_control_plane_markers(network);
+        Some(format!(
+            "Could not reach the network after {} retries ({}); the candidate was not judged.",
+            self.network_retries,
+            bounded_validation_text(&network, 1024)
+        ))
+    }
+
     pub(in crate::executor::automation::vcs) fn missing_tool_name(&self) -> Option<&str> {
         self.missing_tool
             .as_ref()
@@ -433,7 +447,7 @@ pub(crate) fn environment_record(environment: &ValidationEnvironment) -> Value {
         "probe_mode": environment.probe_mode.map(|mode| mode.as_str()),
         "fallback_reason": environment.fallback_reason,
         "config_path": environment.config_path,
-        "path_mode": environment.path_mode.as_str(),
+        "path_mode": "prepend",
         "build_output": {
             "env": environment.build_output_env,
             "directory": environment.build_output_dir,
@@ -618,10 +632,18 @@ pub(in crate::executor::automation::vcs) fn run_required_command<
         .and_then(|_| first_failure_cause(&format!("{}\n{}", outcome.stdout, outcome.stderr)));
     let diagnostic_fingerprint = (!passed && failures.is_empty())
         .then(|| {
-            diagnostic::diagnostic_fingerprint(
-                &format!("{}\n{}", outcome.stdout, outcome.stderr),
-                workspace_path,
-            )
+            diagnostic::guard_fingerprint(command, &outcome.stdout, &outcome.stderr).or_else(|| {
+                if command.trim() == "make ci-guards"
+                    && (outcome.stdout.contains("ci-guardrails: FAILED ")
+                        || outcome.stderr.contains("ci-guardrails: FAILED "))
+                {
+                    return None;
+                }
+                diagnostic::diagnostic_fingerprint(
+                    &format!("{}\n{}", outcome.stdout, outcome.stderr),
+                    workspace_path,
+                )
+            })
         })
         .flatten();
     let mut output = capture(&outcome.stdout, &outcome.stderr);

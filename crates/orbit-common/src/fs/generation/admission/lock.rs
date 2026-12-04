@@ -5,14 +5,16 @@ use fs2::FileExt;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use super::super::identity::CompatibilityIdentity;
-use super::super::paths::{ADMISSION_LOCK, GENERATION_LOCK};
-use super::super::records::{Record, open};
-use super::super::refusal::{self, SWITCH_PENDING, switch_pending, upgrade_holds_admission};
-use super::super::registry::pending_switch;
-use super::super::{DEFAULT_QUIESCE_TIMEOUT, MAX_QUIESCE_TIMEOUT};
 use super::guard::Participant;
 use super::waiters::{self as admission_waiters, ExclusiveWaiter};
+use crate::fs::generation::identity::CompatibilityIdentity;
+use crate::fs::generation::paths::{ADMISSION_LOCK, GENERATION_LOCK};
+use crate::fs::generation::records::{Record, open};
+use crate::fs::generation::refusal::{
+    self, SWITCH_PENDING, switch_pending, upgrade_holds_admission,
+};
+use crate::fs::generation::registry::pending_switch;
+use crate::fs::generation::{DEFAULT_QUIESCE_TIMEOUT, MAX_QUIESCE_TIMEOUT};
 use crate::{OrbitError, UpgradeAdmissionRefusalKind};
 
 pub(super) const QUIESCE_POLL: Duration = Duration::from_millis(200);
@@ -21,7 +23,7 @@ const ADMISSION_POLL: Duration = Duration::from_millis(10);
 /// upgrade holds it. Ordinary holders release it within milliseconds.
 const UPGRADE_PROBE: Duration = Duration::from_secs(1);
 /// How long an [`upgrade_holding`] probe can hold the generation lock.
-pub(in super::super) const PROBE_SETTLE: Duration = Duration::from_millis(20);
+pub(in crate::fs::generation) const PROBE_SETTLE: Duration = Duration::from_millis(20);
 /// How long an exclusive generation hold must last before a waiting joiner
 /// reads it as an upgrade. A pin, reseed or takeover holds it exclusively
 /// only while it rewrites the record; a process resumed by a handover waits
@@ -35,13 +37,13 @@ const EXCLUSIVE_SETTLE: Duration = Duration::from_millis(250);
 /// record, probes the generation lock exclusively, or records a pending
 /// switch holds it exclusively, which waits for every in-flight join.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(in super::super) enum Admission {
+pub(in crate::fs::generation) enum Admission {
     Shared,
     Exclusive,
 }
 
 /// The configured wait for a breaking upgrade, and for an updater waiting
-/// on short-lived participants (see [`super::super::QUIESCE_TIMEOUT_ENV`]), at most
+/// on short-lived participants (see [`crate::fs::generation::QUIESCE_TIMEOUT_ENV`]), at most
 /// [`MAX_QUIESCE_TIMEOUT`].
 pub fn quiesce_bound(env: &crate::Env) -> Duration {
     env.orbit_upgrade_quiesce_secs()
@@ -60,7 +62,7 @@ pub fn quiesce_bound(env: &crate::Env) -> Duration {
 /// queueing behind the upgrade.
 /// Exclusive waiters publish locked intent records before polling, preventing
 /// a stream of shared admissions from overtaking a widening or reseeding join.
-pub(in super::super) fn admission(
+pub(in crate::fs::generation) fn admission(
     root: &Path,
     mode: Admission,
     wait: Duration,

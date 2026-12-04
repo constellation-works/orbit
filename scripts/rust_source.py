@@ -1,9 +1,10 @@
-"""Mask Rust source for the line-based architecture scans.
+"""Shared Rust source scanning helpers.
 
-Comments and string and char literals become spaces (newlines kept), and items
-gated by `#[cfg(test)]` are blanked, so every later pattern and bracket match
-sees production code only, at its original offsets. Shared by
-check-architecture-ratchet.py and app_order.py.
+`mask_source` blanks comments and string and char literals while keeping
+newlines and offsets. The architecture scans also blank items gated by
+`#[cfg(test)]`, so later pattern and bracket matches see production code only.
+The independent mask is shared by check-architecture-ratchet.py, app_order.py,
+and check-too-many-arguments.py; the latter counts attributes in test items too.
 """
 
 import re

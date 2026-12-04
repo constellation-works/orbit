@@ -840,7 +840,7 @@ impl Delivery {
         for check in &mut record.remediation_checks {
             check.landed_commit = None;
         }
-        record.binding_digest = sha256_hex(&serde_json::to_vec(&record.binding).unwrap());
+        record.binding_digest = sha256_hex(serde_json::to_vec(&record.binding).unwrap());
         let refused = self
             .owner
             .sqlite_store()

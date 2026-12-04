@@ -837,7 +837,7 @@ function showRunsLoading() {
   renderRuns(currentRuns());
 }
 
-export function setRunFilter(value) {
+function setRunFilter(value) {
   runFilter = RUN_FILTERS.has(value) ? value : DEFAULT_RUN_FILTER;
   persistRunFilters();
   clearRunsFetchTimer();
@@ -892,7 +892,7 @@ function formatInFlightCount(runs, meta) {
   return `${plural(tasks, "task")}, ${plural(runs.length, "run")} in flight`;
 }
 
-export function formatRunCount(shown, fetched, meta) {
+function formatRunCount(shown, fetched, meta) {
   const capped = hasCtx("getRunsLimitCapped") && _runsCtx.getRunsLimitCapped();
   const limit = `${capped ? "server limit" : "limit"} ${meta?.limit || fetched}`;
   if (meta && Number.isFinite(meta.total)) {

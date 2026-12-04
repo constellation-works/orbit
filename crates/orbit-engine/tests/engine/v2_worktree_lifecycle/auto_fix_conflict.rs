@@ -477,8 +477,8 @@ fn authorize_rebase_completion_reports_distinct_refusal_reasons() {
 ///   step or task;
 /// - re-authored scope: `absorbed_candidate` "a task whose criteria changed
 ///   since recovery" refuses `task_scope_changed`;
-/// - wrong ownership or revoked authorization:
-///   `earlier_repairs_are_not_continued_once_ownership_or_authorization_changed`;
+/// - wrong ownership:
+///   `earlier_repairs_are_not_continued_once_ownership_changed`;
 /// - preparation stale or foreign workspace, run and candidate:
 ///   `direct_stale_and_invalid_preparations_refuse_without_mutation`;
 /// - wrong or missing head-name, orig-head, onto, and a missing rebase:

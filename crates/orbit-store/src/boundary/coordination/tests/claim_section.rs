@@ -7,7 +7,9 @@
 
 use orbit_common::fs::io::FileLockOptions;
 use orbit_common::test_env;
-use orbit_types::task::{TaskPriority, TaskStatus, TaskType};
+use orbit_types::task::{
+    TaskPriority, TaskReferenceIndex, TaskStatus, TaskType, task_dependencies_ready_with_index,
+};
 use orbit_types::workflow::ClaimFailureClass;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -495,11 +497,15 @@ fn a_listing_during_a_commit_apply_waits_for_the_writer_and_does_not_rebuild_the
 /// [ORB-16389] Criterion: a claim commit's apply runs after its admission
 /// section has released the partition. While a slow apply holds the task's
 /// bundle, another admission in the partition decides and an envelope read
-/// already sees the decided bind, but a full task read waits on the bundle
-/// lock and returns the whole bind, never a half-applied one.
+/// already sees the decided bind, `query_task_rows` serves the decided state
+/// without waiting or scanning the workspace [ORB-31415], and a full task
+/// read waits on the bundle lock and returns the whole bind, never a
+/// half-applied one.
 #[test]
 fn a_slow_claim_apply_holds_its_bundle_and_not_its_partition() {
-    let owner = Owner::open(1);
+    const TASKS: usize = 20;
+    const LIMIT: usize = 10;
+    let owner = Owner::open(TASKS);
     let admitted = owner.admit("slow");
     let task_id = admitted.claim.task_id.clone();
     let writer = owner.boundary_with(FileLockOptions {
@@ -521,6 +527,26 @@ fn a_slow_claim_apply_holds_its_bundle_and_not_its_partition() {
         PARTITION.into(),
         Arc::clone(&other),
     ));
+    let default_filter = TaskListFilter {
+        terminal_last: true,
+        ..TaskListFilter::default()
+    };
+    let in_progress_filter = TaskListFilter {
+        statuses: Some(vec![TaskStatus::InProgress]),
+        ..TaskListFilter::default()
+    };
+    let backlog_filter = TaskListFilter {
+        statuses: Some(vec![TaskStatus::Backlog]),
+        ..TaskListFilter::default()
+    };
+    reader_tasks
+        .query_task_rows(
+            &default_filter,
+            LIMIT,
+            None,
+            TaskListHydration::EnvelopeOnly,
+        )
+        .expect("warm index stamps");
     let history_before = reader_tasks
         .get_task_row_bare(&task_id, false)
         .expect("read")
@@ -556,6 +582,58 @@ fn a_slow_claim_apply_holds_its_bundle_and_not_its_partition() {
         Some("leaf-slow"),
         "an envelope read sees the decided bind before its apply finishes"
     );
+
+    // [ORB-31415] While the apply holds `task_id`'s bundle lock, `query_task_rows`
+    // serves the decided state immediately without waiting or scanning.
+    let bundle_reads = |op: &dyn Fn() -> TaskPage| {
+        let before = crate::boundary::v2_bundle::LISTING_BUNDLE_READS.with(std::cell::Cell::get);
+        let (page, events) = lock_events_observed(op, |_| {});
+        let reads =
+            crate::boundary::v2_bundle::LISTING_BUNDLE_READS.with(std::cell::Cell::get) - before;
+        (page, events, reads)
+    };
+    for (filter, limit, expected_total, expect_in_progress) in [
+        (&default_filter, LIMIT, TASKS, false),
+        (&default_filter, TASKS, TASKS, true),
+        (&in_progress_filter, LIMIT, 1, true),
+        (&backlog_filter, LIMIT, TASKS - 1, false),
+    ] {
+        let (page, events, reads) = bundle_reads(&|| {
+            reader_tasks
+                .query_task_rows(filter, limit, None, TaskListHydration::EnvelopeOnly)
+                .expect("query listing during slow apply")
+        });
+        assert!(
+            reads <= 1,
+            "query listing read {reads} bundles across {TASKS} tasks"
+        );
+        assert!(
+            !events.iter().any(|event| {
+                matches!(
+                    event.get("message").map(String::as_str),
+                    Some(WAITING_FOR_WRITER) | Some(INDEX_FALLBACK)
+                )
+            }),
+            "must neither wait for the writer nor scan the workspace: {events:?}"
+        );
+        assert_eq!(page.total, expected_total);
+        assert_eq!(
+            page.status_by_id.get(&task_id),
+            Some(&TaskStatus::InProgress),
+            "compact listing status_by_id must match the in-flight decided status"
+        );
+        if expect_in_progress {
+            let row = page
+                .items
+                .iter()
+                .find(|row| row.task.id == task_id)
+                .expect("in-flight task appears in listing");
+            assert_eq!(row.task.status, TaskStatus::InProgress);
+            assert_eq!(row.task.job_run_id.as_deref(), Some("leaf-slow"));
+        } else if filter.statuses.is_some() {
+            assert!(page.items.iter().all(|row| row.task.id != task_id));
+        }
+    }
 
     let (waiting_tx, waiting) = mpsc::channel();
     let (read_tx, read) = mpsc::channel();
@@ -607,6 +685,391 @@ fn a_slow_claim_apply_holds_its_bundle_and_not_its_partition() {
         "the reader sees the bind's history with its envelope: {:?}",
         row.history
     );
+
+    assert_slow_commit_dependency_overlay(&owner, &reader_tasks);
+}
+
+fn create_task_with_deps(
+    store: &TaskV2Store,
+    title: &str,
+    status: TaskStatus,
+    dependencies: Vec<String>,
+    selector: &str,
+) -> orbit_types::task::Task {
+    store
+        .create_task(TaskCreateParams {
+            actor: "codex".into(),
+            parent_id: None,
+            title: title.into(),
+            description: "Detailed task description".into(),
+            acceptance_criteria: vec!["First criterion".into()],
+            dependencies,
+            relations: Vec::new(),
+            tags: Vec::new(),
+            hold: None,
+            required_tools: Vec::new(),
+            granted_tools: Vec::new(),
+            requires_labels: Vec::new(),
+            not_before: None,
+            plan: "1. Do the work".into(),
+            execution_summary: String::new(),
+            context_files: vec![selector.into()],
+            repo_root: None,
+            created_by: Some("codex".into()),
+            created_by_model: None,
+            planned_by: None,
+            implemented_by: None,
+            status,
+            priority: TaskPriority::Medium,
+            complexity: None,
+            task_type: TaskType::Feature,
+            external_refs: Vec::new(),
+            source_task_id: None,
+            crew: None,
+            crew_source: None,
+            orchestrator: None,
+            orchestrator_model: None,
+            orchestrator_model_source: None,
+            origin: None,
+            rule_fingerprint: None,
+            comments: Vec::new(),
+            context_creation: Vec::new(),
+            creation_decision: None,
+            write_provenance: None,
+        })
+        .expect("create task")
+}
+
+/// While dependency target `B` is mid-commit (`in-progress -> done`, bundle
+/// lock held during apply while SQLite still says `in-progress`), `query_task_rows`,
+/// `query_task_row_pages`, and `observe_task_rows` overlay `B`'s decided `done`
+/// status onto `page.status_by_id` and include dependent backlog task `A` in
+/// `--ready` results without waiting on `B`'s bundle lock or scanning.
+/// Conversely, while a dependency target is mid-commit (`backlog -> in-progress`),
+/// a dependent backlog task is excluded from `--ready` results.
+fn assert_slow_commit_dependency_overlay(owner: &Owner, reader_tasks: &Arc<TaskV2Store>) {
+    const LIMIT: usize = 5;
+    let target_b = create_task_with_deps(
+        &owner.tasks,
+        "Dependency B",
+        TaskStatus::InProgress,
+        Vec::new(),
+        "file:src/dep_b.rs",
+    );
+    let dependent_a = create_task_with_deps(
+        &owner.tasks,
+        "Dependent A",
+        TaskStatus::Backlog,
+        vec![target_b.id.clone()],
+        "file:src/dep_a.rs",
+    );
+    let target_c = create_task_with_deps(
+        &owner.tasks,
+        "Dependency C",
+        TaskStatus::Backlog,
+        Vec::new(),
+        "file:src/dep_c.rs",
+    );
+    let dependent_d = create_task_with_deps(
+        &owner.tasks,
+        "Dependent D",
+        TaskStatus::Backlog,
+        vec![target_c.id.clone()],
+        "file:src/dep_d.rs",
+    );
+
+    let default_filter = TaskListFilter {
+        terminal_last: true,
+        ..TaskListFilter::default()
+    };
+    let backlog_filter = TaskListFilter {
+        statuses: Some(vec![TaskStatus::Backlog]),
+        ..TaskListFilter::default()
+    };
+    reader_tasks
+        .query_task_rows(&default_filter, 50, None, TaskListHydration::EnvelopeOnly)
+        .expect("warm index stamps");
+
+    let ready_residual = |task: &orbit_types::task::Task,
+                          statuses: &BTreeMap<String, TaskStatus>| {
+        let reference_index = TaskReferenceIndex::from_status_index(statuses);
+        task_dependencies_ready_with_index(task, statuses, &reference_index)
+    };
+    let measure = |op: &dyn Fn() -> TaskPage| {
+        let before = crate::boundary::v2_bundle::LISTING_BUNDLE_READS.with(std::cell::Cell::get);
+        let (page, events) = lock_events_observed(op, |_| {});
+        let reads =
+            crate::boundary::v2_bundle::LISTING_BUNDLE_READS.with(std::cell::Cell::get) - before;
+        assert!(
+            !events.iter().any(|event| {
+                matches!(
+                    event.get("message").map(String::as_str),
+                    Some(WAITING_FOR_LOCK) | Some(WAITING_FOR_WRITER) | Some(INDEX_FALLBACK)
+                )
+            }),
+            "must neither wait on bundle lock/writer nor scan workspace: {events:?}"
+        );
+        (page, reads)
+    };
+
+    // Before B finishes, A is NOT ready (B is in-progress).
+    let (before_page, _) = measure(&|| {
+        reader_tasks
+            .query_task_rows(
+                &backlog_filter,
+                50,
+                Some(&ready_residual),
+                TaskListHydration::EnvelopeOnly,
+            )
+            .expect("ready backlog before B commit")
+    });
+    assert!(
+        before_page
+            .items
+            .iter()
+            .all(|row| row.task.id != dependent_a.id),
+        "A must not be ready while B is in-progress"
+    );
+
+    // Hold B's transition InProgress -> Done mid-apply.
+    let writer = owner.boundary_with(FileLockOptions {
+        timeout: HANDSHAKE_TIMEOUT,
+        warn_after: HANDSHAKE_TIMEOUT,
+        record_shared_holders: true,
+        warn_held_after: Some(Duration::ZERO),
+        prefer_exclusive_waiters: true,
+    });
+    let b_id = target_b.id.clone();
+    let (applying_tx, applying) = mpsc::channel();
+    let (release_tx, release) = mpsc::channel();
+    let committer = std::thread::spawn(move || {
+        slow_apply::set(move || {
+            applying_tx.send(()).expect("signal slow apply");
+            release
+                .recv_timeout(HANDSHAKE_TIMEOUT)
+                .expect("release slow apply");
+        });
+        writer
+            .commit_task_transition(&TaskCoordinationCommitParams {
+                task_id: b_id,
+                actor: "codex".into(),
+                expected_status: vec![TaskStatus::InProgress],
+                status: Some(TaskStatus::Done),
+                ..TaskCoordinationCommitParams::default()
+            })
+            .expect("commit B -> Done")
+    });
+    applying
+        .recv_timeout(HANDSHAKE_TIMEOUT)
+        .expect("B commit reaches apply");
+
+    // 1. Compact & Full `--ready` on backlog_filter across query_task_rows,
+    // query_task_row_pages, and observe_task_rows.
+    let expected_ready_total = before_page.total + 1;
+    for hydration in [TaskListHydration::EnvelopeOnly, TaskListHydration::Full] {
+        let expected_max_reads = match hydration {
+            TaskListHydration::EnvelopeOnly => 0,
+            TaskListHydration::Full => LIMIT as u64,
+        };
+        let (page, reads) = measure(&|| {
+            reader_tasks
+                .query_task_rows(&backlog_filter, LIMIT, Some(&ready_residual), hydration)
+                .expect("query_task_rows ready backlog during B apply")
+        });
+        assert!(reads <= expected_max_reads, "reads={reads}");
+        assert_eq!(page.status_by_id.get(&target_b.id), Some(&TaskStatus::Done));
+        assert!(page.items.iter().any(|row| row.task.id == dependent_a.id));
+        assert_eq!(page.total, expected_ready_total);
+
+        let (page, reads) = measure(&|| {
+            reader_tasks
+                .query_task_row_pages(
+                    &[(backlog_filter.clone(), LIMIT)],
+                    Some(&ready_residual),
+                    hydration,
+                )
+                .expect("query_task_row_pages ready backlog during B apply")
+                .pop()
+                .expect("one page")
+        });
+        assert!(reads <= expected_max_reads, "reads={reads}");
+        assert_eq!(page.status_by_id.get(&target_b.id), Some(&TaskStatus::Done));
+        assert!(page.items.iter().any(|row| row.task.id == dependent_a.id));
+        assert_eq!(page.total, expected_ready_total);
+
+        let (page, reads) = measure(&|| {
+            reader_tasks
+                .observe_task_rows(&backlog_filter, LIMIT, Some(&ready_residual), hydration)
+                .expect("observe_task_rows ready backlog during B apply")
+        });
+        assert!(reads <= expected_max_reads, "reads={reads}");
+        assert_eq!(page.status_by_id.get(&target_b.id), Some(&TaskStatus::Done));
+        assert!(page.items.iter().any(|row| row.task.id == dependent_a.id));
+        assert_eq!(page.total, expected_ready_total);
+
+        // Non-residual backlog listing (B is outside selected) also reports B as Done.
+        let (page, reads) = measure(&|| {
+            reader_tasks
+                .query_task_rows(&backlog_filter, LIMIT, None, hydration)
+                .expect("query_task_rows backlog without residual during B apply")
+        });
+        assert!(reads <= expected_max_reads, "reads={reads}");
+        assert_eq!(page.status_by_id.get(&target_b.id), Some(&TaskStatus::Done));
+    }
+
+    // 2. Default compact listing (both with and without residual) sees B as Done.
+    let (page, reads) = measure(&|| {
+        reader_tasks
+            .query_task_rows(&default_filter, 50, None, TaskListHydration::EnvelopeOnly)
+            .expect("compact default listing during B apply")
+    });
+    assert_eq!(reads, 0);
+    assert_eq!(page.status_by_id.get(&target_b.id), Some(&TaskStatus::Done));
+
+    let (page, reads) = measure(&|| {
+        reader_tasks
+            .observe_task_rows(
+                &default_filter,
+                50,
+                Some(&ready_residual),
+                TaskListHydration::EnvelopeOnly,
+            )
+            .expect("observe compact ready default listing during B apply")
+    });
+    assert_eq!(reads, 0);
+    assert_eq!(page.status_by_id.get(&target_b.id), Some(&TaskStatus::Done));
+    assert!(page.items.iter().any(|row| row.task.id == dependent_a.id));
+
+    release_tx.send(()).expect("release B apply");
+    committer.join().expect("B committer finishes");
+
+    // The archived envelope is visible before its index row and history are
+    // published. All compact listing variants must retain B's indexed Done.
+    let writer = owner.boundary_with(FileLockOptions {
+        timeout: HANDSHAKE_TIMEOUT,
+        warn_after: HANDSHAKE_TIMEOUT,
+        record_shared_holders: true,
+        warn_held_after: Some(Duration::ZERO),
+        prefer_exclusive_waiters: true,
+    });
+    let b_id = target_b.id.clone();
+    let (applying_tx, applying) = mpsc::channel();
+    let (release_tx, release) = mpsc::channel();
+    let committer = std::thread::spawn(move || {
+        slow_apply::set(move || {
+            applying_tx.send(()).expect("signal archive apply");
+            release
+                .recv_timeout(HANDSHAKE_TIMEOUT)
+                .expect("release archive");
+        });
+        writer
+            .commit_task_transition(&TaskCoordinationCommitParams {
+                task_id: b_id,
+                actor: "codex".into(),
+                expected_status: vec![TaskStatus::Done],
+                status: Some(TaskStatus::Archived),
+                ..TaskCoordinationCommitParams::default()
+            })
+            .expect("archive B")
+    });
+    applying
+        .recv_timeout(HANDSHAKE_TIMEOUT)
+        .expect("archive reaches apply");
+    for variant in 0..4 {
+        let (page, reads) = measure(&|| {
+            let hydration = TaskListHydration::EnvelopeOnly;
+            match variant {
+                0 => reader_tasks.query_task_rows(
+                    &backlog_filter,
+                    LIMIT,
+                    Some(&ready_residual),
+                    hydration,
+                ),
+                1 => reader_tasks
+                    .query_task_row_pages(
+                        &[(backlog_filter.clone(), LIMIT)],
+                        Some(&ready_residual),
+                        hydration,
+                    )
+                    .map(|mut pages| pages.pop().expect("one page")),
+                2 => reader_tasks.observe_task_rows(
+                    &backlog_filter,
+                    LIMIT,
+                    Some(&ready_residual),
+                    hydration,
+                ),
+                _ => reader_tasks
+                    .observe_task_row_pages(
+                        &[(backlog_filter.clone(), LIMIT)],
+                        Some(&ready_residual),
+                        hydration,
+                    )
+                    .map(|mut pages| pages.pop().expect("one page")),
+            }
+            .expect("ready listing during archive")
+        });
+        assert_eq!(reads, 0);
+        assert_eq!(page.status_by_id.get(&target_b.id), Some(&TaskStatus::Done));
+        assert!(page.items.iter().any(|row| row.task.id == dependent_a.id));
+    }
+    release_tx.send(()).expect("release archive apply");
+    committer.join().expect("archive committer finishes");
+
+    // 3. Also verify slow commit C (Backlog -> InProgress) keeps D unready and
+    // reports C as InProgress in compact status_by_id.
+    let writer = owner.boundary_with(FileLockOptions {
+        timeout: HANDSHAKE_TIMEOUT,
+        warn_after: HANDSHAKE_TIMEOUT,
+        record_shared_holders: true,
+        warn_held_after: Some(Duration::ZERO),
+        prefer_exclusive_waiters: true,
+    });
+    let c_id = target_c.id.clone();
+    let (applying_tx, applying) = mpsc::channel();
+    let (release_tx, release) = mpsc::channel();
+    let committer = std::thread::spawn(move || {
+        slow_apply::set(move || {
+            applying_tx.send(()).expect("signal C slow apply");
+            release
+                .recv_timeout(HANDSHAKE_TIMEOUT)
+                .expect("release C slow apply");
+        });
+        writer
+            .commit_task_transition(&TaskCoordinationCommitParams {
+                task_id: c_id,
+                actor: "codex".into(),
+                expected_status: vec![TaskStatus::Backlog],
+                status: Some(TaskStatus::InProgress),
+                ..TaskCoordinationCommitParams::default()
+            })
+            .expect("commit C -> InProgress")
+    });
+    applying
+        .recv_timeout(HANDSHAKE_TIMEOUT)
+        .expect("C commit reaches apply");
+
+    let (page, reads) = measure(&|| {
+        reader_tasks
+            .query_task_rows(
+                &backlog_filter,
+                50,
+                Some(&ready_residual),
+                TaskListHydration::EnvelopeOnly,
+            )
+            .expect("compact ready backlog during C apply")
+    });
+    assert_eq!(reads, 0);
+    assert_eq!(
+        page.status_by_id.get(&target_c.id),
+        Some(&TaskStatus::InProgress)
+    );
+    assert!(
+        page.items.iter().all(|row| row.task.id != dependent_d.id),
+        "D must remain unready while C is in-flight Backlog -> InProgress"
+    );
+
+    release_tx.send(()).expect("release C apply");
+    committer.join().expect("C committer finishes");
 }
 
 /// A directory on a real disk for the hold-time fixture: tmpfs syncs cost

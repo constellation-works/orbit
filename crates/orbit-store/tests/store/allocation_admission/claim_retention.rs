@@ -1,7 +1,8 @@
 //! Retention of settled claims' mutation receipts [ORB-15705].
 
-use orbit_common::ClaimRefusalKind;
+use orbit_common::{ClaimRefusalKind, OrbitError};
 use orbit_store::contract::FrictionAddParams;
+use orbit_types::record::{FrictionDedupeKey, FrictionRecord, FrictionStatus};
 
 use super::*;
 
@@ -208,7 +209,7 @@ fn friction_projection_follows_commit_and_silences_replays_and_rollbacks() {
 
     let mut automatic = params;
     automatic.body = "dedupe-key: report-once\nPrivate automation evidence".into();
-    let created = orbit_store::migrate::friction::add_or_reuse(
+    let created = orbit_store::friction_submission::add_or_reuse(
         &store,
         PARTITION_ID,
         &files_root,
@@ -217,7 +218,16 @@ fn friction_projection_follows_commit_and_silences_replays_and_rollbacks() {
     )
     .unwrap();
     assert_eq!(
-        orbit_store::migrate::friction::add_or_reuse(
+        store
+            .read()
+            .unwrap()
+            .friction()
+            .dedupe_key(PARTITION_ID, &created.record.id)
+            .unwrap(),
+        Some(FrictionDedupeKey::new("report-once").unwrap()),
+    );
+    assert_eq!(
+        orbit_store::friction_submission::add_or_reuse(
             &store,
             PARTITION_ID,
             &files_root,
@@ -227,6 +237,54 @@ fn friction_projection_follows_commit_and_silences_replays_and_rollbacks() {
         .unwrap()
         .record,
         created.record
+    );
+    let typed_key = FrictionDedupeKey::new("typed-no-body-marker").unwrap();
+    let typed_created = orbit_store::friction_submission::add_or_reuse_with_key(
+        &store,
+        PARTITION_ID,
+        &files_root,
+        &typed_key,
+        FrictionAddParams {
+            model: record.model.clone(),
+            title: Some(format!("Typed key exposed GITHUB_TOKEN={token}")),
+            body: "Private typed evidence without any embedded marker".into(),
+            tags: vec!["other".into()],
+            status: Default::default(),
+            during_task: None,
+            created_at: Utc::now(),
+        },
+    )
+    .unwrap();
+    // Mutating the body must not disturb typed dedupe reuse or trigger another log event.
+    store
+        .write(|tx| {
+            let mut edited = typed_created.record.clone();
+            edited.body = "Edited body with marker still absent".into();
+            let month = edited.id[1..8].to_string();
+            let seq: u32 = edited.id[9..12].parse().unwrap();
+            tx.friction().put(PARTITION_ID, &edited, &month, seq, None)
+        })
+        .unwrap();
+    let typed_reused = orbit_store::friction_submission::add_or_reuse_with_key(
+        &store,
+        PARTITION_ID,
+        &files_root,
+        &typed_key,
+        FrictionAddParams {
+            model: record.model.clone(),
+            title: Some("Replay after edit".into()),
+            body: "Different body".into(),
+            tags: vec!["other".into()],
+            status: Default::default(),
+            during_task: None,
+            created_at: Utc::now(),
+        },
+    )
+    .unwrap();
+    assert_eq!(typed_reused.record.id, typed_created.record.id);
+    assert_eq!(
+        typed_reused.record.body,
+        "Edited body with marker still absent"
     );
     conn.execute_batch(
         "CREATE TRIGGER refuse_friction_insert BEFORE INSERT ON friction_records
@@ -243,7 +301,7 @@ fn friction_projection_follows_commit_and_silences_replays_and_rollbacks() {
         created_at: Utc::now(),
     };
     assert!(
-        orbit_store::migrate::friction::add(&store, PARTITION_ID, &files_root, failed)
+        orbit_store::friction_submission::add(&store, PARTITION_ID, &files_root, failed)
             .unwrap_err()
             .to_string()
             .contains("fixture refuses friction insert")
@@ -256,7 +314,7 @@ fn friction_projection_follows_commit_and_silences_replays_and_rollbacks() {
             .list(PARTITION_ID, &Default::default())
             .unwrap()
             .len(),
-        2
+        3
     );
 
     logging::shutdown_jsonl_writer();
@@ -271,12 +329,13 @@ fn friction_projection_follows_commit_and_silences_replays_and_rollbacks() {
         .collect::<Vec<_>>();
     assert_eq!(
         events.len(),
-        2,
+        3,
         "only newly committed friction records project"
     );
     for (stored, task_id) in [
         (record, attempt.claim.task_id.as_str()),
         (&created.record, ""),
+        (&typed_created.record, ""),
     ] {
         let event = events
             .iter()
@@ -298,6 +357,344 @@ fn friction_projection_follows_commit_and_silences_replays_and_rollbacks() {
     assert!(!projected.contains(&token));
     assert!(!projected.contains(&record.body));
     assert!(!projected.contains(&created.record.body));
+    assert!(!projected.contains(&typed_created.record.body));
+}
+
+#[test]
+fn pre_migration_friction_dedupe_rows_remain_readable_and_coexist_with_typed_keys() {
+    if !allocation_admission_isolated(
+        "claim_retention::pre_migration_friction_dedupe_rows_remain_readable_and_coexist_with_typed_keys",
+    ) {
+        return;
+    }
+    use chrono::TimeZone;
+    use orbit_common::observability::logging;
+
+    // SAFETY: isolated child process before subscriber initialization.
+    unsafe { std::env::set_var("RUST_LOG", "warn") };
+    logging::init_default_subscriber(&orbit_common::Env::capture(), "warn");
+
+    let root = TempDir::new().unwrap();
+    let db_path = root.path().join("state.sqlite");
+    let files_a = root.path().join("frictions_a");
+    let files_b = root.path().join("frictions_b");
+    let files_c = root.path().join("frictions_c");
+
+    // Seed a genuine pre-migration (v99) schema without `automatic_dedupe_key`.
+    {
+        let initial = Store::open(&db_path).unwrap();
+        drop(initial);
+    }
+    {
+        let conn = rusqlite::Connection::open(&db_path).unwrap();
+        conn.execute_batch(
+            "DROP INDEX idx_friction_records_automatic_dedupe_key;
+             ALTER TABLE friction_records DROP COLUMN automatic_dedupe_key;
+             DELETE FROM schema_meta WHERE key = 'migration.v0100';",
+        )
+        .unwrap();
+        let insert_legacy = |ws: &str, id: &str, seq: i64, at: &str, body: &str| {
+            conn.execute(
+                "INSERT INTO friction_records (
+                     workspace_id, friction_id, month, seq, title, model, status, created_at,
+                     resolved_at, during_task, resolved_by_task, tags_json, body, legacy_path,
+                     rehome_to
+                 ) VALUES (?1, ?2, '2026-09', ?3, 'Legacy', 'system', 'open', ?4, NULL, NULL, NULL, '[\"other\"]', ?5, NULL, NULL)",
+                rusqlite::params![ws, id, seq, at, body],
+            )
+            .unwrap();
+        };
+        // Older row in another workspace must not satisfy ws_a.
+        insert_legacy(
+            "ws_b",
+            "F2026-09-001",
+            1,
+            "2026-09-01T00:00:00.000000000Z",
+            "Other workspace\ndedupe-key: legacy-key\n",
+        );
+        // Older row with a longer prefix-sharing key must stay distinct from `legacy-key`.
+        insert_legacy(
+            "ws_a",
+            "F2026-09-001",
+            1,
+            "2026-09-02T00:00:00.000000000Z",
+            "Longer key\ndedupe-key: legacy-key-longer\n",
+        );
+        // Oldest exact match in ws_a.
+        insert_legacy(
+            "ws_a",
+            "F2026-09-002",
+            2,
+            "2026-09-03T00:00:00.000000000Z",
+            "Oldest legacy match\ndedupe-key: legacy-key\n",
+        );
+        // Newer duplicate match in ws_a.
+        insert_legacy(
+            "ws_a",
+            "F2026-09-003",
+            3,
+            "2026-09-04T00:00:00.000000000Z",
+            "Newer legacy match\ndedupe-key: legacy-key\n",
+        );
+    }
+
+    // Re-open to run migration v100 over the pre-migration fixture.
+    let store = Store::open(&db_path).unwrap();
+    assert_eq!(
+        store.schema_version().unwrap(),
+        orbit_store::maintenance::migration::SUPPORTED_SCHEMA_VERSION
+    );
+    compose::prepare_workspace_frictions(&store, "ws_a", &files_a).unwrap();
+    compose::prepare_workspace_frictions(&store, "ws_b", &files_b).unwrap();
+    compose::prepare_workspace_frictions(&store, "ws_c", &files_c).unwrap();
+
+    // All pre-migration rows remain readable with NULL automatic_dedupe_key.
+    let ws_a_rows = store
+        .read()
+        .unwrap()
+        .friction()
+        .list("ws_a", &Default::default())
+        .unwrap();
+    assert_eq!(ws_a_rows.len(), 3);
+    for row in &ws_a_rows {
+        assert_eq!(
+            store
+                .read()
+                .unwrap()
+                .friction()
+                .dedupe_key("ws_a", &row.record.id)
+                .unwrap(),
+            None
+        );
+    }
+
+    let exact_key = FrictionDedupeKey::new("legacy-key").unwrap();
+    let longer_key = FrictionDedupeKey::new("legacy-key-longer").unwrap();
+
+    // Exact lookup selects the oldest exact match; longer prefix-sharing key is distinct.
+    assert_eq!(
+        store
+            .read()
+            .unwrap()
+            .friction()
+            .first_with_dedupe_key("ws_a", &exact_key)
+            .unwrap()
+            .unwrap()
+            .record
+            .id,
+        "F2026-09-002"
+    );
+    assert_eq!(
+        store
+            .read()
+            .unwrap()
+            .friction()
+            .first_with_dedupe_key("ws_a", &longer_key)
+            .unwrap()
+            .unwrap()
+            .record
+            .id,
+        "F2026-09-001"
+    );
+
+    // Retry via typed and string-entry APIs reuses the oldest legacy match without logging.
+    let retry_params = FrictionAddParams {
+        model: "system".into(),
+        title: Some("Retry".into()),
+        body: "Retry body without marker".into(),
+        tags: vec!["other".into()],
+        status: FrictionStatus::Open,
+        during_task: None,
+        created_at: Utc.with_ymd_and_hms(2026, 9, 10, 0, 0, 0).unwrap(),
+    };
+    assert_eq!(
+        orbit_store::friction_submission::add_or_reuse_with_key(
+            &store,
+            "ws_a",
+            &files_a,
+            &exact_key,
+            retry_params.clone(),
+        )
+        .unwrap()
+        .record
+        .id,
+        "F2026-09-002"
+    );
+    assert_eq!(
+        orbit_store::friction_submission::add_or_reuse(
+            &store,
+            "ws_a",
+            &files_a,
+            "legacy-key",
+            retry_params.clone(),
+        )
+        .unwrap()
+        .record
+        .id,
+        "F2026-09-002"
+    );
+
+    // Coexistence: newer typed row beside older legacy row still selects the older legacy row.
+    let newer_typed = FrictionRecord {
+        id: "F2026-09-004".into(),
+        title: Some("Newer typed".into()),
+        model: "system".into(),
+        created_at: Utc.with_ymd_and_hms(2026, 9, 5, 0, 0, 0).unwrap(),
+        status: FrictionStatus::Open,
+        tags: vec!["other".into()],
+        resolved_at: None,
+        during_task: None,
+        resolved_by_task: None,
+        rehome_to: None,
+        body: "No body marker".into(),
+    };
+    store
+        .write(|tx| {
+            tx.friction().put_with_dedupe_key(
+                "ws_a",
+                &newer_typed,
+                "2026-09",
+                4,
+                None,
+                Some(&exact_key),
+            )
+        })
+        .unwrap();
+    assert_eq!(
+        store
+            .read()
+            .unwrap()
+            .friction()
+            .first_with_dedupe_key("ws_a", &exact_key)
+            .unwrap()
+            .unwrap()
+            .record
+            .id,
+        "F2026-09-002",
+        "oldest legacy row still wins when a newer typed row shares the key"
+    );
+
+    // Coexistence: older typed row beside newer legacy row selects the older typed row.
+    let coexist_key = FrictionDedupeKey::new("coexist-key").unwrap();
+    let older_typed = FrictionRecord {
+        id: "F2026-09-005".into(),
+        title: Some("Older typed".into()),
+        model: "system".into(),
+        created_at: Utc.with_ymd_and_hms(2026, 9, 1, 12, 0, 0).unwrap(),
+        status: FrictionStatus::Open,
+        tags: vec!["other".into()],
+        resolved_at: None,
+        during_task: None,
+        resolved_by_task: None,
+        rehome_to: None,
+        body: "Typed row without body marker\ndedupe-key: decoy-only-in-body\n".into(),
+    };
+    let newer_legacy = FrictionRecord {
+        id: "F2026-09-006".into(),
+        title: Some("Newer legacy".into()),
+        model: "system".into(),
+        created_at: Utc.with_ymd_and_hms(2026, 9, 6, 0, 0, 0).unwrap(),
+        status: FrictionStatus::Open,
+        tags: vec!["other".into()],
+        resolved_at: None,
+        during_task: None,
+        resolved_by_task: None,
+        rehome_to: None,
+        body: "Legacy row\ndedupe-key: coexist-key\n".into(),
+    };
+    store
+        .write(|tx| {
+            tx.friction().put_with_dedupe_key(
+                "ws_a",
+                &older_typed,
+                "2026-09",
+                5,
+                None,
+                Some(&coexist_key),
+            )?;
+            tx.friction().put("ws_a", &newer_legacy, "2026-09", 6, None)
+        })
+        .unwrap();
+    assert_eq!(
+        store
+            .read()
+            .unwrap()
+            .friction()
+            .first_with_dedupe_key("ws_a", &coexist_key)
+            .unwrap()
+            .unwrap()
+            .record
+            .id,
+        "F2026-09-005",
+        "older typed row wins over newer legacy row"
+    );
+    assert!(
+        store
+            .read()
+            .unwrap()
+            .friction()
+            .first_with_dedupe_key(
+                "ws_a",
+                &FrictionDedupeKey::new("decoy-only-in-body").unwrap(),
+            )
+            .unwrap()
+            .is_none(),
+        "body marker is ignored when automatic_dedupe_key is non-null"
+    );
+
+    // Equal key in a fresh workspace creates one new row and emits exactly one log event.
+    let created_ws_c = orbit_store::friction_submission::add_or_reuse_with_key(
+        &store,
+        "ws_c",
+        &files_c,
+        &exact_key,
+        retry_params.clone(),
+    )
+    .unwrap();
+    assert_eq!(
+        orbit_store::friction_submission::add_or_reuse_with_key(
+            &store,
+            "ws_c",
+            &files_c,
+            &exact_key,
+            retry_params.clone(),
+        )
+        .unwrap()
+        .record
+        .id,
+        created_ws_c.record.id
+    );
+
+    // Invalid empty or multiline keys are refused without creating rows or log events.
+    for invalid in ["", "   ", "a\nb", "a\rb"] {
+        let error = orbit_store::friction_submission::add_or_reuse(
+            &store,
+            "ws_c",
+            &files_c,
+            invalid,
+            retry_params.clone(),
+        )
+        .unwrap_err();
+        assert!(matches!(error, OrbitError::InvalidInput(_)), "{error:?}");
+    }
+
+    logging::shutdown_jsonl_writer();
+    let log = std::fs::read_to_string(
+        logging::global_jsonl_log_path(&orbit_common::Env::capture()).unwrap(),
+    )
+    .unwrap();
+    let events = log
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .filter(|event| event["target"] == "orbit.friction.reported")
+        .collect::<Vec<_>>();
+    assert_eq!(
+        events.len(),
+        1,
+        "only the newly committed creation in ws_c emits a reported event"
+    );
+    assert_eq!(events[0]["fields"]["workspace_id"], "ws_c");
+    assert_eq!(events[0]["fields"]["friction_id"], created_ws_c.record.id);
 }
 
 fn sql(root: &Path) -> rusqlite::Connection {

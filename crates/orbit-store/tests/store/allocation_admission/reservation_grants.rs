@@ -15,7 +15,7 @@ fn empty_file_grant_waits_for_a_competing_reservation_transaction() {
     }
     let root = TempDir::new().unwrap();
     let database = root.path().join("state.sqlite");
-    let store = Store::open(&database).unwrap();
+    let store = reservation_repository(root.path(), Store::open(&database).unwrap());
     let mut connection = rusqlite::Connection::open(&database).unwrap();
     let transaction = connection
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
@@ -32,7 +32,7 @@ fn empty_file_grant_waits_for_a_competing_reservation_transaction() {
     let (finished, completion) = std::sync::mpsc::sync_channel(1);
     let candidate = std::thread::spawn(move || {
         started.send(()).unwrap();
-        let result = store.reserve_task_reservation(&TaskReservationReserveParams {
+        let result = store.reserve_task_reservation(TaskReservationReserveParams {
             workspace_orbit_dir: "fixture".into(),
             workspace_id: None,
             task_ids: Vec::new(),
@@ -83,7 +83,7 @@ fn old_shape_owner_metadata_round_trips_at_the_store_boundary() {
     }
     let root = TempDir::new().unwrap();
     let database = root.path().join("state.sqlite");
-    let store = Store::open(&database).unwrap();
+    let store = reservation_repository(root.path(), Store::open(&database).unwrap());
     // A row as an older binary wrote it: the metadata document as JSON
     // text, including a key the typed struct does not name.
     let old_shape = r#"{"claim_id":"claim-old","source":"v2_activity","fs_profile":"workspace-write","pipeline_child_admission":{"action":"ship","parent_step_id":"step-1","blocking":true},"future_key":{"nested":[1,2]}}"#;
@@ -138,7 +138,7 @@ fn old_shape_owner_metadata_round_trips_at_the_store_boundary() {
 
     // A typed grant persists the same TEXT-column document shape.
     let granted = store
-        .reserve_task_reservation(&TaskReservationReserveParams {
+        .reserve_task_reservation(TaskReservationReserveParams {
             workspace_orbit_dir: "fixture".into(),
             workspace_id: None,
             task_ids: Vec::new(),

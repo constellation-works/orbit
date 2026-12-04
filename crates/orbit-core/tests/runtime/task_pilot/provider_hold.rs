@@ -233,7 +233,7 @@ fn save_pilot_run(
 #[cfg(unix)]
 fn install_logged_out_codex(workspace: &Workspace) {
     use orbit_types::resource::ExecutorResource;
-    use orbit_types::workflow::{ExecutorDef, ExecutorSandboxKind};
+    use orbit_types::workflow::ExecutorSandboxKind;
     use std::os::unix::fs::PermissionsExt;
 
     let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
@@ -255,12 +255,7 @@ fn install_logged_out_codex(workspace: &Workspace) {
     executor.spec.sandbox = Some(ExecutorSandboxKind::Off);
     workspace
         .runtime
-        .upsert_executor_def(&ExecutorDef::from_resource_spec(
-            executor.metadata.name,
-            executor.spec,
-            None,
-            None,
-        ))
+        .upsert_executor_def(&executor.spec.into_executor_def(executor.metadata.name))
         .unwrap();
 }
 

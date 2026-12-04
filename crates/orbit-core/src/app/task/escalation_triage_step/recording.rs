@@ -223,11 +223,8 @@ fn write_pilot_warning_triage(
     decision: Option<DecisionRequest>,
 ) -> Result<(), OrbitError> {
     let now = Utc::now();
-    let marker = TaskHistoryEntry {
-        at: now,
-        by: SYSTEM_ACTOR_LABEL.to_string(),
-        event: PILOT_WARNING_TRIAGED_EVENT.to_string(),
-        note: Some(
+    let marker = TaskHistoryEntry::new(now, SYSTEM_ACTOR_LABEL, PILOT_WARNING_TRIAGED_EVENT)
+        .with_note(Some(
             json!({
                 "operation_id": held.operation_id,
                 "pilot_run_id": held.pilot_run_id,
@@ -236,14 +233,7 @@ fn write_pilot_warning_triage(
                 "at": now.to_rfc3339_opts(SecondsFormat::Secs, true),
             })
             .to_string(),
-        ),
-        from_status: None,
-        to_status: None,
-        operation_id: None,
-        decision: None,
-        surface: None,
-        caller: None,
-    };
+        ));
     let append_comments = vec![TaskComment {
         at: now,
         by: SYSTEM_ACTOR_LABEL.to_string(),

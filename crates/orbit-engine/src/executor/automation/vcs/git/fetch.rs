@@ -104,6 +104,16 @@ pub(crate) fn fetch_remote_base_within(
             .checked_duration_since(Instant::now())
             .ok_or_else(|| OrbitError::GitDeadlineExhausted)?;
         let options = orbit_common::fs::file_lock::FileLockOptions::default();
+        #[cfg(feature = "test-support")]
+        let options = WORKTREE_SETUP_FETCH_LIMITS.with(|slot| match slot.get() {
+            Some(limits) => FileLockOptions {
+                timeout: limits.lock_wait,
+                ..options
+            },
+            None => options,
+        });
+        let deadline_caps_wait = remaining <= options.timeout;
+        let entered = Cell::new(false);
         // Use the very same shared fetch lock, with its acquisition also
         // capped by the preparation's remaining deadline.
         return orbit_common::fs::io::with_exclusive_file_lock_options(
@@ -114,10 +124,21 @@ pub(crate) fn fetch_remote_base_within(
                 ..options
             },
             || {
+                entered.set(true);
                 fetch_remote_base_locked(process_env, repo_root, &branch, hold_limit.min(remaining))
                     .map_err(FetchError::into_error)
             },
-        );
+        )
+        .map_err(|error| {
+            if !entered.get()
+                && deadline_caps_wait
+                && matches!(error, OrbitError::FileLockTimeout(_))
+            {
+                OrbitError::GitDeadlineExhausted
+            } else {
+                error
+            }
+        });
     }
     with_git_fetch_lock(process_env, repo_root, || {
         fetch_remote_base_locked(process_env, repo_root, &branch, hold_limit)

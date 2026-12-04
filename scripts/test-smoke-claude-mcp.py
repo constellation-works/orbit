@@ -234,6 +234,8 @@ class McpSmokeTests(unittest.TestCase):
             self.env.pop(name, None)
         subprocess.run(['git', 'init', '-q', str(self.root)], env=self.env, check=True)
         (self.root / '.mcp.json').write_text('{}')
+        self.nested = self.root / 'nested' / 'deeper'
+        self.nested.mkdir(parents=True)
         self.executable('claude', f'#!{sys.executable}\n' + FAKE_CLAUDE)
         self.executable('orbit', '#!/bin/sh\nexit 99\n')
         self.executable('jq', '#!/bin/sh\nexit 99\n')
@@ -255,9 +257,13 @@ class McpSmokeTests(unittest.TestCase):
             db.execute("INSERT INTO audit_events (id, timestamp, subcommand, tool_name, status, exit_code, pid) "
                        "VALUES (1, 'old', 'run-mcp', 'orbit.task.list', 'success', 0, 1)")
 
-    def _run(self, script, mode, exit_code='0'):
+    def _run(self, script, mode, exit_code='0', *, relative=False):
+        # A relative run starts in a checkout subdirectory and passes the
+        # wrapper path as a user typing from there would.
         self._reset_db()
-        return subprocess.run(['bash', str(SCRIPTS / script)], cwd=self.root,
+        cwd = self.nested if relative else self.root
+        target = os.path.relpath(SCRIPTS / script, cwd) if relative else str(SCRIPTS / script)
+        return subprocess.run(['bash', target], cwd=cwd,
                               env=dict(self.env, SMOKE_FIXTURE_MODE=mode, SMOKE_FIXTURE_EXIT=exit_code),
                               capture_output=True, text=True, timeout=30)
 
@@ -294,16 +300,30 @@ class McpSmokeTests(unittest.TestCase):
 
     def test_only_new_successful_mcp_task_list_evidence_passes(self):
         for script in ('smoke-claude-mcp.sh', 'smoke-claude-mcp-sandbox.sh'):
-            for mode, accepted in (('requested', True), ('threaded', True), ('cli', False), ('unrelated', False),
-                                   ('failed', False), ('none', False), ('foreign', False)):
-                with self.subTest(script=script, mode=mode):
-                    result = self._run(script, mode)
-                    self.assertEqual(result.returncode, 0 if accepted else 1,
-                                     result.stdout + result.stderr)
-                    if accepted:
-                        self.assertIn('PASS:', result.stdout)
-                    else:
-                        self.assertNotIn('PASS:', result.stdout)
+            for relative in (False, True):
+                for mode, accepted in (('requested', True), ('threaded', True), ('cli', False), ('unrelated', False),
+                                       ('failed', False), ('none', False), ('foreign', False)):
+                    with self.subTest(script=script, relative=relative, mode=mode):
+                        result = self._run(script, mode, relative=relative)
+                        self.assertEqual(result.returncode, 0 if accepted else 1,
+                                         result.stdout + result.stderr)
+                        if accepted:
+                            self.assertIn('PASS:', result.stdout)
+                        else:
+                            self.assertNotIn('PASS:', result.stdout)
+
+    def test_relative_invocation_from_subdirectory_reaches_same_preflight(self):
+        # Preflight must not depend on the caller's cwd: a relative $0 has to
+        # resolve before the wrapper cds to the checkout root.
+        (self.root / '.mcp.json').unlink()
+        for script in ('smoke-claude-mcp.sh', 'smoke-claude-mcp-sandbox.sh'):
+            with self.subTest(script=script):
+                absolute = self._run(script, 'requested')
+                relative = self._run(script, 'requested', relative=True)
+                self.assertEqual(absolute.returncode, 2, absolute.stdout + absolute.stderr)
+                self.assertEqual(relative.returncode, 2, relative.stdout + relative.stderr)
+                self.assertIn('.mcp.json', relative.stderr)
+                self.assertEqual(relative.stderr, absolute.stderr)
 
     def test_unreadable_process_tree_is_an_attribution_failure(self):
         # Inject an OS permission refusal into the supervisor only. Its child

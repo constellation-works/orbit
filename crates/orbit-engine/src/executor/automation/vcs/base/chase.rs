@@ -14,15 +14,16 @@ use serde_json::{Value, json};
 
 use super::super::super::input::{input_string_field, required_input_string};
 use super::super::freshness::{
-    abort_owned_rebase, branch_freshness_against_ref, commit_sha, discard_rewrite,
-    ensure_clean_for_rewrite, original_base_sha, perform_rebase_onto_base, recovery_run_id,
-    unmerged_paths,
+    abort_owned_rebase, branch_freshness_against_ref, discard_rewrite, ensure_clean_for_rewrite,
+    original_base_sha, perform_rebase_onto_base, recovery_run_id, unmerged_paths,
 };
-use super::super::git::{git_failure_error, git_run, git_timeout_error, timeout_recovery_error};
 use super::super::handoff::{HandoffContext, rebase_in_progress};
 use crate::context::dispatch_contract::DispatchError;
 use crate::context::{
     RebaseRecoveryAttemptScope, Recovery, RunLifecycle, RuntimeHostProcessEnvironment,
+};
+use crate::executor::automation::vcs::git::{
+    commit_sha, git_failure_error, git_run, git_timeout_error, timeout_recovery_error,
 };
 
 /// How many times one step may carry its certified recovery onto a base that

@@ -104,8 +104,8 @@ pub enum SettlementOutcome {
     DeliveryHold,
     /// A provider usage limit released the claim for a later admission.
     ProviderLimitHold,
-    /// A required check failed on the base as well. It keeps its existing
-    /// accounting: it counts as a failure.
+    /// A required check failed on the base as well. The claim is released
+    /// and the task waits on the base: a separately counted hold.
     BaselineRed,
     /// Settled before the owner recorded settlements, with no typed class
     /// to read. Counted as a failure; the evidence is unknown.
@@ -129,9 +129,7 @@ impl SettlementAccounting {
     const fn of(outcome: SettlementOutcome, reason: &'static str) -> Self {
         let counts_as_failure = matches!(
             outcome,
-            SettlementOutcome::Failure
-                | SettlementOutcome::BaselineRed
-                | SettlementOutcome::Unrecorded
+            SettlementOutcome::Failure | SettlementOutcome::Unrecorded
         );
         Self {
             outcome,
@@ -169,7 +167,17 @@ impl SettlementAccounting {
             "evidence_hold" if settlement.kind != Some(ClaimSettlementKind::Fail) => {
                 Self::of(Outcome::EvidenceHold, "evidence_hold")
             }
-            "baseline_red" => Self::of(Outcome::BaselineRed, "baseline_red"),
+            // An authenticated red-base release is a designed wait: the
+            // claim is released with the typed hold and keeps its
+            // baseline-red class. Any other red-base evidence (a failure,
+            // a missing or mismatched kind or class, or an unproven claim)
+            // stays a failure.
+            "baseline_red"
+                if settlement.kind == Some(ClaimSettlementKind::Release)
+                    && class == Some(ClaimFailureClass::BaselineRed) =>
+            {
+                Self::of(Outcome::BaselineRed, "baseline_red")
+            }
             "unrecorded" => Self::of(Outcome::Unrecorded, "unrecorded"),
             // A recorded provider limit is a designed wait only on a provider
             // release. Other provider failures and absent root evidence count.

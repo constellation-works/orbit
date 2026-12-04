@@ -10,124 +10,161 @@ use crate::app::resident::ResidentMandateState;
 use crate::app::task;
 use crate::app::task::{TaskRecordUpdateParams, TaskRecords};
 
-/// Publish or clear the live cycle under the assignment's write lock.
-/// Observe calls this after acquiring its lease; finalize clears with its
-/// own cycle as `expected_cycle`, so a dead finalizer cannot clear a newer
-/// cycle. Publication rechecks the mandate's active state under the same
-/// lock as manager control; clearing an admitted cycle remains allowed
-/// after pause, takeover or stop. This trusted runtime entry point has no
-/// tool/CLI write surface.
-pub fn set_resident_live_cycle(
-    rt: &OrbitRuntime,
-    task_id: &str,
-    expected_cycle: Option<&str>,
-    next: Option<&ResidentLiveCycle>,
-) -> Result<(), OrbitError> {
-    set_resident_live_cycle_inner(rt, task_id, expected_cycle, next, false).map(|_| ())
+struct ResidentCycleMutation<'a> {
+    rt: &'a OrbitRuntime,
+    task_id: &'a str,
+    expected_cycle: Option<&'a str>,
+    change: ResidentCycleChange,
 }
 
-/// Publish the live cycle like [`set_resident_live_cycle`], but
-/// also return the assignment history as read under the publication
-/// lock, before the new cycle entry is appended. A manager control
-/// write committed in that snapshot raced with the caller's earlier
-/// observation, so the caller must re-derive any wake reasons from it;
-/// a write committed after the lock is released postdates the new
-/// cycle's start and stays pending for the next cycle.
+impl ResidentCycleMutation<'_> {
+    fn apply(self) -> Result<Vec<TaskHistoryEntry>, OrbitError> {
+        let rt = self.rt;
+        let task_id = self.task_id;
+        let expected_cycle = self.expected_cycle;
+        let change = self.change;
+
+        rt.ensure_coordination_task_write_permitted()?;
+        match &change {
+            ResidentCycleChange::Started(next) => {
+                if next.cycle.trim().is_empty()
+                    || next.run_id.trim().is_empty()
+                    || next.expires_at <= Utc::now()
+                {
+                    return Err(OrbitError::InvalidInput(
+                        "live cycle needs a cycle id, run id and future lease expiry".into(),
+                    ));
+                }
+                #[cfg(feature = "test-support")]
+                test_support::before_resident_cycle_publication();
+            }
+            ResidentCycleChange::Cleared => {}
+        }
+        let mut prior_history = Vec::new();
+        rt.stores().tasks().with_task_write_lock(task_id, &mut || {
+            let task = task::get_task(rt, task_id)?;
+            crate::app::resident::comment::ensure_resident_comment_assignment(rt, &task)?;
+            let history = task::get_task_history(rt, task_id)?;
+            match &change {
+                ResidentCycleChange::Started(_) => {
+                    if crate::app::resident::read::resident_view(rt, task, &history)?
+                        .state()
+                        .0
+                        != ResidentMandateState::Active
+                    {
+                        return Err(OrbitError::PolicyDenied(
+                            "resident_cycle_not_active: the mandate no longer admits new cycles"
+                                .into(),
+                        ));
+                    }
+                }
+                ResidentCycleChange::Cleared => {}
+            }
+            let current = live_cycle_from_history(&history)?;
+            if current.as_ref().map(|cycle| cycle.cycle.as_str()) != expected_cycle {
+                return Err(OrbitError::PolicyDenied(
+                    "resident_cycle_stale: the live cycle changed".into(),
+                ));
+            }
+            match &change {
+                ResidentCycleChange::Started(next) => {
+                    if history.iter().any(|entry| {
+                        matches!(
+                            ResidentCycleChange::from_entry(entry),
+                            Some(Ok(ResidentCycleChange::Started(old))) if old.cycle == next.cycle
+                        )
+                    }) {
+                        return Err(OrbitError::InvalidInput(
+                            "resident cycle ids cannot be reused".into(),
+                        ));
+                    }
+                }
+                ResidentCycleChange::Cleared => {}
+            }
+            let note = change
+                .to_note()
+                .map_err(|error| OrbitError::Execution(format!("serialize live cycle: {error}")))?;
+            rt.stores().task_records().update(
+                task_id,
+                TaskRecordUpdateParams {
+                    actor: "system".into(),
+                    append_history: vec![
+                        TaskHistoryEntry::new(Utc::now(), "system", RESIDENT_CYCLE_CHANGED_EVENT)
+                            .with_note(Some(note)),
+                    ],
+                    ..Default::default()
+                },
+            )?;
+            prior_history = history;
+            Ok(())
+        })?;
+        Ok(prior_history)
+    }
+}
+
+/// Publish the live cycle under the assignment's write lock and return the
+/// assignment history read under that lock before the new cycle entry is
+/// appended. A manager control write committed in that snapshot raced with the
+/// caller's earlier observation, so the caller must re-derive any wake reasons
+/// from it; a write committed after the lock is released postdates the new
+/// cycle's start and stays pending for the next cycle. Publication rechecks the
+/// mandate's active state under the same lock as manager control.
 pub(crate) fn publish_resident_live_cycle(
     rt: &OrbitRuntime,
     task_id: &str,
     expected_cycle: Option<&str>,
     next: &ResidentLiveCycle,
 ) -> Result<Vec<TaskHistoryEntry>, OrbitError> {
-    set_resident_live_cycle_inner(rt, task_id, expected_cycle, Some(next), true)
-        .map(|history| history.unwrap_or_default())
+    ResidentCycleMutation {
+        rt,
+        task_id,
+        expected_cycle,
+        change: ResidentCycleChange::Started(next.clone()),
+    }
+    .apply()
 }
 
-fn set_resident_live_cycle_inner(
+/// Clear the live cycle under the assignment's write lock when the current
+/// live cycle matches `expected_cycle`, so a dead finalizer or stale recovery
+/// cannot clear a newer cycle. Clearing an admitted cycle remains allowed after
+/// pause, takeover or stop.
+pub(crate) fn clear_resident_live_cycle(
+    rt: &OrbitRuntime,
+    task_id: &str,
+    expected_cycle: &str,
+) -> Result<(), OrbitError> {
+    ResidentCycleMutation {
+        rt,
+        task_id,
+        expected_cycle: Some(expected_cycle),
+        change: ResidentCycleChange::Cleared,
+    }
+    .apply()
+    .map(|_| ())
+}
+
+/// Publish or clear the live cycle under the assignment's write lock.
+/// Test fixtures use this entry to seed or reset live cycle state; production
+/// callers use [`publish_resident_live_cycle`] or [`clear_resident_live_cycle`].
+/// This entry point has no tool/CLI write surface.
+#[cfg(feature = "test-support")]
+pub fn set_resident_live_cycle(
     rt: &OrbitRuntime,
     task_id: &str,
     expected_cycle: Option<&str>,
     next: Option<&ResidentLiveCycle>,
-    capture_prior_history: bool,
-) -> Result<Option<Vec<TaskHistoryEntry>>, OrbitError> {
-    rt.ensure_coordination_task_write_permitted()?;
-    if let Some(next) = next
-        && (next.cycle.trim().is_empty()
-            || next.run_id.trim().is_empty()
-            || next.expires_at <= Utc::now())
-    {
-        return Err(OrbitError::InvalidInput(
-            "live cycle needs a cycle id, run id and future lease expiry".into(),
-        ));
-    }
-    #[cfg(feature = "test-support")]
-    if next.is_some() {
-        test_support::before_resident_cycle_publication();
-    }
+) -> Result<(), OrbitError> {
     let change = next
         .cloned()
         .map_or(ResidentCycleChange::Cleared, ResidentCycleChange::Started);
-    let mut prior_history = None;
-    rt.stores().tasks().with_task_write_lock(task_id, &mut || {
-        let task = task::get_task(rt, task_id)?;
-        crate::app::resident::comment::ensure_resident_comment_assignment(rt, &task)?;
-        let history = task::get_task_history(rt, task_id)?;
-        if capture_prior_history {
-            prior_history = Some(history.clone());
-        }
-        if next.is_some()
-            && crate::app::resident::read::resident_view(rt, task, &history)?
-                .state()
-                .0
-                != ResidentMandateState::Active
-        {
-            return Err(OrbitError::PolicyDenied(
-                "resident_cycle_not_active: the mandate no longer admits new cycles".into(),
-            ));
-        }
-        let current = live_cycle_from_history(&history)?;
-        if current.as_ref().map(|cycle| cycle.cycle.as_str()) != expected_cycle {
-            return Err(OrbitError::PolicyDenied(
-                "resident_cycle_stale: the live cycle changed".into(),
-            ));
-        }
-        if let Some(next) = next
-            && history.iter().any(|entry| {
-                matches!(
-                    ResidentCycleChange::from_entry(entry),
-                    Some(Ok(ResidentCycleChange::Started(old))) if old.cycle == next.cycle
-                )
-            })
-        {
-            return Err(OrbitError::InvalidInput(
-                "resident cycle ids cannot be reused".into(),
-            ));
-        }
-        let note = change
-            .to_note()
-            .map_err(|error| OrbitError::Execution(format!("serialize live cycle: {error}")))?;
-        rt.stores().task_records().update(
-            task_id,
-            TaskRecordUpdateParams {
-                actor: "system".into(),
-                append_history: vec![TaskHistoryEntry {
-                    at: Utc::now(),
-                    by: "system".into(),
-                    event: RESIDENT_CYCLE_CHANGED_EVENT.into(),
-                    note: Some(note),
-                    from_status: None,
-                    to_status: None,
-                    operation_id: None,
-                    decision: None,
-                    surface: None,
-                    caller: None,
-                }],
-                ..Default::default()
-            },
-        )?;
-        Ok(())
-    })?;
-    Ok(prior_history)
+    ResidentCycleMutation {
+        rt,
+        task_id,
+        expected_cycle,
+        change,
+    }
+    .apply()
+    .map(|_| ())
 }
 
 /// The live cycle the latest cycle change records. A malformed latest change

@@ -111,11 +111,19 @@ fn grant_changes_and_denied_calls_share_the_authorization_audit_predicate() {
         activity: "agent_implement".into(),
         disallow_list: vec!["orbit.auto_task:update".into()],
     });
-    let error = orbit_core::test_support::EngineHost::new(&runtime)
-        .run_tool_with_context(
+    let error = runtime
+        .execute_in_process_tool_dispatch(
             "orbit.auto_task.update",
             json!({"name": "never-applied"}),
-            context,
+            orbit_core::adapter::command::ToolEntryPoint::Cli,
+            context.session_context.clone(),
+            |input| {
+                orbit_core::test_support::EngineHost::new(&runtime).run_tool_with_context(
+                    "orbit.auto_task.update",
+                    input,
+                    context,
+                )
+            },
         )
         .expect_err("a mutating grant must remain denied live");
     assert!(error.to_string().contains("disallow list"), "{error}");
@@ -127,6 +135,32 @@ fn grant_changes_and_denied_calls_share_the_authorization_audit_predicate() {
             && event.status == orbit_types::telemetry::AuditEventStatus::Denied),
         "{events:#?}"
     );
+    let authorization = events
+        .iter()
+        .find(|event| {
+            event.command == "authorization"
+                && event.target_id.as_deref() == Some("orbit.auto_task.update")
+                && event.status == orbit_types::telemetry::AuditEventStatus::Denied
+        })
+        .unwrap();
+    let wrapper = events
+        .iter()
+        .find(|event| {
+            event.command == "tool"
+                && event.tool_name.as_deref() == Some("orbit.auto_task.update")
+                && event.status == orbit_types::telemetry::AuditEventStatus::Denied
+        })
+        .unwrap();
+    let auth_arguments: serde_json::Value =
+        serde_json::from_str(authorization.arguments_json.as_deref().unwrap()).unwrap();
+    assert_eq!(
+        auth_arguments["dispatch_execution_id"],
+        wrapper.execution_id
+    );
+    let arguments: serde_json::Value =
+        serde_json::from_str(wrapper.arguments_json.as_deref().unwrap()).unwrap();
+    assert_eq!(arguments["denial_correlation_version"], 1);
+    assert_eq!(arguments["authorization_refusal"], true);
     let denials = orbit_core::app::audit::audit_denials_by_operation(&runtime, None).unwrap();
     assert_eq!(denials, vec![("orbit.auto_task.update".to_string(), 1)]);
     assert_eq!(

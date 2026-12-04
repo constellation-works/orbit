@@ -103,10 +103,10 @@ pub(super) fn print_error(
     }
 
     match error {
-        orbit_common::OrbitError::InvalidInput(message)
-        | orbit_common::OrbitError::InvalidInputDiagnostic { message, .. }
-            if message.starts_with("unknown config key '") =>
-        {
+        orbit_common::OrbitError::InvalidInputDiagnostic {
+            unknown_config_key: true,
+            ..
+        } => {
             eprintln!("error: {error}");
             if let Some(suggestion) = error.did_you_mean().and_then(|keys| keys.first()) {
                 eprintln!("Did you mean '{suggestion}'?");

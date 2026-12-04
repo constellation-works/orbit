@@ -12,21 +12,23 @@ use crate::context::{
     HostEnvironment, Recovery, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
 };
 use crate::executor::automation::vcs::candidate_validate::candidate_validate;
+use crate::executor::automation::vcs::checks::BaseTipOutcome;
 use crate::executor::automation::vcs::claim::{
     SKIPPED_NO_REQUIRED_COMMANDS, require_clean_checkout,
 };
-use crate::executor::automation::vcs::freshness::{commit_sha, remote_branch_sha};
+use crate::executor::automation::vcs::freshness::remote_branch_sha;
+use crate::executor::automation::vcs::git::commit_sha;
 use crate::executor::automation::vcs::git::{
     base_sync_mode_from_input, git_output, git_run, git_success, is_ancestor,
     resolve_worktree_start_point,
-};
-use crate::executor::automation::vcs::pr::answers::{
-    PullRequestStatus, read_pr_status, read_pr_status_before,
 };
 use crate::executor::automation::vcs::pr::auto_fix::{
     AutoFix, record_landed_repair, record_published_repair, reserve_base_refresh, stopped,
 };
 use crate::executor::automation::vcs::pr_answers::DeliveryPin;
+use crate::executor::automation::vcs::pr_answers::answers::{
+    PullRequestStatus, read_pr_status, read_pr_status_before,
+};
 use crate::executor::automation::vcs::push::push_batch_changes;
 
 /// The pinned identities and refs for one base refresh.
@@ -304,7 +306,7 @@ pub(super) fn refresh_landed_base<H>(
     auto_fix: &AutoFix,
     status: &PullRequestStatus,
     candidate: Option<&HandoffCandidate>,
-    evidence: &Value,
+    evidence: &BaseTipOutcome,
     budget: &WaitBudget,
 ) -> Result<LandedRefresh, OrbitError>
 where
@@ -326,14 +328,11 @@ where
             "the base refresh lacks an owned candidate identity",
         )
     })?;
-    reserve_base_refresh(host, auto_fix, candidate, budget.deadline_ms, evidence)?;
-    record_landed_repair(host, auto_fix, pr_number, evidence)?;
-    let expected_base = evidence["landed_base"]
-        .as_str()
-        .ok_or_else(|| stopped(pr_number, "the base refresh lacks its diagnosed base head"))?;
-    let base_branch = evidence["base_branch"]
-        .as_str()
-        .unwrap_or(&candidate.base_branch);
+    let record = evidence.to_json();
+    reserve_base_refresh(host, auto_fix, candidate, budget.deadline_ms, &record)?;
+    record_landed_repair(host, auto_fix, pr_number, &record)?;
+    let expected_base = evidence.tip();
+    let base_branch = evidence.branch();
     let workspace = scope.workspace();
     let env = host.process_env();
     let base_ref = resolve_worktree_start_point(

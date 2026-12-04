@@ -1,18 +1,16 @@
 //! Worker containment limits [ORB-12903].
 
+use orbit_config::{MemoryLimit, MemoryUnit, WorkerContainmentMode, WorkerContainmentSettings};
+use orbit_types::workflow::activity_job::ScriptGrantLimits;
 use std::collections::BTreeMap;
 use std::process::Command;
-
-use orbit_config::{MemoryLimit, MemoryUnit, WorkerContainmentSettings};
-use orbit_types::workflow::activity_job::ScriptGrantLimits;
 
 use crate::app::run::pipeline::worker::command::WorkerCommandConfig;
 use crate::app::run::pipeline::worker::scope::WorkerLimits;
 
 fn settings(memory_high: MemoryLimit, memory_max: MemoryLimit) -> WorkerContainmentSettings {
     WorkerContainmentSettings {
-        enabled: true,
-        strict: false,
+        mode: WorkerContainmentMode::Warn,
         memory_high,
         memory_max,
         tasks_max: 512,
@@ -387,7 +385,7 @@ fn script_scope_probe_reports_a_missing_bus_in_the_launch_env() {
     );
 
     let strict_settings = WorkerContainmentSettings {
-        strict: true,
+        mode: WorkerContainmentMode::Strict,
         ..settings(MemoryLimit::Infinity, MemoryLimit::Infinity)
     };
     let refusal = script_scope_launcher_with_availability(

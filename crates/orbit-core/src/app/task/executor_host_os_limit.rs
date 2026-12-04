@@ -3,7 +3,7 @@
 //! An omitted declaration is unrestricted. A declared set is ordinary executor
 //! data: no provider is special-cased here. The wait a task meets over the
 //! draw's crew candidates is computed in `unit::crew_pool`,
-//! which task code reads through `TaskJobPort::host_os_wait_for_task`.
+//! which task code reads through `TaskCrewPoolPort::host_os_wait_for_task`.
 
 use orbit_common::OrbitError;
 use orbit_config::executor_host_os;

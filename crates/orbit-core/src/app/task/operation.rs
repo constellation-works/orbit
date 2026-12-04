@@ -12,12 +12,11 @@ use super::listing::{eligible, list};
 use super::pilot::PilotRequestMode;
 use super::show::show;
 use super::write::TaskWriteOutput;
-use super::{TaskJobPort, TaskReviewPort, ToolCall};
+use super::{TaskDispatchPort, TaskReviewPort, ToolCall};
 use crate::OrbitRuntime;
-use crate::adapter::tool_host::json::serialize_error;
 use crate::app::port::{TaskJob, TaskReview};
 use crate::app::task;
-use crate::unit::landing;
+use crate::app::tool_fields::serialize_error;
 
 /// Run one migrated task verb. A write also answers the id it persisted, for
 /// the redaction audit. A resident action key comes from the authenticated
@@ -169,48 +168,7 @@ pub(super) fn dispatch(
         TaskVerb::ReconcileReview => {
             reviewed(review.reconcile_review(call.caller.session_context, input.as_value()))
         }
-        TaskVerb::RetryHandoff => {
-            if orbit_common::governance::authorization::agent_context_declared(
-                runtime.execution_env_policy().process_env(),
-            ) {
-                return Err(OrbitError::CapabilityDenied(
-                    "managed agents cannot retry owner handoffs".into(),
-                ));
-            }
-            let authority = runtime.admit_operator_operation(
-                "orbit.task.retry_handoff",
-                call.caller.session_context,
-            )?;
-            let actor = authority
-                .remote_caller_machine_id
-                .map_or_else(|| runtime.actor().resolve_write_label(None, None), Ok)?;
-            let workspace = input.required_string("workspace")?;
-            let owner = runtime.workspace_id()?;
-            // The host adapter has selected the runtime. Direct runtime tool
-            // callers must also explicitly name this partition or checkout.
-            if workspace != owner
-                && std::path::Path::new(&workspace)
-                    .canonicalize()
-                    .ok()
-                    .as_deref()
-                    != Some(runtime.paths().repo_root.as_path())
-            {
-                return Err(OrbitError::CapabilityDenied(
-                    "retry must name this owner workspace explicitly".into(),
-                ));
-            }
-            let mut request = input.into_value();
-            if let Some(object) = request.as_object_mut() {
-                object.remove("workspace");
-            }
-            let request = serde_json::from_value(request).map_err(|error| {
-                OrbitError::InvalidInput(format!("invalid retry request: {error}"))
-            })?;
-            let dispatch = landing::retry_handoff_as_operator(runtime, &owner, &request, &actor)?;
-            let response = serde_json::to_value(&dispatch)
-                .map_err(serialize_error("serialize landing retry"))?;
-            Ok((response, Some(dispatch.task_id)))
-        }
+        TaskVerb::RetryHandoff => review.retry_handoff(call.caller, &input),
         TaskVerb::RecoverClaim => review.recover_claim(call, &input),
         TaskVerb::RevokeHandoff => review.revoke_handoff(call.caller, &input),
         TaskVerb::Reject => written(reject(

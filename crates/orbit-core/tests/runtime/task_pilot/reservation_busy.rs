@@ -4,7 +4,7 @@ use orbit_common::fs::io::{FileLockOptions, with_shared_file_lock_options};
 use orbit_core::app::task;
 use orbit_engine::Dispatch;
 use orbit_types::resource::ExecutorResource;
-use orbit_types::workflow::{ExecutorDef, ExecutorSandboxKind};
+use orbit_types::workflow::ExecutorSandboxKind;
 use std::os::unix::fs::PermissionsExt;
 use std::sync::mpsc;
 use std::time::Duration;
@@ -111,12 +111,7 @@ fn pilot_reservation_contention_is_held_before_agent_work() {
     executor.spec.sandbox = Some(ExecutorSandboxKind::Off);
     workspace
         .runtime
-        .upsert_executor_def(&ExecutorDef::from_resource_spec(
-            executor.metadata.name,
-            executor.spec,
-            None,
-            None,
-        ))
+        .upsert_executor_def(&executor.spec.into_executor_def(executor.metadata.name))
         .unwrap();
 
     let holder = BoundaryHolder::acquire(workspace.root.path());

@@ -348,6 +348,104 @@ fn insert_managed_sync_recovery(f: &Fixture) {
     orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &state).unwrap();
 }
 
+pub(super) fn recovered_prepared_base_requires_certified_sync() {
+    use orbit_core::runtime::recovery_authority::RecoveryAuthority;
+    let (mut f, _) = fixture();
+    admit(&f);
+    let mut state = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+        .unwrap()
+        .unwrap();
+    let prepared_base = state.pipeline["worktree"]["base_sha"].clone();
+    assert_ne!(prepared_base, state.pipeline["sync_base"]["base_sha"]);
+    state.pipeline["prepare_branch"]["base_sha"] = prepared_base.clone();
+    state
+        .step_outputs
+        .insert(2, state.pipeline["prepare_branch"].clone());
+    state.pipeline["sync_base"]["decision"] = json!("reused_recovery");
+    state
+        .step_outputs
+        .insert(3, state.pipeline["sync_base"].clone());
+    let sync = &state.pipeline["sync_base"];
+    let workspace = state.pipeline["worktree"]["workspace_path"]
+        .as_str()
+        .unwrap();
+    let authority = RecoveryAuthority::open(&f.runtime.global_root()).unwrap();
+    let attempt = authority
+        .begin_attempt(
+            &f.source.run_id,
+            "sync_base",
+            &orbit_engine::RebaseRecoveryAttemptScope {
+                workspace_path: workspace.into(),
+                head_sha_before: sync["head_sha_before"].as_str().unwrap().into(),
+                target_base_sha: prepared_base.as_str().unwrap().into(),
+            },
+        )
+        .unwrap();
+    let recovery = json!({"run_id":f.source.run_id,"step_id":"sync_base","task_ids":[f.task],
+        "workspace_path":workspace,"head":sync["head"],"head_sha_before":sync["head_sha_before"],
+        "original_base_sha":prepared_base,"base_ref":sync["base_ref"],
+        "target_base_sha":prepared_base,
+        "base_sha":sync["base_sha"],"remote_sha_before":null,"head_sha":sync["head_sha"],
+        "companion_paths":[],"regenerated_paths":[],"rewritten":true,"recovery_attempt":attempt});
+    authority
+        .issue(&f.source.run_id, "sync_base", &recovery)
+        .unwrap();
+    let check = |state: &orbit_types::workflow::PipelineState| {
+        orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, state).unwrap();
+        orbit_core::test_support::EngineHost::new(&f.runtime).authenticate_completion_tail(
+            &f.source.run_id,
+            &f.task,
+            "complete_pr",
+        )
+    };
+    assert!(check(&state).is_err(), "missing recovery must refuse");
+    state
+        .rebase_recovery_checkpoints
+        .insert("sync_base".into(), recovery.clone());
+    assert!(
+        check(&state).unwrap(),
+        "certified recovered base must authenticate"
+    );
+    for (key, value) in [
+        ("run_id", json!("other")),
+        ("step_id", json!("other")),
+        ("task_ids", json!(["other"])),
+        ("workspace_path", json!("other")),
+        ("target_base_sha", json!(f.head)),
+        ("head_sha", json!(f.base)),
+        ("base_sha", json!(f.head)),
+        ("head_sha_before", json!(f.head)),
+        ("absorbed", json!(true)),
+        ("rewritten", json!(false)),
+        ("recovery_attempt", json!(0)),
+        ("companion_paths", json!(["unverified"])),
+    ] {
+        let mut changed = state.clone();
+        changed
+            .rebase_recovery_checkpoints
+            .get_mut("sync_base")
+            .unwrap()[key] = value;
+        assert!(check(&changed).is_err(), "changed {key} must refuse");
+    }
+    let mut changed = state.clone();
+    changed.pipeline["pr_open"]["base"] = json!("foreign");
+    changed
+        .step_outputs
+        .insert(7, changed.pipeline["pr_open"].clone());
+    assert!(check(&changed).is_err(), "foreign PR base must refuse");
+    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &state).unwrap();
+    published_owner::requeue(&mut f);
+    let (run, setup) = published_owner::next(&f);
+    let resumed = f.action(
+        "candidate_resume",
+        json!({"job_run_id":run.run_id,
+        "task_ids":[f.task],"workspace_path":setup["workspace_path"],
+        "base_sha":setup["base_sha"],"prior_job_run_id":setup["prior_job_run_id"]}),
+    );
+    assert_eq!(resumed["reused_branch"], f.branch);
+    assert_eq!(resumed["prior_pull_request"], "17");
+}
+
 pub(super) fn managed_sync_recovery_refuses_unproven_or_changed_evidence() {
     let (f, _) = fixture();
     insert_managed_sync_recovery(&f);

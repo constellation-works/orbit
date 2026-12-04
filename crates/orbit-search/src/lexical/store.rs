@@ -73,15 +73,6 @@ impl LexicalStore {
             read_only: true,
         })
     }
-    pub fn open_in_memory() -> Result<Self, OrbitError> {
-        let conn = Connection::open_in_memory().map_err(err)?;
-        let read_only = migration::migrate_search_index(&conn, None)?;
-        Ok(Self {
-            conn: Arc::new(Mutex::new(conn)),
-            fts_queries: Arc::new(AtomicU64::new(0)),
-            read_only,
-        })
-    }
     /// Whether this connection can never write: it was opened read-only, or
     /// its storage refused writes at open (a read-only mount or sandbox).
     /// Callers that index best-effort on every task write check this instead
@@ -186,17 +177,10 @@ impl LexicalStore {
         Ok(count)
     }
     /// Replace the entire task corpus atomically, including stale sources.
-    pub fn reindex_tasks(&self, tasks: &[Task]) -> Result<SearchIndexStats, OrbitError> {
-        let records = tasks
-            .iter()
-            .map(|task| (task, TaskSidecarSearchText::default(), false))
-            .collect::<Vec<_>>();
-        self.reindex_task_records(&records)
-    }
-    /// [`Self::reindex_tasks`] with each task's sidecar text where the
-    /// caller could read it: `Some` records sidecar coverage for that
-    /// task, `None` rebuilds it from its task fields at the lesser
-    /// coverage, all in the one rebuild transaction.
+    /// Each task's sidecar text is read where the caller could read it:
+    /// `Some` records sidecar coverage for that task, `None` rebuilds it from
+    /// its task fields at the lesser coverage, all in the one rebuild
+    /// transaction.
     pub fn reindex_tasks_with_sidecar_text(
         &self,
         tasks: &[(Task, Option<TaskSidecarSearchText>)],

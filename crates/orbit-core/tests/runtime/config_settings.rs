@@ -6,6 +6,7 @@
 
 use orbit_core::app::config::{self, ConfigScope, ConfigWriteInit};
 use orbit_core::runtime::OrbitRuntime;
+use orbit_types::workspace::DEFAULT_WORKTREE_RECLAIM_PATTERNS;
 use serde_json::{Map, Value, json};
 use tempfile::TempDir;
 
@@ -21,7 +22,10 @@ fn reclaim_config_defaults_replaces_layers_and_refuses_unconfined_patterns() {
     // base checkouts that leaked 33 GB of kept worktrees on one host.
     assert_eq!(
         load().unwrap().snapshot.worktree_reclaim,
-        ["target", ".orbit/tmp/*-target", ".orbit/tmp/base-wt"]
+        DEFAULT_WORKTREE_RECLAIM_PATTERNS
+            .iter()
+            .map(|pattern| (*pattern).to_string())
+            .collect::<Vec<_>>()
     );
     std::fs::write(
         global.join("config.toml"),

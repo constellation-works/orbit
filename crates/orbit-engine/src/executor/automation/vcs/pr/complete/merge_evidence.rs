@@ -9,10 +9,10 @@ use super::poll_state::{DriveScope, MergeState, WaitBudget};
 use super::reviewed::ensure_pr_head_is_reviewed;
 use crate::context::HostEnvironment;
 use crate::executor::automation::input::input_string_field;
-use crate::executor::automation::vcs::pr::answers::{PullRequestStatus, read_pr_status_before};
-use crate::executor::automation::vcs::pr::delivery::{
-    DeliveryPin, PrMergeState, classify_pr_state,
+use crate::executor::automation::vcs::pr_answers::answers::{
+    PullRequestStatus, read_pr_status_before,
 };
+use crate::executor::automation::vcs::pr_answers::{DeliveryPin, PrMergeState, classify_pr_state};
 
 /// The poll state a merged outcome is judged and reported from.
 pub(super) struct MergeEvidence<'r, 'a, H: ?Sized> {

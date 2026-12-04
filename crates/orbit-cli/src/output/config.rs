@@ -16,6 +16,7 @@ use std::path::Path;
 use crate::output::common::payload::{Block, Payload};
 use crate::output::common::sink::OutputMode;
 use crate::output::common::table::{Column, Table};
+use crate::output::common::wrap::{Overflow, display_width, split_at_width, wrap_hanging};
 
 /// Minimum columns a description column must leave before aligned wrapping
 /// gives way to a shallower hanging indent.
@@ -47,7 +48,7 @@ const DERIVED_STATE: &str = "derived";
 const IDENTITY_STATE: &str = "identity";
 
 /// Aligned configuration text with trailing-prose boundaries supplied by its producer.
-/// Offsets refer to UTF-8 line starts; columns count characters, as the formatter does.
+/// Offsets refer to UTF-8 line starts; columns are terminal display widths.
 #[derive(Debug, Default)]
 pub struct ConfigShow {
     pub(crate) text: String,
@@ -64,7 +65,7 @@ impl ConfigShow {
     /// Call after writing all padded cells and their final gutter.
     pub(crate) fn mark_trailing_column(&mut self) {
         let line_start = self.text.rfind('\n').map_or(0, |index| index + 1);
-        let column = self.text[line_start..].chars().count();
+        let column = display_width(&self.text[line_start..]);
         self.trailing_columns.insert(line_start, column);
     }
 }
@@ -403,7 +404,7 @@ fn config_show_text(text: &ConfigShow, width: u16) -> String {
 }
 
 fn fit_config_show_line(line: &str, width: usize, trailing_column: Option<usize>) -> String {
-    if line.chars().count() <= width {
+    if display_width(line) <= width {
         return line.to_string();
     }
     // Row boundaries come from the command's padded cells, never word positions:
@@ -417,11 +418,11 @@ fn fit_config_show_line(line: &str, width: usize, trailing_column: Option<usize>
         }
     });
     let aligned = column.map(|column| {
-        let split = byte_at(line, column);
-        (line[..split].to_string(), line[split..].to_string(), column)
+        let (prefix, trailing) = split_at_width(line, column);
+        (prefix.to_string(), trailing.to_string(), column)
     });
     if let Some((prefix, trailing, column)) = aligned
-        && prefix.chars().count() + 8 <= width
+        && display_width(&prefix) + 8 <= width
     {
         // Keep the row's columns on the first line. Continuations align to
         // the trailing column when it leaves room; on a narrow terminal
@@ -431,7 +432,7 @@ fn fit_config_show_line(line: &str, width: usize, trailing_column: Option<usize>
         } else {
             4.min(width.saturating_sub(1))
         };
-        return wrap_trailing(&prefix, &trailing, indent, width);
+        return wrap_hanging(&prefix, &trailing, indent, width, Overflow::Split);
     }
     // Fallback: wrap the whole line with a hanging indent two columns deeper
     // than its own indent (column 0 for headings).
@@ -443,110 +444,36 @@ fn fit_config_show_line(line: &str, width: usize, trailing_column: Option<usize>
         indent
     };
     let lead = lead.min(width.saturating_sub(1));
-    wrap_trailing(
+    wrap_hanging(
         &" ".repeat(lead),
         line.trim_start_matches(' '),
         indent,
         width,
+        Overflow::Split,
     )
 }
 
-/// Byte index of the `char_offset`-th char of `line` (its length when beyond).
-fn byte_at(line: &str, char_offset: usize) -> usize {
-    line.char_indices()
-        .nth(char_offset)
-        .map_or(line.len(), |(byte, _)| byte)
-}
-
-/// Char offset where a heading's blurb starts: the end of the first run of
+/// Display column where a heading's blurb starts: the end of the first run of
 /// two or more spaces, when any text follows it.
 fn find_blurb_start(line: &str) -> Option<usize> {
-    let chars: Vec<char> = line.chars().collect();
     let mut run = 0;
-    for (index, ch) in chars.iter().enumerate() {
-        if *ch == ' ' {
+    let mut column = 0;
+    let mut chars = line.chars().peekable();
+    while let Some(ch) = chars.next() {
+        column += display_width(ch.encode_utf8(&mut [0; 4]));
+        if ch == ' ' {
             run += 1;
             if run >= 2 {
-                // End of this run.
-                let mut end = index + 1;
-                while end < chars.len() && chars[end] == ' ' {
-                    end += 1;
+                while chars.next_if_eq(&' ').is_some() {
+                    column += 1;
                 }
-                if end < chars.len() {
-                    return Some(end);
-                }
-                return None;
+                return chars.peek().is_some().then_some(column);
             }
         } else {
             run = 0;
         }
     }
     None
-}
-
-/// Wrap `trailing` at word boundaries into lines of at most `width` chars:
-/// the first follows `prefix`, continuations sit at `indent`. A word moves to
-/// the next line whole when it fits there, even if it is too wide for the
-/// first line's remainder; only a word wider than a continuation line is split.
-fn wrap_trailing(prefix: &str, trailing: &str, indent: usize, width: usize) -> String {
-    let available_first = width.saturating_sub(prefix.chars().count()).max(1);
-    let available_rest = width.saturating_sub(indent).max(1);
-    let mut wrapped: Vec<String> = Vec::new();
-    let mut current = String::new();
-    let mut available = available_first;
-    let push_word =
-        |current: &mut String, wrapped: &mut Vec<String>, available: &mut usize, word: &str| {
-            let mut rest = word;
-            loop {
-                let room = available.saturating_sub(current.chars().count());
-                if current.is_empty() {
-                    if rest.chars().count() <= *available {
-                        current.push_str(rest);
-                        return;
-                    }
-                    // A first word too wide for the first line's remainder moves
-                    // whole to a continuation when it fits there; the first line
-                    // then keeps only its prefix (see the assembly below).
-                    if wrapped.is_empty() && rest.chars().count() <= available_rest {
-                        wrapped.push(String::new());
-                        *available = available_rest;
-                        continue;
-                    }
-                    // Split a word wider than a whole line.
-                    let take = *available;
-                    let split = byte_at(rest, take);
-                    current.push_str(&rest[..split]);
-                    wrapped.push(std::mem::take(current));
-                    *available = available_rest;
-                    rest = &rest[split..];
-                } else if rest.chars().count() < room {
-                    current.push(' ');
-                    current.push_str(rest);
-                    return;
-                } else {
-                    wrapped.push(std::mem::take(current));
-                    *available = available_rest;
-                }
-            }
-        };
-    for word in trailing.split_whitespace() {
-        push_word(&mut current, &mut wrapped, &mut available, word);
-    }
-    wrapped.push(current);
-    let mut out = String::new();
-    for (index, chunk) in wrapped.iter().enumerate() {
-        if index > 0 {
-            out.push('\n');
-            out.push_str(&" ".repeat(indent));
-        } else if chunk.is_empty() && wrapped.len() > 1 {
-            // The first word moved to a continuation: no trailing gutter is left behind.
-            out.push_str(prefix.trim_end());
-        } else {
-            out.push_str(prefix);
-        }
-        out.push_str(chunk);
-    }
-    out
 }
 
 fn review_switches(json: JsonValue) -> ReviewView {
@@ -630,8 +557,8 @@ fn effective_json(roots: &ConfigShowRoots, values: &[EffectiveConfigValue]) -> J
     }
     let global_path = roots.global_root.join("config.toml");
     let workspace_path = roots.shared_root.join("config.toml");
-    let global_exists = global_path.exists();
-    let workspace_exists = workspace_path.exists() && roots.has_workspace_layer;
+    let global_exists = roots.global_exists;
+    let workspace_exists = roots.workspace_exists;
     let config_path = if workspace_exists {
         &workspace_path
     } else {
@@ -687,7 +614,7 @@ fn scoped_json(
         "source": {
             "scope": store.scope().label(),
             "path": store.path().to_string_lossy(),
-            "exists": store.path().exists(),
+            "exists": roots.store_exists,
         },
         "shadowed_global_path": JsonValue::Null,
         "settings": settings_obj,
@@ -713,7 +640,7 @@ fn effective_text(
     let global_path = roots.global_root.join("config.toml");
     let workspace_path = roots.shared_root.join("config.toml");
     let has_workspace_layer = roots.has_workspace_layer;
-    let workspace_file_exists = has_workspace_layer && workspace_path.exists();
+    let workspace_file_exists = roots.workspace_exists;
 
     let _ = writeln!(out, "orbit config — effective{}", workspace_suffix(roots));
     let _ = writeln!(out);
@@ -721,7 +648,7 @@ fn effective_text(
         out,
         "{:<HEADING_WIDTH$} built-in defaults → global {}",
         "Layers (later wins)",
-        display_path(&global_path, global_path.exists())
+        display_path(&global_path, roots.global_exists)
     );
     if has_workspace_layer {
         let _ = write!(
@@ -733,7 +660,7 @@ fn effective_text(
     let _ = writeln!(out);
     // A workspace file holding only `[plugin_enablement]` is not a policy
     // layer, so the exception is not in force for it.
-    if workspace_file_exists && orbit_config::workspace_config_sets_policy(&workspace_path) {
+    if roots.workspace_sets_policy {
         let _ = writeln!(
             out,
             "{:<HEADING_WIDTH$} ⚠ security keys (execution.*) do not inherit from global once a \
@@ -780,7 +707,7 @@ fn scoped_text(
         out,
         "{:<HEADING_WIDTH$} {}",
         "Source",
-        display_path(store.path(), store.exists_on_disk())
+        display_path(store.path(), roots.store_exists)
     );
     if let Some(line) = workspace_binding_line(roots) {
         let _ = writeln!(out, "{line}");

@@ -71,11 +71,7 @@ pub(super) fn auto_concurrency_view(
 
 // Inherited modes follow the last-known-good host policy at each pass.
 fn configured_mode(runtime: &OrbitRuntime) -> Result<AutoConcurrencyMode, OrbitError> {
-    runtime
-        .auto_concurrency_settings()
-        .mode
-        .parse()
-        .map_err(invalid_mode)
+    Ok(runtime.auto_concurrency_settings().mode)
 }
 
 pub(super) fn effective_mode(

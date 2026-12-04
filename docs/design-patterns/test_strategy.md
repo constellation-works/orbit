@@ -2481,14 +2481,14 @@ wiring; the Host refusal, signed-digest and custom-profile controls remain.
 Three proposed moves require private inputs that the built CLI cannot supply
 without widening production access or changing the host:
 
-- `command/init/tests/linux_host.rs::apparmor_remedy_requires_ubuntu_and_the_exact_uid_map_denial`
+- `orbit-cmd` `tests/linux_host.rs::apparmor_remedy_requires_ubuntu_and_the_exact_uid_map_denial`
   (criteria 2 and 3): `FixtureHost` injects OS identity, probe denials and
   privileged operations into private `prepare_with`. Its negative cases prove
   that derivatives and different denial signatures neither elevate nor stage
   a bundle nor install a profile. The CLI reads real host OS/kernel state;
   the namespace-denial integration fixture cannot emulate Ubuntu's uid-map
   denial and successful privileged profile installation safely.
-- `command/task/tests/flow.rs::rejection_then_reopen_preserves_dropped_event_and_historical_boundaries`
+- `app/task/tests/flow.rs::rejection_then_reopen_preserves_dropped_event_and_historical_boundaries`
   (criterion 1): private `compute_flow` accepts fixed timestamps and an explicit
   `now`, proving dropped/reopened arithmetic and the intervening closed bucket
   together. `task flow` always reads `Utc::now()` and persisted history. Retain
@@ -2534,7 +2534,7 @@ or run the built CLI where it already sets up the state:
 - `workspace` (`agent_rules`, `layout_version`, `doctor_runtime`) calls
   `inject_agent_rules`, `OrbitRuntime::from_roots` with `migrate_dry_run_at`,
   the `task-relations` probe from `doctor_report_probes`, and the graph and
-  stale-lock repairs on `DoctorCommands`.
+  stale-lock repair functions in the doctor app.
 - `task` (`task_registry_recovery`) calls `inspect_task_store_partitions` and
   `remove_unclaimed_task_stores` after the built-CLI fixture loses the task
   registry. The workspace catalog now claims a registered checkout's

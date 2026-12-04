@@ -117,7 +117,7 @@ pub fn desktop_task_write(
         if let Some(task) = rt.stores().tasks().lookup_desktop_creation(&key, &digest)? {
             return desktop_write_result(rt, &task.id, true, None, session);
         }
-        let task = task::add_task_admitted_guarded(
+        let (task, _) = task::add_task_with_options(
             rt,
             TaskAddParams {
                 title,
@@ -128,10 +128,12 @@ pub fn desktop_task_write(
                 crew,
                 ..Default::default()
             },
-            agent,
-            model,
-            Some(&key),
-            Some(&digest),
+            task::TaskAddOptions {
+                agent,
+                model,
+                action_key: Some(&key),
+                request_digest: Some(&digest),
+            },
         )?;
         return desktop_write_result(rt, &task.id, false, None, session);
     }
@@ -459,18 +461,13 @@ fn desktop_close_transition_prs(rt: &OrbitRuntime, request_id: &str, task: &Task
     if !task::close_task_prs_after_transition(rt, previous, task, None) {
         return;
     }
-    let entry = TaskHistoryEntry {
-        at: chrono::Utc::now(),
-        by: SYSTEM_ACTOR_LABEL.to_string(),
-        event: DESKTOP_PR_CLOSURE_EVENT.to_string(),
-        note: Some(format!("desktop_request={request_id}")),
-        from_status: None,
-        to_status: None,
-        operation_id: None,
-        decision: Some(TaskDecision::DesktopMutation(receipt)),
-        surface: None,
-        caller: None,
-    };
+    let entry = TaskHistoryEntry::new(
+        chrono::Utc::now(),
+        SYSTEM_ACTOR_LABEL,
+        DESKTOP_PR_CLOSURE_EVENT,
+    )
+    .with_note(Some(format!("desktop_request={request_id}")))
+    .with_decision(Some(TaskDecision::DesktopMutation(receipt)));
     if let Err(error) = task::append_system_history(rt, &task.id, vec![entry]) {
         tracing::warn!(
             task_id = %task.id,

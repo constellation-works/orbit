@@ -1,6 +1,5 @@
 //! Application secrets are minted once, hashed at rest, and passed by fd.
 
-use sha2::{Digest, Sha256};
 #[cfg(unix)]
 use std::fs::File;
 use std::path::Path;
@@ -43,7 +42,7 @@ impl ApplicationCredential {
 
     /// Only this digest is persisted by the host.
     pub fn fingerprint(&self) -> String {
-        orbit_types::identity::lower_hex(Sha256::digest(self.value.as_bytes()))
+        orbit_types::identity::sha256_hex(self.value.as_bytes())
     }
 
     /// Whether `stored` is this credential's fingerprint, compared in time

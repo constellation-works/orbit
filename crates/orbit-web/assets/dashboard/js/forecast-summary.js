@@ -2,7 +2,26 @@
 // card: formatting, why an adjusted forecast is unavailable, the compact
 // summary and its link. Nothing here reads the page's selected view.
 
-import { el, scopedHashHref, relativeTime, formatDate } from './common.js';
+import { el, scopedHashHref, relativeTime, formatDate, fetchJson } from './common.js';
+
+const BACKLOG_FORECAST_ENDPOINT = "/api/diagnostics/backlog_forecast";
+
+// The default history and arrivals off omit the query, matching the stored
+// forecast. `history` is `tasks:<n>` or `days:<n>`; `refresh` computes live.
+export function backlogForecastPath({ history = "default", arrivals = "off", refresh = false } = {}) {
+  const params = new URLSearchParams();
+  const [kind, count] = String(history).split(":");
+  if (kind === "tasks" && count) params.set("history_tasks", count);
+  if (kind === "days" && count && count !== "30") params.set("lookback_days", count);
+  if (arrivals === "on") params.set("arrivals", "on");
+  if (refresh) params.set("refresh", "1");
+  const query = params.toString();
+  return query ? `${BACKLOG_FORECAST_ENDPOINT}?${query}` : BACKLOG_FORECAST_ENDPOINT;
+}
+
+export function fetchBacklogForecast(options) {
+  return fetchJson(backlogForecastPath(options));
+}
 
 export const UNREPORTED_FORECAST_REASON = "Forecast unavailable, reason not reported";
 
@@ -335,6 +354,19 @@ function hasIncludedReturnTail(forecast) {
       && (row?.status === "blocked" || num(forecast?.outcomes?.blocked_attempts) > 0));
 }
 
+/// Whether a task the forecast still schedules may not return within the 90-day
+/// horizon on a supported return wait: non-return attempts are counted and its
+/// completion probability is below one. An unsupported tail is
+/// `hasIncludedReturnTail`'s reason, so those rows never count here.
+function hasIncludedNonReturn(forecast) {
+  return num(forecast?.outcomes?.no_return) > 0
+    && taskPredictions(forecast).some((row) => !row?.unforecastable && !row?.drain_hold
+      && row?.return_support?.tail_unsupported !== true
+      && num(row?.completion_probability) != null
+      && num(row?.completion_probability) < 1
+      && (row?.status === "blocked" || num(forecast?.outcomes?.blocked_attempts) > 0));
+}
+
 export function hasHorizonCensoringEvidence(forecast, coverage = {}) {
   if (hasUnsupportedReturnTail(forecast, coverage)) return false;
   const drainProbability = num(forecast?.drain_probability);
@@ -396,6 +428,10 @@ export function forecastSubsetReason(forecast, coverage = {}) {
     // blocked task's tail says why it is left out, not why the rest has none.
     if (forecast?.unavailable?.simulation_cut || forecast?.simulation_cut) missing = "the arrivals simulation was cut short";
     else if (hasIncludedReturnTail(forecast)) missing = "a task that may be blocked outlasts every recorded return wait, so its return cannot be simulated";
+    // Supported return waits that run past the horizon are horizon censoring,
+    // not an unreported reason.
+    else if (hasIncludedNonReturn(forecast)) missing = "some blocked tasks may not return within the 90-day horizon";
+    else if (hasHorizonCensoringEvidence(forecast, coverage)) missing = "the simulated backlog may not drain within the 90-day horizon";
     else missing = "the forecast did not report why";
   }
   const figuresText = missing ? `No figures for the other ${tasks} of ${of} because ${missing}.` : "";
@@ -513,8 +549,7 @@ export function backlogForecastSummary(payload) {
   let reasonKind = "unknown";
   let reason = UNREPORTED_FORECAST_REASON;
   let detail = "The forecast did not report why it is unavailable.";
-  if (tasks === 0) { reasonKind = "empty"; reason = "No backlog to forecast"; detail = "No backlog or in-progress tasks in this workspace."; }
-  else if (history === 0 || (tasks != null && tasks > 0 && num(coverage.no_history) != null && num(coverage.no_history) >= tasks)) { reasonKind = "no_history"; reason = "No delivery history to sample"; detail = "There is no delivery history to sample for this backlog."; }
+  if (history === 0 || (tasks != null && tasks > 0 && num(coverage.no_history) != null && num(coverage.no_history) >= tasks)) { reasonKind = "no_history"; reason = "No delivery history to sample"; detail = "There is no delivery history to sample for this backlog."; }
   else if (forecast.schedulable_subset) {
     const why = forecastSubsetReason(forecast, coverage);
     reasonKind = why.tailOnly ? "return_tail_unsupported" : "subset";

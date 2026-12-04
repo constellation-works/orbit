@@ -1213,6 +1213,16 @@ for path in paths:
         parts.pop()
     source = path.read_text()
     tokens = list(code_tokens(source))
+    if sys.argv[4] == "accessors":
+        for index, (name, start) in enumerate(tokens):
+            if (name not in upper or index < 2 or index + 2 >= len(tokens)
+                    or tokens[index - 1][0] != "." or tokens[index + 1][0] != "("
+                    or tokens[index + 2][0] != ")"):
+                continue
+            number = source.count("\n", 0, start) + 1
+            print(f"{path}:{number}:{source.splitlines()[number - 1]}")
+            failed = True
+        continue
     if sys.argv[4] == "named-path":
         prefixes = [tuple(name.split("::")) for name in upper]
         module_parts = crate_module_parts(path)
@@ -1697,6 +1707,28 @@ for task_entry in "$core_src"/app/task/*; do
   task_flows+=("app/task/${task_entry##*/}")
 done
 
+# [ORB-31629] The host and doctor apps name the browser kit through `orbit-exec`.
+# `crate::bootstrap::browser_kit` is a `test-support` fixture alias, so a production
+# path through it is the reversed `application -> bootstrap` edge. Only that path is
+# checked here: their other `crate::bootstrap` and `crate::composition` imports are
+# outside this change.
+for kit_app in host doctor; do
+  if [[ ! -d "$core_src/app/$kit_app" ]]; then
+    echo "dependency scan path missing: $core_src/app/$kit_app" >&2
+    exit 1
+  fi
+  if ! super_chains_into "$core_src/app" "$kit_app" 'crate::bootstrap::browser_kit' named-path; then
+    echo "orbit-core app::${kit_app} must name the browser kit through orbit_exec, not crate::bootstrap::browser_kit"
+    fail=1
+  fi
+done
+
+# Skill owns discovery flows; bootstrap may call the skill app, never the reverse.
+if ! super_chains_into "$core_src" "app/skill" 'crate::bootstrap' named-path; then
+  echo "orbit-core app::skill must not depend on bootstrap"
+  fail=1
+fi
+
 # These moved application subjects still reach adapters or the joiners only
 # through application-owned ports.
 for moved_subject in app/gc app/review app/automation unit/landing unit/managed_asset unit/sweep_filing unit/backlog_forecast unit/workspace_auto unit/admission unit/distributed unit/crew_pool app/run "${task_flows[@]}"; do
@@ -1762,6 +1794,24 @@ for moved_app in notice search evolution crew_memory resident; do
   fi
   if ! super_chains_into "$core_src/app" "$moved_app" 'crate::adapter|crate::bootstrap' named-path; then
     echo "orbit-core app::${moved_app} must not import adapter or bootstrap"
+    fail=1
+  fi
+done
+
+# [ORB-31663] `task`, `auto_task`, `workspace` and `attention` once reached up
+# into the adapter for the tool host's task parsers and JSON projections, the
+# hub registry executor and the shell attention wait. Those now live in `app/`
+# (`app/task/{input,json}.rs`, `app/workspace/register/hub_registry.rs`,
+# `app/attention/wait.rs`), so none of the four may import `adapter` or call an
+# inherent `OrbitRuntime` method the adapter defines.
+for adapter_free_app in task auto_task workspace attention; do
+  if [[ ! -d "$core_src/app/$adapter_free_app" ]]; then
+    echo "dependency scan path missing: $core_src/app/$adapter_free_app" >&2
+    exit 1
+  fi
+  if ! super_chains_into "$core_src/app" "$adapter_free_app" 'crate::adapter' named-path ||
+    ! inherent_calls_into "$core_src/app" "$adapter_free_app" 'adapter' '' '' "$core_src"; then
+    echo "orbit-core app::${adapter_free_app} must not import adapter or call its inherent OrbitRuntime methods"
     fail=1
   fi
 done
@@ -2136,6 +2186,11 @@ if ! super_chains_into "$store_src" driver/sqlite 'crate::driver::file|crate::re
   fail=1
 fi
 
+if ! super_chains_into "$store_src" boundary 'crate::migrate' named-path; then
+  echo "orbit-store boundary must not import migrations"
+  fail=1
+fi
+
 if ! super_chains_into "$store_src" fs 'crate::driver|crate::repository|crate::migrate|crate::boundary' named-path; then
   echo "orbit-store filesystem primitives must not import drivers or orchestration"
   fail=1
@@ -2366,6 +2421,45 @@ for consumer in checks base push.rs claim/published.rs candidate_resume; do
   fi
 done
 
+# Keep the shared check dependencies directed toward lower modules. The
+# matching order is documented in docs/architecture/orbit-engine.md.
+check_module_order() {
+  local root="$1" prefix="$2" higher="" tier unit peer forbidden
+  shift 2
+  for tier in "$@"; do
+    for unit in $tier; do
+      if [[ -f "$root/$unit.rs" && ! -s "$root/$unit.rs" ]]; then
+        continue
+      fi
+      forbidden="$higher"
+      for peer in $tier; do
+        if [[ "$peer" != "$unit" ]]; then
+          forbidden+="|${prefix}::${peer}"
+        fi
+      done
+      if [[ -n "$forbidden" ]] &&
+        ! super_chains_into "$root" "$unit" "${forbidden#|}" named-path; then
+        echo "orbit-engine checks ${unit} must depend on lower modules in ${root##*/}"
+        fail=1
+      fi
+    done
+    for unit in $tier; do
+      higher+="|${prefix}::${unit}"
+    done
+  done
+}
+
+checks_path='crate::executor::automation::vcs::checks'
+check_module_order "$vcs_src/checks" "$checks_path" \
+  'recovery' 'head inherited rerun review_watch' \
+  'annotations base_tip classify dependency_excerpt rerun_diagnostic' \
+  'log suspect failure_ledger' 'jobs' \
+  'base_update changed_path failure history log_cache read_wait rerun_request'
+check_module_order "$vcs_src/checks/rerun" "$checks_path::rerun" \
+  'classification plan' 'unreadable_log' 'send' 'conclusion step'
+check_module_order "$vcs_src/checks/recovery" "$checks_path::recovery" \
+  'act' 'classify' 'dependency state'
+
 # The RuntimeHost port owns its dispatch contracts below activity execution.
 # Include test-support and test fixtures; paths into orbit-types' workflow
 # modules remain legal. The contract leaf must name no engine module at all.
@@ -2540,6 +2634,24 @@ if ! super_chains_into "$runtime_src" host "$runtime_run_names" crate-root; then
   echo "orbit-runtime host must not name run"
   fail=1
 fi
+
+# Inherent methods can hide upward edges from module-path scans. Check
+# accessor dispatch as well as the composition-only builder module.
+for layer in base stored host; do
+  case "$layer" in
+    base) forbidden_accessors='stored|stored_mut|host|host_mut|run|run_mut' ;;
+    stored) forbidden_accessors='host|host_mut|run|run_mut|task_pr_forge' ;;
+    host) forbidden_accessors='run|run_mut' ;;
+  esac
+  if ! super_chains_into "$runtime_src" "$layer" builder crate-root include-tests; then
+    echo "orbit-runtime ${layer} must not name builder"
+    fail=1
+  fi
+  if ! super_chains_into "$runtime_src" "$layer" "$forbidden_accessors" accessors include-tests; then
+    echo "orbit-runtime ${layer} must not call upward layer accessors"
+    fail=1
+  fi
+done
 
 # orbit-mcp keeps tool-name translation below both the adapter and error
 # renderer. Neither shared leaf may reach back into its consumers.

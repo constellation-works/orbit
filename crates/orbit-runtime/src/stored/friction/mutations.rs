@@ -7,10 +7,10 @@ use orbit_store::contract::{
     FrictionAddParams, FrictionLandingOutcome, FrictionListFilter, FrictionRehomeOutcome,
     FrictionRehomeParams, FrictionUpdateParams, StoredFrictionRecord,
 };
+use orbit_store::friction_submission as submission;
 use orbit_store::friction_taxonomy::load_tag_taxonomy;
-use orbit_store::migrate::friction as submission;
 use orbit_types::identity::validate_friction_id;
-use orbit_types::record::{FrictionRecord, FrictionStatus};
+use orbit_types::record::{FrictionDedupeKey, FrictionRecord, FrictionStatus};
 use std::collections::BTreeSet;
 
 use super::{WorkspaceFrictions, validate_workspace_id};
@@ -21,19 +21,29 @@ impl WorkspaceFrictions {
         submission::add(&self.store, &self.workspace_id, &self.files_root, params)
     }
 
-    /// Submit a report or return the oldest record with the same dedupe key.
-    pub fn add_or_reuse(
+    /// Submit a report or return the oldest record with the same typed dedupe key.
+    pub fn add_or_reuse_with_key(
         &self,
-        dedupe_key: &str,
+        dedupe_key: &FrictionDedupeKey,
         params: FrictionAddParams,
     ) -> Result<StoredFrictionRecord, OrbitError> {
-        submission::add_or_reuse(
+        submission::add_or_reuse_with_key(
             &self.store,
             &self.workspace_id,
             &self.files_root,
             dedupe_key,
             params,
         )
+    }
+
+    /// String-entry adapter over [`Self::add_or_reuse_with_key`].
+    pub fn add_or_reuse(
+        &self,
+        dedupe_key: &str,
+        params: FrictionAddParams,
+    ) -> Result<StoredFrictionRecord, OrbitError> {
+        let dedupe_key = FrictionDedupeKey::new(dedupe_key)?;
+        self.add_or_reuse_with_key(&dedupe_key, params)
     }
 
     /// Submit only when the caller's scoped duplicate test finds no match.
@@ -219,6 +229,7 @@ impl WorkspaceFrictions {
                     "friction {id} is already resolved; there is nothing to re-home"
                 )));
             }
+            let automatic_dedupe_key = records.dedupe_key(&self.workspace_id, id)?;
 
             let (kept, dropped_tags) =
                 partition_tags_by_taxonomy(source.record.tags.clone(), &target_taxonomy);
@@ -244,12 +255,13 @@ impl WorkspaceFrictions {
                     params.source_label,
                 ),
             };
-            records.put(
+            records.put_with_dedupe_key(
                 &params.target_workspace_id,
                 &target,
                 &target_month,
                 target_seq,
                 None,
+                automatic_dedupe_key.as_ref(),
             )?;
 
             source.record.body = format!(
@@ -279,6 +291,7 @@ impl WorkspaceFrictions {
                     record: target,
                     path: None,
                 },
+                target_workspace_id: params.target_workspace_id.clone(),
                 dropped_tags,
             })
         })

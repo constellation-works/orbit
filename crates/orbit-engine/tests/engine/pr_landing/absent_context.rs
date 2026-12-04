@@ -13,11 +13,40 @@ pub(super) struct AcceptedLanding {
     host: DeliveryHost,
     pub(super) context: orbit_engine::HandoffLandingContext,
     pub(super) updates: Mutex<Vec<orbit_engine::HandoffLandingUpdate>>,
+    /// Errors the next stop writes fail with, one per stop, before the
+    /// update is recorded.
+    stop_errors: Mutex<std::collections::VecDeque<OrbitError>>,
+}
+
+impl AcceptedLanding {
+    /// Fail the next stop write with `error`, as a task store whose lock stays
+    /// held past its deadline would.
+    pub(super) fn fail_next_stop_with(&self, error: OrbitError) {
+        self.stop_errors.lock().unwrap().push_back(error);
+    }
+
+    /// Run `hook` once, just before the next merge reaches the provider.
+    pub(super) fn before_merge(&self, hook: impl FnOnce() + Send + 'static) {
+        *locked(&self.host.before_merge) = Some(Box::new(hook));
+    }
 }
 
 impl_test_host! { impl Dispatch for AcceptedLanding {} }
 
-impl_test_host! { impl HostEnvironment for AcceptedLanding {} }
+impl_test_host! {
+    impl HostEnvironment for AcceptedLanding {
+        fn run_private_vcs_operation(&self, operation: &str, input: Value) -> Res<Value> {
+            // A fixture may change host state just before the merge reaches
+            // the real provider adapter.
+            if operation == "pr.merge"
+                && let Some(before_merge) = locked(&self.host.before_merge).take()
+            {
+                before_merge();
+            }
+            run_private_vcs_operation(&orbit_common::Env::capture(), operation, &input)
+        }
+    }
+}
 
 impl_test_host! { impl RuntimeHostRunSettings for AcceptedLanding {} }
 
@@ -60,6 +89,11 @@ impl_test_host! {
             &self,
             update: &orbit_engine::HandoffLandingUpdate,
         ) -> Result<(), OrbitError> {
+            if matches!(update.step, orbit_engine::HandoffLandingStep::Stop { .. })
+                && let Some(error) = self.stop_errors.lock().unwrap().pop_front()
+            {
+                return Err(error);
+            }
             self.updates.lock().unwrap().push(update.clone());
             Ok(())
         }
@@ -329,6 +363,7 @@ pub(super) fn accepted_landing(fx: &Fixture, host: DeliveryHost) -> AcceptedLand
             },
         },
         updates: Mutex::default(),
+        stop_errors: Mutex::default(),
     }
 }
 #[test]

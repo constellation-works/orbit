@@ -21,13 +21,9 @@ use crate::layering::load_layered_resolved;
 use crate::operation::{OperationLayer, OperationLayerSource, OperationPolicy};
 use crate::persistence::PersistenceConfig;
 use crate::raw::RawRuntimeConfig;
-use crate::registry::ConfigSnapshot;
-
-enum AutoConcurrencyMemoryThreshold {
-    EffectiveLayer,
-    Global(u8),
-    Skip,
-}
+use crate::registry::{
+    AdmissionOptions, AdmissionScope, AutoConcurrencyMemoryThreshold, ConfigSnapshot,
+};
 
 struct DocumentAdmissionOptions {
     emit_compatibility_warnings: bool,
@@ -351,27 +347,21 @@ impl ResolvedConfig {
         let env_default = env
             .constellation_default_provider()
             .and_then(std::ffi::OsStr::to_str);
-        let admitted = if options.scoped {
-            ConfigSnapshot::admit_scoped(env_default, &document, config_path, &crews)
-        } else {
-            match options.auto_memory_threshold {
-                AutoConcurrencyMemoryThreshold::EffectiveLayer => {
-                    ConfigSnapshot::admit(env_default, &document, config_path, &crews)
-                }
-                AutoConcurrencyMemoryThreshold::Global(memory_high) => {
-                    ConfigSnapshot::admit_with_global_memory_high(
-                        env_default,
-                        &document,
-                        config_path,
-                        &crews,
-                        memory_high,
-                    )
-                }
-                AutoConcurrencyMemoryThreshold::Skip => {
-                    ConfigSnapshot::admit_workspace(env_default, &document, config_path, &crews)
-                }
-            }
-        };
+        let admitted = ConfigSnapshot::admit(
+            &document,
+            config_path,
+            &crews,
+            env_default,
+            AdmissionOptions {
+                require_default_crew: !options.scoped,
+                auto_memory_threshold: options.auto_memory_threshold,
+                scope: if options.scoped {
+                    AdmissionScope::File
+                } else {
+                    AdmissionScope::Layered
+                },
+            },
+        );
         // A pool, default or review crew naming a human crew fails as an
         // unknown agent crew; say why instead.
         let snapshot =

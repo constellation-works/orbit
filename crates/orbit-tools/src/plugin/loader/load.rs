@@ -393,7 +393,7 @@ fn resolve_config_section(
         })
         .unwrap_or_default();
     if let Some(schema) = &schema {
-        let compiled = jsonschema::JSONSchema::compile(schema).map_err(|error| {
+        let compiled = crate::plugin::schema::compile_validator(schema).map_err(|error| {
             PluginManifestError::new(
                 "spec.config.schema",
                 format!("is not a compilable JSON Schema: {error}"),
@@ -405,8 +405,11 @@ fn resolve_config_section(
                 .map(|(k, v)| (k.clone(), v.clone()))
                 .collect(),
         );
-        if let Err(errors) = compiled.validate(&rendered) {
-            let details = errors.map(|error| error.to_string()).collect::<Vec<_>>();
+        let details = compiled
+            .iter_errors(&rendered)
+            .map(|error| error.to_string())
+            .collect::<Vec<_>>();
+        if !details.is_empty() {
             return Err(PluginManifestError::new(
                 "spec.config.defaults",
                 format!("are rejected by spec.config.schema: {}", details.join("; ")),

@@ -84,6 +84,11 @@ where
         repair_jsonl_tail(&validated_path)?;
         let mut options = OpenOptions::new();
         options.create(true).append(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
         let mut file = super::open_bundle_file_no_follow(&validated_path, &mut options)
             .map_err(|err| OrbitError::from_write_io(&validated_path, err))?;
         file.write_all(encoded.as_bytes())

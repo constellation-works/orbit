@@ -26,8 +26,16 @@
 //! no legitimate worker flow. A worker reaches the owner without `~/.ssh` by
 //! handing its result back through step output.
 
+use orbit_types::policy::ResolvedFsProfile;
 use std::ffi::OsStr;
 use std::path::PathBuf;
+
+/// Subdirectories of `$CARGO_HOME` writable to a sandboxed build on every OS.
+pub(crate) const CARGO_WRITABLE_CACHE_SUBDIRS: &[&str] = &["registry", "git"];
+
+/// `$CARGO_HOME` lock files that serialize concurrent Cargo cache writers.
+pub(crate) const CARGO_PACKAGE_CACHE_LOCK_FILES: &[&str] =
+    &[".package-cache", ".package-cache-mutate"];
 
 /// HOME-relative private browser credential tree, including staged writes.
 /// Dashboard browser sessions were removed [ORB-22808]; the tree stays denied
@@ -70,6 +78,12 @@ pub(crate) struct CredentialReadDeny {
     pub(crate) path: PathBuf,
     /// A single file beside granted siblings rather than a whole tree.
     pub(crate) file: bool,
+}
+
+/// Whether a profile grants any write at all, including on sandbox hosts that
+/// add convenience write grants. Negated-only rules keep the host read-only.
+pub(crate) fn profile_grants_write(profile: &ResolvedFsProfile) -> bool {
+    profile.modify.iter().any(|rule| !rule.starts_with('!'))
 }
 
 /// The default credential read denies, resolved from `home` and `cargo_home`,

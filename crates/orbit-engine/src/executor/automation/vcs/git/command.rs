@@ -393,6 +393,30 @@ pub(crate) fn git_output(
         .to_string())
 }
 
+/// The commit a revision names, verified to be a commit.
+pub(crate) fn commit_sha(
+    process_env: &orbit_common::Env,
+    repo_root: &Path,
+    reference: &str,
+) -> Result<String, OrbitError> {
+    git_output(
+        process_env,
+        repo_root,
+        &["rev-parse", "--verify", &format!("{reference}^{{commit}}")],
+    )
+}
+
+/// The `owner/name` a Git remote URL names, when it names one.
+pub(crate) fn slug(remote_url: &str) -> Option<String> {
+    let trimmed = remote_url.trim().trim_end_matches('/');
+    let trimmed = trimmed.strip_suffix(".git").unwrap_or(trimmed);
+    let tail = trimmed.rsplit_once(':').map_or(trimmed, |(_, tail)| tail);
+    let mut segments = tail.rsplitn(3, '/');
+    let name = segments.next()?;
+    let owner = segments.next()?;
+    (!name.is_empty() && !owner.is_empty()).then(|| format!("{owner}/{name}"))
+}
+
 pub(crate) fn git_output_raw(
     process_env: &orbit_common::Env,
     current_dir: &Path,

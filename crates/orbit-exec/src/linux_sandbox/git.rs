@@ -1,4 +1,13 @@
-use super::*;
+use orbit_common::OrbitError;
+use std::collections::BTreeSet;
+use std::fs::File;
+#[cfg(unix)]
+use std::os::fd::AsRawFd;
+use std::path::Path;
+use std::sync::Arc;
+
+use super::rules::canonical_existing;
+use super::spawn::prepare_mount_source;
 
 /// Restore linked-checkout metadata hidden by the private `/tmp`. Resolve
 /// pointers from disk rather than invoking Git with ambient Git overrides.

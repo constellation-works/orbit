@@ -3,8 +3,8 @@
 //!
 //! Tier: composing. Names: run.
 
+mod denial;
 mod event;
-
 mod summary;
 
 use std::ffi::OsStr;
@@ -15,19 +15,16 @@ use orbit_common::OrbitError;
 use orbit_common::protocol::tool_input::{parse_duration_seconds, parse_since_with};
 use orbit_store::contract::{AuditEventFilter, FailureIncidentQuery};
 use orbit_types::telemetry::incident::FailureIncidentReport;
-use orbit_types::telemetry::{AuditEvent, AuditEventStatus, AuditStats};
-use orbit_types::workflow::activity_job::V2_DENIAL_EVENT_TYPES;
+use orbit_types::telemetry::{AuditEvent, AuditStats};
 
 use super::exec::{self, App, Operation};
 use crate::Core;
 
-#[cfg(not(feature = "test-support"))]
-pub(crate) use event::list_audit_events_filtered;
+pub use denial::{DenialKind, DenialsReport};
 pub use event::{
     AuditListingColumns, AuditListingExactIds, AuditListingHttpWindow, AuditListingPage,
     AuditListingPredicates, AuditListingProfile, AuditPolicyDenialStats,
 };
-pub use orbit_store::contract::V2AuditEventRow;
 pub use summary::{AuditSummary, AuditToolDuration};
 // Surface re-exports: what the CLI, dashboard and composition name from this subject.
 pub use orbit_runtime::context::ActorIdentity;
@@ -57,17 +54,6 @@ pub struct AuditEventDetail {
     pub callbacks: Vec<AuditEvent>,
     /// True when more callbacks existed than `callback_limit`.
     pub callbacks_incomplete: bool,
-}
-
-/// Raw denial evidence and canonical policy-decision counts for the dashboard
-/// denials view.
-pub struct AuditDenialsData {
-    /// Matching v2 audit denial events across all denial event types.
-    pub v2_events: Vec<V2AuditEventRow>,
-    /// Matching SQLite denied audit events.
-    pub sqlite_events: Vec<AuditEvent>,
-    /// Canonical policy-denial decision totals for the window.
-    pub policy_decisions: AuditPolicyDenialStats,
 }
 
 /// One audit or process-log command.
@@ -121,6 +107,10 @@ pub enum Command {
     Denials {
         /// Optional lower timestamp cutoff.
         since: Option<DateTime<Utc>>,
+        /// Optional evidence kind filter.
+        kind: Option<DenialKind>,
+        /// Optional exact evidence profile filter.
+        profile_filter: Option<String>,
         /// Optional agent/role filter.
         agent_filter: Option<String>,
         /// Maximum rows fetched per store query.
@@ -182,7 +172,7 @@ pub enum Outcome {
     /// Dashboard audit summary read model.
     Summary(Box<AuditSummary>),
     /// Dashboard denials read model.
-    Denials(Box<AuditDenialsData>),
+    Denials(Box<DenialsReport>),
     /// Grouped failure incidents and the count of all audit events in the window.
     FailureIncidents {
         report: FailureIncidentReport,
@@ -301,34 +291,18 @@ impl App for AuditApp {
             } => Outcome::Summary(Box::new(summary::read(core, since, incident_scan_limit)?)),
             Command::Denials {
                 since,
+                kind,
+                profile_filter,
                 agent_filter,
                 scan_limit,
-            } => {
-                let mut v2_events = Vec::new();
-                for event_type in V2_DENIAL_EVENT_TYPES {
-                    v2_events.extend(runtime.list_v2_audit_events(V2AuditEventFilter {
-                        workspace_id: String::new(),
-                        since,
-                        event_type: Some((*event_type).to_string()),
-                        limit: Some(scan_limit),
-                        ..Default::default()
-                    })?);
-                }
-                let sqlite_events = event::list_audit_events(
-                    runtime,
-                    since,
-                    None,
-                    Some(AuditEventStatus::Denied),
-                    agent_filter,
-                    scan_limit,
-                )?;
-                let policy_decisions = event::audit_policy_denial_stats(runtime, since.as_ref())?;
-                Outcome::Denials(Box::new(AuditDenialsData {
-                    v2_events,
-                    sqlite_events,
-                    policy_decisions,
-                }))
-            }
+            } => Outcome::Denials(Box::new(denial::read(
+                core,
+                since,
+                kind,
+                profile_filter.as_deref(),
+                agent_filter,
+                scan_limit,
+            )?)),
             Command::FailureIncidents(query) => Outcome::FailureIncidents {
                 report: event::audit_failure_incidents(runtime, &query)?,
                 total_events: event::audit_event_count(runtime, query.since)?,

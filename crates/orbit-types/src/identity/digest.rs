@@ -1,5 +1,12 @@
 //! Text form of content digests.
 
+use sha2::{Digest, Sha256};
+
+/// SHA-256 of `bytes`, encoded as lowercase hex.
+pub fn sha256_hex(bytes: impl AsRef<[u8]>) -> String {
+    lower_hex(Sha256::digest(bytes))
+}
+
 /// Whether `value` is a 64-byte SHA-256 hex digest, in either case.
 pub fn is_sha256_hex(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())

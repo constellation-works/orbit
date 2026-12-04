@@ -1,6 +1,7 @@
 //! Known-red evidence from the base branch's latest push jobs, read back
 //! along its first-parent history from the tip.
 
+use orbit_types::workflow::PrAutoFixBaseRed;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::Path;
@@ -12,10 +13,10 @@ use super::super::operations::{
     CiCommitJobEvidence, CiCommitJobsAnswer, CiJobConclusion, CiJobStatus,
 };
 use super::base_update::contains;
-use super::head::{CheckReadGap, prerequisite_log};
 use super::jobs::{
     answers, commit_jobs, excerpt, failed_step, infrastructure_evidence, same_job, unsuccessful,
 };
+use super::log::{CheckReadGap, prerequisite_log};
 use crate::context::{HostEnvironment, RuntimeHostProcessEnvironment};
 
 /// Base commits, the starting one included, read for a job that ran to a
@@ -79,6 +80,154 @@ impl<H: HostEnvironment + ?Sized> BaseHistory<'_, H> {
     }
 }
 
+/// The base either still fails a required check or supplies refresh evidence.
+#[derive(Clone, Copy)]
+enum BaseTipKind {
+    KnownRed,
+    Refresh,
+}
+
+impl BaseTipKind {
+    fn path(self) -> &'static str {
+        match self {
+            Self::KnownRed => "known_red_base",
+            Self::Refresh => "base_refresh",
+        }
+    }
+}
+
+enum BaseJobOutcome {
+    Passed {
+        job: CiCommitJobEvidence,
+        fork_point_failed: bool,
+    },
+    Failed {
+        job: CiCommitJobEvidence,
+        signature: String,
+        log_excerpt: String,
+    },
+}
+
+struct BaseTipCheck {
+    failed_job: CiCommitJobEvidence,
+    base_commit: String,
+    outcome: BaseJobOutcome,
+}
+
+impl BaseTipCheck {
+    fn to_json(&self) -> Value {
+        match &self.outcome {
+            BaseJobOutcome::Passed {
+                job,
+                fork_point_failed,
+            } => json!({
+                "failed_job": self.failed_job,
+                "passing_job": job,
+                "base_commit": self.base_commit,
+                "fork_point_failed": fork_point_failed,
+            }),
+            BaseJobOutcome::Failed {
+                job,
+                signature,
+                log_excerpt,
+            } => json!({
+                "failed_job": self.failed_job,
+                "base_job": job,
+                "base_commit": self.base_commit,
+                "signature": signature,
+                "log_excerpt": log_excerpt,
+            }),
+        }
+    }
+}
+
+/// Reusable job evidence from comparing a failed head with the base tip.
+pub(in crate::executor::automation::vcs) struct BaseTipOutcome {
+    kind: BaseTipKind,
+    head: String,
+    tip: String,
+    branch: String,
+    fork_point: Option<String>,
+    checks: Vec<BaseTipCheck>,
+}
+
+impl BaseTipOutcome {
+    pub(in crate::executor::automation::vcs) fn is_refresh(&self) -> bool {
+        matches!(self.kind, BaseTipKind::Refresh)
+    }
+
+    pub(in crate::executor::automation::vcs) fn tip(&self) -> &str {
+        &self.tip
+    }
+
+    pub(in crate::executor::automation::vcs) fn branch(&self) -> &str {
+        &self.branch
+    }
+
+    /// Serialize the established base-tip evidence format.
+    pub(in crate::executor::automation::vcs) fn to_json(&self) -> Value {
+        json!({
+            "failed_head": self.head,
+            "landed_base": self.tip,
+            "base_branch": self.branch,
+            "source": "latest_push",
+            "checks": self.checks_json(),
+            "path": self.kind.path(),
+        })
+    }
+
+    pub(in crate::executor::automation::vcs) fn red_record(&self) -> Option<PrAutoFixBaseRed> {
+        (!self.is_refresh()).then(|| PrAutoFixBaseRed {
+            failed_head: self.head.clone(),
+            reason: None,
+            landed_base: Some(self.tip.clone()),
+            base_branch: Some(self.branch.clone()),
+            source: Some("latest_push".into()),
+            checks: Some(self.checks_json()),
+            path: Some(self.kind.path().into()),
+        })
+    }
+
+    pub(in crate::executor::automation::vcs) fn base_red_reason(&self) -> String {
+        format!(
+            "base_red: required failures also fail on current base {}, so no repair agent runs",
+            json!(self.tip)
+        )
+    }
+
+    /// A refresh proves inheritance only when every check failed at the fork point.
+    pub(super) fn inherited_fork_point(&self) -> Option<&str> {
+        if !self.checks.iter().all(|check| {
+            matches!(
+                check.outcome,
+                BaseJobOutcome::Passed {
+                    fork_point_failed: true,
+                    ..
+                }
+            )
+        }) {
+            return None;
+        }
+        self.fork_point.as_deref()
+    }
+
+    pub(super) fn failed_jobs(&self) -> impl Iterator<Item = &CiCommitJobEvidence> {
+        self.checks.iter().map(|check| &check.failed_job)
+    }
+
+    pub(super) fn inherited_json(&self, fork_point: &str) -> Value {
+        json!({
+            "fork_point": fork_point,
+            "landed_base": self.tip,
+            "checks": self.checks_json(),
+        })
+    }
+
+    fn checks_json(&self) -> Vec<Value> {
+        self.checks.iter().map(BaseTipCheck::to_json).collect()
+    }
+}
+
 /// Compare every required failure with the base's latest push jobs. A green
 /// base needs no historical fork-point logs. A red base needs the same
 /// emitted diagnostic; sharing a job name alone is not enough to suppress a
@@ -132,7 +281,7 @@ pub(in crate::executor::automation::vcs) fn base_tip_check_evidence<
     tip: &str,
     failed: &[(Option<String>, String)],
     deadline_ms: Option<u64>,
-) -> Result<Option<Value>, CheckReadGap> {
+) -> Result<Option<BaseTipOutcome>, CheckReadGap> {
     let Ok(jobs) = commit_jobs(host, workspace, head) else {
         return Ok(None);
     };
@@ -168,8 +317,8 @@ pub(in crate::executor::automation::vcs) fn base_tip_check_evidence<
                     .map(|fork_point| fork_point.trim().to_string())
             });
             let fork_job = fork_point
-                .clone()
-                .and_then(|fork_point| history.decisive(&host.process_env(), &fork_point, job));
+                .as_deref()
+                .and_then(|fork_point| history.decisive(&host.process_env(), fork_point, job));
             if fork_job.as_ref().is_some_and(|(_, fork_point_job)| {
                 fork_point_job.conclusion.value() == Some(&CiJobConclusion::Success)
             }) {
@@ -179,10 +328,14 @@ pub(in crate::executor::automation::vcs) fn base_tip_check_evidence<
             let fork_failed = fork_job.is_some_and(|(_, fork_job)| {
                 fork_job.conclusion.value() == Some(&CiJobConclusion::Failure)
             });
-            evidence.push(
-                json!({"failed_job":job,"passing_job":base_job,"base_commit":base_commit,
-                "fork_point_failed":fork_failed}),
-            );
+            evidence.push(BaseTipCheck {
+                failed_job: job.clone(),
+                base_commit,
+                outcome: BaseJobOutcome::Passed {
+                    job: base_job,
+                    fork_point_failed: fork_failed,
+                },
+            });
             continue;
         }
         let (Some(run), Some(id), Some(base_run), Some(base_id)) = (
@@ -217,7 +370,15 @@ pub(in crate::executor::automation::vcs) fn base_tip_check_evidence<
             return Ok(None);
         }
         red = true;
-        evidence.push(json!({"failed_job":job,"base_job":base_job,"base_commit":base_commit,"signature":signature.text,"log_excerpt":excerpt(&log)}));
+        evidence.push(BaseTipCheck {
+            failed_job: job.clone(),
+            base_commit,
+            outcome: BaseJobOutcome::Failed {
+                job: base_job,
+                signature: signature.text,
+                log_excerpt: excerpt(&log),
+            },
+        });
     }
     // No known-red check, and either nothing to refresh or a candidate-owned
     // failure that must keep the ordinary repair. A green-base sibling alone
@@ -227,10 +388,18 @@ pub(in crate::executor::automation::vcs) fn base_tip_check_evidence<
     {
         return Ok(None);
     }
-    Ok(Some(
-        json!({"failed_head":head,"landed_base":tip,"base_branch":base_branch,"source":"latest_push","checks":evidence,
-        "path":if red {"known_red_base"} else {"base_refresh"}}),
-    ))
+    Ok(Some(BaseTipOutcome {
+        kind: if red {
+            BaseTipKind::KnownRed
+        } else {
+            BaseTipKind::Refresh
+        },
+        head: head.to_string(),
+        tip: tip.to_string(),
+        branch: base_branch.to_string(),
+        fork_point: fork_point.flatten(),
+        checks: evidence,
+    }))
 }
 
 /// The jobs of the latest push run of each workflow on `commit` of

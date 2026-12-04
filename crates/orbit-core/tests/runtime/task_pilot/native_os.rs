@@ -705,6 +705,259 @@ fn a_machine_finding_holds_every_machine_but_the_owner() {
     assert_eq!(resolutions(&workspace, &task), ["human:fixture"]);
 }
 
+fn an_explicit_owner_host_criterion_requires_machine_while_bridge_and_post_deploy_stay_clear() {
+    let workspace = Workspace::new();
+    let owner_criterion = "The paired timing protocol (cli, `task list`) is run on the \
+        ws_orbit owner host and its verdict and artifacts are attached; the timing is \
+        informational, not gating.";
+    let task = backlog_task(
+        &workspace,
+        &[
+            "A store test counts bundle reads for a single disagreeing index row.",
+            owner_criterion,
+        ],
+        &[],
+    );
+
+    // An empty or absent `required_machine` is refused at apply when a criterion
+    // explicitly requires execution or measurement on the workspace owner.
+    for findings in [Some(json!({"required_machine": []})), None] {
+        let applied = apply_findings(&workspace, &task, findings);
+        assert_eq!(applied["applied_count"], 0, "{applied}");
+        assert_eq!(applied["repair_count"], 1, "{applied}");
+        let outcome = &applied["task_outcomes"][0];
+        assert_eq!(outcome["outcome"], "invalid", "{applied}");
+        let error = outcome["error"].as_str().unwrap_or_default();
+        assert!(
+            error.contains("required_machine")
+                && error.contains("criterion 2")
+                && error.contains("fixture-machine"),
+            "explicit owner-host refusal must name required_machine, criterion, and owner: \
+             {applied}"
+        );
+    }
+
+    // Recording the evidenced machine requirement lets the owner run while
+    // withholding every other machine.
+    let owner_evidence = "Criterion 2 runs the paired timing protocol on the ws_orbit owner host.";
+    let applied = apply_findings(
+        &workspace,
+        &task,
+        Some(json!({
+            "required_machine": [{
+                "criterion": 2,
+                "machine": "fixture-machine",
+                "evidence": owner_evidence,
+            }]
+        })),
+    );
+    assert_eq!(applied["applied_count"], 1, "{applied}");
+    assert_eq!(exclusion(&workspace, &task), None);
+
+    let non_owner = Workspace {
+        root: tempfile::TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap(),
+        runtime: workspace
+            .runtime
+            .clone()
+            .with_automation_machine_identity(Some("other-machine".into())),
+        repo: workspace.repo.clone(),
+        jobs: workspace.jobs.clone(),
+    };
+    let (reason, detail) = exclusion(&non_owner, &task).expect("non-owner is held");
+    assert_eq!(reason, "native_os_required");
+    assert!(
+        detail.starts_with("Machine requirement: criterion 2"),
+        "{detail}"
+    );
+
+    // Portable bridge-capable criteria and external post-handoff/sign-off wording
+    // are not forced to the owner merely for mentioning it.
+    let portable_criteria = [
+        "A unit test verifies that task reconciliation runs on the workspace owner host.",
+        "List owner tasks and read only this task's artifacts.",
+        "Read this task from the workspace owner through the claimed-workspace bridge.",
+        "Query `orbit.task.list` and `orbit.task.show` on the workspace owner for counts.",
+        "Fetch predecessor artifacts from the workspace owner via `orbit.task.artifact:get`.",
+        "Linux CodeQL evidence is supplied as owner external evidence after handoff; the leaf records the run not_run.",
+        "The owner signs off the retry policy before the task merges.",
+    ];
+    for criterion in portable_criteria {
+        let portable_ws = Workspace::new();
+        let portable = backlog_task(&portable_ws, &[criterion], &[]);
+        let applied = apply_findings(
+            &portable_ws,
+            &portable,
+            Some(json!({"required_machine": []})),
+        );
+        assert_eq!(applied["applied_count"], 1, "{criterion}: {applied}");
+        let comments = task::get_task_comments(&portable_ws.runtime, &portable.id).unwrap();
+        let audit =
+            super::pilot_audit(&portable_ws.runtime, &portable.id, comments.last().unwrap());
+        assert!(audit["native_os_hold"].is_null(), "{criterion}: {audit}");
+        let follower_ws = Workspace {
+            root: tempfile::TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap(),
+            runtime: portable_ws
+                .runtime
+                .clone()
+                .with_automation_machine_identity(Some("other-machine".into())),
+            repo: portable_ws.repo.clone(),
+            jobs: portable_ws.jobs.clone(),
+        };
+        assert_eq!(exclusion(&follower_ws, &portable), None, "{criterion}");
+    }
+
+    // A deployed release named only as the comparison baseline still needs the
+    // candidate to run on the owner before merge, so an empty finding is refused,
+    // with or without a comparison keyword before `deployed`.
+    for criterion in [
+        "Run the unit test on the workspace owner host that verifies task reconciliation.",
+        "Run the candidate timing protocol on the workspace owner host against the deployed release as the baseline.",
+        "Run the candidate timing protocol on the workspace owner host with the deployed release as the baseline.",
+        "Using the deployed release as the baseline, run the candidate timing protocol on the workspace owner host.",
+        "Measure candidate latency on the owner host and compare it with the deployed release.",
+    ] {
+        let baseline_ws = Workspace::new();
+        let baseline_task = backlog_task(&baseline_ws, &[criterion], &[]);
+        let refused = apply_findings(
+            &baseline_ws,
+            &baseline_task,
+            Some(json!({"required_machine": []})),
+        );
+        assert_eq!(refused["applied_count"], 0, "{criterion}: {refused}");
+        let error = refused["task_outcomes"][0]["error"]
+            .as_str()
+            .unwrap_or_default();
+        assert!(
+            error.contains("required_machine") && error.contains("criterion 1"),
+            "{criterion}: {refused}"
+        );
+    }
+
+    // Measuring the deployed candidate itself is not an owner-host comparison, so an
+    // empty finding applies; the widened baseline window must not capture it.
+    let measured_ws = Workspace::new();
+    let measured_task = backlog_task(
+        &measured_ws,
+        &["Measure the deployed candidate's readiness p95 latency on the workspace owner host."],
+        &[],
+    );
+    let applied = apply_findings(
+        &measured_ws,
+        &measured_task,
+        Some(json!({"required_machine": []})),
+    );
+    assert_eq!(applied["applied_count"], 1, "{applied}");
+
+    // Measuring the deployed candidate itself stays a typed post-deploy handoff.
+    let deployed_ws = Workspace::new();
+    let deployed_task = backlog_task(
+        &deployed_ws,
+        &["Measure the deployed candidate's readiness p95 latency on the workspace owner host."],
+        &[],
+    );
+    let applied = apply_findings(
+        &deployed_ws,
+        &deployed_task,
+        Some(json!({
+            "required_machine": [],
+            "post_deploy": [{
+                "criterion": 1,
+                "host": "fixture-machine",
+                "command": "orbit-latency --samples 20 /api/readiness",
+                "evidence": "Only the deployed service on the owner serves live readiness.",
+            }]
+        })),
+    );
+    assert_eq!(applied["applied_count"], 1, "{applied}");
+
+    // Genuine post-deploy criteria mentioning the owner host stay in `post_deploy`
+    // and are not forced into `required_machine`.
+    let post_deploy_ws = Workspace::new();
+    let owed_task = backlog_task(
+        &post_deploy_ws,
+        &["After deployment to the workspace owner host, measure live readiness p95 latency."],
+        &[],
+    );
+    let applied = apply_findings(
+        &post_deploy_ws,
+        &owed_task,
+        Some(json!({
+            "required_machine": [],
+            "post_deploy": [{
+                "criterion": 1,
+                "host": "fixture-machine",
+                "command": "orbit-latency --samples 20 /api/readiness",
+                "evidence": "Only the deployed service on the owner serves live readiness.",
+            }]
+        })),
+    );
+    assert_eq!(applied["applied_count"], 1, "{applied}");
+    let comments = task::get_task_comments(&post_deploy_ws.runtime, &owed_task.id).unwrap();
+    let audit = super::pilot_audit(
+        &post_deploy_ws.runtime,
+        &owed_task.id,
+        comments.last().unwrap(),
+    );
+    assert!(audit["native_os_hold"].is_null(), "{audit}");
+    assert_eq!(
+        audit["post_deploy"]["requirements"],
+        json!([{
+            "criterion": 1,
+            "host": "fixture-machine",
+            "command": "orbit-latency --samples 20 /api/readiness",
+        }]),
+        "{audit}"
+    );
+
+    // Missing owner identity remains an explicit refusal rather than a guessed machine.
+    let mut headless_ws = Workspace::new();
+    headless_ws.runtime = headless_ws
+        .runtime
+        .clone()
+        .with_automation_machine_identity(None);
+    let headless_task = backlog_task(&headless_ws, &[owner_criterion], &[]);
+    let refused_missing_owner = apply_findings(
+        &headless_ws,
+        &headless_task,
+        Some(json!({
+            "required_machine": [{
+                "criterion": 1,
+                "machine": "fixture-machine",
+                "evidence": "Run on owner.",
+            }]
+        })),
+    );
+    assert_eq!(
+        refused_missing_owner["applied_count"], 0,
+        "{refused_missing_owner}"
+    );
+    assert!(
+        refused_missing_owner
+            .to_string()
+            .contains("needs this owner's machine identity, and it has none"),
+        "{refused_missing_owner}"
+    );
+    let empty_missing_owner = apply_findings(
+        &headless_ws,
+        &headless_task,
+        Some(json!({"required_machine": []})),
+    );
+    assert_eq!(
+        empty_missing_owner["applied_count"], 1,
+        "{empty_missing_owner}"
+    );
+    let comments = task::get_task_comments(&headless_ws.runtime, &headless_task.id).unwrap();
+    let audit = super::pilot_audit(
+        &headless_ws.runtime,
+        &headless_task.id,
+        comments.last().unwrap(),
+    );
+    assert!(
+        audit["native_os_hold"].is_null(),
+        "missing owner identity must never synthesize a guessed machine: {audit}"
+    );
+}
+
 /// A workspace whose `muse-wonder` crew is backed by the macOS-only `muse`
 /// executor, while `fixture` is unrestricted. The medium pool holds only
 /// `muse-wonder`, so a low-to-medium rerate redraws onto it.
@@ -1314,7 +1567,8 @@ crate::scenario_table!(
     tagged_unfounded_and_other_os_tasks_keep_their_admission,
     a_malformed_native_os_finding_is_refused_at_apply,
     a_required_os_finding_on_a_portable_criterion_is_refused_at_apply,
-    a_machine_finding_holds_every_machine_but_the_owner
+    a_machine_finding_holds_every_machine_but_the_owner,
+    an_explicit_owner_host_criterion_requires_machine_while_bridge_and_post_deploy_stay_clear
 );
 
 crate::scenario_table!(

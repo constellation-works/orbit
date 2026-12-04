@@ -8,8 +8,7 @@
 //! fallback, the `tag_options` enrichment on GET).
 
 use axum::extract::rejection::JsonRejection;
-use axum::extract::{FromRequestParts, Path, Query, State};
-use axum::http::request::Parts;
+use axum::extract::{Path, Query, State};
 use axum::response::{IntoResponse, Json, Response};
 use orbit_common::governance::friction::{FRICTION_LIST_RESPONSE_MODE_WITH_NOTES, FrictionVerb};
 use orbit_common::governance::operation::OperationVerb;
@@ -23,7 +22,7 @@ use super::{
     OptionalJson, bad_request, blocking, bounded_limit, map_runtime_error, non_empty_string,
 };
 use crate::runtime_memo::FRICTION_STATS_TTL;
-use crate::state::{DashboardState, Ws, WsCore, WsRejection};
+use crate::state::{CachedWs, DashboardState, WsCore};
 
 const FRICTIONS_DEFAULT_LIMIT: usize = 100;
 const HUMAN_ACTOR_LABEL: &str = "human";
@@ -163,55 +162,34 @@ pub(super) struct FrictionPatchBody {
     extra: Map<String, Value>,
 }
 
-/// A friction request's per-request [`Core`] and the shared runtime it was
-/// derived from. The memo keys on the runtime, which every request of a
-/// workspace shares; the per-request core is what runs the verbs.
-pub(super) struct FrictionWs {
-    core: Arc<Core>,
-    runtime: Arc<Core>,
+/// The workspace's friction rates, computed once for the Open list, the
+/// Triaged list and the Stats read of one Frictions refresh. Keyed by the
+/// workspace runtime, so one workspace never serves another's rates, and a
+/// failed computation is not kept: the next read retries it.
+async fn stats(
+    state: &DashboardState,
+    ws: &CachedWs,
+) -> Result<crate::runtime_memo::Served<Value>, Box<Response>> {
+    let core = Arc::clone(&ws.core);
+    state
+        .friction_stats_memo()
+        .get_or_compute(ws.runtime(), (), FRICTION_STATS_TTL, move || {
+            friction::exec(&core, Command::DashboardStats).map(Outcome::into_value)
+        })
+        .await
+        .map_err(|error| Box::new(map_runtime_error(error)))
 }
 
-impl FrictionWs {
-    /// The workspace's friction rates, computed once for the Open list, the
-    /// Triaged list and the Stats read of one Frictions refresh. Keyed by the
-    /// workspace runtime, so one workspace never serves another's rates, and a
-    /// failed computation is not kept: the next read retries it.
-    async fn stats(
-        &self,
-        state: &DashboardState,
-    ) -> Result<crate::runtime_memo::Served<Value>, Box<Response>> {
-        let core = Arc::clone(&self.core);
-        state
-            .friction_stats_memo()
-            .get_or_compute(&self.runtime, (), FRICTION_STATS_TTL, move || {
-                friction::exec(&core, Command::DashboardStats).map(Outcome::into_value)
-            })
-            .await
-            .map_err(|error| Box::new(map_runtime_error(error)))
-    }
-
-    /// Run a friction write and drop the workspace's memoized rates, so the
-    /// next read reflects it instead of waiting out the memo.
-    async fn write(&self, state: &DashboardState, call: FrictionCall) -> Response {
-        let result = run_friction(Arc::clone(&self.core), call).await;
-        state.friction_stats_memo().invalidate(&self.runtime);
-        match result {
-            Ok(friction) => Json(friction).into_response(),
-            Err(response) => *response,
-        }
-    }
-}
-
-impl FromRequestParts<DashboardState> for FrictionWs {
-    type Rejection = WsRejection;
-
-    async fn from_request_parts(
-        parts: &mut Parts,
-        state: &DashboardState,
-    ) -> Result<Self, Self::Rejection> {
-        let Ws(runtime) = Ws::from_request_parts(parts, state).await?;
-        let WsCore(core) = WsCore::over(&runtime, state.session());
-        Ok(Self { core, runtime })
+/// Run a friction write and drop the memoized rates, so the next read
+/// reflects it instead of waiting out the memo. A canonical or
+/// workspace-qualified address can change a report another workspace
+/// counts, so every workspace's rates are dropped.
+async fn write(state: &DashboardState, ws: &CachedWs, call: FrictionCall) -> Response {
+    let result = run_friction(Arc::clone(&ws.core), call).await;
+    state.friction_stats_memo().clear();
+    match result {
+        Ok(friction) => Json(friction).into_response(),
+        Err(response) => *response,
     }
 }
 
@@ -224,7 +202,7 @@ async fn run_friction(core: Arc<Core>, call: FrictionCall) -> Result<Value, Box<
 
 pub(super) async fn list_frictions(
     State(state): State<DashboardState>,
-    ws: FrictionWs,
+    ws: CachedWs,
     Query(query): Query<FrictionsQuery>,
 ) -> Response {
     let mut call = FrictionCall::new(FrictionVerb::List);
@@ -253,7 +231,7 @@ pub(super) async fn list_frictions(
         blocking("friction list", move || {
             friction::exec(&list_core, Command::DashboardList(list_input))?.into_dashboard_listed()
         }),
-        ws.stats(&state),
+        stats(&state, &ws),
     );
     let (items_json, tags) = match listed {
         Ok(listed) => listed,
@@ -308,7 +286,7 @@ pub(super) async fn list_frictions(
 /// 4xx carrying Orbit's own error text.
 pub(super) async fn create_friction_action(
     State(state): State<DashboardState>,
-    ws: FrictionWs,
+    ws: CachedWs,
     body: Result<Json<CreateFrictionBody>, JsonRejection>,
 ) -> Response {
     let Json(body) = match body {
@@ -336,7 +314,7 @@ pub(super) async fn create_friction_action(
         return map_runtime_error(e);
     }
 
-    ws.write(&state, call).await
+    write(&state, &ws, call).await
 }
 
 pub(super) async fn get_friction(WsCore(core): WsCore, Path(id): Path<String>) -> Response {
@@ -358,11 +336,8 @@ pub(super) async fn get_friction(WsCore(core): WsCore, Path(id): Path<String>) -
     Json(friction).into_response()
 }
 
-pub(super) async fn friction_stats(
-    State(state): State<DashboardState>,
-    ws: FrictionWs,
-) -> Response {
-    match ws.stats(&state).await {
+pub(super) async fn friction_stats(State(state): State<DashboardState>, ws: CachedWs) -> Response {
+    match stats(&state, &ws).await {
         Ok(served) => (served.age_header(), Json((*served.body).clone())).into_response(),
         Err(response) => *response,
     }
@@ -370,7 +345,7 @@ pub(super) async fn friction_stats(
 
 pub(super) async fn update_friction_action(
     State(state): State<DashboardState>,
-    ws: FrictionWs,
+    ws: CachedWs,
     Path(id): Path<String>,
     OptionalJson(body): OptionalJson<FrictionPatchBody>,
 ) -> Response {
@@ -398,19 +373,19 @@ pub(super) async fn update_friction_action(
         Err(e) => return map_runtime_error(e),
     };
 
-    ws.write(&state, call).await
+    write(&state, &ws, call).await
 }
 
 pub(super) async fn resolve_friction_action(
     State(state): State<DashboardState>,
-    ws: FrictionWs,
+    ws: CachedWs,
     Path(id): Path<String>,
 ) -> Response {
     let call = match id_call(FrictionVerb::Resolve, id) {
         Ok(call) => call,
         Err(e) => return map_runtime_error(e),
     };
-    ws.write(&state, call).await
+    write(&state, &ws, call).await
 }
 
 /// Seed a call with the path-supplied record id.

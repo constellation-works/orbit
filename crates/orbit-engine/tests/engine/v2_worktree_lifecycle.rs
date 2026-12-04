@@ -651,8 +651,6 @@ struct LifecycleHost {
     final_recovery_applications: Mutex<Vec<FinalRecoveryApplication>>,
     /// Why the live run/task/worktree no longer owns a step recovery.
     recovery_owner_refusal: Mutex<Option<String>>,
-    /// Why step recovery authorization was revoked.
-    recovery_revocation: Mutex<Option<String>>,
     /// Deterministic race after host certification and before synchronization.
     preparation_hook: Mutex<Option<PreparationHook>>,
     /// `workflow.unlocked_context_paths` with
@@ -736,7 +734,6 @@ impl LifecycleHost {
             final_recovery_admissions: copied(&self.final_recovery_admissions),
             final_recovery_applications: copied(&self.final_recovery_applications),
             recovery_owner_refusal: copied(&self.recovery_owner_refusal),
-            recovery_revocation: copied(&self.recovery_revocation),
             preparation_hook: Mutex::new(None),
             unlocked_validation: copied(&self.unlocked_validation),
             generated_paths: copied(&self.generated_paths),

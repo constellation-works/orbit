@@ -13,7 +13,7 @@ impl RuntimeKernel {
     /// defaults.
     ///
     /// The lookup order:
-    /// 1. `ORBIT_ACTIVITY_DIR` env var (or legacy `ORBIT_V2_CATALOG_DIR`) as
+    /// 1. `ORBIT_ACTIVITY_DIR` env var as
     ///    a colon-separated list of dirs, highest precedence for smokes/tests.
     /// 2. `<global_root>/resources/activities/` — global defaults (seeded by
     ///    `orbit init` from the YAMLs embedded in the binary).
@@ -141,12 +141,7 @@ impl RuntimeKernel {
         let env_dirs = self
             .env()
             .orbit_activity_dir()
-            .and_then(std::ffi::OsStr::to_str)
-            .or_else(|| {
-                self.env()
-                    .orbit_v2_catalog_dir()
-                    .and_then(std::ffi::OsStr::to_str)
-            });
+            .and_then(std::ffi::OsStr::to_str);
         if let Some(raw) = env_dirs {
             for entry in raw.split(':').filter(|value| !value.is_empty()) {
                 dirs.push(

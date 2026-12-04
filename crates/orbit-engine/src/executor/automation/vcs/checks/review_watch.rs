@@ -11,11 +11,11 @@
 //! [`recover_failed_checks`]: super::recover_failed_checks
 
 use super::super::completion_deadline::now_ms;
-use super::head::{BaseComparison, classify_logged_job};
+use super::classify::{BaseComparison, LoggedJobClassification, classify_logged_job};
+use super::failure::{CheckFailureClass, FailedJob, unreadable_job_text};
 use super::jobs::{answers, commit_jobs, describe, excerpt, job_label, unsuccessful};
 use super::log::job_log;
 use super::read_wait::ThrottledRead;
-use super::recovery::{CheckFailureClass, FailedJob, unreadable_job_text};
 use crate::context::{HostEnvironment, RuntimeHostProcessEnvironment};
 use crate::executor::automation::read_throttle::{read_not_before, rfc3339_ms};
 
@@ -138,16 +138,20 @@ pub(in crate::executor::automation::vcs) fn classify_watched_failures<
                 continue;
             }
         };
-        let (class, why, tip_passes, signature) =
-            match classify_logged_job(&mut comparison, job, &log) {
-                Ok(classified) => classified,
-                Err(deferred) => {
-                    return WatchedFailure::deferred(&ThrottledRead {
-                        reason: deferred.reason,
-                        throttle: deferred.throttle,
-                    });
-                }
-            };
+        let LoggedJobClassification {
+            class,
+            why,
+            tip_passes,
+            signature,
+        } = match classify_logged_job(&mut comparison, job, &log) {
+            Ok(classified) => classified,
+            Err(deferred) => {
+                return WatchedFailure::deferred(&ThrottledRead {
+                    reason: deferred.reason,
+                    throttle: deferred.throttle,
+                });
+            }
+        };
         jobs.push(FailedJob {
             run_id: Some(run_id),
             job_id,

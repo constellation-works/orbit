@@ -29,13 +29,13 @@ use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::RetainedCandidate;
 use crate::app::task::SYSTEM_ACTOR_LABEL;
-use crate::app::task::TaskJobPort;
 use crate::app::task::final_recovery::{
     FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest, FinalRecoveryRequeueBound,
 };
 use crate::app::task::final_recovery::{
     apply_final_recovery, final_recovery_revision, final_recovery_revision_after,
 };
+use crate::app::task::{TaskDispatchPort, TaskPublicationPort, TaskRunReadPort};
 use crate::application::contracts::RetryKey;
 
 /// Why the backstop does not run on this runtime, if it does not.
@@ -363,7 +363,7 @@ fn recovery_base(rt: &OrbitRuntime) -> Result<(String, String), OrbitError> {
     for candidate in [format!("origin/{branch}"), branch.clone()] {
         let spec = format!("{candidate}^{{commit}}");
         let output = run_git(
-            &orbit_common::Env::capture(),
+            rt.env(),
             &rt.paths().repo_root,
             &["rev-parse", "--verify", "--quiet", &spec],
         )?;
@@ -519,12 +519,8 @@ fn backstop_unpreservable_publisher(
     };
     let state = crate::app::port::TaskJob(rt).stored_run_state(&publisher)?;
     let published = state.as_ref().is_some_and(|state| {
-        ["push", "pr_open"].iter().any(|key| {
-            state
-                .pipeline
-                .get(key)
-                .is_some_and(|value| !value.is_null())
-        }) || failure_handoff_published(state.failure_activity_checkpoint.as_ref())
+        state.published_through_pipeline()
+            || failure_handoff_published(state.failure_activity_checkpoint.as_ref())
     }) || (run.job_id == TASK_PR_PIPELINE_JOB && task.github_pr_number().is_some());
     if !published {
         return Ok(None);
@@ -565,7 +561,7 @@ pub(crate) fn create_recovery_checkout(
     }
     let target = path.to_string_lossy().to_string();
     let output = run_git_within(
-        &orbit_common::Env::capture(),
+        rt.env(),
         &rt.paths().repo_root,
         &["worktree", "add", "--detach", "--quiet", &target, base_sha],
         GIT_CHECKOUT_TIMEOUT,
@@ -603,7 +599,7 @@ pub(crate) fn remove_recovery_checkout(
     }
     let target = path.to_string_lossy().to_string();
     let output = run_git_within(
-        &orbit_common::Env::capture(),
+        rt.env(),
         &rt.paths().repo_root,
         &["worktree", "remove", "--force", &target],
         GIT_CHECKOUT_TIMEOUT,
@@ -616,11 +612,7 @@ pub(crate) fn remove_recovery_checkout(
     std::fs::remove_dir_all(&path).map_err(|error| {
         OrbitError::Execution(format!("remove recovery checkout {target}: {error}"))
     })?;
-    let _ = run_git(
-        &orbit_common::Env::capture(),
-        &rt.paths().repo_root,
-        &["worktree", "prune"],
-    );
+    let _ = run_git(rt.env(), &rt.paths().repo_root, &["worktree", "prune"]);
     Ok(())
 }
 

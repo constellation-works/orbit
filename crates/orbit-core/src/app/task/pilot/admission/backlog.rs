@@ -52,6 +52,14 @@ struct OperatorToolClassification {
     reason: Option<String>,
 }
 
+/// Owner identities and audit reader for [`explicit_owner_host_claim_hold`].
+pub(crate) struct OwnerHostClaimContext<'a> {
+    pub(crate) owner_machine_id: Option<&'a str>,
+    pub(crate) workspace_owner_machine_id: Option<&'a str>,
+    pub(crate) audit:
+        &'a dyn Fn(orbit_types::task::CommentReceipt<'_>) -> Result<Value, OrbitError>,
+}
+
 pub(crate) fn pilot_admission_hold(
     rt: &OrbitRuntime,
     task_id: &str,
@@ -325,6 +333,81 @@ pub(crate) fn pilot_admission_hold_from_row(
         &|| Ok(history.clone()),
         Some(&row.artifacts),
     )
+}
+
+/// Hold a non-owner remote claim when an acceptance criterion explicitly
+/// requires execution or measurement on the workspace owner and has neither
+/// a recorded machine requirement, a current `post_deploy` typing, an
+/// operator resolution of that machine hold, nor a `no-pilot` skip.
+pub(crate) fn explicit_owner_host_claim_hold(
+    context: &OwnerHostClaimContext<'_>,
+    task: &Task,
+    comments: &[TaskComment],
+    history: &dyn Fn() -> Result<Vec<TaskHistoryEntry>, OrbitError>,
+    machine_id: Option<&str>,
+) -> Result<Option<String>, OrbitError> {
+    if crate::app::task::pilot::skip::skips_pilot(&task.tags) {
+        return Ok(None);
+    }
+    let required = crate::app::task::pilot::explicit_owner_host_criteria(&task.acceptance_criteria);
+    if required.is_empty() {
+        return Ok(None);
+    }
+    let is_owner = machine_id.is_some_and(|machine| {
+        context.owner_machine_id == Some(machine)
+            || context.workspace_owner_machine_id == Some(machine)
+    });
+    if is_owner {
+        return Ok(None);
+    }
+    let mut covered = Vec::new();
+    if let Some((_, receipt)) = crate::app::task::pilot::pilot_receipts(comments).next() {
+        let audit = (context.audit)(receipt)?;
+        if !crate::app::task::pilot::reuse::pilot_requirements_stale(
+            task,
+            &audit,
+            receipt.operation_id,
+            history,
+        )? {
+            for owed in crate::app::task::pilot::post_deploy::requirements_from_audit(task, &audit)?
+            {
+                covered.push(owed.criterion);
+            }
+            if let Some(hold) = audit.get("native_os_hold").filter(|value| !value.is_null()) {
+                let hold: NativeOsHold = serde_json::from_value(hold.clone()).map_err(|error| {
+                    OrbitError::Execution(format!("decode native OS hold: {error}"))
+                })?;
+                if hold.criteria == criteria_digest(task) {
+                    if native_os_resolved(&history()?, &hold) {
+                        return Ok(None);
+                    }
+                    if let Some(machine) = &hold.machine {
+                        covered.extend(machine.criteria.iter().copied());
+                    }
+                }
+            }
+        }
+    }
+    let uncovered = required
+        .into_iter()
+        .filter(|criterion| !covered.contains(criterion))
+        .collect::<Vec<_>>();
+    if uncovered.is_empty() {
+        return Ok(None);
+    }
+    let label = crate::app::task::pilot::criteria_label(&uncovered);
+    if context.owner_machine_id.is_none() && context.workspace_owner_machine_id.is_none() {
+        return Ok(Some(format!(
+            "Owner-host requirement: {label} explicitly requires execution or \
+             measurement on the workspace owner, and this workspace has no owner machine \
+             identity; a follower cannot claim it."
+        )));
+    }
+    Ok(Some(format!(
+        "Owner-host requirement: {label} explicitly requires execution or measurement on \
+         the workspace owner and has no recorded machine requirement; a follower cannot satisfy \
+         it. Re-pilot the task so `required_machine` routes it to the owner."
+    )))
 }
 
 /// Backfill the typed record for a still-current legacy pilot receipt.
@@ -654,30 +737,23 @@ pub(crate) fn pilot_hold_resolution(
         .as_deref()
         .and_then(|message| message.lines().next())
         .map(str::trim);
-    Ok(Some(TaskHistoryEntry {
-        at: chrono::Utc::now(),
-        by: actor.into(),
-        event: event.into(),
-        // For people, and for a binary that predates the typed decision.
-        note: Some(
-            json!({
-                "operation_id": operation_id,
-                "decision": if rescoped { "rescope" } else { header.unwrap_or_default() },
-                "hold": hold, "evidence": params.comment,
-            })
-            .to_string(),
-        ),
-        from_status: None,
-        to_status: None,
-        operation_id: None,
-        decision: Some(TaskDecision::PilotAdmission {
-            operation_id: operation_id.to_string(),
-            verdict,
-            hold,
-        }),
-        surface: None,
-        caller: None,
-    }))
+    Ok(Some(
+        TaskHistoryEntry::new(chrono::Utc::now(), actor, event)
+            // For people, and for a binary that predates the typed decision.
+            .with_note(Some(
+                json!({
+                    "operation_id": operation_id,
+                    "decision": if rescoped { "rescope" } else { header.unwrap_or_default() },
+                    "hold": hold, "evidence": params.comment,
+                })
+                .to_string(),
+            ))
+            .with_decision(Some(TaskDecision::PilotAdmission {
+                operation_id: operation_id.to_string(),
+                verdict,
+                hold,
+            })),
+    ))
 }
 
 /// Whether a task-pilot assessment has been applied to the task: it

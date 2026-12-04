@@ -70,8 +70,7 @@ fn enroll(runtime: &OrbitRuntime, experiment_id: &str, arm_name: &str, done: boo
                 tx,
                 &workspace_id,
                 &task.id,
-                true,
-                true,
+                orbit_core::app::experiment::AssignmentMode::AdmitEnabled,
                 &|records, _, _| {
                     let record = records
                         .iter()

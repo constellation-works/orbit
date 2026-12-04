@@ -4,7 +4,6 @@ mod ownership;
 mod preserve;
 mod review_gate;
 
-pub(super) use super::resume::commit_head_matches_failure_handoff;
 pub(in crate::executor::automation) use handoff::pr_failure_handoff;
 
 const CONFLICT_BLOCKED_EVENT: &str = "pr_conflict_blocked";

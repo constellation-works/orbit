@@ -47,7 +47,16 @@ impl Fixture {
     fn reopened_store(&self) -> TaskV2Store {
         let registry =
             TaskRegistryStore::open(&task_registry_path(self.temp.path())).expect("reopen");
-        TaskV2Store::new(registry, WORKSPACE.to_string())
+        let store = crate::Store::open(&self.temp.path().join("orbit.db")).expect("open store");
+        let boundary = Arc::new(
+            crate::boundary::TaskCommitBoundary::new(
+                store,
+                registry.clone(),
+                WORKSPACE.to_string(),
+            )
+            .expect("reopen commit boundary"),
+        );
+        TaskV2Store::with_commit_boundary(registry, WORKSPACE.to_string(), boundary)
     }
 
     fn sql(&self, statement: &str) {

@@ -144,7 +144,7 @@ impl BrokerServer {
             workers.push(
                 thread::Builder::new()
                     .name("orbit-plugin-broker-worker".to_string())
-                    .spawn(move || worker.run())?,
+                    .spawn(move || Worker::run(worker))?,
             );
         }
 
@@ -159,7 +159,7 @@ impl BrokerServer {
         };
         let accept = thread::Builder::new()
             .name("orbit-plugin-broker".to_string())
-            .spawn(move || acceptor.run())?;
+            .spawn(move || Acceptor::run(acceptor))?;
         Ok(Self {
             stop,
             wake,

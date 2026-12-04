@@ -361,6 +361,25 @@ pub(super) fn authenticate_publication_chain_with(
         &rt.paths().repo_root,
     )?
     .unwrap_or(head);
+    let prepared_base = field(prepared, "base_sha")?;
+    let recovered_base = if prepared_base != base_sha {
+        if let Some(recovery) = state.rebase_recovery_checkpoints.get("sync_base") {
+            recovery["target_base_sha"] == prepared_base
+                && recovery["head_sha_before"] == prepared["head_sha"]
+                && completion::certified_sync_recovery(
+                    &rt.global_root(),
+                    source_id,
+                    task_id,
+                    recovery,
+                    sync,
+                    worktree,
+                )?
+        } else {
+            false
+        }
+    } else {
+        true
+    };
     if adopted.as_ref().is_some_and(|binding| {
         binding.pull_request != number
             || binding.base_branch != base_branch
@@ -380,7 +399,7 @@ pub(super) fn authenticate_publication_chain_with(
         || field(prepared, "head_sha")? != field(sync, "head_sha_before")?
         || field(prepared, "base")? != base_branch
         || pr.is_some_and(|pr| pr.get("base").and_then(Value::as_str) != Some(base_branch))
-        || field(prepared, "base_sha")? != base_sha
+        || !recovered_base
         || pr.is_some_and(|pr| pr.get("base_sha").and_then(Value::as_str) != Some(base_sha))
         || field(prepared, "base_ref")? != field(sync, "base_ref")?
         || pr.is_some_and(|pr| pr.get("base_ref") != sync.get("base_ref"))

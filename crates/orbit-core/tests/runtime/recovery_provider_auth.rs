@@ -8,9 +8,7 @@ use orbit_store::contract::JobRunStepParams;
 use orbit_types::resource::ExecutorResource;
 use orbit_types::task::ExecutionLocation;
 use orbit_types::workflow::activity_job::{AgentLoopSpec, Provider};
-use orbit_types::workflow::{
-    ExecutorDef, ExecutorSandboxKind, JobRunState, PipelineState, V2AuditEventKind,
-};
+use orbit_types::workflow::{ExecutorSandboxKind, JobRunState, PipelineState, V2AuditEventKind};
 use serde_json::{Value, json};
 
 use super::provider_failure_hold::{Fixture, fixture_with_global};
@@ -151,12 +149,7 @@ fn recovery_failure_is_observed_and_cleared_only_by_its_account_and_host() {
     executor.spec.command = Some(bin.display().to_string());
     executor.spec.sandbox = Some(ExecutorSandboxKind::Off);
     fx.runtime
-        .upsert_executor_def(&ExecutorDef::from_resource_spec(
-            executor.metadata.name,
-            executor.spec,
-            None,
-            None,
-        ))
+        .upsert_executor_def(&executor.spec.into_executor_def(executor.metadata.name))
         .unwrap();
     let spec = AgentLoopSpec {
         crew_name: Some("credits".into()),

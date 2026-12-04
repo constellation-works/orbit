@@ -4,40 +4,12 @@ use orbit_tools::github_cli;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
-use super::super::ci::AuthStatus;
-use super::super::github_host::{auth_status, run_gh, run_gh_process};
+use crate::executor::automation::github_host::{AuthStatus, auth_status, run_gh, run_gh_process};
 
 #[derive(Debug)]
 pub(super) enum AlertQuery {
     Alerts(Vec<Value>),
     CapabilityUnavailable(String),
-}
-
-pub(super) trait DependabotQueries {
-    fn auth_status(&self) -> AuthStatus;
-    fn repo_view(&self, repo: Option<&str>) -> Result<Value, OrbitError>;
-    fn open_alerts(&self, repo: Option<&str>, limit: u64) -> Result<AlertQuery, OrbitError>;
-    fn open_code_scanning_alerts(
-        &self,
-        repo: Option<&str>,
-        limit: u64,
-    ) -> Result<AlertQuery, OrbitError>;
-    fn open_secret_scanning_alerts(
-        &self,
-        repo: Option<&str>,
-        limit: u64,
-    ) -> Result<AlertQuery, OrbitError>;
-    fn secret_scanning_locations(
-        &self,
-        repo: Option<&str>,
-        alert_number: u64,
-        limit: u64,
-    ) -> Result<Vec<Value>, OrbitError>;
-    fn open_dependabot_pull_requests(
-        &self,
-        repo: Option<&str>,
-        limit: u64,
-    ) -> Result<Vec<Value>, OrbitError>;
 }
 
 pub(super) struct HostDependabotQueries {
@@ -53,31 +25,7 @@ impl HostDependabotQueries {
         }
     }
 
-    fn query_alert_family(
-        &self,
-        request: orbit_exec::ExecRequest,
-        family: &str,
-        project: fn(&Value) -> Value,
-    ) -> Result<AlertQuery, OrbitError> {
-        let result = run_gh_process(&self.process_env, &self.repo_root, request)?;
-        if !result.success {
-            return Ok(AlertQuery::CapabilityUnavailable(classify_alert_failure(
-                family,
-                &result.stderr,
-            )));
-        }
-        let parsed = github_cli::parse_gh_json(&result.stdout, family)?;
-        let entries = parsed.as_array().ok_or_else(|| {
-            OrbitError::Execution(format!(
-                "{family} returned a non-array response; refusing to report no open alerts"
-            ))
-        })?;
-        Ok(AlertQuery::Alerts(entries.iter().map(project).collect()))
-    }
-}
-
-impl DependabotQueries for HostDependabotQueries {
-    fn auth_status(&self) -> AuthStatus {
+    pub(super) fn auth_status(&self) -> AuthStatus {
         auth_status(
             &self.process_env,
             &self.repo_root,
@@ -85,7 +33,7 @@ impl DependabotQueries for HostDependabotQueries {
         )
     }
 
-    fn repo_view(&self, repo: Option<&str>) -> Result<Value, OrbitError> {
+    pub(super) fn repo_view(&self, repo: Option<&str>) -> Result<Value, OrbitError> {
         let input = repo.map_or(Value::Null, |repo| json!({"repo": repo}));
         let request = github_cli::repo_view_request(&input)?;
         let stdout = run_gh(
@@ -98,7 +46,11 @@ impl DependabotQueries for HostDependabotQueries {
         Ok(github_cli::project_repo_view(&parsed))
     }
 
-    fn open_alerts(&self, repo: Option<&str>, limit: u64) -> Result<AlertQuery, OrbitError> {
+    pub(super) fn open_alerts(
+        &self,
+        repo: Option<&str>,
+        limit: u64,
+    ) -> Result<AlertQuery, OrbitError> {
         let input = json!({"repo": repo, "limit": limit});
         self.query_alert_family(
             github_cli::dependabot_alerts_request(&input)?,
@@ -107,7 +59,7 @@ impl DependabotQueries for HostDependabotQueries {
         )
     }
 
-    fn open_code_scanning_alerts(
+    pub(super) fn open_code_scanning_alerts(
         &self,
         repo: Option<&str>,
         limit: u64,
@@ -120,7 +72,7 @@ impl DependabotQueries for HostDependabotQueries {
         )
     }
 
-    fn open_secret_scanning_alerts(
+    pub(super) fn open_secret_scanning_alerts(
         &self,
         repo: Option<&str>,
         limit: u64,
@@ -133,7 +85,7 @@ impl DependabotQueries for HostDependabotQueries {
         )
     }
 
-    fn secret_scanning_locations(
+    pub(super) fn secret_scanning_locations(
         &self,
         repo: Option<&str>,
         alert_number: u64,
@@ -159,7 +111,7 @@ impl DependabotQueries for HostDependabotQueries {
             .collect())
     }
 
-    fn open_dependabot_pull_requests(
+    pub(super) fn open_dependabot_pull_requests(
         &self,
         repo: Option<&str>,
         limit: u64,
@@ -182,6 +134,28 @@ impl DependabotQueries for HostDependabotQueries {
             .iter()
             .map(github_cli::project_dependabot_pull_request)
             .collect())
+    }
+
+    fn query_alert_family(
+        &self,
+        request: orbit_exec::ExecRequest,
+        family: &str,
+        project: fn(&Value) -> Value,
+    ) -> Result<AlertQuery, OrbitError> {
+        let result = run_gh_process(&self.process_env, &self.repo_root, request)?;
+        if !result.success {
+            return Ok(AlertQuery::CapabilityUnavailable(classify_alert_failure(
+                family,
+                &result.stderr,
+            )));
+        }
+        let parsed = github_cli::parse_gh_json(&result.stdout, family)?;
+        let entries = parsed.as_array().ok_or_else(|| {
+            OrbitError::Execution(format!(
+                "{family} returned a non-array response; refusing to report no open alerts"
+            ))
+        })?;
+        Ok(AlertQuery::Alerts(entries.iter().map(project).collect()))
     }
 }
 

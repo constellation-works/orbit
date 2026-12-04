@@ -387,11 +387,11 @@ fn workspace_build_output_is_opt_in_and_toolchain_neutral() {
 /// Host-bound validation forces incremental compilation off at the spawn.
 /// Required validation, its scratch base-rerun and recovery checkouts, and
 /// detached host evidence all bind through the same runner. No binding
-/// leaves the variable alone. The policy's `cargo_incremental` parameter opts out.
+/// leaves the variable alone.
 #[test]
-fn host_validation_forces_incremental_off_unless_the_operator_opts_in() {
+fn host_validation_forces_incremental_off_when_bound() {
     isolated(
-        "stable_build_mount::host_validation_forces_incremental_off_unless_the_operator_opts_in",
+        "stable_build_mount::host_validation_forces_incremental_off_when_bound",
         |sandbox| {
             let fx = Fixture::new(sandbox);
             fx.commit(".gitignore", "/.orbit/\n");
@@ -428,6 +428,11 @@ fn host_validation_forces_incremental_off_unless_the_operator_opts_in() {
                 forced.output, "0",
                 "an inherited CARGO_INCREMENTAL is replaced when a host target is bound"
             );
+            assert_eq!(
+                forced.environment["login_shell_enabled"].as_bool(),
+                Some(false)
+            );
+            assert_eq!(forced.environment["path_mode"].as_str(), Some("prepend"));
             let checkout_target = PathBuf::from(
                 forced.environment["build_output"]["directory"]
                     .as_str()
@@ -451,17 +456,6 @@ fn host_validation_forces_incremental_off_unless_the_operator_opts_in() {
                 evidence.environment["build_output"]["directory"],
                 forced.environment["build_output"]["directory"],
                 "a detached evidence checkout binds its own host target and still forces incremental off"
-            );
-
-            let mut opted = ValidationEnvironment::launcher(ambient);
-            opted.build_output_env = vec!["CARGO_TARGET_DIR".into()];
-            opted.cargo_incremental = true;
-            host.resolve_validation_env(opted);
-            let kept = review_gate::run_required_validation(&host, &fx.repo, command).unwrap();
-            assert!(kept.passed, "{}", kept.output);
-            assert_eq!(
-                kept.output, "1",
-                "cargo_incremental leaves an explicit CARGO_INCREMENTAL in place"
             );
 
             host.resolve_validation_env(ValidationEnvironment::launcher(path));

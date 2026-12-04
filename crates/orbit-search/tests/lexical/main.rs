@@ -3,7 +3,7 @@
 
 mod legacy_schema;
 
-use orbit_search::{LexicalIndex, TaskSidecarSearchText, bm25_or_page, bm25_page, bm25_top_k};
+use orbit_search::{LexicalIndex, TaskSidecarSearchText, bm25_or_page, bm25_page};
 use orbit_types::task::{Task, TaskPriority, TaskStatus, TaskType};
 
 fn task(id: &str, title: &str) -> Task {
@@ -122,7 +122,10 @@ fn substring_supplement_preserves_unicode_and_raw_whitespace() {
     for phase in ["indexed", "reindexed"] {
         if phase == "reindexed" {
             store
-                .reindex_tasks(&[task("unicode", "CAFÉNOIR"), raw.clone()])
+                .reindex_tasks_with_sidecar_text(&[
+                    (task("unicode", "CAFÉNOIR"), None),
+                    (raw.clone(), None),
+                ])
                 .unwrap();
         }
         assert!(
@@ -153,34 +156,36 @@ fn writes_updates_deletes_and_rebuilds_fts_synchronously() {
     let store = index.store().expect("store");
     let mut record = task("task-a", "cobalt routing observatory");
     store.index_task(&record).expect("index");
-    let hits = bm25_top_k(store, "cobalt observatory", Some("task"), None, 10).expect("query");
+    let hits = bm25_page(store, "cobalt observatory", Some("task"), None, 0, 10).expect("query");
     assert_eq!(hits[0].source_id, record.id);
     record.title = "quartz routing telescope".into();
     store.index_task(&record).expect("update");
     assert!(
-        bm25_top_k(store, "cobalt", None, None, 10)
+        bm25_page(store, "cobalt", None, None, 0, 10)
             .expect("query")
             .is_empty()
     );
     assert_eq!(
-        bm25_top_k(store, "quartz telescope", None, None, 10)
+        bm25_page(store, "quartz telescope", None, None, 0, 10)
             .expect("query")
             .len(),
         1
     );
     store.delete_source("task", &record.id).expect("delete");
     assert!(
-        bm25_top_k(store, "quartz", None, None, 10)
+        bm25_page(store, "quartz", None, None, 0, 10)
             .expect("query")
             .is_empty()
     );
     store
         .index_task(&task("stale", "stale source"))
         .expect("stale");
-    let report = store.reindex_tasks(&[record]).expect("rebuild");
+    let report = store
+        .reindex_tasks_with_sidecar_text(&[(record, None)])
+        .expect("rebuild");
     assert_eq!((report.tasks, report.chunks), (1, 1));
     assert!(
-        bm25_top_k(store, "stale", None, None, 10)
+        bm25_page(store, "stale", None, None, 0, 10)
             .expect("query")
             .is_empty()
     );
@@ -213,7 +218,7 @@ fn read_only_open_reports_itself_read_only_and_rejects_index_writes() {
         "a read-only store must not accept an index write"
     );
     assert_eq!(
-        bm25_top_k(store, "cobalt observatory", Some("task"), None, 10).expect("query")[0]
+        bm25_page(store, "cobalt observatory", Some("task"), None, 0, 10).expect("query")[0]
             .source_id,
         "task-a",
         "reads still serve the previously indexed corpus"
@@ -236,11 +241,12 @@ fn first_open_migrates_legacy_vectors_and_preserves_search() {
     drop(conn);
     let index = LexicalIndex::open(&path).expect("migrate");
     assert_eq!(
-        bm25_top_k(
+        bm25_page(
             index.store().expect("store"),
             "cobalt observatory",
             None,
             None,
+            0,
             5
         )
         .expect("search")[0]

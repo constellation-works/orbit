@@ -318,13 +318,25 @@ impl Store {
     /// connections do not share state. Callers must therefore treat the
     /// connection as read-only on every backend and must not re-enter this
     /// Store from the callback.
+    ///
+    /// Tests receive `&mut` so they can install per-connection configuration
+    /// (such as a `trace_v2` profile callback) on the pooled reader that
+    /// `Store::read()` checks out; data access itself must stay read-only.
     #[cfg(any(test, feature = "test-support"))]
     pub fn with_read_connection<T, F>(&self, op: F) -> Result<T, OrbitError>
     where
-        F: FnOnce(&Connection) -> Result<T, OrbitError>,
+        F: FnOnce(&mut Connection) -> Result<T, OrbitError>,
     {
-        let conn = self.read_connection()?;
-        op(&conn)
+        let mut guard = self.read_connection()?;
+        match &mut guard {
+            ReadGuard::Pooled { conn, .. } => match conn.as_mut() {
+                Some(reader) => op(reader),
+                // The Option is only vacated inside Drop, after which no
+                // read callback can run.
+                None => unreachable!("pooled reader checked out"),
+            },
+            ReadGuard::Writer(writer) => op(writer),
+        }
     }
 
     #[cfg(not(any(test, feature = "test-support")))]

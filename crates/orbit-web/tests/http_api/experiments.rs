@@ -300,8 +300,7 @@ fn experiment_cumulative_series_is_ratio_of_sums_for_per_line_primary() {
                             tx,
                             &workspace_id,
                             &task.id,
-                            true,
-                            true,
+                            orbit_core::app::experiment::AssignmentMode::AdmitEnabled,
                             &|records, _, _| {
                                 let record = records
                                     .iter()

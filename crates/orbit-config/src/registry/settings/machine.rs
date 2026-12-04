@@ -40,11 +40,8 @@ pub const AUTO_CONCURRENCY_HEAD_STUCK_PASSES: u32 = 20;
 /// to reject.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkerContainmentSettings {
-    /// `machine.worker_containment` is `warn` or `strict` — launch workers in
-    /// their own scope.
-    pub enabled: bool,
-    /// `machine.worker_containment = "strict"` — refuse uncontained launches.
-    pub strict: bool,
+    /// The admitted worker containment mode.
+    pub mode: crate::WorkerContainmentMode,
     /// `machine.worker_memory_high` — throttling threshold.
     pub memory_high: MemoryLimit,
     /// `machine.worker_memory_max` — hard limit; OOM kills stay inside the run.
@@ -54,6 +51,18 @@ pub struct WorkerContainmentSettings {
     /// `machine.worker_cpu_quota` — CPU ceiling as a percentage of one core;
     /// 0 sets no CPU limit.
     pub cpu_quota_percent: u32,
+}
+
+impl WorkerContainmentSettings {
+    /// Whether workers use containment.
+    pub fn is_enabled(&self) -> bool {
+        self.mode != crate::WorkerContainmentMode::Off
+    }
+
+    /// Whether uncontained workers are refused.
+    pub fn is_strict(&self) -> bool {
+        self.mode == crate::WorkerContainmentMode::Strict
+    }
 }
 
 /// `[machine.web]`, admitted on its own: the dashboard's trusted hosts and
@@ -195,7 +204,7 @@ pub struct ResourceThrottleSettings {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct AutoConcurrencySettings {
     /// Whether forecast-based admission is disabled, observed, or enforced.
-    pub mode: String,
+    pub mode: orbit_types::workflow::AutoConcurrencyMode,
     /// Maximum forecast CPU utilization as a share of host cores.
     pub admit_cpu_percent: u8,
     /// Minimum completed deliveries a profile key needs before use without fallback.

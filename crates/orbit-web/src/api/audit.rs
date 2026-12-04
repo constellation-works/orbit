@@ -28,7 +28,7 @@ use super::{
 use crate::parse::{parse_duration_seconds, parse_since};
 use crate::projections::audit_event_to_json;
 use crate::runtime_memo::DASHBOARD_POLL_MEMO_TTL;
-use crate::state::{AuditSummaryWs, DashboardState, WsCore};
+use crate::state::{CachedWs, DashboardState, WsCore};
 
 /// Default header-tile alert threshold for the denials counter. Surfaced via
 /// `?denial_threshold=` and echoed back in the response so the dashboard can
@@ -200,14 +200,14 @@ pub(super) async fn list_audit(WsCore(core): WsCore, Query(q): Query<AuditQuery>
             }
             response
         }
-        Ok(_) => unreachable!("audit list returned an unrelated outcome"),
+        Ok(_) => map_runtime_error(unexpected_outcome("audit list")),
         Err(response) => *response,
     }
 }
 
 pub(super) async fn audit_summary(
     State(state): State<DashboardState>,
-    workspace: AuditSummaryWs,
+    workspace: CachedWs,
     Query(q): Query<AuditSummaryQuery>,
 ) -> Response {
     let raw_since = q.since.as_deref().unwrap_or(DEFAULT_SUMMARY_WINDOW);
@@ -228,9 +228,10 @@ pub(super) async fn audit_summary(
     let window_json = raw_since.to_string();
     let core = workspace.core.clone();
 
-    let served = match workspace
-        .read_cached(
-            &state,
+    let served = match state
+        .audit_summary_memo()
+        .get_or_compute(
+            workspace.runtime(),
             raw_since.to_string(),
             DASHBOARD_POLL_MEMO_TTL,
             move || {
@@ -242,7 +243,7 @@ pub(super) async fn audit_summary(
                     },
                 )?
                 else {
-                    unreachable!("audit summary returned an unrelated outcome");
+                    return Err(unexpected_outcome("audit summary"));
                 };
                 let bundle = build_audit_summary_bundle(*summary);
                 Ok(summary_payload(&bundle, since, now, &window_json))
@@ -259,6 +260,11 @@ pub(super) async fn audit_summary(
         obj.insert("denial_threshold".to_string(), json!(denial_threshold));
     }
     (served.age_header(), Json(body)).into_response()
+}
+
+/// An app answered one command with another command's outcome.
+fn unexpected_outcome(action: &str) -> OrbitError {
+    OrbitError::Execution(format!("{action} answered with another command's outcome"))
 }
 
 /// Stable JSON fields for a computed bundle. `denial_threshold` is request

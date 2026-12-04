@@ -9,19 +9,23 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use super::forge::TaskPrForge;
+#[cfg(any(test, feature = "test-support"))]
+use super::resource::HostResourceProbe;
 use super::resource::accuracy::{AccuracySelection, ForecastAccuracy, forecast_accuracy};
 use super::resource::delivery::delivery_jobs;
+#[cfg(any(test, feature = "test-support"))]
+use super::resource::forecast::HostLoadProbe;
 use super::resource::forecast::{
     AdmissionReservationRequest, BASELINE_HISTORY_MINUTES, ForecastDecision, HostCapacity,
-    HostLoadForecast, HostLoadProbe, RESERVATION_TTL_MINUTES, build_forecast,
+    HostLoadForecast, RESERVATION_TTL_MINUTES, build_forecast,
 };
 use super::resource::profile::{
     ProfileBounds, ProfileLookup, ProfileMatch, ProfileSet, build_uncached,
 };
-use super::resource::{
-    HostResourceMonitor, HostResourceProbe, HostResourceStatus, ResourceAdmission,
-};
-use super::signal::{HostSignalProbe, ScheduledShutdown};
+use super::resource::{HostResourceMonitor, HostResourceStatus, ResourceAdmission};
+#[cfg(any(test, feature = "test-support"))]
+use super::signal::HostSignalProbe;
+use super::signal::ScheduledShutdown;
 use crate::RuntimeKernel;
 
 /// Days an execution claim in this workspace counts as evidence that the
@@ -33,6 +37,7 @@ impl RuntimeKernel {
     /// Admit tasks as a host running `os` would (`None`: an OS outside the
     /// `os:` namespace, which runs only untagged tasks). A fixture composes
     /// two runtimes in one process and gives each the OS it stands in for.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn with_host_os(mut self, os: Option<orbit_types::task::HostOs>) -> Self {
         self.base_mut().host_os = os;
         self
@@ -48,6 +53,7 @@ impl RuntimeKernel {
     /// Carry `labels` as this host's `machine.labels`, already normalized. A
     /// fixture composes a labelled host the way it composes
     /// [`Self::with_host_os`]; production runtimes take the admitted setting.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn with_machine_labels(mut self, labels: Vec<String>) -> Self {
         self.base_mut().settings.set_machine_labels(labels);
         self
@@ -69,7 +75,7 @@ impl RuntimeKernel {
     /// Declare the registered remote hosts, by machine id, with the
     /// operating system recorded for each at registration. The composition
     /// layer reads them from the host registry; a fixture composes a fleet
-    /// the same way it composes [`Self::with_host_os`]. Registration is not
+    /// the same way it composes a host OS override. Registration is not
     /// service: [`Self::serving_host_oses`] counts a listed host only when
     /// this workspace's claim records show it pulled here recently. This
     /// host's own OS always counts as serving and need not be listed.
@@ -185,6 +191,7 @@ impl RuntimeKernel {
     /// Read the browser kit admission checks `ui` tasks against from `home`
     /// rather than the current user's. A fixture composes a host with a kit,
     /// or without one, in a home it controls.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn with_browser_kit_home(mut self, home: &std::path::Path) -> Self {
         self.host_mut().browser_kit_home = Some(home.to_path_buf());
         self
@@ -210,6 +217,7 @@ impl RuntimeKernel {
 
     /// Replace the host-signal probe, so a fixture can present a scheduled
     /// shutdown without touching the real `/run` filesystem [ORB-12968].
+    #[cfg(any(test, feature = "test-support"))]
     pub fn with_host_signal_probe(mut self, probe: Arc<dyn HostSignalProbe>) -> Self {
         self.host_mut().host_signals = probe;
         self
@@ -217,6 +225,7 @@ impl RuntimeKernel {
 
     /// Override [`super::signal::HOST_SHUTDOWN_HOLD_MINUTES`] for a
     /// fixture. Production runtimes keep the fixed horizon.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn with_host_shutdown_hold_minutes(mut self, minutes: u32) -> Self {
         self.base_mut()
             .settings
@@ -231,6 +240,7 @@ impl RuntimeKernel {
 
     /// Replace the forge a terminal task decision closes PRs through, so a
     /// fixture can observe closures without a real repository.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn with_task_pr_forge(mut self, forge: Arc<dyn TaskPrForge>) -> Self {
         self.host_mut().task_pr_forge = forge;
         self
@@ -238,6 +248,7 @@ impl RuntimeKernel {
 
     /// Override [`orbit_engine::WORKTREE_PARKED_RECLAIM_AFTER_HOURS`] for a
     /// fixture. Production runtimes keep the fixed window.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn with_worktree_parked_reclaim_after_hours(mut self, hours: u64) -> Self {
         self.base_mut()
             .settings
@@ -249,6 +260,7 @@ impl RuntimeKernel {
     /// [`orbit_config::AUTO_CONCURRENCY_HEAD_MAX_WAIT_MINUTES`] and
     /// [`orbit_config::AUTO_CONCURRENCY_HEAD_STUCK_PASSES`] for a fixture.
     /// Production runtimes keep the fixed guard.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn with_auto_concurrency_head_guard(
         mut self,
         max_wait_minutes: u32,
@@ -290,6 +302,7 @@ impl RuntimeKernel {
     }
 
     /// Replace the resource probe for deterministic pressure/unknown fixtures.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn with_host_resource_probe(mut self, probe: Arc<dyn HostResourceProbe>) -> Self {
         self.host_mut().host_resources = Arc::new(
             HostResourceMonitor::new(probe, self.base().settings().resource_throttle().clone())
@@ -486,6 +499,7 @@ impl RuntimeKernel {
 
     /// Read the host's load from `<proc_root>/{stat,meminfo}` instead of
     /// `/proc`, so a fixture can present a measured host.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn with_host_load_proc_root(mut self, proc_root: PathBuf) -> Self {
         self.host_mut().host_load = Arc::new(HostLoadProbe::new(proc_root));
         self
@@ -599,6 +613,19 @@ impl RuntimeKernel {
         paths.sort();
         paths.dedup();
         paths
+    }
+}
+
+impl RuntimeKernel {
+    /// Where a dispatch from this workspace would launch an executor's
+    /// `program` from, or `None` when it would fail to find it. Uses the same
+    /// lookup as dispatch (`PATH`, conventional home bins, system prefixes).
+    pub fn locate_provider_launcher(&self, program: &str) -> Option<std::path::PathBuf> {
+        orbit_engine::activity_job::cli_runner::locate_provider_launcher(
+            self.env(),
+            program,
+            Some(&self.paths().repo_root),
+        )
     }
 }
 

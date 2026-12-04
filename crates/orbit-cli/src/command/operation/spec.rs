@@ -145,7 +145,19 @@ impl<'a> DispatchContext<'a> {
 
 pub type CommandDispatch = for<'a> fn(Commands, DispatchContext<'a>) -> CommandOut;
 
+pub type DegradedReport = fn(&Commands, Option<&Path>, &OrbitError) -> Option<CommandOut>;
+
 pub struct CommandOperation {
+    pub rotates_jsonl_on_start: bool,
+    pub participant_role: orbit_common::fs::generation::ParticipantRole,
+    pub handover_capability: Option<&'static str>,
+    pub is_clock_tick: bool,
+    pub claimed_owner_tool: bool,
+    pub skip_generation_pin: bool,
+    pub workspace_rebind: bool,
+    pub config_set_global: Option<bool>,
+    pub retry_owner_workspace: Option<String>,
+    pub doctor_degraded: Option<DegradedReport>,
     pub runtime_need: RuntimeNeed,
     /// Optional owner lookup for read-only human `task show`. This keeps the
     /// command on the read-only bootstrap while preserving its ID-global
@@ -174,6 +186,16 @@ impl CommandOperation {
         dispatch: CommandDispatch,
     ) -> Self {
         Self {
+            rotates_jsonl_on_start: false,
+            participant_role: orbit_common::fs::generation::ParticipantRole::Command,
+            handover_capability: None,
+            is_clock_tick: false,
+            claimed_owner_tool: false,
+            skip_generation_pin: false,
+            workspace_rebind: false,
+            config_set_global: None,
+            retry_owner_workspace: None,
+            doctor_degraded: None,
             runtime_need,
             task_owner_id: None,
             audit_meta,
@@ -633,7 +655,7 @@ pub(super) fn tool_operation(
         ToolSubcommand::List(_) => RuntimeNeed::ReadOnly,
         _ => RuntimeNeed::Required,
     };
-    CommandOperation::new(
+    let mut operation = CommandOperation::new(
         runtime_need,
         Some(CommandMeta {
             command: "tool".to_string(),
@@ -648,11 +670,22 @@ pub(super) fn tool_operation(
         json_output,
         core_env_dispatch!(Tool),
     )
-    .plugin_callback_entry_point(matches!(&command.command, ToolSubcommand::Run(_)))
+    .plugin_callback_entry_point(matches!(&command.command, ToolSubcommand::Run(_)));
+    if let ToolSubcommand::Run(args) = &command.command {
+        operation.claimed_owner_tool = match orbit_types::tool::tool_family(&args.name) {
+            Some(_) => args.parsed_input().is_ok_and(|input| {
+                orbit_types::tool::is_claimed_owner_tool(orbit_types::tool::tool_operation_name(
+                    &args.name, &input,
+                ))
+            }),
+            None => orbit_types::tool::is_claimed_owner_tool(&args.name),
+        };
+    }
+    operation
 }
 
 pub(super) fn tool_run_actor_role(args: &super::super::tool::ToolRunArgs, env: &Env) -> String {
-    let (input_agent, input_model) = tool_run_input_identity(args);
+    let input_model = tool_run_input_identity(args);
     let env_agent = env
         .orbit_agent_name()
         .and_then(OsStr::to_str)
@@ -663,10 +696,10 @@ pub(super) fn tool_run_actor_role(args: &super::super::tool::ToolRunArgs, env: &
         .and_then(OsStr::to_str)
         .filter(|value| !value.trim().is_empty())
         .map(ToOwned::to_owned);
-    let has_input_identity = input_agent.is_some() || input_model.is_some();
+    let has_input_identity = input_model.is_some();
     let has_flag_identity = args.agent.is_some() || args.model.is_some();
     let (agent, model) = if has_input_identity {
-        (input_agent, input_model)
+        (None, input_model)
     } else if has_flag_identity {
         (args.agent.clone(), args.model.clone())
     } else {
@@ -688,20 +721,15 @@ fn unusable_tool_input_message(error: OrbitError) -> String {
     }
 }
 
-fn tool_run_input_identity(
-    args: &super::super::tool::ToolRunArgs,
-) -> (Option<String>, Option<String>) {
+fn tool_run_input_identity(args: &crate::command::tool::ToolRunArgs) -> Option<String> {
     // Share `parsed_input`'s single read. A second `read_to_string` here would
     // retry an unreadable `--input-file` while building the audit role.
     let Ok(Value::Object(map)) = args.parsed_input() else {
-        return (None, None);
+        return None;
     };
-    (
-        None,
-        map.get("model")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(ToOwned::to_owned),
-    )
+    map.get("model")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(ToOwned::to_owned)
 }

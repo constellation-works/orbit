@@ -1,6 +1,6 @@
 //! Running one handoff landing: bounded transport passes and failure settlement.
 
-use orbit_common::{OrbitError, PrivateVcsFailureClass};
+use orbit_common::{OrbitError, PrivateVcsFailureClass, ProviderReadThrottle};
 use orbit_types::workflow::DeliveryRefusal;
 use orbit_types::workflow::handoff::HandoffDelivery;
 use serde_json::{Value, json};
@@ -41,6 +41,15 @@ const MAX_POLL_INTERVAL_SECONDS: u64 = 10 * 60;
 const TRANSPORT_PASSES: u32 = 3;
 
 const TRANSPORT_BACKOFF: [Duration; 2] = [Duration::from_secs(20), Duration::from_secs(60)];
+
+/// How a held run resumes when its stop could not be recorded. No stopped
+/// attempt or waiting gate exists, so the sweep has nothing to re-observe: the
+/// owner's landing outbox reopens the handoff once this job is terminal, with
+/// no waiting-gate probe or retry backoff, and an operator can retry it at once.
+const UNRECORDED_STOP_RECOVERY: &str = "no stop or waiting gate was recorded, so the owner \
+     waiting-gate sweep will not re-observe the forge; the owner's landing outbox reopens the \
+     handoff as soon as this job ends, without the waiting-gate probe or retry backoff, or you \
+     can use Retry landing or `orbit task retry-handoff`";
 
 /// The check-wait budget of one landing run, shared by every pass it makes.
 pub(super) struct LandingBudget {
@@ -153,9 +162,13 @@ pub fn handoff_land<
     let budget = LandingBudget::from_input(input)?;
     let mut passes = 1;
     loop {
+        let context = match host.handoff_landing_context(&handoff_id) {
+            Ok(context) => context,
+            Err(error) => return Err(hold_unloaded_context(&handoff_id, passes, error)),
+        };
         let pass = LandingPass::new(
-            host.handoff_landing_context(&handoff_id)?,
-            super::super::pr_merge_attribution(input),
+            context,
+            crate::executor::automation::vcs::pr_merge_attribution(input),
         );
         let error = match land(host, &pass, input, &budget) {
             Ok(landed) => return Ok(landed),
@@ -185,12 +198,51 @@ pub fn handoff_land<
     }
 }
 
+/// The owner's task store stayed locked past its deadline while the landing
+/// context was read, so no pass exists and no stop can be recorded against
+/// one. Nothing was decided and nothing external was written: hold the run
+/// with the same retryable outcome a locked stop gets. Any other error keeps
+/// failing the run.
+fn hold_unloaded_context(handoff_id: &str, passes: u32, error: OrbitError) -> OrbitError {
+    if !error.is_lock_busy() {
+        return error;
+    }
+    let tries = if passes > 1 {
+        format!(" after {passes} tries")
+    } else {
+        String::new()
+    };
+    let detail = error.to_string();
+    let detail = detail.strip_prefix("handoff_land: ").unwrap_or(&detail);
+    tracing::warn!(
+        %error,
+        handoff_id,
+        "handoff_land: the owner's task store stayed locked while loading the landing context; \
+         holding the run"
+    );
+    OrbitError::DeliveryRefused {
+        refusal: DeliveryRefusal::ForgeObservationUnavailable,
+        message: format!(
+            "handoff_land: handoff {handoff_id} could not be landed{tries}: {detail}; the \
+             owner's task store stayed locked before any merge or other external write was \
+             sent, so the candidate stays in review; {UNRECORDED_STOP_RECOVERY}"
+        ),
+    }
+}
+
 /// A provider failure the provider boundary classified as a transport
 /// failure: no credential, permission, rate-limit or permanent-HTTP signal.
 pub(super) fn transport_failure(error: &OrbitError) -> bool {
     error
         .private_vcs_failure()
         .is_some_and(|failure| failure.class == PrivateVcsFailureClass::TransientObservation)
+}
+
+/// A GitHub quota failure: the host's quota guard refused the request before
+/// it ran, or GitHub answered a read with its authenticated rate limit. Both
+/// carry the typed throttle; no other failure does.
+pub(super) fn quota_failure(error: &OrbitError) -> Option<&ProviderReadThrottle> {
+    error.private_vcs_failure()?.read_throttle.as_ref()
 }
 
 /// Record the stop a failed run left unrecorded, and return the error the run
@@ -206,6 +258,44 @@ fn settle_failure<H: ReviewGate + ?Sized>(
     if pass.intent_open.get() {
         return error;
     }
+    let tries = if passes > 1 {
+        format!(" after {passes} tries")
+    } else {
+        String::new()
+    };
+    let detail = error.to_string();
+    let detail = detail.strip_prefix("handoff_land: ").unwrap_or(&detail);
+    // Exhausted GitHub quota says nothing about the candidate, and no intent
+    // stands open: a merge the guard refused was never dispatched and its
+    // intent is already resolved as unmerged. Hold with the same waiting gate
+    // as an unanswered forge, so the owner sweep wakes the next attempt only
+    // once a read is admitted again. That attempt rechecks the pinned head
+    // and every gate before it may merge.
+    if let Some(throttle) = quota_failure(&error) {
+        let quota = throttle
+            .resource
+            .as_deref()
+            .map_or_else(|| "API".to_string(), |resource| format!("`{resource}` API"));
+        let until = throttle
+            .reset_epoch_seconds
+            .and_then(|reset| i64::try_from(reset).ok())
+            .and_then(|reset| chrono::DateTime::from_timestamp(reset, 0))
+            .map(|reset| format!(" until {}", reset.to_rfc3339()))
+            .unwrap_or_default();
+        let target = held_target(pass);
+        let reason = format!(
+            "{target} could not be landed: the GitHub {quota} quota is exhausted{until} \
+             ({detail}); no merge request reached GitHub, so the candidate stays in review"
+        );
+        let observation = json!({
+            "quota_exhausted": {
+                "resource": throttle.resource,
+                "reset_epoch_seconds": throttle.reset_epoch_seconds,
+            },
+            "passes": passes,
+        });
+        return hold_forge_unavailable(host, pass, &observation, &reason, error);
+    }
     // [ORB-29163] [ORB-29422] A transport failure before any external write is
     // inconclusive evidence, not a verdict on the candidate: the forge never
     // answered, so hold the run instead of failing it. For pull requests,
@@ -215,68 +305,37 @@ fn settle_failure<H: ReviewGate + ?Sized>(
     // A write (or an open intent above) keeps the existing failure and
     // intent-reconciliation behavior, as does every non-transient error.
     if !pass.wrote.get() && transport_failure(&error) {
-        let tries = if passes > 1 {
-            format!(" after {passes} tries")
-        } else {
-            String::new()
-        };
-        let detail = error.to_string();
-        let detail = detail.strip_prefix("handoff_land: ").unwrap_or(&detail);
-        let (target, recovery) = match &pass.candidate.delivery {
-            HandoffDelivery::PullRequest { number } => (
-                format!("pull request #{number}"),
-                "the owner waiting-gate sweep will re-observe the forge and retry the handoff \
-                 once it recovers, or you can use Retry landing or `orbit task retry-handoff`",
-            ),
-            HandoffDelivery::LocalCandidate => (
-                "the local candidate".to_string(),
-                "retry the handoff with Retry landing or `orbit task retry-handoff`",
-            ),
-            HandoffDelivery::NoDiff { .. } => (
-                "the no-diff candidate".to_string(),
-                "retry the handoff with Retry landing or `orbit task retry-handoff`",
-            ),
-            HandoffDelivery::AlreadyLanded { .. } => (
-                "the already-landed candidate".to_string(),
-                "retry the handoff with Retry landing or `orbit task retry-handoff`",
-            ),
-        };
+        let target = held_target(pass);
         let reason = format!(
             "{target} could not be observed{tries}: {detail}; no merge or other external write \
-             was sent, so the candidate stays in review; {recovery}"
+             was sent, so the candidate stays in review"
         );
         let observation = json!({
             "transport_retry_exhausted": true,
             "passes": passes,
         });
-        match hold_pr(
-            host,
-            pass,
-            &observation,
-            false,
-            DeliveryRefusal::ForgeObservationUnavailable,
-            &reason,
-        ) {
-            Ok(held) => return held,
-            Err(refused) => {
-                tracing::warn!(
-                    %refused,
-                    %error,
-                    handoff_id = %pass.handoff_id,
-                    "handoff_land: the held run's stop could not be recorded"
-                );
-                return error;
-            }
-        }
+        return hold_forge_unavailable(host, pass, &observation, &reason, error);
     }
-    let message = error.to_string();
-    let message = message.strip_prefix("handoff_land: ").unwrap_or(&message);
-    let tries = if passes > 1 {
-        format!(" after {passes} tries")
-    } else {
-        String::new()
-    };
-    let reason = format!("the landing run failed{tries}: {message}; the candidate stays in review");
+    // A lock that stayed held past its deadline decided nothing: with no
+    // intent published and no check recovery requested, no external write was
+    // sent, so the contention says nothing about the candidate. Hold the run;
+    // the next attempt rechecks the pinned candidate before it may merge. A
+    // write that may have happened is excluded above (`wrote`, open intent) and
+    // keeps the failure path, whose next attempt reconciles the intent first.
+    if !pass.wrote.get() && error.is_lock_busy() {
+        let target = held_target(pass);
+        let reason = format!(
+            "{target} could not be landed{tries}: {detail}; the owner's task store stayed \
+             locked before any merge or other external write was sent, so the candidate stays \
+             in review"
+        );
+        let observation = json!({
+            "task_boundary_busy": true,
+            "passes": passes,
+        });
+        return hold_forge_unavailable(host, pass, &observation, &reason, error);
+    }
+    let reason = format!("the landing run failed{tries}: {detail}; the candidate stays in review");
     match record_stop(host, pass, &reason, false) {
         Ok(stopped) => stopped,
         Err(refused) => {
@@ -285,6 +344,81 @@ fn settle_failure<H: ReviewGate + ?Sized>(
                 %error,
                 handoff_id = %pass.handoff_id,
                 "handoff_land: the failed run's stop could not be recorded"
+            );
+            error
+        }
+    }
+}
+
+/// What a held run names.
+fn held_target(pass: &LandingPass) -> String {
+    match &pass.candidate.delivery {
+        HandoffDelivery::PullRequest { number } => format!("pull request #{number}"),
+        HandoffDelivery::LocalCandidate => "the local candidate".to_string(),
+        HandoffDelivery::NoDiff { .. } => "the no-diff candidate".to_string(),
+        HandoffDelivery::AlreadyLanded { .. } => "the already-landed candidate".to_string(),
+    }
+}
+
+/// How a held run resumes once its stop is recorded. Only a pull request's
+/// stop carries the typed waiting gate the owner sweep reads; every other
+/// delivery waits for an explicit retry.
+fn recorded_stop_recovery(pass: &LandingPass) -> &'static str {
+    match &pass.candidate.delivery {
+        HandoffDelivery::PullRequest { .. } => {
+            "the owner waiting-gate sweep will re-observe the forge and retry the handoff \
+             once it recovers, or you can use Retry landing or `orbit task retry-handoff`"
+        }
+        _ => "retry the handoff with Retry landing or `orbit task retry-handoff`",
+    }
+}
+
+/// Hold the run for a forge or task-store condition that decided nothing about
+/// the candidate. The recorded stop carries the typed waiting gate for a pull
+/// request; when that stop cannot be recorded, the hold names the recovery that
+/// actually exists instead.
+fn hold_forge_unavailable<H: ReviewGate + ?Sized>(
+    host: &H,
+    pass: &LandingPass,
+    observation: &Value,
+    held: &str,
+    error: OrbitError,
+) -> OrbitError {
+    let reason = format!("{held}; {}", recorded_stop_recovery(pass));
+    match hold_pr(
+        host,
+        pass,
+        observation,
+        false,
+        DeliveryRefusal::ForgeObservationUnavailable,
+        &reason,
+    ) {
+        Ok(held) => held,
+        // The same lock that forced the hold also kept the stop from being
+        // recorded. No intent stands open, so nothing external is owed
+        // reconciliation: the hold is still the retryable outcome, and the
+        // next attempt rechecks the pinned candidate before it may merge.
+        Err(refused) if refused.is_lock_busy() && !pass.intent_open.get() => {
+            tracing::warn!(
+                %refused,
+                %error,
+                handoff_id = %pass.handoff_id,
+                "handoff_land: the held run's stop could not be recorded; holding without it"
+            );
+            OrbitError::DeliveryRefused {
+                refusal: DeliveryRefusal::ForgeObservationUnavailable,
+                message: format!(
+                    "handoff_land: {held}; the owner's task store stayed locked while \
+                     recording the stop ({refused}); {UNRECORDED_STOP_RECOVERY}"
+                ),
+            }
+        }
+        Err(refused) => {
+            tracing::warn!(
+                %refused,
+                %error,
+                handoff_id = %pass.handoff_id,
+                "handoff_land: the held run's stop could not be recorded"
             );
             error
         }

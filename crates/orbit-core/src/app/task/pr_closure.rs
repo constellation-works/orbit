@@ -51,6 +51,7 @@
 //! is recorded in the task's history with its comment. Branches are kept.
 
 use orbit_common::OrbitError;
+use orbit_store::TaskV2Store;
 use orbit_store::contract::{ClaimInspection, JobRunQuery};
 use orbit_types::task::{
     CANDIDATE_DISCARDED_EVENT, GITHUB_PR_EXTERNAL_REF_SYSTEM, Task, TaskHistoryEntry, TaskStatus,
@@ -234,14 +235,13 @@ pub(crate) fn live_task_run(rt: &OrbitRuntime, task: &Task) -> Option<String> {
 /// [`accepted_handoff_pull_requests`] over an already-read claim
 /// ledger: `None` (an unreadable ledger) contributes no PRs.
 pub(crate) fn accepted_handoff_pull_requests_with_claims(
-    rt: &OrbitRuntime,
+    tasks: &TaskV2Store,
     task_id: &str,
     claims: Option<&[ClaimInspection]>,
 ) -> BTreeMap<u64, String> {
     let Some(claims) = claims else {
         return BTreeMap::new();
     };
-    let tasks = rt.stores().tasks();
     claims
         .iter()
         .filter(|claim| claim.claim.task_id == task_id)
@@ -370,18 +370,17 @@ fn close_open_task_prs(
                 if let Err(error) = task::append_system_history(
                     rt,
                     &task.id,
-                    vec![TaskHistoryEntry {
-                        at: chrono::Utc::now(),
-                        by: SYSTEM_ACTOR_LABEL.to_string(),
-                        event: "pull_request_closed".to_string(),
-                        note: Some(format!("Closed pull request #{}: {comment}", pr.number)),
-                        from_status: None,
-                        to_status: None,
-                        operation_id: None,
-                        decision: None,
-                        surface: None,
-                        caller: None,
-                    }],
+                    vec![
+                        TaskHistoryEntry::new(
+                            chrono::Utc::now(),
+                            SYSTEM_ACTOR_LABEL,
+                            "pull_request_closed",
+                        )
+                        .with_note(Some(format!(
+                            "Closed pull request #{}: {comment}",
+                            pr.number
+                        ))),
+                    ],
                 ) {
                     warn_pr_closure(
                         rt,
@@ -497,9 +496,10 @@ pub(super) fn accepted_handoff_pull_requests(
     rt: &OrbitRuntime,
     task_id: &str,
 ) -> BTreeMap<u64, String> {
-    match rt.stores().tasks().inspect_task_execution_claims(task_id) {
-        Ok(claims) => accepted_handoff_pull_requests_with_claims(rt, task_id, Some(&claims)),
-        Err(_) => accepted_handoff_pull_requests_with_claims(rt, task_id, None),
+    let tasks = rt.stores().tasks();
+    match tasks.inspect_task_execution_claims(task_id) {
+        Ok(claims) => accepted_handoff_pull_requests_with_claims(tasks, task_id, Some(&claims)),
+        Err(_) => accepted_handoff_pull_requests_with_claims(tasks, task_id, None),
     }
 }
 

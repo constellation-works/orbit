@@ -31,20 +31,19 @@ use crate::executor::automation::vcs::base::refresh::{
 };
 use crate::executor::automation::vcs::checks::{self, rerun_diagnostic};
 use crate::executor::automation::vcs::completion_deadline::now_ms;
-use crate::executor::automation::vcs::pr::answers::{
-    PullRequestStatus, read_pr_status, read_pr_status_before,
-};
 use crate::executor::automation::vcs::pr::auto_fix::{
     AutoFix, BlockedStopReason, BlockedVerdict, blocked_verdict, failed_no_edit_rerun,
     hold_auto_fix_stop, owed_read_wait, stopped,
 };
-use crate::executor::automation::vcs::pr::delivery::{
-    BlockedCheckWait, PrMergeState, checked_pr_state, classify_pr_state,
-};
+use crate::executor::automation::vcs::pr::delivery::{BlockedCheckWait, checked_pr_state};
 use crate::executor::automation::vcs::pr::infrastructure::{
     self, InfrastructureOwner, InfrastructureStep,
 };
 use crate::executor::automation::vcs::pr::workflow_failure;
+use crate::executor::automation::vcs::pr_answers::answers::{
+    PullRequestStatus, read_pr_status, read_pr_status_before,
+};
+use crate::executor::automation::vcs::pr_answers::{PrMergeState, classify_pr_state};
 use crate::executor::automation::vcs::remote_probe::fixed_wait as sleep;
 
 impl<'a, H: ?Sized> PollDriver<'a, H> {

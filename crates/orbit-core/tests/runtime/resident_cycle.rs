@@ -504,19 +504,17 @@ impl Fixture {
     #[cfg(unix)]
     fn install_codex(&self, program: &std::path::Path, script: String) {
         use orbit_types::resource::ExecutorResource;
-        use orbit_types::workflow::ExecutorDef;
+
         use std::os::unix::fs::PermissionsExt;
 
         std::fs::write(program, script).unwrap();
         std::fs::set_permissions(program, std::fs::Permissions::from_mode(0o755)).unwrap();
         let resource: ExecutorResource =
             serde_yaml::from_str(include_str!("../../assets/executors/codex.yaml")).unwrap();
-        let mut def = ExecutorDef::from_resource_spec(
-            resource.metadata.name.clone(),
-            resource.spec.clone(),
-            resource.spec.created_at,
-            resource.spec.updated_at,
-        );
+        let mut def = resource
+            .spec
+            .clone()
+            .into_executor_def(resource.metadata.name.clone());
         def.command = Some(program.to_string_lossy().into_owned());
         def.sandbox = None;
         self.runtime.upsert_executor_def(&def).unwrap();

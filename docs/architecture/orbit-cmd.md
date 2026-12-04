@@ -13,7 +13,7 @@ Composes the application for CLI and web: given flags and an optional workspace 
 
 ## Main modules and types
 
-`doctor_host`, `hosts`, `update`, `mcp_clients`, `log_format`, `registry`, `task`. See ``crates/orbit-cmd/src/lib.rs``.
+`doctor_host`, `hosts`, `linux_host`, `update`, `mcp_client`, `log_format`, `registry`, `task`. See ``crates/orbit-cmd/src/lib.rs``.
 
 ## Dependencies
 
@@ -31,10 +31,11 @@ Design intent: [docs/design/terminal-interface/](../../docs/design/terminal-inte
 ## Ownership by module
 
 - `agent_rules`: Opt-in injection of Orbit workflow rules into workspace `CLAUDE.md` and `AGENTS.md` files; imports `orbit-common` only.
-- `doctor_host`: The doctor app's `Host` port: the host registry, MCP client registrations, fleet routine statuses, the browser kit, task-store partitions and managed-service environments that `orbit-core`'s `app::doctor` cannot reach; imports `hosts`, `mcp_clients`, `registry`, `service_environment`, `task`, `orbit-common`, `orbit-core`, and `orbit-types`.
+- `doctor_host`: The doctor app's `Host` port: the host registry, MCP client registrations, fleet routine statuses, the browser kit, task-store partitions and managed-service environments that `orbit-core`'s `app::doctor` cannot reach; imports `hosts`, `mcp_client`, `registry`, `service_environment`, `task`, `orbit-common`, `orbit-core`, and `orbit-types`.
 - `hosts`: The host app's `Probe` port over the federated MCP probe and its `PullDrains` port, which opens each replica checkout read-only as a `Core`, and task-id and `--host` routing to registered hosts; imports `registry`, `task`, `orbit-common`, `orbit-core`, `orbit-mcp`, `orbit-registry`, and `orbit-types`.
+- `linux_host`: Linux-only sandbox host preparation for `orbit init` (distro detection, `sudo` package installs, AppArmor profile and signed bundled Bubblewrap installation); the CLI passes terminal interactivity in; imports `update`, `orbit-common`, `orbit-core`, and `orbit-types`.
 - `log_format`: Process-log filters, path resolution, and plain-text source/code columns shared by `orbit log` and the dashboard; imports `orbit-common` and `orbit-core`.
-- `mcp_clients`: Supported MCP client configuration paths and registration checks for `orbit mcp init/remove`; imports `orbit-common` only.
+- `mcp_client`: Supported MCP client configuration paths, registration checks, and the reconciliation behind `orbit mcp init/remove` and `orbit workspace init --mcp`: client auto-detection, checkout resolution, legacy Grok migration, and lock-guarded, comment-preserving JSON/TOML config edits; the CLI keeps only argument parsing and the report. Imports `registry`, `orbit-common`, `orbit-core`, `orbit-mcp`, `orbit-registry`, and `orbit-types`.
 - `migrate`: Versioned `.orbit/` upgrade surface behind `orbit migrate`; imports `orbit-common`, `orbit-config`, `orbit-core`, and `orbit-store`.
 - `registry`: Registry-backed workspace opening, which attaches registry facts to an `orbit_core::app::workspace::Opening` and returns a `Core`, and routine command helpers; imports `worker_coordination`, `workspace_catalog`, `workspace_rebind`, and lower workspace crates.
 - `service_environment`: Names-only checks of the managed launcher's live environment; imports `orbit-common`, `orbit-core`, and `orbit-types`.

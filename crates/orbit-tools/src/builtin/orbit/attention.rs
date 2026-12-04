@@ -1,13 +1,12 @@
 //! Attention scope is fixed by a bound MCP session, never widened by input.
 
-use orbit_common::{
-    OrbitError,
-    governance::{attention::AttentionVerb, operation::OperationInput},
-};
+use orbit_common::OrbitError;
+use orbit_common::governance::attention::AttentionVerb;
 use serde_json::Value;
 
 use super::operation::GuardedModes;
 use crate::ToolContext;
+
 impl GuardedModes for AttentionVerb {
     fn preempt(self, ctx: &ToolContext, input: &Value) -> Option<Result<Value, OrbitError>> {
         let session = &ctx.session_context;
@@ -63,16 +62,7 @@ impl GuardedModes for AttentionVerb {
         }
         None
     }
-    fn guarded_mode(
-        self,
-        _ctx: &ToolContext,
-        _input: &OperationInput,
-    ) -> Option<Result<Value, OrbitError>> {
-        None
-    }
-    fn shape_input(self, _ctx: &ToolContext, _input: &mut Value) -> Result<(), OrbitError> {
-        Ok(())
-    }
+
     fn schema_extension(self) -> Option<fn(&mut Value)> {
         Some(attention_input_schema)
     }

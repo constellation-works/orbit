@@ -18,10 +18,10 @@ use super::super::{
     git::{git_output, git_output_paths},
     operations,
 };
-use super::{annotations, jobs};
-use crate::context::{
-    HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment, TaskAutomationUpdate,
-};
+use super::changed_path::candidate_changed_paths;
+use super::history::{HistoryWrite, record_check_history};
+use super::jobs;
+use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment};
 
 /// Whether an untouched-path failure needs same-check base and PR-rerun evidence.
 pub(super) enum UntouchedBaseEvidence {
@@ -77,19 +77,40 @@ pub(super) fn cites_changed_candidate(
 ) -> Result<bool, OrbitError> {
     let cited =
         repository_citations(process_env, workspace, head, log).map_err(OrbitError::Execution)?;
-    let changed = git_output_paths(
-        process_env,
-        workspace,
-        &["diff", "--name-only", "-z", base, head],
-    )?;
+    let changed = candidate_changed_paths(process_env, workspace, base, head)?;
     Ok(cited.iter().any(|path| changed.contains(path)))
+}
+
+/// Build a suspect record without losing unavailable or malformed job fields.
+pub(super) fn base_suspect_record(
+    base: &str,
+    head: &str,
+    check: &str,
+    signature: &str,
+    job: &CiCommitJobEvidence,
+    pr_number: Option<u64>,
+    reason: &str,
+) -> CiBaseSuspectRecord {
+    CiBaseSuspectRecord {
+        base: Some(base.to_string()),
+        head: Some(head.to_string()),
+        check: Some(check.to_string()),
+        signature: Some(signature.to_string()),
+        run_id: base_suspect_legacy_number(&job.run_id),
+        job_id: base_suspect_legacy_number(&job.job_id),
+        run_attempt: base_suspect_legacy_number(&job.run_attempt),
+        pr_number,
+        event: base_suspect_legacy_event(&job.event),
+        started_at: base_suspect_legacy_text(&job.started_at),
+        completed_at: base_suspect_legacy_text(&job.completed_at),
+        reason: Some(reason.to_string()),
+        legacy_pull_requests: Vec::new(),
+    }
 }
 
 /// Lossless projection of a numeric job observation into a base-suspect
 /// legacy field: missing, null and malformed observations keep their shape.
-pub(super) fn base_suspect_legacy_number(
-    observation: &CiJobObservation<u64>,
-) -> CiBaseSuspectLegacy<u64> {
+fn base_suspect_legacy_number(observation: &CiJobObservation<u64>) -> CiBaseSuspectLegacy<u64> {
     match observation {
         CiJobObservation::Missing => CiBaseSuspectLegacy::Missing,
         CiJobObservation::Null => CiBaseSuspectLegacy::Null,
@@ -100,9 +121,7 @@ pub(super) fn base_suspect_legacy_number(
 
 /// Lossless projection of a text job observation; see
 /// [`base_suspect_legacy_number`].
-pub(super) fn base_suspect_legacy_text(
-    observation: &CiJobObservation<String>,
-) -> CiBaseSuspectLegacy<String> {
+fn base_suspect_legacy_text(observation: &CiJobObservation<String>) -> CiBaseSuspectLegacy<String> {
     match observation {
         CiJobObservation::Missing => CiBaseSuspectLegacy::Missing,
         CiJobObservation::Null => CiBaseSuspectLegacy::Null,
@@ -113,7 +132,7 @@ pub(super) fn base_suspect_legacy_text(
 
 /// Lossless projection of a job-event observation; the recorded token is
 /// the provider's original text.
-pub(super) fn base_suspect_legacy_event(
+fn base_suspect_legacy_event(
     observation: &CiJobObservation<CiJobEvent>,
 ) -> CiBaseSuspectLegacy<String> {
     match observation {
@@ -213,21 +232,15 @@ pub(super) fn watcher_suspicion<
             // `has_matching_candidate_rerun`, even when no landing or
             // auto-fix pass runs to record it (for example, completion's
             // final recovery with auto-fix disabled).
-            let record = CiBaseSuspectRecord {
-                base: Some(tip.trim().to_string()),
-                head: Some(head.to_string()),
-                check: Some(jobs::job_label(job)),
-                signature: Some(signature.to_string()),
-                run_id: base_suspect_legacy_number(&job.run_id),
-                job_id: base_suspect_legacy_number(&job.job_id),
-                run_attempt: base_suspect_legacy_number(&job.run_attempt),
+            let record = base_suspect_record(
+                tip.trim(),
+                head,
+                &jobs::job_label(job),
+                signature,
+                job,
                 pr_number,
-                event: base_suspect_legacy_event(&job.event),
-                started_at: base_suspect_legacy_text(&job.started_at),
-                completed_at: base_suspect_legacy_text(&job.completed_at),
-                reason: Some(reason.clone()),
-                legacy_pull_requests: Vec::new(),
-            };
+                &reason,
+            );
             // A refused write must keep the hold: an error here would reach
             // completion's final recovery as an unjudged failure. The next
             // observation of this failure records it again.
@@ -309,7 +322,8 @@ pub(super) fn is_untouched_failure(
     if paths.is_empty() {
         return Ok(false);
     }
-    let changed = annotations::candidate_changed_paths(process_env, workspace, base, head)?;
+    let changed = candidate_changed_paths(process_env, workspace, base, head)
+        .map_err(|error| error.to_string())?;
     Ok(paths.is_disjoint(&changed))
 }
 
@@ -343,7 +357,8 @@ fn untouched_base_evidence<H: HostEnvironment + RuntimeHostProcessEnvironment + 
     if paths.is_empty() {
         return Ok(UntouchedBaseEvidence::Unrelated);
     }
-    let changed = annotations::candidate_changed_paths(&host.process_env(), workspace, base, head)?;
+    let changed = candidate_changed_paths(&host.process_env(), workspace, base, head)
+        .map_err(|error| error.to_string())?;
     if !paths.is_disjoint(&changed) {
         return Ok(UntouchedBaseEvidence::Unrelated);
     }
@@ -590,24 +605,14 @@ pub(super) fn record_base_suspect<H: RunLifecycle + ReviewGate + ?Sized>(
         {
             continue;
         }
-        if let Some(handoff_id) = handoff_id {
-            host.record_handoff_landing_history(handoff_id, CI_BASE_SUSPECT_EVENT, &note)?;
-        } else {
-            host.apply_task_automation_update(
-                task,
-                TaskAutomationUpdate {
-                    append_history: vec![
-                        orbit_types::task::TaskHistoryEntry::new(
-                            chrono::Utc::now(),
-                            "system",
-                            CI_BASE_SUSPECT_EVENT,
-                        )
-                        .with_note(Some(note.clone())),
-                    ],
-                    ..TaskAutomationUpdate::default()
-                },
-            )?;
-        }
+        record_check_history(
+            host,
+            std::slice::from_ref(task),
+            handoff_id,
+            CI_BASE_SUSPECT_EVENT,
+            &note,
+            HistoryWrite::Append,
+        )?;
         tracing::warn!(task, evidence = %note, "base-suspect: waiting for conclusive same-check base and pull-request rerun evidence; no candidate repair");
     }
     Ok(())

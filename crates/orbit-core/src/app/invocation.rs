@@ -8,28 +8,17 @@
 //! row) is written by the scope itself, from the [`CommandMeta`] the command
 //! line declared, so every invocation leaves exactly one row.
 
-use std::cell::RefCell;
-use std::ffi::OsStr;
-use std::fmt;
-use std::time::Instant;
-
-use orbit_common::OrbitError;
 use orbit_common::observability::audit_id::audit_execution_id;
 use orbit_common::security::redaction::redact_sensitive_env_text;
 use orbit_store::AuditEventInsertParams;
 use orbit_types::telemetry::AuditEventStatus;
+use std::ffi::OsStr;
+use std::fmt;
+use std::time::Instant;
 
-use super::exec::AuditGuard;
+use super::exec::{self, DeferredAudit};
 use crate::adapter::command::take_tool_audit_recorded;
 use crate::{Core, Error, OrbitRuntime};
-
-thread_local! {
-    /// Active CLI invocation audit settlement scope. `Some(None)` means the
-    /// CLI entry is ready to settle one deferred `AuditGuard` after output
-    /// rendering completes; `Some(Some(_))` holds the unsettled guard.
-    static DEFERRED_INVOCATION_AUDIT: RefCell<Option<Option<Box<DeferredAudit>>>> =
-        const { RefCell::new(None) };
-}
 
 /// What a command line declares about one invocation: the fields of the
 /// invocation row the scope writes when no `exec` writes one.
@@ -97,14 +86,7 @@ impl InvocationAuditScope {
     /// until [`Self::settle`] or drop, for the invocation `meta` declares on
     /// the workspace `core` opened.
     pub fn enter(core: &Core, meta: CommandMeta) -> Self {
-        let active = DEFERRED_INVOCATION_AUDIT.with(|slot| {
-            let mut slot = slot.borrow_mut();
-            if slot.is_some() {
-                return false;
-            }
-            *slot = Some(None);
-            true
-        });
+        let active = exec::enter_deferral();
         Self {
             active,
             own_row: Some(OwnRow::start(core.runtime().clone(), meta)),
@@ -116,7 +98,7 @@ impl InvocationAuditScope {
             return None;
         }
         self.active = false;
-        DEFERRED_INVOCATION_AUDIT.with(|slot| slot.borrow_mut().take().flatten())
+        exec::take_deferred()
     }
 
     /// Settle the invocation with the complete dispatch and rendering
@@ -131,19 +113,17 @@ impl InvocationAuditScope {
         exit_code: i32,
         audit_message: Option<&str>,
     ) -> Result<(), AuditWriteFailure> {
-        if let Some(mut deferred) = self.take_deferred() {
+        if let Some(deferred) = self.take_deferred() {
             match result {
                 Ok(()) => {
                     let effective_exit_code = if exit_code != 0 {
                         exit_code
                     } else {
-                        deferred.exit_code
+                        deferred.exit_code()
                     };
-                    deferred
-                        .guard
-                        .finished_with_message(effective_exit_code, audit_message);
+                    deferred.finish(effective_exit_code, audit_message);
                 }
-                Err(error) => deferred.guard.failed(error),
+                Err(error) => deferred.fail(error),
             }
         }
         let Some(mut row) = self.own_row.take() else {
@@ -166,11 +146,6 @@ impl Drop for InvocationAuditScope {
             tracing::error!(%failure, "invocation audit row not written");
         }
     }
-}
-
-struct DeferredAudit {
-    guard: AuditGuard,
-    exit_code: i32,
 }
 
 /// The row an invocation is owed when no `exec` writes one. Until it is
@@ -266,19 +241,10 @@ impl OwnRow {
                 audit_message.map(str::to_owned),
             ),
             Ok(()) => (AuditEventStatus::Success, 0, None),
-            Err(OrbitError::PolicyDenied(message) | OrbitError::CapabilityDenied(message)) => {
-                (AuditEventStatus::Denied, 1, Some(message.clone()))
-            }
-            Err(error @ OrbitError::AuthorizationDenied(_)) => {
-                (AuditEventStatus::Denied, 1, Some(error.to_string()))
-            }
-            Err(error @ OrbitError::DecisionRefused { code, .. }) if code.is_policy_denial() => {
-                (AuditEventStatus::Denied, 1, Some(error.to_string()))
-            }
-            Err(error @ OrbitError::NoticeRefused { code, .. }) if code.is_policy_denial() => {
-                (AuditEventStatus::Denied, 1, Some(error.to_string()))
-            }
-            Err(error) => (AuditEventStatus::Failure, 1, Some(error.to_string())),
+            Err(error) => match crate::app::exec::cli_refusal_message(error) {
+                Some(message) => (AuditEventStatus::Denied, 1, Some(message)),
+                None => (AuditEventStatus::Failure, 1, Some(error.to_string())),
+            },
         };
         self.status = status;
         self.exit_code = exit_code;
@@ -299,24 +265,5 @@ impl OwnRow {
             Ok(Err(error)) => Err(AuditWriteFailure::Failed(error)),
             Err(_) => Err(AuditWriteFailure::Panicked),
         }
-    }
-}
-
-/// Hand a succeeded command-line invocation's `AuditGuard` to the active
-/// [`InvocationAuditScope`] on this thread, or settle it immediately when no
-/// CLI settlement scope is open (for example, direct in-process `exec` calls).
-pub(super) fn defer_or_finish(guard: AuditGuard, exit_code: i32) {
-    let deferred = DEFERRED_INVOCATION_AUDIT.with(|slot| {
-        let mut slot = slot.borrow_mut();
-        match slot.as_mut() {
-            Some(pending) if pending.is_none() => {
-                *pending = Some(Box::new(DeferredAudit { guard, exit_code }));
-                None
-            }
-            _ => Some(guard),
-        }
-    });
-    if let Some(mut guard) = deferred {
-        guard.finished(exit_code);
     }
 }

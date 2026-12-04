@@ -87,7 +87,6 @@ th,
   background: transparent;
 }
 
-.panel > header .panel-title { margin: 0; font: inherit; }
 .panel > header .count {
   color: var(--fg-dim);
   background: transparent;
@@ -758,7 +757,7 @@ table.scoreboard-table th.num {
 }
 table.scoreboard-table td.num { font-family: var(--font-mono); }
 
-table.scoreboard-table td.zero { color: var(--border); }
+table.scoreboard-table td.zero { color: var(--fg-mute); }
 
 table.scoreboard-table tbody tr {
   transition: background-color 0.2s ease;
@@ -1199,7 +1198,7 @@ button.stat-tile:hover { border-color: var(--border-strong); }
   border: 1px solid var(--border); border-radius: var(--radius-panel);
   background: var(--bg-elev); color: var(--fg);
 }
-.dialog-surface::backdrop { background: color-mix(in srgb, var(--bg) 60%, transparent); }
+.dialog-surface::backdrop { background: var(--scrim); }
 .dialog-header { position: sticky; top: 0; z-index: 1; flex: none; display: flex; align-items: center; gap: var(--space-10); min-width: 0; padding: var(--space-16); background: var(--bg-elev); border-bottom: 1px solid var(--border); }
 .dialog-header :is(h2, h3) { flex: 1; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 var(--text-base)/1.4 var(--font-sans); }
 .dialog-body { display: grid; gap: var(--space-12); min-width: 0; padding: var(--space-16); }

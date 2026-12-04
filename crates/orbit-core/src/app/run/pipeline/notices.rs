@@ -139,7 +139,7 @@ pub fn submission_notices(rt: &OrbitRuntime, kind: SubmissionKind) -> Submission
         SubmissionKind::Drain | SubmissionKind::PullDrain => true,
     };
     let worker_containment_note = (rt.host_os() == Some(orbit_types::task::HostOs::Macos)).then(|| {
-        if rt.settings().worker_containment().enabled {
+        if rt.settings().worker_containment().is_enabled() {
             "Worker containment: watchdog (1s polling), without kernel enforcement; strict requires kernel containment."
                 .to_string()
         } else {

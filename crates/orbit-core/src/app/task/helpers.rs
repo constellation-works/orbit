@@ -58,27 +58,20 @@ pub(crate) fn crew_assigned_history(
     before: CrewAssignmentState,
     assignment: &CreationCrewAssignment,
 ) -> TaskHistoryEntry {
-    TaskHistoryEntry {
-        at: Utc::now(),
-        by: SYSTEM_ACTOR_LABEL.to_string(),
-        event: CREW_ASSIGNED_EVENT.to_string(),
-        note: Some(format!(
+    TaskHistoryEntry::new(Utc::now(), SYSTEM_ACTOR_LABEL, CREW_ASSIGNED_EVENT)
+        .with_note(Some(format!(
             "assigned crew `{}` from {}",
             assignment.crew, assignment.source
-        )),
-        from_status: None,
-        to_status: None,
-        operation_id: None,
-        decision: Some(TaskDecision::CrewAssignment(RecordedCrewAssignment::new(
-            before,
-            CrewAssignmentState::new(
-                Some(assignment.crew.clone()),
-                Some(assignment.source.clone()),
+        )))
+        .with_decision(Some(TaskDecision::CrewAssignment(
+            RecordedCrewAssignment::new(
+                before,
+                CrewAssignmentState::new(
+                    Some(assignment.crew.clone()),
+                    Some(assignment.source.clone()),
+                ),
             ),
-        ))),
-        surface: None,
-        caller: None,
-    }
+        )))
 }
 
 /// Assemble mutation and authored-role attribution for human and automation updates.

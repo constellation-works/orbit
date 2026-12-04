@@ -2,6 +2,7 @@
 //! identity, the registry verbs sent as fields, and the hand-written task
 //! commands. Every flow calls the runtime method the surface called before.
 
+use chrono::{DateTime, Duration, Utc};
 use orbit_common::OrbitError;
 use orbit_common::governance::authorization::agent_context_declared;
 use orbit_common::governance::decision::DecisionVerb;
@@ -13,8 +14,9 @@ use orbit_types::task::{TaskType, TaskWriteProvenance, TaskWriteSurface};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::flow::{FlowPoint, compute_flow};
 use super::{
-    Archive, Command, Outcome, Publication, Read, Rechecked, SettleMerged, Shown, TaskJobPort,
+    Archive, Command, Outcome, Publication, Read, Rechecked, SettleMerged, Shown, TaskRunReadPort,
     Written,
 };
 use crate::app::exec::Caller;
@@ -280,16 +282,19 @@ pub(super) fn flow(
     runtime: &OrbitRuntime,
     tags: &[String],
     task_type: Option<TaskType>,
+    now: DateTime<Utc>,
+    width: Duration,
+    buckets: usize,
 ) -> Result<Outcome, OrbitError> {
-    task::list_tasks_by_tags(runtime, tags)?
+    let points = task::list_tasks_by_tags(runtime, tags)?
         .into_iter()
         .filter(|task| task_type.is_none_or(|kind| task.task_type == kind))
         .map(|task| {
             let history = task::get_task_history(runtime, &task.id)?;
-            Ok((task, history))
+            Ok(FlowPoint::from_task(&task, &history))
         })
-        .collect::<Result<Vec<_>, OrbitError>>()
-        .map(Outcome::Flow)
+        .collect::<Result<Vec<_>, OrbitError>>()?;
+    Ok(Outcome::Flow(compute_flow(&points, now, width, buckets)))
 }
 
 pub(super) fn recheck_blocked(

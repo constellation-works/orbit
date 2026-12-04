@@ -115,9 +115,9 @@ pub(crate) use pr::{
     AUTHENTICATED_PUBLISHED_HEAD_SHA, apply_authenticated_published_head,
     provider_authenticated_published_head, recovery_published_head,
 };
-pub use pr::{CheckState, PullRequestStatus, classify_rollup_context};
 pub(crate) use pr::{CompletionRecoveryChecks, completion_recovery_checks};
 pub(super) use pr::{git_merge, pr_complete, pr_open, pr_promote, ship_done_attribution};
+pub use pr_answers::{CheckState, PullRequestStatus, classify_rollup_context};
 pub use push::push_batch_changes;
 pub(crate) use remote_probe::fixed_wait;
 pub(crate) use resume::reconcile_resumed_failure_handoff;

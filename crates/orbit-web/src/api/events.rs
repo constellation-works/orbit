@@ -33,6 +33,7 @@ use axum::response::{IntoResponse, Json, Response};
 use chrono::{DateTime, Duration, TimeZone, Utc};
 use futures_core::Stream;
 use orbit_core::Core;
+use orbit_core::app::drain;
 use orbit_core::app::run::Command as RunCommand;
 use orbit_core::app::run::{RunStateStamp, TaskChangeStamp};
 use orbit_types::task::TaskStatus;
@@ -253,7 +254,7 @@ impl WorkspaceWatch {
                 .drain_read_at
                 .is_none_or(|at| at.elapsed() >= drain_recheck_every);
         if drain_due {
-            let executor_change = match run_read(runtime, RunCommand::executor_readiness_keys()) {
+            let executor_change = match run_read(runtime, drain::executor_readiness_keys()) {
                 Ok(keys) => {
                     let changed = self.executor_readiness.as_ref() != Some(&keys);
                     self.executor_readiness = Some(keys);
@@ -266,7 +267,7 @@ impl WorkspaceWatch {
                     self.executor_readiness.take().is_some()
                 }
             };
-            match run_read(runtime, RunCommand::drain_phase()) {
+            match run_read(runtime, drain::drain_phase()) {
                 Ok(phase) => {
                     if self.drain_phase != Some(phase) || executor_change {
                         notices.push(json!({"kind": "drain", "phase": phase}));

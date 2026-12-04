@@ -4276,7 +4276,7 @@ def plugin_install_self_test():
         # Plugins validator's cross-manifest parity check in this disposable
         # copy, so a valid semver mismatch reaches the installed Cursor check.
         for name in ("validate-codex-plugin.sh", "validate-agent-plugin.sh",
-                     "sync-plugin-skills.sh"):
+                     "plugin_validation.py", "sync-plugin-skills.sh"):
             shutil.copy2(repo / "scripts" / name, candidate / "scripts" / name)
         skills = candidate / "crates/orbit-core/assets/skills"
         skills.parent.mkdir(parents=True)

@@ -138,7 +138,8 @@ macro_rules! with_workflow_keys {
         allowed: format("provider or crew account:amount/window, such as grok:30usd/5h"),
         resolve: |raw: Option<Vec<String>>| crate::provider_limit::admit_budgets(raw),
     },
-    workflow_provider_limit_explicit_crews: String => String {
+    workflow_provider_limit_explicit_crews: crate::provider_limit::ProviderLimitExplicitCrews
+        => String {
         key: "workflow.provider_limit_explicit_crews", value_type: "string",
         description: "Whether a task whose explicit crew is usage-limited waits or redraws.",
         section: ConfigSection::Delivery, order: 108,
@@ -153,7 +154,7 @@ macro_rules! with_workflow_keys {
         allowed: format("provider or crew account:percent or :off, such as claude:80"),
         resolve: |raw: Option<Vec<String>>| crate::provider_limit::admit_overrides(raw),
     },
-    workflow_crew_selection: String => String {
+    workflow_crew_selection: crate::provider_limit::CrewSelection => String {
         key: "workflow.crew_selection", value_type: "string",
         description: "How task crew draws weigh pool members.",
         section: ConfigSection::Delivery, order: 110,

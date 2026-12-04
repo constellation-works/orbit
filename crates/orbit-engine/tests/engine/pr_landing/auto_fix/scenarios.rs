@@ -5535,18 +5535,16 @@ fn auto_fix_settles_staggered_required_failures_before_repair_and_final_recovery
                     .unwrap(),
                 )
                 .unwrap();
-                let schema =
-                    jsonschema::JSONSchema::compile(&activity.spec.input_schema_json).unwrap();
+                let schema = jsonschema::draft7::new(&activity.spec.input_schema_json).unwrap();
                 // The deterministic stand-in adds its dispatch step id;
                 // an agent activity receives the original envelope.
                 let mut agent_input = recovery.clone();
                 agent_input.as_object_mut().unwrap().remove("step_id");
-                if let Err(errors) = schema.validate(&agent_input) {
-                    panic!(
-                        "canonical recovery input: {:?}",
-                        errors.map(|error| error.to_string()).collect::<Vec<_>>()
-                    );
-                }
+                let errors = schema
+                    .iter_errors(&agent_input)
+                    .map(|error| error.to_string())
+                    .collect::<Vec<_>>();
+                assert!(errors.is_empty(), "canonical recovery input: {errors:?}");
                 let evidence = &recovery["required_check_failures"];
                 assert_eq!(evidence["head_sha"], fx.candidate);
                 let failures = evidence["failed_checks"].as_array().unwrap();

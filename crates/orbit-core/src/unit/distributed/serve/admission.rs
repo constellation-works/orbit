@@ -144,6 +144,24 @@ pub(crate) fn admit_pull_request(
             }
             _ => {}
         }
+        if identity.is_remote()
+            && !admission_holds.contains_key(&task.id)
+            && let Some(hold) = crate::app::task::pilot::explicit_owner_host_claim_hold(
+                &crate::app::task::pilot::OwnerHostClaimContext {
+                    owner_machine_id: rt.automation_machine_identity(),
+                    workspace_owner_machine_id: rt.workspace_owner_machine_id(),
+                    audit: &|receipt| {
+                        crate::app::task::pilot::task_pilot_audit(rt, &task.id, receipt)
+                    },
+                },
+                task,
+                &comments,
+                &load_history,
+                machine_id,
+            )?
+        {
+            admission_holds.insert(task.id.clone(), hold);
+        }
         // A requeue preserved the owner-local publication this task's next
         // run adopts and completes. A claim carries only candidates claims
         // kept, so a claimed leaf would implement it again and open a second
@@ -266,18 +284,35 @@ pub(crate) fn admit_pull_request(
             {
                 return Ok(Some(why));
             }
-            match crate::app::task::pilot::pilot_admission_hold_in(rt, task, comments, &|| {
-                Ok(history.to_vec())
-            })? {
-                Some(PilotAdmissionHold::StaleAssessment(detail)) => Ok(Some(detail)),
-                Some(PilotAdmissionHold::HostOperational(hold)) => Ok(Some(hold.detail())),
-                Some(PilotAdmissionHold::OperatorValidation(hold)) => Ok(Some(hold.detail())),
-                Some(PilotAdmissionHold::FootprintUnresolved(detail)) => Ok(Some(detail)),
-                Some(PilotAdmissionHold::NativeOs(hold)) => {
-                    Ok(hold.wait_on(task, request.os, machine_id))
-                }
-                _ => Ok(None),
+            let hold =
+                match crate::app::task::pilot::pilot_admission_hold_in(rt, task, comments, &|| {
+                    Ok(history.to_vec())
+                })? {
+                    Some(PilotAdmissionHold::StaleAssessment(detail)) => Some(detail),
+                    Some(PilotAdmissionHold::HostOperational(hold)) => Some(hold.detail()),
+                    Some(PilotAdmissionHold::OperatorValidation(hold)) => Some(hold.detail()),
+                    Some(PilotAdmissionHold::FootprintUnresolved(detail)) => Some(detail),
+                    Some(PilotAdmissionHold::NativeOs(hold)) => {
+                        hold.wait_on(task, request.os, machine_id)
+                    }
+                    _ => None,
+                };
+            if hold.is_some() || !identity.is_remote() {
+                return Ok(hold);
             }
+            crate::app::task::pilot::explicit_owner_host_claim_hold(
+                &crate::app::task::pilot::OwnerHostClaimContext {
+                    owner_machine_id: rt.automation_machine_identity(),
+                    workspace_owner_machine_id: rt.workspace_owner_machine_id(),
+                    audit: &|receipt| {
+                        crate::app::task::pilot::task_pilot_audit(rt, &task.id, receipt)
+                    },
+                },
+                task,
+                comments,
+                &|| Ok(history.to_vec()),
+                machine_id,
+            )
         },
         effective_task: Some(&|task: &Task| crew_pool::fresh_claim_crew_task(rt, task, request)),
         guidance_capture: Some(&|task: &Task| {

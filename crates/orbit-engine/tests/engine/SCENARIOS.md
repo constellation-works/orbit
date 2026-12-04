@@ -234,7 +234,7 @@ certifies the repaired head as both the original head and publication lease.
 - `earlier_repairs_still_refuse_markers_whitespace_and_unrepaired_conflicts`
 - `earlier_repairs_are_not_continued_after_head_branch_or_index_moved`
 - `earlier_repairs_are_not_continued_for_a_mismatched_checkpoint`
-- `earlier_repairs_are_not_continued_once_ownership_or_authorization_changed`
+- `earlier_repairs_are_not_continued_once_ownership_changed`
 
 ### `v2_worktree_lifecycle::dirty_rescue::rescue_contracts_1`
 

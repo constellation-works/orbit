@@ -1,4 +1,4 @@
-//! Provider runtime and factory ports; imports `types` and `orbit-common`.
+//! Provider runtime and factory ports.
 
 mod factory;
 

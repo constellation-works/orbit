@@ -3,7 +3,7 @@
 //! ([`task_show_json`](crate::app::task::task_show_json)) and adds
 //! only the dashboard's own extras, through the shared core enrichment. List
 //! rows and the detail both carry the same `riskiness` object, estimated
-//! from one [`TaskRiskinessModel`] the dashboard caches and lends each read.
+//! from one [`TaskRiskinessEstimator`] the dashboard caches and lends each read.
 
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -13,13 +13,13 @@ use orbit_types::identity::HumanCrew;
 use orbit_types::task::{TaskPilotState, task_base_json};
 use serde_json::{Map, Value, json};
 
-use crate::app::codebase::{TASK_RISKINESS_ESTIMATOR_VERSION, TaskRiskinessModel};
 use crate::app::task::{
     DashboardPageReads, job_run_is_locally_navigable, link_pull_requests, mark_readiness_preparing,
     summary_status_transitions, task_detail_with_dashboard_extras, tasks_in_pilot_preparation,
 };
 use crate::app::task::{PullRequestLinks, TaskOsReadout, TaskRow};
-use crate::app::task::{TaskAutomationPort, TaskJobPort};
+use crate::app::task::{TASK_RISKINESS_ESTIMATOR_VERSION, TaskRiskinessEstimator};
+use crate::app::task::{TaskAgentPort, TaskAutomationPort, TaskRunReadPort};
 use crate::runtime::engine::ConfiguredCrewRegistryProjection;
 use crate::{OrbitError, OrbitRuntime, ResolvedCrewProjection, Task, TaskStatus};
 
@@ -66,7 +66,7 @@ pub(super) struct TaskListProjection {
     /// Reads the origin remote once, on the page's first unlinked PR ref.
     pull_request_links: PullRequestLinks,
     /// The page's riskiness model; `None` when it is unavailable.
-    riskiness: Option<Arc<TaskRiskinessModel>>,
+    riskiness: Option<Arc<dyn TaskRiskinessEstimator>>,
 }
 
 impl TaskListProjection {
@@ -85,7 +85,7 @@ impl TaskListProjection {
         }
     }
 
-    pub(super) fn with_riskiness(mut self, model: Option<Arc<TaskRiskinessModel>>) -> Self {
+    pub(super) fn with_riskiness(mut self, model: Option<Arc<dyn TaskRiskinessEstimator>>) -> Self {
         self.riskiness = model;
         self
     }
@@ -285,7 +285,10 @@ pub(super) fn stamp_human_crew_from_runtime(
 
 /// A task's `riskiness` object: the model's estimate, or `unavailable` with
 /// a null probability when no model could be built.
-pub(super) fn task_riskiness_json(model: Option<&TaskRiskinessModel>, task: &Task) -> Value {
+pub(super) fn task_riskiness_json(
+    model: Option<&dyn TaskRiskinessEstimator>,
+    task: &Task,
+) -> Value {
     let unavailable = || {
         json!({
             "estimator_version": TASK_RISKINESS_ESTIMATOR_VERSION,
@@ -296,7 +299,7 @@ pub(super) fn task_riskiness_json(model: Option<&TaskRiskinessModel>, task: &Tas
     let Some(model) = model else {
         return unavailable();
     };
-    serde_json::to_value(model.estimate(task)).unwrap_or_else(|error| {
+    model.estimate_json(task).unwrap_or_else(|error| {
         tracing::warn!(task_id = %task.id, %error, "riskiness estimate not serialisable");
         unavailable()
     })
@@ -327,7 +330,7 @@ pub(super) fn task_detail_json(
     runtime: &OrbitRuntime,
     row: &TaskRow,
     status_by_id: &BTreeMap<String, TaskStatus>,
-    riskiness: Option<&TaskRiskinessModel>,
+    riskiness: Option<&dyn TaskRiskinessEstimator>,
     page: &DashboardPageReads<'_>,
     include_candidate: bool,
 ) -> Result<Value, OrbitError> {
@@ -342,11 +345,12 @@ pub(super) fn task_detail_json(
         job.attach_task_run_detail(row, object)?;
         // Detail-only: the piloted, reviewed and recovered hands read pilot
         // runs, the review ledger and recovery invocations.
-        let hands = crate::app::agent::task_handled_by(runtime, row);
+        let agent = crate::app::port::TaskAgent(runtime);
+        let hands = agent.task_handled_by(row);
         if !hands.is_empty() {
             object.insert("handled_by".to_string(), Value::Array(hands));
         }
-        let recorded_crews = crate::app::agent::task_recorded_crews(runtime, &row.task);
+        let recorded_crews = agent.task_recorded_crews(&row.task);
         if !recorded_crews.is_empty() {
             object.insert("recorded_crews".to_string(), Value::Object(recorded_crews));
         }

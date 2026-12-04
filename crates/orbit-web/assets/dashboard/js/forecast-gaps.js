@@ -3,8 +3,9 @@
 // history, and every check with its definition behind Details.
 
 import {
-  el, forecastView, forecastCard, pinnedInfoHint, forecastMoreSection, reportsReviewMode,
+  el, forecastView, forecastCard, forecastMoreSection, reportsReviewMode,
 } from './forecast-shared.js';
+import { pinnedInfoHint } from './common.js';
 import {
   forecastBaselineFigures, forecastBoundedGap, forecastCount, forecastSubsetReason, forecastUnavailableInfo, formatForecastHours, formatForecastQuantileRange, formatForecastTokens, formatForecastUsd,
   hasUnsupportedReturnTail, num, quantilePair, recordedPoolsContainGaps,
@@ -224,6 +225,9 @@ function withheldTotalsSentence(forecast) {
   }
   if (hasUnsupportedReturnTail(forecast, forecastView.payload.coverage)) return "A blocked task has an unsupported return tail, so full totals are withheld.";
   if (forecastCount(forecastView.payload.coverage?.no_history) > 0) return "Some tasks have no delivery history, so full totals are unknown.";
+  // A subset with no figures and no exclusion names the reason the tiles give.
+  const subsetMissing = forecastSubsetReason(forecast, forecastView.payload.coverage).missing;
+  if (subsetMissing) return `Full totals are unknown because ${subsetMissing}.`;
   return "The full totals are unknown: the forecast did not report why.";
 }
 

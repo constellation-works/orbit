@@ -19,14 +19,17 @@ use std::sync::Arc;
 use super::change_stamps::read_task_change_stamps;
 use super::partition_id::validate_partition_id;
 use super::store::TaskRegistryStore;
-use super::util::TERMINAL_STATUSES;
 use crate::contract::{
     IndexedTaskRow, TaskChangeStamp, TaskIndexFilter, TaskIndexKey, TaskIndexSelection,
 };
 
+/// Terminal statuses in the order bound by index queries.
+const TERMINAL_STATUSES: [TaskStatus; 3] =
+    [TaskStatus::Done, TaskStatus::Archived, TaskStatus::Rejected];
+
 /// Bound at most this many ids per `IN (...)` list; well under SQLite's
 /// default variable limit.
-const ID_CHUNK: usize = 500;
+pub(crate) const ID_CHUNK: usize = 500;
 
 impl TaskRegistryStore {
     /// Every index row of a workspace with listing and defect projection

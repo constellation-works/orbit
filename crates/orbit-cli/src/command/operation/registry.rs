@@ -89,7 +89,7 @@ impl Commands {
                     WorkspaceSubcommand::Remove(_) => ("remove", RuntimeNeed::Required),
                     WorkspaceSubcommand::Teardown(_) => ("teardown", RuntimeNeed::Required),
                 };
-                CommandOperation::new(
+                let mut operation = CommandOperation::new(
                     runtime_need,
                     Some(admin_meta(
                         "workspace",
@@ -99,7 +99,10 @@ impl Commands {
                     )),
                     None,
                     dispatch_workspace,
-                )
+                );
+                operation.workspace_rebind =
+                    matches!(&command.command, WorkspaceSubcommand::Rebind(_));
+                operation
             }
             Commands::Config(command) => {
                 use super::super::config::ConfigSubcommand;
@@ -113,12 +116,16 @@ impl Commands {
                         return browser_kit_operation(command);
                     }
                 };
-                CommandOperation::new(
+                let mut operation = CommandOperation::new(
                     RuntimeNeed::Required,
                     Some(admin_meta("config", Some(subcommand), Some("config"), None)),
                     None,
                     dispatch_config,
-                )
+                );
+                if let ConfigSubcommand::Set(args) = &command.command {
+                    operation.config_set_global = Some(args.global);
+                }
+                operation
             }
             Commands::Host(command) => {
                 use super::super::host::HostSubcommand;
@@ -145,25 +152,33 @@ impl Commands {
                 )
             }
             Commands::BrowserKit(command) => browser_kit_operation(command),
-            Commands::Migrate(command) => CommandOperation::new(
-                if command.applies() {
-                    RuntimeNeed::Required
-                } else {
-                    RuntimeNeed::Forbidden
-                },
-                Some(admin_meta("migrate", None, Some("workspace"), None)),
-                None,
-                dispatch_migrate,
-            ),
-            Commands::Update(_) => CommandOperation::new(
-                // Forbidden, not merely unused: opening a workspace here would
-                // auto-apply *this* binary's migrations, when the whole point
-                // is to let the replacement binary apply its own.
-                RuntimeNeed::Forbidden,
-                Some(admin_meta("update", None, Some("installation"), None)),
-                None,
-                dispatch_update,
-            ),
+            Commands::Migrate(command) => {
+                let mut operation = CommandOperation::new(
+                    if command.applies() {
+                        RuntimeNeed::Required
+                    } else {
+                        RuntimeNeed::Forbidden
+                    },
+                    Some(admin_meta("migrate", None, Some("workspace"), None)),
+                    None,
+                    dispatch_migrate,
+                );
+                operation.skip_generation_pin = !command.confirm;
+                operation
+            }
+            Commands::Update(_) => {
+                let mut operation = CommandOperation::new(
+                    // Forbidden, not merely unused: opening a workspace here would
+                    // auto-apply *this* binary's migrations, when the whole point
+                    // is to let the replacement binary apply its own.
+                    RuntimeNeed::Forbidden,
+                    Some(admin_meta("update", None, Some("installation"), None)),
+                    None,
+                    dispatch_update,
+                );
+                operation.skip_generation_pin = true;
+                operation
+            }
             Commands::Run(command) => {
                 use super::super::run::RunSubcommand;
                 let (subcommand, target_type, target_id, runtime_need) = match &command.command {
@@ -307,7 +322,7 @@ impl Commands {
                     ClockSubcommand::Set { .. } => "set",
                     ClockSubcommand::Tick(_) => "tick",
                 };
-                CommandOperation::new(
+                let mut operation = CommandOperation::new(
                     RuntimeNeed::Forbidden,
                     Some(admin_meta(
                         "clock",
@@ -317,19 +332,32 @@ impl Commands {
                     )),
                     None,
                     dispatch_clock,
-                )
+                );
+                if matches!(command.command, ClockSubcommand::Tick(_)) {
+                    operation.rotates_jsonl_on_start = true;
+                    operation.is_clock_tick = true;
+                    operation.participant_role =
+                        orbit_common::fs::generation::ParticipantRole::Clock;
+                }
+                operation
             }
-            Commands::Sweep(_) => CommandOperation::new(
-                RuntimeNeed::Forbidden,
-                Some(admin_meta(
-                    "clock",
-                    Some("tick"),
-                    Some("clock"),
-                    Some("host"),
-                )),
-                None,
-                dispatch_sweep,
-            ),
+            Commands::Sweep(_) => {
+                let mut operation = CommandOperation::new(
+                    RuntimeNeed::Forbidden,
+                    Some(admin_meta(
+                        "clock",
+                        Some("tick"),
+                        Some("clock"),
+                        Some("host"),
+                    )),
+                    None,
+                    dispatch_sweep,
+                );
+                operation.rotates_jsonl_on_start = true;
+                operation.is_clock_tick = true;
+                operation.participant_role = orbit_common::fs::generation::ParticipantRole::Clock;
+                operation
+            }
             Commands::Routine(command) => {
                 use super::super::routine::RoutineSubcommand;
                 // The two governed verbs open a runtime so the routine app's
@@ -402,7 +430,14 @@ impl Commands {
                     // The registry-derived task verbs take their runtime need,
                     // audit metadata and id routing from the spec.
                     TaskSubcommand::Operation(TaskInvocation::Registry(invocation)) => {
-                        return task_operation(invocation, boxed_context_dispatch!(Task));
+                        let mut operation =
+                            task_operation(invocation, boxed_context_dispatch!(Task));
+                        operation.retry_owner_workspace =
+                            crate::command::task::operation::retry_owner_workspace(
+                                &command.command,
+                            )
+                            .map(ToOwned::to_owned);
+                        return operation;
                     }
                     TaskSubcommand::Operation(TaskInvocation::Contention(_)) => {
                         ("locks-contention", None, None)
@@ -451,12 +486,16 @@ impl Commands {
                 // its audit row; the metadata here covers a refusal before
                 // the command reaches it, and lock contention, which has no
                 // app yet.
-                CommandOperation::new(
+                let mut operation = CommandOperation::new(
                     runtime_need,
                     Some(admin_meta("task", Some(subcommand), target_type, target_id)),
                     None,
                     boxed_context_dispatch!(Task),
-                )
+                );
+                operation.retry_owner_workspace =
+                    crate::command::task::operation::retry_owner_workspace(&command.command)
+                        .map(ToOwned::to_owned);
+                operation
             }
             Commands::Search(command) => {
                 let mut operation = registry_operation(&command.query, core_dispatch!(Search));
@@ -602,7 +641,7 @@ impl Commands {
                         RuntimeNeed::ReadOnly,
                     ),
                 };
-                CommandOperation::new(
+                let mut operation = CommandOperation::new(
                     runtime_need,
                     Some(admin_meta(
                         "doctor",
@@ -612,7 +651,12 @@ impl Commands {
                     )),
                     None,
                     core_env_dispatch!(Doctor),
-                )
+                );
+                operation.doctor_degraded = Some(|command, root, error| match command {
+                    Commands::Doctor(doctor) => doctor.degraded_report(root, error),
+                    _ => None,
+                });
+                operation
             }
             Commands::AutoTask(command) => {
                 registry_operation(&command.command, core_dispatch!(AutoTask))
@@ -657,7 +701,13 @@ impl Commands {
                 } else {
                     RuntimeNeed::Required
                 };
-                CommandOperation::new(runtime_need, Some(meta), None, core_dispatch!(Job))
+                let mut operation =
+                    CommandOperation::new(runtime_need, Some(meta), None, core_dispatch!(Job));
+                if matches!(command.command, JobSubcommand::RunPipelineWorker(_)) {
+                    operation.participant_role =
+                        orbit_common::fs::generation::ParticipantRole::Drain;
+                }
+                operation
             }
             Commands::Tool(command) => tool_operation(command, env),
             // `orbit <ns> <verb>` is `orbit tool run <ns>.<verb>` in another
@@ -667,12 +717,8 @@ impl Commands {
             // the drift the two spellings must not have.
             Commands::PluginGroup(invocation) => {
                 let args = &invocation.tool_run;
-                let runtime_need = match args.id_resolved_task_id() {
-                    Some(task_id) => RuntimeNeed::TaskOwner { task_id },
-                    None => RuntimeNeed::Required,
-                };
                 CommandOperation::new(
-                    runtime_need,
+                    RuntimeNeed::Required,
                     Some(CommandMeta {
                         command: "tool".to_string(),
                         subcommand: Some("run".to_string()),
@@ -763,7 +809,7 @@ impl Commands {
                     McpSubcommand::Serve(_) => "serve",
                     McpSubcommand::Listen(_) => "listen",
                 };
-                CommandOperation::new(
+                let mut operation = CommandOperation::new(
                     RuntimeNeed::Forbidden,
                     Some(admin_meta("mcp", Some(subcommand), Some("mcp"), None)),
                     None,
@@ -773,7 +819,27 @@ impl Commands {
                 // answers `tools/call` through the same callback allowlist.
                 // `init`/`remove` rewrite client configs and `listen` opens a
                 // TCP port, neither of which is a callback.
-                .plugin_callback_entry_point(matches!(&command.command, McpSubcommand::Serve(_)))
+                .plugin_callback_entry_point(matches!(&command.command, McpSubcommand::Serve(_)));
+                match &command.command {
+                    McpSubcommand::Serve(serve) => {
+                        operation.rotates_jsonl_on_start = true;
+                        operation.participant_role =
+                            orbit_common::fs::generation::ParticipantRole::McpServe;
+                        if !matches!(serve.mode, Some(crate::command::mcp::ServeMode::Remote))
+                            && orbit_mcp::stdin_supports_handover()
+                        {
+                            operation.handover_capability =
+                                Some(orbit_common::fs::generation::RESUME_MCP_STDIO);
+                        }
+                    }
+                    McpSubcommand::Listen(_) => {
+                        operation.rotates_jsonl_on_start = true;
+                        operation.participant_role =
+                            orbit_common::fs::generation::ParticipantRole::McpListen;
+                    }
+                    McpSubcommand::Init(_) | McpSubcommand::Remove(_) => {}
+                }
+                operation
             }
             Commands::Web(command) => {
                 use super::super::web::WebSubcommand;
@@ -781,12 +847,18 @@ impl Commands {
                     WebSubcommand::Serve(_) => "serve",
                     WebSubcommand::Connect(_) => "connect",
                 };
-                CommandOperation::new(
+                let mut operation = CommandOperation::new(
                     RuntimeNeed::Forbidden,
                     Some(admin_meta("web", Some(subcommand), Some("dashboard"), None)),
                     None,
                     dispatch_web,
-                )
+                );
+                if matches!(command.command, WebSubcommand::Serve(_)) {
+                    operation.rotates_jsonl_on_start = true;
+                    operation.participant_role =
+                        orbit_common::fs::generation::ParticipantRole::Dashboard;
+                }
+                operation
             }
             Commands::Skill(command) => {
                 use super::super::skill::SkillSubcommand;

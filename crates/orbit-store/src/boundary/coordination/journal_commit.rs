@@ -2,16 +2,16 @@
 
 use orbit_common::storage::sqlite::sqlite_store_error;
 use orbit_common::{ClaimRefusalKind, OrbitError};
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params};
 
+use crate::Store;
 use crate::boundary::journal::{JournalCommitOutcome, upsert_executor_census_in};
 use crate::contract::{
     TaskCoordinationRow, TaskReservationReserveParams, TaskReservationReserveResult,
 };
-use crate::migrate::friction::{allocate, project_committed_friction};
+use crate::repository::friction::{allocate, project_committed_friction};
 use crate::repository::task_reservation::notices::{self, LeaseOverlapNotice};
 use crate::repository::task_reservation::reserve_files_in_tx;
-use crate::{Store, StoreTx};
 
 impl Store {
     /// The commit point: reservation rows, coordination rows, and the
@@ -33,7 +33,6 @@ impl Store {
     ) -> Result<JournalCommitOutcome, OrbitError> {
         let mut reported_friction = None;
         let outcome = self.write(|tx| {
-            let legacy = tx.legacy();
             let conn = tx.connection();
             let workspace_id: String = conn
                 .query_row(
@@ -50,8 +49,8 @@ impl Store {
                     ))
                 })?;
 
-            if let Some(existing) = first_existing_coordination_row(legacy, &workspace_id, identities)?
-            {
+            let existing = first_existing_coordination_row(conn, &workspace_id, identities)?;
+            if let Some(existing) = existing {
                 return Ok(JournalCommitOutcome::RowExists {
                     kind: existing.0,
                     row_id: existing.1,
@@ -60,7 +59,7 @@ impl Store {
 
             let reserved = match reservation {
                 Some(params) => {
-                    let result = reserve_files_in_tx(legacy, params)?;
+                    let result = reserve_files_in_tx(tx, params)?;
                     if !result.reserved {
                         return Ok(JournalCommitOutcome::Conflicted(result));
                     }
@@ -136,7 +135,7 @@ impl Store {
                 .as_ref()
                 .and_then(|result| result.reservation_id.clone());
             if let Some(notice) = lease_notice {
-                notices::append_lease_overlaps(legacy, notice)?;
+                notices::append_lease_overlaps(tx, notice)?;
             }
             let affected = conn
                 .execute(
@@ -163,13 +162,12 @@ impl Store {
 
 /// The first requested row identity that is already published, if any.
 fn first_existing_coordination_row(
-    tx: &StoreTx<'_>,
+    conn: &Connection,
     workspace_id: &str,
     rows: &[TaskCoordinationRow],
 ) -> Result<Option<(String, String)>, OrbitError> {
     for row in rows {
-        let existing: Option<String> = tx
-            .connection()
+        let existing: Option<String> = conn
             .query_row(
                 "SELECT row_id FROM task_coordination_rows
                  WHERE workspace_id = ?1 AND kind = ?2 AND row_id = ?3",

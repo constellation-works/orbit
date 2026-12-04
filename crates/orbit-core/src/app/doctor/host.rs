@@ -5,14 +5,13 @@
 //! The composition tier implements [`Host`] and a surface passes it in its
 //! [`Command`](super::Command); the checks that read it stay here.
 
-use std::path::{Path, PathBuf};
-
 use orbit_common::{Env, OrbitError};
+use orbit_exec::browser_kit::{KitInspection, KitLayout};
 use orbit_types::identity::CrewEnvVar;
+use std::path::{Path, PathBuf};
 
 use super::{OrphanTaskStoreRemoval, WorkspaceDoctorResult};
 use crate::app::routine::RoutineStatusReport;
-use crate::bootstrap::browser_kit::{KitInspection, KitLayout};
 
 /// What the doctor reads from the host through the composition tier.
 pub trait Host: Send + Sync {

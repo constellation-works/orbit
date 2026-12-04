@@ -39,6 +39,31 @@ pub(super) fn append_creation_grant(
     updated_at: DateTime<Utc>,
     pending_events: &mut Vec<TaskEventRowV2>,
 ) -> Result<Option<DateTime<Utc>>, OrbitError> {
+    let (sealed, event) = make_creation_grant(
+        bundle,
+        &[],
+        next_context_files,
+        authorize,
+        actor,
+        updated_at,
+        Utc::now(),
+    )?;
+    if let Some(event) = event {
+        pending_events.push(event.clone());
+        bundle.events.push(event);
+    }
+    Ok(sealed)
+}
+
+pub(crate) fn make_creation_grant(
+    bundle: &TaskBundleV2,
+    pending: &[TaskEventRowV2],
+    next_context_files: &[String],
+    authorize: &[String],
+    actor: &str,
+    updated_at: DateTime<Utc>,
+    at: DateTime<Utc>,
+) -> Result<(Option<DateTime<Utc>>, Option<TaskEventRowV2>), OrbitError> {
     let state = creation_state(bundle);
     let Some(mut grant) = state.next_grant(
         &bundle.envelope.id,
@@ -47,19 +72,24 @@ pub(super) fn append_creation_grant(
         updated_at,
     )?
     else {
-        return Ok(match state {
-            ContextCreationState::Current(_) => Some(updated_at),
-            ContextCreationState::Absent | ContextCreationState::Void => None,
-        });
+        return Ok((
+            match state {
+                ContextCreationState::Current(_) => Some(updated_at),
+                ContextCreationState::Absent | ContextCreationState::Void => None,
+            },
+            None,
+        ));
     };
-    let event_id = next_event_id(&bundle.events);
+    let mut events = bundle.events.clone();
+    events.extend_from_slice(pending);
+    let event_id = next_event_id(&events);
     if grant.generation.is_none() {
         grant.generation = Some(event_id.clone());
     }
     let event = TaskEventRowV2 {
         schema_version: TASK_ARTIFACT_SCHEMA_VERSION,
         event_id,
-        at: Utc::now(),
+        at,
         by: actor.to_string(),
         event_type: CONTEXT_CREATION_AUTHORIZED_EVENT.to_string(),
         note: Some(grant.to_note()),
@@ -70,9 +100,7 @@ pub(super) fn append_creation_grant(
         surface: None,
         caller: None,
     };
-    pending_events.push(event.clone());
-    bundle.events.push(event);
-    Ok(Some(updated_at))
+    Ok((Some(updated_at), Some(event)))
 }
 
 /// Refuse a caller-supplied history entry that would forge a grant: only the

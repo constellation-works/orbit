@@ -172,12 +172,7 @@ fn explicit_task_pilot_refuses_unsupported_status_before_submission() {
     executor.spec.command = Some(provider.display().to_string());
     executor.spec.sandbox = Some(orbit_types::workflow::ExecutorSandboxKind::Off);
     runtime
-        .upsert_executor_def(&orbit_types::workflow::ExecutorDef::from_resource_spec(
-            executor.metadata.name,
-            executor.spec,
-            None,
-            None,
-        ))
+        .upsert_executor_def(&executor.spec.into_executor_def(executor.metadata.name))
         .unwrap();
     let add = |title: &str| {
         task::add_task(
@@ -374,7 +369,7 @@ fn explicit_task_pilot_refuses_unsupported_status_before_submission() {
 #[cfg(unix)]
 fn install_pilot_provider(fixture: &Fixture, runtime: &orbit_core::runtime::OrbitRuntime) {
     use orbit_types::resource::ExecutorResource;
-    use orbit_types::workflow::{ExecutorDef, ExecutorSandboxKind};
+    use orbit_types::workflow::ExecutorSandboxKind;
     use std::os::unix::fs::PermissionsExt;
 
     let provider = fixture.home.join("empty-bin/codex");
@@ -438,12 +433,7 @@ sys.stdout.write(json.dumps({
     executor.spec.command = Some(provider.display().to_string());
     executor.spec.sandbox = Some(ExecutorSandboxKind::Off);
     runtime
-        .upsert_executor_def(&ExecutorDef::from_resource_spec(
-            executor.metadata.name,
-            executor.spec,
-            None,
-            None,
-        ))
+        .upsert_executor_def(&executor.spec.into_executor_def(executor.metadata.name))
         .unwrap();
 }
 
@@ -721,12 +711,7 @@ fn task_pilot_wait_held_provider_capacity_exits_nonzero() {
     executor.spec.command = Some(provider.display().to_string());
     executor.spec.sandbox = Some(orbit_types::workflow::ExecutorSandboxKind::Off);
     runtime
-        .upsert_executor_def(&orbit_types::workflow::ExecutorDef::from_resource_spec(
-            executor.metadata.name,
-            executor.spec,
-            None,
-            None,
-        ))
+        .upsert_executor_def(&executor.spec.into_executor_def(executor.metadata.name))
         .unwrap();
     let add = |title: &str| {
         task::add_task(

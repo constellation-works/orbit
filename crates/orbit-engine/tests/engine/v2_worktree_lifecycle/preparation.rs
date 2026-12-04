@@ -461,10 +461,96 @@ fn churn_and_deadline_exhaustion_keep_original_and_fresh_evidence() {
     }
 }
 
+fn fetch_lock_timeout_respects_refresh_deadline() {
+    use orbit_common::fs::file_lock::{FileLockOptions, acquire_exclusive_file_lock};
+    use orbit_common::fs::git::git_fetch_lock_target;
+    use orbit_engine::test_support::with_worktree_setup_fetch_limits;
+    use std::time::Duration;
+
+    for deadline_caps_wait in [true, false] {
+        let mut prepared = PreparedRebase::new("jrun-fetch-lock", "candidate.txt", "base.txt");
+        git(&prepared.fixture.repo, &["push", "origin", BASE]);
+        prepared.common["base_sync"] = json!("remote");
+        let input = certified_input(&prepared);
+        commit_file(&prepared.fixture.repo, "advance.txt", "advance\n");
+        git(&prepared.fixture.repo, &["push", "origin", BASE]);
+        git(&prepared.fixture.repo, &["fetch", "origin", BASE]);
+        let common = git(
+            &prepared.checkout.path,
+            &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+        );
+        let target = git_fetch_lock_target(Path::new(&common));
+        let lock_path = target.with_file_name(format!(
+            ".{}.lock",
+            target.file_name().unwrap().to_string_lossy()
+        ));
+        let _lock =
+            acquire_exclusive_file_lock(&lock_path, "fixture holder", FileLockOptions::default())
+                .unwrap();
+        let calls = Arc::new(AtomicU64::new(0));
+        let clock = calls.clone();
+        let wait = if deadline_caps_wait {
+            Duration::from_secs(10)
+        } else {
+            Duration::from_millis(25)
+        };
+        let before_status = git(&prepared.checkout.path, &["status", "--porcelain"]);
+        let error = with_worktree_setup_fetch_limits(Duration::from_secs(10), wait, || {
+            with_prerequisite_clock(
+                move || {
+                    if clock.fetch_add(1, Ordering::SeqCst) == 0 {
+                        0
+                    } else {
+                        115_000
+                    }
+                },
+                |_, _| {},
+                || action(&prepared.host, "git_rebase", &input),
+            )
+        })
+        .unwrap_err();
+        if deadline_caps_wait {
+            assert!(
+                matches!(
+                    error,
+                    OrbitError::DeliveryRefused {
+                        refusal: orbit_types::workflow::DeliveryRefusal::BaseChaseExhausted,
+                        ..
+                    }
+                ),
+                "{error}"
+            );
+            assert!(error.to_string().contains("deadline exhausted"), "{error}");
+        } else {
+            assert!(
+                !matches!(
+                    error,
+                    OrbitError::DeliveryRefused {
+                        refusal: orbit_types::workflow::DeliveryRefusal::BaseChaseExhausted,
+                        ..
+                    }
+                ),
+                "{error}"
+            );
+            assert!(error.to_string().contains("lock"), "{error}");
+        }
+        assert_eq!(prepared.head(), prepared.candidate);
+        assert_eq!(
+            git(&prepared.checkout.path, &["status", "--porcelain"]),
+            before_status
+        );
+        assert_eq!(refresh_count(&prepared.host), 0);
+    }
+}
+
 #[test]
 fn preparation_contracts() {
     isolated_in(module_path!(), "preparation_contracts", || {
         crate::git_fixture::run_scenarios(&[
+            (
+                "fetch_lock_timeout_respects_refresh_deadline",
+                fetch_lock_timeout_respects_refresh_deadline,
+            ),
             (
                 "a_descendant_advance_replaces_the_pin_without_editing_preparation",
                 a_descendant_advance_replaces_the_pin_without_editing_preparation,

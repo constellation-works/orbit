@@ -3,7 +3,7 @@
 
 use orbit_common::OrbitError;
 use orbit_common::storage::sqlite::sqlite_store_error;
-use rusqlite::{OptionalExtension, TransactionBehavior, params};
+use rusqlite::{OptionalExtension, params};
 
 use super::rows::{
     HOLDS_PATHS, TASK_RESERVATION_ROWS, find_owned_reservation_conflicts,
@@ -25,12 +25,12 @@ impl Store {
     /// a pooled read connection. Unlike the operational list/check paths, this
     /// does not opportunistically mark expired rows released, which keeps
     /// `orbit doctor` strictly read-only.
-    pub fn inspect_active_task_reservations(
+    pub(crate) fn inspect_active_task_reservations(
         &self,
         workspace_orbit_dir: &str,
         workspace_id: Option<&str>,
     ) -> Result<Vec<ActiveTaskReservation>, OrbitError> {
-        self.with_read_connection(|conn| {
+        self.read_snapshot(|conn| {
             let now = crate::now_string();
             let sql = format!(
                 "SELECT {}
@@ -63,12 +63,12 @@ impl Store {
     /// pooled read connection. Leases are not task reservations.
     /// Like [`Self::inspect_active_task_reservations`] it never expires or
     /// releases rows, so history aggregates stay strictly read-only.
-    pub fn list_task_reservation_history(
+    pub(crate) fn list_task_reservation_history(
         &self,
         workspace_orbit_dir: &str,
         workspace_id: Option<&str>,
     ) -> Result<Vec<TaskReservationRecord>, OrbitError> {
-        self.with_read_connection(|conn| {
+        self.read_snapshot(|conn| {
             let sql = format!(
                 "SELECT reservation_id, task_ids_json, files_json, created_at, released_at,
                         owner_run_id
@@ -113,13 +113,13 @@ impl Store {
     /// scoped to the workspace, not released, not expired, and never mutating.
     /// `None` when the reservation is gone, released, expired, or belongs to
     /// another workspace.
-    pub fn inspect_active_task_reservation(
+    pub(crate) fn inspect_active_task_reservation(
         &self,
         workspace_orbit_dir: &str,
         workspace_id: Option<&str>,
         reservation_id: &str,
     ) -> Result<Option<ActiveTaskReservation>, OrbitError> {
-        self.with_read_connection(|conn| {
+        self.read_snapshot(|conn| {
             let now = crate::now_string();
             let sql = format!(
                 "SELECT {}
@@ -144,12 +144,12 @@ impl Store {
         })
     }
 
-    pub fn list_active_task_reservations(
+    pub(crate) fn list_active_task_reservations(
         &self,
         workspace_orbit_dir: &str,
         workspace_id: Option<&str>,
     ) -> Result<TaskReservationListResult, OrbitError> {
-        self.with_transaction_behavior(TransactionBehavior::Immediate, |tx| {
+        self.write(|tx| {
             let now = crate::now_string();
             let expired_reservations = expire_reservations_in_scope(
                 tx,
@@ -169,7 +169,7 @@ impl Store {
                 select_reservation_columns(),
                 reservation_scope_clause(TaskReservationScope::Files, workspace_id),
             );
-            let mut stmt = tx.tx.prepare(&sql).map_err(sqlite_store_error)?;
+            let mut stmt = tx.connection().prepare(&sql).map_err(sqlite_store_error)?;
             let rows = stmt
                 .query_map(
                     params![workspace_id, workspace_orbit_dir, now],
@@ -189,11 +189,11 @@ impl Store {
         })
     }
 
-    pub fn check_task_reservation_conflicts(
+    pub(crate) fn check_task_reservation_conflicts(
         &self,
         params: &TaskReservationCheckParams,
     ) -> Result<TaskReservationCheckResult, OrbitError> {
-        self.with_transaction_behavior(TransactionBehavior::Immediate, |tx| {
+        self.write(|tx| {
             let now = crate::now_string();
             let expired_reservations = expire_reservations_in_scope(
                 tx,
@@ -216,20 +216,18 @@ impl Store {
         })
     }
 
-    pub fn reserve_task_reservation(
+    pub(crate) fn reserve_task_reservation(
         &self,
         params: &TaskReservationReserveParams,
     ) -> Result<TaskReservationReserveResult, OrbitError> {
-        self.with_transaction_behavior(TransactionBehavior::Immediate, |tx| {
-            reserve_files_in_tx(tx, params)
-        })
+        self.write(|tx| reserve_files_in_tx(tx, params))
     }
 
-    pub fn release_task_reservation(
+    pub(crate) fn release_task_reservation(
         &self,
         params: &TaskReservationReleaseParams,
     ) -> Result<TaskReservationReleaseResult, OrbitError> {
-        self.with_transaction_behavior(TransactionBehavior::Immediate, |tx| {
+        self.write(|tx| {
             let now = crate::now_string();
             let mut expired_reservations = expire_reservations_in_scope(
                 tx,
@@ -279,7 +277,7 @@ impl Store {
                 ),
             );
             let affected = tx
-                .tx
+                .connection()
                 .execute(
                     &sql,
                     params![
@@ -319,11 +317,11 @@ impl Store {
         })
     }
 
-    pub fn release_task_reservations_by_owner_run_id(
+    pub(crate) fn release_task_reservations_by_owner_run_id(
         &self,
         params: &TaskReservationReleaseByOwnerParams,
     ) -> Result<TaskReservationReleaseByOwnerResult, OrbitError> {
-        self.with_transaction_behavior(TransactionBehavior::Immediate, |tx| {
+        self.write(|tx| {
             let now = crate::now_string();
             let expired_reservations = expire_reservations_in_scope(
                 tx,
@@ -359,7 +357,7 @@ impl Store {
                     params.workspace_id.as_deref(),
                 ),
             );
-            tx.tx
+            tx.connection()
                 .execute(
                     &sql,
                     params![
@@ -390,11 +388,11 @@ impl Store {
         })
     }
 
-    pub fn list_owned_task_reservation_conflicts(
+    pub(crate) fn list_owned_task_reservation_conflicts(
         &self,
         params: &TaskReservationOwnedConflictsParams,
     ) -> Result<TaskReservationOwnedConflictsResult, OrbitError> {
-        self.with_transaction_behavior(TransactionBehavior::Immediate, |tx| {
+        self.write(|tx| {
             let now = crate::now_string();
             let expired_reservations = expire_reservations_in_scope(
                 tx,

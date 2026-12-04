@@ -19,9 +19,9 @@
 //!   [`Command::Record`].
 //!
 //! Decision commands call the flows in `decision` and `decision_channel`.
-//! The tool dispatch shares the tool host's input and JSON helpers.
+//! Its tool-field parsers and JSON projections live in `input.rs` and `json.rs`.
 //!
-//! Tier: core. Names: codebase, resident, agent, plugin, audit.
+//! Tier: core. Names: none.
 
 mod add;
 mod audit;
@@ -56,6 +56,7 @@ mod web;
 
 mod write;
 
+mod agent_port;
 mod artifact_export;
 pub mod artifact_put_result;
 mod automation_port;
@@ -75,11 +76,17 @@ mod evolution_port;
 mod executor_host_os_limit;
 mod experiment_port;
 mod finding_verification;
+mod flow;
 mod grant;
 mod handoff_claim;
 mod helpers;
 mod human_format;
-mod job_port;
+mod input;
+mod job_crew_port;
+mod job_dispatch_port;
+mod job_publication_port;
+mod job_run_read_port;
+mod json;
 mod legacy_decision;
 mod light_delivery;
 mod lint;
@@ -102,6 +109,7 @@ mod resident_port;
 mod resolve;
 mod retained_candidate;
 mod review_port;
+mod riskiness_port;
 mod row;
 mod schedule;
 mod selector_match;
@@ -112,6 +120,7 @@ mod transient_infra;
 mod validation_tool;
 mod workspace_auto_port;
 
+use chrono::{DateTime, Duration, Utc};
 use orbit_common::OrbitError;
 use orbit_common::governance::decision::DecisionVerb;
 use orbit_common::governance::task::TaskVerb;
@@ -119,7 +128,7 @@ use orbit_store::TaskCompletionByComplexity;
 use orbit_tools::{ActivityBinding, ReservationOwnerContext};
 use orbit_types::identity::HumanCrew;
 use orbit_types::task::{
-    DecisionRequest, PilotAdmissionOperatorRecord, Task, TaskHistoryEntry, TaskStatus, TaskType,
+    DecisionRequest, PilotAdmissionOperatorRecord, Task, TaskStatus, TaskType,
 };
 use orbit_types::tool::ToolSessionContext;
 use orbit_types::workflow::JobRun;
@@ -132,16 +141,14 @@ use std::sync::Arc;
 
 use super::exec::{self, App, Operation, SessionAudit};
 use crate::Core;
-use crate::app::codebase::TaskRiskinessModel;
-use crate::app::resident::ResidentActionTicket;
 use crate::application::task_bundle::migration::{ExportOutcome, ImportOutcome, ReindexOutcome};
 use crate::application::task_bundle::publication::PublicationRestoreOutcome;
 
 #[cfg(not(feature = "test-support"))]
 pub(crate) use crate::runtime::base::path::declared_context::DeclaredContextFiles;
 #[cfg(not(feature = "test-support"))]
-pub(crate) use add::{add_task, validate_required_tools};
-pub(crate) use add::{add_task_admitted, add_task_admitted_guarded};
+pub(crate) use add::{TaskAddOptions, add_task, add_task_with_options, validate_required_tools};
+pub(crate) use agent_port::TaskAgentPort;
 pub(crate) use automation_port::{SourceGit, TaskAutomationPort};
 pub(crate) use base_revision::{commit_at, read_blob_at};
 pub(crate) use base_revision::{fetched_base_commit, run_base_revision, workspace_base_revision};
@@ -262,6 +269,7 @@ pub(crate) use finding_verification::{
 #[cfg(not(feature = "test-support"))]
 pub(crate) use finding_verification::{FindingVerdict, VerdictSource};
 pub(crate) use finding_verification::{draw_finding_verifier, reject_invalid_finding};
+pub use flow::{Bucket, FlowReport};
 pub(crate) use grant::{refuse_run_bound_tool_names, validate_granted_tools};
 pub(crate) use handoff_claim::landing_claim;
 pub(crate) use helpers::{
@@ -273,9 +281,12 @@ pub(crate) use helpers::{
     implementation_label, is_automation_actor,
 };
 pub(crate) use human_format::human_task_format_warnings;
-pub(crate) use job_port::{
-    CrewPools, DeliveryCompletion, NativePublicationIdentity, TaskJobPort, TaskPageRunReads,
-};
+pub(crate) use input::parse_artifacts;
+pub(crate) use job_crew_port::{CrewPools, TaskCrewPoolPort};
+pub(crate) use job_dispatch_port::TaskDispatchPort;
+pub(crate) use job_publication_port::{NativePublicationIdentity, TaskPublicationPort};
+pub(crate) use job_run_read_port::{DeliveryCompletion, TaskPageRunReads, TaskRunReadPort};
+pub(crate) use json::serialize_task;
 pub(crate) use light_delivery::owner_light_delivery;
 pub(crate) use light_delivery::{
     carries, light_delivery_decision, record_light_delivery, review_skip_decisions,
@@ -393,7 +404,9 @@ pub(crate) use requeue::{
     discard_task_candidate_as, requeue_blocked_task, requeue_blocked_task_as,
     task_has_discardable_candidate,
 };
-pub(crate) use resident_port::{DisabledCycleRoutine, ResidentMandateAttachment, TaskResidentPort};
+pub(crate) use resident_port::{
+    DisabledCycleRoutine, ResidentMandateAttachment, TaskResidentPort, TaskResidentTicket,
+};
 #[cfg(test)]
 pub(crate) use resolve::FAIL_HISTORY_READ;
 pub(crate) use resolve::{append_system_history, record_resolves_side_effects};
@@ -401,6 +414,7 @@ pub(crate) use resolve::{pending_resolves_history, pull_request_delivery};
 pub(crate) use retained_candidate::RetainedCandidate;
 pub(crate) use retained_candidate::{retained_candidate, retained_patch};
 pub(crate) use review_port::{OwnerQuestionEvidence, TaskReviewPort};
+pub(crate) use riskiness_port::TASK_RISKINESS_ESTIMATOR_VERSION;
 pub(crate) use row::task_bundle_scan_result;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use row::{TaskCandidateKey, TaskCandidateKeys, TaskListHydration, TaskPage, TaskRow};
@@ -498,7 +512,6 @@ pub use crate::application::task_bundle::publication::{
     PublicationPublishOutcome, PublicationPublishStatus, PublicationRecoveryCompleteness,
     PublicationRenderAuthority, ScannerFailureBehavior,
 };
-pub use crate::unit::backlog_forecast::BacklogForecastHistory;
 pub use artifact_export::TaskArtifactRead;
 pub use contention::LockContentionReport;
 pub use external_merge::{ExternalMergeSettlement, ExternalMergeSettlementProfile};
@@ -506,12 +519,13 @@ pub use list_result::{TaskListResultPolicy, TaskListResultProfile};
 pub use params::{TaskAddParams, TaskUpdateParams};
 pub use post_deploy::{PostDeployOperatorRecord, PostDeployRecordRefusal};
 pub use proposed::ProposedTaskInput;
+pub use riskiness_port::TaskRiskinessEstimator;
 pub use row::{TaskListFilter, TaskListQuery};
 pub use transient_infra::TransientInfraBlockedTask;
 
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
-pub use add::{add_task, add_task_with_identity, validate_required_tools};
+pub use add::{TaskAddOptions, add_task, add_task_with_options, validate_required_tools};
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use blocked_recovery::{
@@ -764,12 +778,18 @@ pub enum Command<'a> {
     Decision(DecisionVerb, Input<'a>),
     /// Archive a task in any status.
     Archive(Archive),
-    /// Every task carrying the tags, each with its history.
+    /// The inflow-versus-outflow report over the tasks carrying the tags.
     Flow {
         /// Tags a task must carry; none selects every task.
         tags: Vec<String>,
         /// Only tasks of this type.
         task_type: Option<TaskType>,
+        /// End of the newest bucket.
+        now: DateTime<Utc>,
+        /// Width of each bucket.
+        width: Duration,
+        /// Number of buckets, oldest first.
+        buckets: usize,
     },
     /// The lock contention across the backlog: `orbit task locks contention`.
     Contention,
@@ -901,7 +921,7 @@ pub(crate) struct ToolCall<'a> {
     pub(crate) operator: bool,
     /// The authenticated resident cycle's action key, when one made the call.
     pub(crate) resident_action_key: Option<&'a str>,
-    pub(crate) resident_ticket: Option<&'a ResidentActionTicket>,
+    pub(crate) resident_ticket: Option<&'a dyn TaskResidentTicket>,
 }
 
 /// Archive one task.
@@ -1108,7 +1128,7 @@ pub enum Read {
         /// A task whose detail the page holding it answers.
         detail: Option<String>,
         /// The riskiness model the rows and the detail are estimated from.
-        riskiness: Option<Arc<TaskRiskinessModel>>,
+        riskiness: Option<Arc<dyn TaskRiskinessEstimator>>,
         /// Whether the detail reports a published candidate.
         detail_candidate: bool,
     },
@@ -1122,7 +1142,7 @@ pub enum Read {
         /// The row.
         read: Box<RowRead>,
         /// The riskiness model the detail is estimated from.
-        riskiness: Option<Arc<TaskRiskinessModel>>,
+        riskiness: Option<Arc<dyn TaskRiskinessEstimator>>,
         /// Whether the detail reports a published candidate.
         include_candidate: bool,
     },
@@ -1174,8 +1194,8 @@ pub enum Outcome {
     Reservation(Value),
     /// A task's full record, with what the command line shows beside it.
     Shown(Box<Shown>),
-    /// Tasks with their histories.
-    Flow(Vec<(Task, Vec<TaskHistoryEntry>)>),
+    /// The task flow report.
+    Flow(FlowReport),
     /// The backlog's lock contention report.
     Contention(LockContentionReport),
     /// The infra-blocked tasks and the ones requeued.
@@ -1303,7 +1323,7 @@ pub struct RowsRead {
     /// The local run branch per task id.
     pub run_branches: BTreeMap<String, String>,
     /// The riskiness model the rows are estimated from.
-    pub riskiness: Option<Arc<TaskRiskinessModel>>,
+    pub riskiness: Option<Arc<dyn TaskRiskinessEstimator>>,
 }
 
 /// One task's row.
@@ -1324,8 +1344,8 @@ outcome_accessors! {
     into_reservation => Reservation(Value),
     /// The task record the command line shows.
     into_shown => Shown(Box<Shown>),
-    /// The tasks with their histories.
-    into_flow => Flow(Vec<(Task, Vec<TaskHistoryEntry>)>),
+    /// The task flow report.
+    into_flow => Flow(FlowReport),
     /// The lock contention report.
     into_contention => Contention(LockContentionReport),
     /// The rechecked infra-blocked tasks.
@@ -1418,7 +1438,13 @@ impl<'a> App for TaskApp<'a> {
                 Request::Dashboard(write) => web::write(runtime, *write),
             },
             Command::Archive(archive) => surface::archive(runtime, archive),
-            Command::Flow { tags, task_type } => surface::flow(runtime, &tags, task_type),
+            Command::Flow {
+                tags,
+                task_type,
+                now,
+                width,
+                buckets,
+            } => surface::flow(runtime, &tags, task_type, now, width, buckets),
             Command::Contention => {
                 task_lock_contention(runtime, &[TaskStatus::Backlog]).map(Outcome::Contention)
             }

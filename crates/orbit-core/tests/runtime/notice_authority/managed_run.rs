@@ -154,12 +154,7 @@ fn dispatched_agent_implement_env(
     executor.spec.command = Some(bin.display().to_string());
     executor.spec.sandbox = Some(orbit_types::workflow::ExecutorSandboxKind::Off);
     runtime
-        .upsert_executor_def(&orbit_types::workflow::ExecutorDef::from_resource_spec(
-            executor.metadata.name,
-            executor.spec,
-            None,
-            None,
-        ))
+        .upsert_executor_def(&executor.spec.into_executor_def(executor.metadata.name))
         .unwrap();
 
     let yaml = std::fs::read_to_string(assets.join("activities/agent_implement.yaml")).unwrap();

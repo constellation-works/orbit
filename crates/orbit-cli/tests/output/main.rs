@@ -32,6 +32,7 @@ mod help_examples;
 mod help_goldens;
 mod help_skips_log_io;
 mod json_output_stability;
+mod log_path;
 #[cfg(unix)]
 mod log_tail;
 mod machine_readable_confirmations;

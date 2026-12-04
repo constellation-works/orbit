@@ -99,6 +99,7 @@ Each `[[review.host_evidence]]` rule has `kind` (`codeql` or `host_sandbox_test`
   set on a head with no prior rerun first gets one classification rerun on the
   unchanged head. `ci_check_rerun_reserved` spends the shared once-per-head budget
   before sending; a repeated candidate failure returns the task to the backlog.
+  The changed-file comparison treats a rename as a deletion and an addition.
   Other candidate failures keep their requeue route, and
   inherited failures keep their base update/wait route. Other failure classes with unreadable
   retry evidence stop in review naming the read failure. If untouched-path evidence remains

@@ -8,14 +8,16 @@ use std::path::Path;
 
 use super::super::super::super::input::input_string_field;
 use super::super::super::checks::{
-    BaseComparison, CheckReadGap, DeferredLogRead, HeadCheckEvidence, HeadCheckRead,
-    head_check_evidence, unmoved_red_base,
+    BaseComparison, BaseTipOutcome, CheckReadGap, DeferredLogRead, HeadCheckEvidence,
+    HeadCheckRead, head_check_evidence, unmoved_red_base,
 };
-use super::super::super::git::{self, git_output};
-use super::super::RequiredChecks;
-use super::super::answers::{CheckState, PullRequestStatus, read_required_checks};
 use super::{admission, ledger, verdict};
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::executor::automation::vcs::freshness::{PrBase, PrBaseError, resolve_pr_base};
+use crate::executor::automation::vcs::git::git_output;
+use crate::executor::automation::vcs::pr_answers::answers::{
+    CheckState, PullRequestStatus, RequiredChecks, read_required_checks,
+};
 
 /// The pinned pull request an `--auto-fix` watcher reads: its admission,
 /// step input, checkout, number and observed status.
@@ -140,19 +142,13 @@ pub(in crate::executor::automation::vcs::pr) fn red_base_wait<
         failed,
         deadline_ms,
     ) {
-        Ok(Some(evidence)) if evidence["path"] == "known_red_base" => {
-            return Ok(Some((
-                format!(
-                    "base_red: required failures also fail on current base {}, so no repair agent runs",
-                    evidence["landed_base"]
-                ),
-                PrAutoFixBaseRed::from_base_tip_evidence(&evidence),
-            )));
-        }
-        Ok(Some(evidence))
-            if evidence["path"] == "base_refresh" && recorded_base_red(host, auto_fix, head) =>
-        {
-            return Ok(None);
+        Ok(Some(evidence)) => {
+            if let Some(record) = evidence.red_record() {
+                return Ok(Some((evidence.base_red_reason(), Some(record))));
+            }
+            if recorded_base_red(host, auto_fix, head) {
+                return Ok(None);
+            }
         }
         Err(CheckReadGap::Deferred(deferred)) => return Err(deferred),
         _ => {}
@@ -198,7 +194,12 @@ fn evaluate_red_base<H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized
     let base_name =
         input_string_field(input, "base").ok_or_else(|| "the input names no base".to_string())?;
     let workspace = Path::new(workspace_path);
-    let (base, branch, tip) = resolve_base(host, workspace, input, &base_name, Some(head))?;
+    let PrBase {
+        fork_point: base,
+        branch,
+        tip,
+    } = resolve_base(host, workspace, input, &base_name, Some(head))
+        .map_err(|error| error.to_string())?;
     let base = base.as_deref().unwrap_or_default();
     unmoved_red_base(
         BaseComparison {
@@ -253,14 +254,12 @@ pub(in crate::executor::automation::vcs::pr) fn recover_ci_rerun<
         Err(_) => return Ok(CiRerunRecovery::NotEligible),
     };
     let workspace = Path::new(workspace_path);
-    let (base, branch, tip) = git::resolve_pr_base(
-        &host.process_env(),
-        workspace,
-        input,
-        &base_name,
-        Some(head),
-    )
-    .map_err(OrbitError::Execution)?;
+    let PrBase {
+        fork_point: base,
+        branch,
+        tip,
+    } = resolve_base(host, workspace, input, &base_name, Some(head))
+        .map_err(|error| OrbitError::Execution(error.to_string()))?;
     // A repair that made no edit already spent its auto-fix attempt for this
     // head. Rerun its failed checks once on the unchanged head instead of
     // admitting another repair. A recorded rerun send is not itself a rerun
@@ -388,14 +387,11 @@ pub(in crate::executor::automation::vcs::pr) fn failed_no_edit_rerun<
     }
     let (failed, _) = required_failures(host, workspace_path, pr_number, head, &failed).ok()?;
     let workspace = Path::new(workspace_path);
-    let (base, branch, _) = git::resolve_pr_base(
-        &host.process_env(),
-        workspace,
-        input,
-        &base_name,
-        Some(head),
-    )
-    .ok()?;
+    let PrBase {
+        fork_point: base,
+        branch,
+        ..
+    } = resolve_base(host, workspace, input, &base_name, Some(head)).ok()?;
     match super::super::super::checks::request_no_edit_repair_rerun(
         host,
         crate::executor::automation::vcs::checks::RerunLanding {
@@ -584,8 +580,8 @@ pub(in crate::executor::automation::vcs::pr) fn resolve_base<
     input: &Value,
     base: &str,
     head: Option<&str>,
-) -> Result<(Option<String>, String, String), String> {
-    git::resolve_pr_base(&host.process_env(), workspace, input, base, head)
+) -> Result<PrBase, PrBaseError> {
+    resolve_pr_base(&host.process_env(), workspace, input, base, head)
 }
 
 /// Compare required failures with the current base tip before repair admission.
@@ -599,7 +595,7 @@ pub(in crate::executor::automation::vcs::pr) fn base_tip_checks<
     status: &PullRequestStatus,
     failed: &[(Option<String>, String)],
     deadline_ms: Option<u64>,
-) -> Result<Option<Value>, CheckReadGap> {
+) -> Result<Option<BaseTipOutcome>, CheckReadGap> {
     let workspace = Path::new(workspace_path);
     let Some(head) = status.head_sha.as_deref() else {
         return Ok(None);
@@ -609,7 +605,7 @@ pub(in crate::executor::automation::vcs::pr) fn base_tip_checks<
     let Some(base) = input_string_field(input, "base") else {
         return Ok(None);
     };
-    let Ok((_, branch, tip)) = resolve_base(host, workspace, input, &base, None) else {
+    let Ok(PrBase { branch, tip, .. }) = resolve_base(host, workspace, input, &base, None) else {
         return Ok(None);
     };
     super::super::super::checks::base_tip_check_evidence(

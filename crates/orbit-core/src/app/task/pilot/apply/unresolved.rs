@@ -10,7 +10,7 @@ use orbit_types::workflow::ProviderFailureClass;
 use serde_json::Value;
 
 use crate::app::task;
-use crate::app::task::{SYSTEM_ACTOR_LABEL, TaskJobPort, TaskRecordUpdateParams, TaskRecords};
+use crate::app::task::{SYSTEM_ACTOR_LABEL, TaskRecordUpdateParams, TaskRecords, TaskRunReadPort};
 use crate::application::contracts::INSPECTION_CREW_UNAVAILABLE;
 
 use super::super::persist::{superseded_with_current, with_task_locks};

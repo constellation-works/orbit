@@ -18,6 +18,7 @@
 mod add;
 mod list;
 mod record;
+mod reference;
 mod rehome;
 mod resolve;
 mod show;

@@ -17,7 +17,7 @@ use std::collections::HashSet;
 
 use crate::OrbitRuntime;
 use crate::app::task;
-use crate::app::task::{TaskJobPort, TaskUpdateParams};
+use crate::app::task::{TaskRunReadPort, TaskUpdateParams};
 use crate::runtime::context::ActorKind;
 use crate::runtime::run_input::recorded_task_ids;
 

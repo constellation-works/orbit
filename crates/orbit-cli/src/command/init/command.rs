@@ -94,11 +94,14 @@ impl InitCommand {
                 "host preparation skipped; `orbit doctor providers` reports readiness",
             ))
         } else {
-            super::linux_host::prepare(self.non_interactive, env).map(|reason| {
-                LinuxSandboxReadiness {
-                    status: LinuxSandboxStatus::Ready,
-                    reason,
-                }
+            orbit_cmd::linux_host::prepare(
+                self.non_interactive,
+                crate::output::common::sink::stderr_is_terminal(),
+                env,
+            )
+            .map(|reason| LinuxSandboxReadiness {
+                status: LinuxSandboxStatus::Ready,
+                reason,
             })
         }
     }
@@ -185,6 +188,7 @@ impl InitCommand {
         // written that file so the `[machine]` table joins an existing
         // document rather than replacing one.
         let identity = ensure_machine_identity_for_init(
+            env,
             root_override,
             resolved,
             self.non_interactive,
@@ -443,6 +447,7 @@ fn minted_prefix_conflict(
 /// and task prefix are only consulted when the identity is absent (a fresh
 /// create); a present identity is preserved unchanged.
 fn ensure_machine_identity_for_init(
+    env: &Env,
     root_override: Option<&Path>,
     resolved: &Resolved,
     non_interactive: bool,
@@ -453,7 +458,7 @@ fn ensure_machine_identity_for_init(
     let requested_name = machine_name.clone();
     let requested_prefix = task_prefix.clone();
     let closure_root = global_root.clone();
-    let outcome = ensure_machine_identity(&global_root, move || {
+    let outcome = ensure_machine_identity(env, &global_root, move || {
         validate_fresh_identity_flags(
             non_interactive,
             machine_name.as_deref(),

@@ -166,18 +166,10 @@ pub(crate) fn admit_owed_criteria(
         task_id,
         TaskRecordUpdateParams {
             actor: SYSTEM_ACTOR_LABEL.to_string(),
-            append_history: vec![TaskHistoryEntry {
-                at: Utc::now(),
-                by: SYSTEM_ACTOR_LABEL.to_string(),
-                event: POST_DEPLOY_OWED_EVENT.to_string(),
-                note: Some(note.clone()),
-                from_status: None,
-                to_status: None,
-                operation_id: None,
-                decision: None,
-                surface: None,
-                caller: None,
-            }],
+            append_history: vec![
+                TaskHistoryEntry::new(Utc::now(), SYSTEM_ACTOR_LABEL, POST_DEPLOY_OWED_EVENT)
+                    .with_note(Some(note.clone())),
+            ],
             ..Default::default()
         },
     )?;
@@ -249,18 +241,9 @@ pub(crate) fn post_deploy_resolution(
         evidence: record.evidence,
     })
     .map_err(|error| OrbitError::Execution(format!("encode post-deploy result: {error}")))?;
-    Ok(Some(TaskHistoryEntry {
-        at: Utc::now(),
-        by: actor.into(),
-        event: POST_DEPLOY_RECORDED_EVENT.into(),
-        note: Some(note),
-        from_status: None,
-        to_status: None,
-        operation_id: None,
-        decision: None,
-        surface: None,
-        caller: None,
-    }))
+    Ok(Some(
+        TaskHistoryEntry::new(Utc::now(), actor, POST_DEPLOY_RECORDED_EVENT).with_note(Some(note)),
+    ))
 }
 
 fn criterion_not_owed(task_id: &str, criterion: usize) -> OrbitError {

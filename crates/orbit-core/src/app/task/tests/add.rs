@@ -34,15 +34,16 @@ fn creation_provenance_failure_keeps_one_task() {
         };
         let before = task::list_tasks(&runtime).expect("tasks").len();
         fail_next_update();
-        let id = match task::add_task_admitted_guarded(
+        let id = match task::add_task_with_options(
             &runtime,
             params.clone(),
-            None,
-            None,
-            key,
-            digest,
+            task::TaskAddOptions {
+                action_key: key,
+                request_digest: digest,
+                ..Default::default()
+            },
         ) {
-            Ok(task) => task.id,
+            Ok((task, _)) => task.id,
             Err(OrbitError::DesktopWriteAccepted { task_id, .. }) if digest.is_some() => task_id,
             Err(error) => panic!("{key:?}: the committed create must be reported: {error}"),
         };
@@ -60,8 +61,17 @@ fn creation_provenance_failure_keeps_one_task() {
         );
 
         if key.is_some() {
-            let retry = task::add_task_admitted_guarded(&runtime, params, None, None, key, digest)
-                .expect("keyed retry replays");
+            let retry = task::add_task_with_options(
+                &runtime,
+                params,
+                task::TaskAddOptions {
+                    action_key: key,
+                    request_digest: digest,
+                    ..Default::default()
+                },
+            )
+            .map(|(task, _)| task)
+            .expect("keyed retry replays");
             assert_eq!(retry.id, id, "{key:?}: the retry returns the original task");
             assert_eq!(task::list_tasks(&runtime).expect("tasks").len(), before + 1);
         }
@@ -92,8 +102,17 @@ fn keyed_creation_lost_reply_replays_without_history_changes() {
             ..Default::default()
         };
         let create = || {
-            task::add_task_admitted_guarded(&runtime, params.clone(), None, None, Some(key), digest)
-                .expect("keyed creation succeeds")
+            task::add_task_with_options(
+                &runtime,
+                params.clone(),
+                task::TaskAddOptions {
+                    action_key: Some(key),
+                    request_digest: digest,
+                    ..Default::default()
+                },
+            )
+            .map(|(task, _)| task)
+            .expect("keyed creation succeeds")
         };
         let task = create();
         let history = task::get_task_history(&runtime, &task.id).expect("creation history");

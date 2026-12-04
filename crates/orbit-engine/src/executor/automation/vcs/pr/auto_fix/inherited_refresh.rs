@@ -22,10 +22,11 @@ use super::super::super::super::input::input_string_field;
 use super::super::super::checks::{
     self, CheckReadGap, DeferredLogRead, InheritedFailure, verify_refreshed_head_from_base,
 };
-use super::super::super::git::{self, git_output};
 use super::checks::{AutoFixPull, required_failures};
 use crate::context::{HostEnvironment, ReviewGate, RuntimeHostProcessEnvironment};
-use crate::executor::automation::vcs::pr::answers::read_pr_status;
+use crate::executor::automation::vcs::freshness::{PrBase, resolve_pr_base};
+use crate::executor::automation::vcs::git::{git_output, slug};
+use crate::executor::automation::vcs::pr_answers::answers::read_pr_status;
 
 /// What the base-inherited refresh step decided for one failed head.
 pub(in crate::executor::automation::vcs::pr) enum InheritedRefresh {
@@ -87,7 +88,7 @@ pub(in crate::executor::automation::vcs::pr) fn refresh_inherited_failure<
     let Some(base_name) = input_string_field(input, "base") else {
         return hold("the input names no base".to_string());
     };
-    let (_, branch, tip) = match git::resolve_pr_base(
+    let PrBase { branch, tip, .. } = match resolve_pr_base(
         &host.process_env(),
         workspace,
         input,
@@ -95,7 +96,7 @@ pub(in crate::executor::automation::vcs::pr) fn refresh_inherited_failure<
         Some(head),
     ) {
         Ok(resolved) => resolved,
-        Err(reason) => return hold(reason),
+        Err(reason) => return hold(reason.to_string()),
     };
     let evidence = match checks::base_inherited_failure(
         host,
@@ -117,7 +118,7 @@ pub(in crate::executor::automation::vcs::pr) fn refresh_inherited_failure<
         &["remote", "get-url", "origin"],
     )
     .ok()
-    .and_then(|url| super::super::super::claim::slug(&url)) else {
+    .and_then(|url| slug(&url)) else {
         return hold("the origin repository cannot be named".to_string());
     };
     let reservation = PrBaseUpdateReservation {

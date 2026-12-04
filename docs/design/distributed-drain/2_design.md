@@ -844,7 +844,7 @@ owns delivery:
   as `Fail` and blocks the task [ORB-14274]), `provider` (the
   `provider_unavailable` case above), `baseline_red` (the `[baseline_red]` failure with its hold,
   from `claim_validate`), `transient` (`[transient_failure]`, which `claim_validate` raises for a
-  required command still network-inconclusive after its reruns on a base that is not red, which
+  required command still network-inconclusive after its reruns on a base that is neither red nor supervisor-stopped (a stopped base classes as `environment`), which
   the worker route stamps on an owner call that lost only to the owner's lock-wait deadline
   (`lock_busy`) [ORB-15088], or a leaf whose worker died and was reconciled `interrupted`) and
   `base_conflict` (a committed
@@ -1231,6 +1231,10 @@ ceiling. Other stops and stops after the automatic retry budget is exhausted use
 failures that exhaust all three landing passes on a pull request likewise record a resumable
 `delivery_forge_observation_unavailable` hold with the `forge_observation_unavailable` waiting gate,
 so the owner sweep re-observes the forge and opens the next attempt automatically once it answers.
+Exhausted GitHub quota records the same hold and gate: a rate-limited landing read, or a merge the
+host's quota guard refused before dispatch, whose intent resolves as unmerged first. The gate stays
+closed while the host's quota record shows `core` or `graphql` exhausted. A merge that may have
+reached GitHub keeps its intent open for the next attempt to reconcile before any write.
 An operator-revoked refusal requires a
 recorded revoked authority.
 When no failed-job log can be read, including a collector timeout, landing retries the read

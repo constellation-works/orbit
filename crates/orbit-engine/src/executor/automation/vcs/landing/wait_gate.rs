@@ -1,17 +1,22 @@
 //! Read-only observations for the owner's bounded stopped-landing retry loop.
 
 use orbit_common::OrbitError;
+use orbit_tools::github_quota::{RESOURCE_CORE, RESOURCE_GRAPHQL, SharedReset};
 use orbit_types::workflow::handoff::{HandoffDelivery, LandingWaitGate};
 use serde_json::{Value, json};
 
 use super::super::git::{fetch_remote_base, git_output};
 use super::super::operations::{self, CiCommitJobsAnswer, CiJobConclusion, CiJobStatus};
 use super::super::pr::{
-    BlockedCheckWait, OwedHostedChecks, PrMergeState, ReviewDecision, UnreportedChecks,
-    checked_pr_state, classify_pr_state, owed_hosted_checks, read_pr_status,
-    read_required_checks_observed, resolve_permitted_merge,
+    BlockedCheckWait, OwedHostedChecks, UnreportedChecks, checked_pr_state, owed_hosted_checks,
+    resolve_permitted_merge,
 };
 use crate::context::{HandoffLandingContext, HostEnvironment, RuntimeHostProcessEnvironment};
+use crate::executor::automation::vcs::operations::process;
+use crate::executor::automation::vcs::pr_answers::answers::{
+    ReviewDecision, read_pr_status, read_required_checks_observed,
+};
+use crate::executor::automation::vcs::pr_answers::{PrMergeState, classify_pr_state};
 
 /// Observe whether a stopped waiting gate has cleared without mutating the
 /// forge or candidate. This grants only a new attempt: normal landing rechecks
@@ -26,11 +31,26 @@ pub fn landing_wait_gate_cleared<H: HostEnvironment + RuntimeHostProcessEnvironm
     };
     let workspace = &context.workspace_path;
     let pr = number.to_string();
+    let process_env = host.process_env();
+    // A forge hold also covers exhausted GitHub quota. While the host's
+    // shared record still holds either resource landing spends, the attempt
+    // would only be refused again, so the gate stays closed until the reset.
+    if gate == LandingWaitGate::ForgeObservationUnavailable
+        && let SharedReset::Guarded(Some(_)) = process::shared_exhausted_reset(
+            &process_env,
+            workspace,
+            15_000,
+            &[RESOURCE_CORE, RESOURCE_GRAPHQL],
+        )?
+    {
+        return Ok(false);
+    }
     let status = match read_pr_status(host, workspace, &pr) {
         Ok(status) => status,
         Err(error)
             if gate == LandingWaitGate::ForgeObservationUnavailable
-                && super::run::transport_failure(&error) =>
+                && (super::run::transport_failure(&error)
+                    || super::run::quota_failure(&error).is_some()) =>
         {
             return Ok(false);
         }
@@ -38,7 +58,7 @@ pub fn landing_wait_gate_cleared<H: HostEnvironment + RuntimeHostProcessEnvironm
     };
     if status.head_sha.as_deref() != Some(&context.candidate.candidate.commit)
         && super::super::checks::verify_published_base_update(
-            &host.process_env(),
+            &process_env,
             workspace,
             &context.candidate,
             &status,
@@ -65,13 +85,9 @@ pub fn landing_wait_gate_cleared<H: HostEnvironment + RuntimeHostProcessEnvironm
         // A base can turn green while the old candidate checks remain red.
         // Wake landing so its existing base-refresh machinery can act. Require
         // fresh exact-tip push evidence for every currently required check.
-        fetch_remote_base(
-            &host.process_env(),
-            workspace,
-            &context.candidate.base_branch,
-        )?;
+        fetch_remote_base(&process_env, workspace, &context.candidate.base_branch)?;
         let tip = git_output(
-            &host.process_env(),
+            &process_env,
             workspace,
             &[
                 "rev-parse",
@@ -143,7 +159,12 @@ pub fn landing_wait_gate_cleared<H: HostEnvironment + RuntimeHostProcessEnvironm
         if !matches!(state, PrMergeState::Merged) {
             match resolve_permitted_merge(host, &workspace.to_string_lossy(), &pr) {
                 Ok(_) => {}
-                Err(error) if super::run::transport_failure(&error) => return Ok(false),
+                Err(error)
+                    if super::run::transport_failure(&error)
+                        || super::run::quota_failure(&error).is_some() =>
+                {
+                    return Ok(false);
+                }
                 Err(error) => return Err(error),
             }
         }

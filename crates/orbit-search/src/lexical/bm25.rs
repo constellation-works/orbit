@@ -1,6 +1,7 @@
 use orbit_common::OrbitError;
 use rusqlite::{params_from_iter, types::Value};
 
+use crate::lexical::migration::store_error;
 use crate::lexical::store::LexicalStore;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -16,20 +17,10 @@ pub struct Bm25Hit {
     pub matched_terms: usize,
 }
 
-pub fn bm25_top_k(
-    store: &LexicalStore,
-    query: &str,
-    kind: Option<&str>,
-    field: Option<&str>,
-    limit: usize,
-) -> Result<Vec<Bm25Hit>, OrbitError> {
-    bm25_page(store, query, kind, field, 0, limit)
-}
-
 /// One page of the BM25 ranking: at most `limit` hits after skipping the
 /// first `offset`. Ties on rank break by chunk id, so consecutive pages over
-/// an unchanged index concatenate to exactly the `bm25_top_k` order, and
-/// `rank` stays the absolute position in that order.
+/// an unchanged index concatenate to the full ranking from offset 0, and
+/// `rank` stays the absolute position in that ranking.
 pub fn bm25_page(
     store: &LexicalStore,
     query: &str,
@@ -98,7 +89,6 @@ fn query_page(
     let conn = conn
         .lock()
         .map_err(|error| OrbitError::Store(format!("mutex poisoned: {error}")))?;
-    let fts_err = |error| crate::lexical::migration::translate_corpus_fts_sql_error(&conn, error);
     let sql = format!(
         "SELECT chunks.source_kind, chunks.source_id, chunks.field, chunks.id,
                 bm25(corpus_fts) AS rank, ({matched_terms}) AS matched_terms
@@ -108,9 +98,11 @@ fn query_page(
            AND (?3 IS NULL OR chunks.field = ?3)
          ORDER BY matched_terms DESC, rank, chunks.id LIMIT ?4 OFFSET ?5"
     );
-    let mut stmt = conn.prepare(&sql).map_err(fts_err)?;
+    let mut stmt = conn.prepare(&sql).map_err(store_error)?;
     store.record_fts_query();
-    let mut rows = stmt.query(params_from_iter(bindings)).map_err(fts_err)?;
+    let mut rows = stmt
+        .query(params_from_iter(bindings))
+        .map_err(store_error)?;
     let mut hits = Vec::new();
     collect_hits(&mut rows, offset, &mut hits)?;
     Ok(hits)

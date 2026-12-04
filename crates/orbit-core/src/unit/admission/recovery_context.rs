@@ -175,12 +175,7 @@ fn reconcile_task(runtime: &OrbitRuntime, metadata: &Task) -> Result<Option<Task
             if state.run_id != run.run_id || state.job_id != run.job_id {
                 return Ok(None);
             }
-            publication_recorded |= ["push", "pr_open"].iter().any(|key| {
-                state
-                    .pipeline
-                    .get(*key)
-                    .is_some_and(|value| !value.is_null())
-            });
+            publication_recorded |= state.published_through_pipeline();
             for output in state
                 .pipeline
                 .as_object()
@@ -377,18 +372,10 @@ fn reconcile_task(runtime: &OrbitRuntime, metadata: &Task) -> Result<Option<Task
                     TaskRecordUpdateParams {
                         actor: SYSTEM_ACTOR_LABEL.into(),
                         context_files: Some(context_files),
-                        append_history: vec![TaskHistoryEntry {
-                            at: Utc::now(),
-                            by: SYSTEM_ACTOR_LABEL.into(),
-                            event: RECONCILED.into(),
-                            note: Some(note.clone()),
-                            from_status: None,
-                            to_status: None,
-                            operation_id: None,
-                            decision: None,
-                            surface: None,
-                            caller: None,
-                        }],
+                        append_history: vec![
+                            TaskHistoryEntry::new(Utc::now(), SYSTEM_ACTOR_LABEL, RECONCILED)
+                                .with_note(Some(note.clone())),
+                        ],
                         ..Default::default()
                     },
                 )?;

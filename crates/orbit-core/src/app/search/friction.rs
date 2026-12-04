@@ -35,6 +35,11 @@ pub(super) fn friction_branch(
     loop {
         let records = store.list(&filter)?;
         let page_len = records.len();
+        let ids = records
+            .iter()
+            .map(|stored| stored.record.id.as_str())
+            .collect::<Vec<_>>();
+        let mut canonical = store.canonical_ids(&ids)?;
         for stored in records {
             if !tag_filter.iter().all(|needle| {
                 stored
@@ -49,6 +54,7 @@ pub(super) fn friction_branch(
                 return Ok((hits, true));
             }
             let record = stored.record;
+            let canonical_id = canonical.remove(&record.id);
             let title = orbit_common::governance::friction::effective_title(
                 record.title.as_deref(),
                 &record.body,
@@ -59,6 +65,7 @@ pub(super) fn friction_branch(
                     OrbitError::Store(format!("serialize friction record: {error}"))
                 })?;
                 value["title"] = serde_json::json!(title);
+                value["canonical_id"] = serde_json::json!(canonical_id);
                 Some(value)
             } else {
                 None
@@ -67,14 +74,11 @@ pub(super) fn friction_branch(
                 kind: "friction".to_string(),
                 source: "lexical".to_string(),
                 id: Some(record.id.clone()),
-                path: None,
+                canonical_id,
                 title: Some(title),
                 summary: None,
                 status: Some(record.status.as_str().to_string()),
-                best_field: None,
                 snippet: Some(record.body),
-                score: None,
-                score_breakdown: None,
                 matched_by: None,
                 workspace: None,
                 record: full,

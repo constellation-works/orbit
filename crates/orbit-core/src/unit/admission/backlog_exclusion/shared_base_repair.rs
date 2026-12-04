@@ -781,18 +781,14 @@ fn record_wait(
         &wait.repair_task_id,
         TaskRecordUpdateParams {
             actor: SYSTEM_ACTOR_LABEL.to_string(),
-            append_history: vec![TaskHistoryEntry {
-                at: Utc::now(),
-                by: SYSTEM_ACTOR_LABEL.to_string(),
-                event: SHARED_BASE_REPAIR_WAIT_EVENT.to_string(),
-                note: Some(note),
-                from_status: None,
-                to_status: None,
-                operation_id: None,
-                decision: None,
-                surface: None,
-                caller: None,
-            }],
+            append_history: vec![
+                TaskHistoryEntry::new(
+                    Utc::now(),
+                    SYSTEM_ACTOR_LABEL,
+                    SHARED_BASE_REPAIR_WAIT_EVENT,
+                )
+                .with_note(Some(note)),
+            ],
             ..Default::default()
         },
     )?;

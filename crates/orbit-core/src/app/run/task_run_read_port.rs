@@ -1,0 +1,172 @@
+//! Job dispatch's side of the task-owned run-read port [ORB-17936].
+
+use orbit_common::OrbitError;
+use orbit_store::contract::JobRunQuery;
+use orbit_types::task::Task;
+use orbit_types::workflow::{self, JobRun, PipelineState, RunDeliveryObservation};
+use serde_json::{Map, Value};
+use std::collections::HashMap;
+
+use super::TaskPort;
+use crate::app::run::{RunOwnerLiveness, run_owner_liveness, running_run_has_verified_owner};
+use crate::app::task::{DeliveryCompletion, TaskPageRunReads, TaskRow, TaskRunReadPort};
+
+impl TaskRunReadPort for TaskPort<'_> {
+    fn observed_job_run(&self, run_id: &str) -> Result<JobRun, OrbitError> {
+        crate::app::run::show_job_run_observed(self.0, run_id)
+    }
+
+    fn run_owner_verified(&self, run: &JobRun) -> bool {
+        running_run_has_verified_owner(run)
+    }
+
+    fn run_owner_stopped(&self, run: &JobRun) -> bool {
+        run_owner_liveness(run) == RunOwnerLiveness::Stopped
+    }
+
+    fn stored_job_run(&self, run_id: &str) -> Result<Option<JobRun>, OrbitError> {
+        crate::app::run::get_job_run_backend(self.0, run_id)
+    }
+
+    fn stored_run_state(&self, run_id: &str) -> Result<Option<PipelineState>, OrbitError> {
+        crate::app::run::read_run_state(self.0, run_id)
+    }
+
+    fn stored_run_states_exact(
+        &self,
+        run_ids: &[String],
+    ) -> Result<HashMap<String, Option<PipelineState>>, OrbitError> {
+        crate::app::run::read_run_states_exact(self.0, run_ids)
+    }
+
+    fn delivery_observation(
+        &self,
+        task_id: &str,
+        run_id: Option<&str>,
+    ) -> Result<RunDeliveryObservation, OrbitError> {
+        crate::app::run::observe_task_delivery(self.0, task_id, run_id)
+    }
+
+    fn delivery_completion(&self, task_id: &str) -> Result<DeliveryCompletion, OrbitError> {
+        let Some(run) = crate::app::run::newest_single_task_delivery_run(self.0, task_id)? else {
+            return Ok(DeliveryCompletion::NotAuthorized);
+        };
+        let authorized = run
+            .input
+            .as_ref()
+            .and_then(|input| input.get("completion"))
+            .and_then(Value::as_str)
+            == Some("done");
+        let mut needs_passed_check = false;
+        let eligible = match run.state {
+            workflow::JobRunState::Pending
+            | workflow::JobRunState::Running
+            | workflow::JobRunState::Retrying => return Ok(DeliveryCompletion::Live),
+            workflow::JobRunState::Success => true,
+            workflow::JobRunState::Held => {
+                let refusal = self
+                    .0
+                    .stores()
+                    .jobs()
+                    .get_job_run(&run.run_id)?
+                    .as_ref()
+                    .and_then(crate::app::run::held_refusal);
+                // [ORB-26389] A held run never merges on the hold's own
+                // missing evidence: a later read must show a required check
+                // passed on the head, not merely none failed or pending. A
+                // head whose required checks have not started (or a repository
+                // whose read reports none required) reads as no blocker at
+                // all, which merged a held pull request before its CI ran.
+                needs_passed_check = true;
+                refusal.is_some_and(crate::app::run::handed_back_hold)
+            }
+            _ => false,
+        };
+        Ok(match (authorized, eligible) {
+            (true, true) => DeliveryCompletion::Authorized {
+                run_id: run.run_id,
+                needs_passed_check,
+            },
+            (true, false) => DeliveryCompletion::Stopped,
+            (false, _) => DeliveryCompletion::NotAuthorized,
+        })
+    }
+
+    fn current_publication_run_digest(
+        &self,
+        task: &Task,
+    ) -> Result<Option<blake3::Hash>, OrbitError> {
+        let Some(run_id) = task.job_run_id.as_deref() else {
+            return Ok(None);
+        };
+        let jobs = self.0.stores().jobs();
+        let Some(run) = jobs.get_job_run(run_id)? else {
+            return Ok(None);
+        };
+        // One indexed row per delivery job, including stopped successors
+        // whose submission never changed the task's run binding.
+        for job in workflow::DELIVERY_LEAF_JOBS {
+            let newest = jobs.list_job_runs_filtered(&JobRunQuery {
+                job_id: Some((*job).to_string()),
+                task_id: Some(task.id.clone()),
+                created_since: Some(run.created_at),
+                limit: Some(1),
+                include_steps: false,
+                ..Default::default()
+            })?;
+            if (*job == workflow::TASK_PR_PIPELINE_JOB && newest.is_empty())
+                || newest.first().is_some_and(|latest| latest.run_id != run_id)
+            {
+                return Ok(None);
+            }
+        }
+        let Some(state) = crate::app::run::read_run_state_json(self.0, run_id)? else {
+            return Ok(None);
+        };
+        let mut digest = blake3::Hasher::new();
+        let run = serde_json::to_vec(&run).map_err(|error| {
+            OrbitError::Store(format!("could not encode publication run: {error}"))
+        })?;
+        digest.update(&run);
+        digest.update(state.as_bytes());
+        Ok(Some(digest.finalize()))
+    }
+
+    fn task_page_run_reads(&self, rows: &[TaskRow]) -> Result<TaskPageRunReads, OrbitError> {
+        Ok(TaskPageRunReads {
+            delivery_attention: super::delivery_attention_map(self.0, rows.iter())?,
+            run_branches: super::local_run_branches(self.0, rows.iter()),
+        })
+    }
+
+    fn attach_task_run_detail(
+        &self,
+        row: &TaskRow,
+        detail: &mut Map<String, Value>,
+    ) -> Result<(), OrbitError> {
+        if let Some(triage) = super::escalation_triage_eligibility_json(self.0, row)? {
+            detail.insert("escalation_triage".to_string(), triage);
+        }
+        // Detail-only: the stage reads the run and its audit trail, which
+        // list rows never pay for.
+        if let Some(stage) = super::job_run_stage(self.0, row)? {
+            detail.insert("job_run_stage".to_string(), stage);
+        }
+        if let Some(worktree) = super::job_run_worktree(self.0, row)? {
+            detail.insert("job_run_worktree".to_string(), worktree);
+        }
+        Ok(())
+    }
+
+    fn attach_why_stuck(
+        &self,
+        row: &TaskRow,
+        detail: &mut Map<String, Value>,
+    ) -> Result<(), OrbitError> {
+        super::why_stuck::attach_why_stuck(self.0, row, detail)
+    }
+
+    fn task_row_delivery_attention(&self, row: &TaskRow) -> Result<Option<Value>, OrbitError> {
+        crate::app::run::delivery_attention(self.0, row)
+    }
+}

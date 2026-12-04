@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::auto_fix::pr_auto_fix_no_edit_reruns;
+use super::pull_request_association::PullRequestAssociation;
 use crate::plugin::is_sha1_commit_id;
 use crate::task::{TaskDecision, TaskHistoryEntry};
 
@@ -340,24 +341,10 @@ impl CiCheckRerunRecord {
     /// read as `None`.
     pub fn from_history_note(note: Option<&str>) -> Option<Self> {
         let note = serde_json::from_str::<Value>(note?).ok()?;
-        let number = |value: &Value| {
-            value
-                .as_u64()
-                .or_else(|| value["number"].as_u64())
-                .or_else(|| value.as_str().and_then(|text| text.parse().ok()))
-        };
-        let mut legacy_pull_requests = Vec::new();
-        for key in ["pull_request_numbers", "pull_requests"] {
-            if let Some(list) = note[key].as_array() {
-                legacy_pull_requests.extend(list.iter().filter_map(number));
-            }
-        }
-        for key in ["pull_request_number", "pr"] {
-            legacy_pull_requests.extend(number(&note[key]));
-        }
+        let association = PullRequestAssociation::from_record(&note);
         Some(Self {
             head: json_text(&note["head"]),
-            pr_number: number(&note["pr_number"]),
+            pr_number: association.canonical,
             run_id: note["run_id"].as_u64(),
             event: note["event"].as_str().map(CiCheckRerunEvent::from_token),
             jobs: note["jobs"]
@@ -366,7 +353,11 @@ impl CiCheckRerunRecord {
                 .flatten()
                 .map(CiCheckRerunJob::from_legacy)
                 .collect(),
-            legacy_pull_requests,
+            legacy_pull_requests: association
+                .array_aliases
+                .into_iter()
+                .chain(association.scalar_aliases)
+                .collect(),
         })
     }
 
@@ -485,21 +476,7 @@ impl CiBaseSuspectRecord {
     /// shape read as missing.
     pub fn from_history_note(note: Option<&str>) -> Option<Self> {
         let note = serde_json::from_str::<Value>(note?).ok()?;
-        let number = |value: &Value| {
-            value
-                .as_u64()
-                .or_else(|| value["number"].as_u64())
-                .or_else(|| value.as_str().and_then(|text| text.parse().ok()))
-        };
-        let mut legacy_pull_requests = Vec::new();
-        for key in ["pull_request_numbers", "pull_requests"] {
-            if let Some(list) = note[key].as_array() {
-                legacy_pull_requests.extend(list.iter().filter_map(number));
-            }
-        }
-        for key in ["pull_request_number", "pr"] {
-            legacy_pull_requests.extend(number(&note[key]));
-        }
+        let association = PullRequestAssociation::from_record(&note);
         let legacy_number = |key: &str| ci_base_suspect_legacy_field(&note, key, Value::as_u64);
         let legacy_text = |key: &str| ci_base_suspect_legacy_field(&note, key, json_text);
         Some(Self {
@@ -510,12 +487,16 @@ impl CiBaseSuspectRecord {
             run_id: legacy_number("run_id"),
             job_id: legacy_number("job_id"),
             run_attempt: legacy_number("run_attempt"),
-            pr_number: number(&note["pr_number"]),
+            pr_number: association.canonical,
             event: legacy_text("event"),
             started_at: legacy_text("started_at"),
             completed_at: legacy_text("completed_at"),
             reason: json_text(&note["reason"]),
-            legacy_pull_requests,
+            legacy_pull_requests: association
+                .array_aliases
+                .into_iter()
+                .chain(association.scalar_aliases)
+                .collect(),
         })
     }
 

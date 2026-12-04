@@ -25,6 +25,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::base::actor::ActorIdentity;
+use crate::base::binding::{is_explicit_data_dir, selected_explicit_root_workspace_id};
 use crate::base::config::{
     CrewRuntimeSettings, DeliveryRuntimeSettings, HostRuntimeSettings, OrbitRuntimeSettings,
     PathPolicySettings, WorkflowRuntimeSettings,
@@ -33,7 +34,7 @@ use crate::base::policy::OrbitPolicyContext;
 use crate::host::OrbitExecutionAssets;
 use crate::host::context::OrbitContext;
 use crate::stored::stores::OrbitStores;
-use crate::{HostLifetime, OrbitRuntimeRoots, WorkspaceRuntimeBinding};
+use crate::{OrbitRuntimeRoots, WorkspaceRuntimeBinding};
 
 /// Job-run partition used when an explicit `--root` data directory is opened
 /// without a selected checkout. Never written to `config.yaml` and never
@@ -64,8 +65,6 @@ pub(crate) enum StateAccess {
     WriteFree,
 }
 
-pub(crate) type TempDir = tempfile::TempDir;
-
 /// Runtime builder. Global root provides activities, jobs, executors, policies,
 /// config and global skills; `store` is the SQLite handle composition opened.
 /// Shared root provides existing workspace state. Local root is carried for
@@ -74,7 +73,6 @@ pub(crate) fn build_context_from_roots(
     roots: &OrbitRuntimeRoots,
     binding: Option<&WorkspaceRuntimeBinding>,
     runtime_config: &ResolvedConfig,
-    _host_lifetime: HostLifetime,
     access: StateAccess,
     task_prefix: Option<&str>,
     store: Store,
@@ -262,18 +260,15 @@ pub(crate) fn build_context_from_roots(
         .snapshot
         .workflow_distributed_completion
         .clone();
-    // Config admitted the PATH entries and output variables; the probe,
-    // PATH mode and CARGO_INCREMENTAL handling are fixed [ORB-22808].
+    // Config admits the PATH entries and output variables; validation always
+    // probes the login shell, prepends PATH entries, and disables incremental
+    // compilation for host-bound output [ORB-22808].
     let validation_env = orbit_exec::ValidationEnvPolicy {
-        login_shell: orbit_exec::VALIDATION_LOGIN_SHELL,
-        interactive: orbit_exec::VALIDATION_INTERACTIVE_PROBE,
         path: runtime_config.snapshot.workflow_validation_env_path.clone(),
         build_output_env: runtime_config
             .snapshot
             .workflow_validation_env_build_output_env
             .clone(),
-        cargo_incremental: orbit_exec::VALIDATION_CARGO_INCREMENTAL,
-        path_mode: orbit_exec::VALIDATION_PATH_MODE,
     };
     let crews = runtime_config.crews.clone();
     let default_crew = runtime_config.default_crew.clone();
@@ -683,32 +678,6 @@ fn stored_checkout_repo_root(
     Ok(registry
         .find_checkout_by_orbit_dir(workspace_root)?
         .map(|checkout| checkout.repo_root))
-}
-
-/// A shared explicit root's compatibility config names only its first
-/// workspace. The selected logical binding is authoritative there; ordinary
-/// checkout roots retain their persisted partition identity.
-pub(super) fn selected_explicit_root_workspace_id<'a>(
-    global_root: &Path,
-    orbit_dir: &Path,
-    binding: Option<&'a WorkspaceRuntimeBinding>,
-) -> Option<&'a str> {
-    binding
-        .filter(|_| is_explicit_data_dir(global_root, orbit_dir))
-        .map(|binding| binding.logical_workspace_id.as_str())
-}
-
-fn is_explicit_data_dir(global_root: &Path, orbit_dir: &Path) -> bool {
-    if global_root == orbit_dir {
-        return true;
-    }
-    match (
-        std::fs::canonicalize(global_root),
-        std::fs::canonicalize(orbit_dir),
-    ) {
-        (Ok(left), Ok(right)) => left == right,
-        _ => false,
-    }
 }
 
 fn workspace_slug(repo_root: &Path) -> String {

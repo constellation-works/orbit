@@ -10,8 +10,8 @@ use std::path::Path;
 
 use crate::OrbitRuntime;
 use crate::app::task;
-use crate::bootstrap::browser_kit::{KIT_HOME_RELATIVE, KitLayout, WORKER_ENV_NAMES};
 use orbit_common::Env;
+use orbit_exec::browser_kit::{KIT_HOME_RELATIVE, KitLayout, WORKER_ENV_NAMES};
 use orbit_types::task::BROWSER_KIT_INSTALL_COMMAND;
 
 use super::command::Probe;

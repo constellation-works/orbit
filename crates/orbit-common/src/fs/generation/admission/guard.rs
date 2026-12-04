@@ -5,15 +5,15 @@ use fs2::FileExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
-use super::super::identity::{Access, CompatibilityIdentity};
-use super::super::image::{process_digest, remember_process_digest};
-use super::super::paths::validated_generation_root;
-use super::super::records::{Record, read_generation};
-use super::super::refusal::{self, switch_pending};
-use super::super::registry::{
+use super::lock::quiesce_bound;
+use crate::fs::generation::identity::{Access, CompatibilityIdentity};
+use crate::fs::generation::image::{process_digest, remember_process_digest};
+use crate::fs::generation::paths::validated_generation_root;
+use crate::fs::generation::records::{Record, read_generation};
+use crate::fs::generation::refusal::{self, switch_pending};
+use crate::fs::generation::registry::{
     self, ParticipantRecord, ParticipantRole, PendingSwitch, Registration, pending_switch,
 };
-use super::lock::quiesce_bound;
 use crate::{OrbitError, UpgradeAdmissionRefusalKind};
 
 static PARTICIPATION: OnceLock<Participation> = OnceLock::new();
@@ -33,7 +33,7 @@ pub struct GenerationGuard {
 }
 
 impl GenerationGuard {
-    pub(in super::super) fn holding(record: Record, joined_foreign: bool) -> Self {
+    pub(in crate::fs::generation) fn holding(record: Record, joined_foreign: bool) -> Self {
         Self {
             hold: Arc::new(Hold {
                 registration: None,
@@ -44,7 +44,7 @@ impl GenerationGuard {
         }
     }
 
-    pub(in super::super) fn registered(
+    pub(in crate::fs::generation) fn registered(
         mut self,
         root: &Path,
         participant: &Participant<'_>,
@@ -362,7 +362,7 @@ fn live_joined_authorities() -> Vec<(PathBuf, CompatibilityIdentity)> {
 /// has, which is how the updater proves that nothing else holds the
 /// generation before re-pinning it; the new image queues behind the updater
 /// and joins what it pinned.
-pub(in super::super) fn refresh_requested_for_this_process(
+pub(in crate::fs::generation) fn refresh_requested_for_this_process(
     env: &crate::Env,
     capability: Option<&str>,
 ) -> bool {

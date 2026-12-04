@@ -455,6 +455,74 @@ fn the_owner_clock_resumes_waiting_landings_but_dry_runs_do_not() {
     );
 }
 
+/// A held landing whose stop was recorded waits behind its typed gate and
+/// backoff. One whose stop could not be recorded leaves the attempt dispatched
+/// behind a terminal job: no gate or backoff applies, and the owner's outbox
+/// reopens the handoff on its next pass instead. Neither merges the candidate.
+fn a_terminal_landing_job_without_a_recorded_stop_reopens_through_the_outbox() {
+    let recorded = WaitingOwner::new();
+    recorded.phase("transient_status");
+    let stopped = recorded.stop(LandingWaitGate::ForgeObservationUnavailable);
+    assert!(
+        recorded.dispatch(stopped.updated_at).is_empty(),
+        "a recorded stop waits for its backoff and a cleared gate"
+    );
+    assert_eq!(recorded.attempt(), stopped, "the stopped attempt is kept");
+
+    let unrecorded = WaitingOwner::new();
+    unrecorded.phase("transient_status");
+    let open = unrecorded.attempt();
+    assert_eq!(open.state, LandingAttemptState::Dispatched);
+    let run = open
+        .job_run_id
+        .clone()
+        .expect("the landing job was submitted");
+    // The job ends without its stop ever reaching the owner's store.
+    unrecorded
+        .owner
+        .finish_landing_worker(&run, JobRunState::Cancelled);
+    assert_eq!(
+        unrecorded.attempt().state,
+        LandingAttemptState::Dispatched,
+        "no stop was recorded for the terminal job"
+    );
+    assert!(
+        unrecorded.attempt().evidence.is_none(),
+        "no typed waiting gate exists to probe"
+    );
+
+    let reopened = unrecorded.dispatch(open.updated_at);
+    assert_eq!(reopened.len(), 1, "the outbox reopens the handoff at once");
+    assert_eq!(reopened[0].handoff_id, unrecorded.handoff);
+    assert_eq!(reopened[0].attempt, 2);
+    assert!(reopened[0].submitted);
+    let runtime = &unrecorded.owner.pair.wire.owner;
+    let archived = landing::landing_attempt_record(runtime, &unrecorded.handoff, 1)
+        .unwrap()
+        .expect("the terminal attempt is archived");
+    assert_eq!(archived.state, LandingAttemptState::Stopped);
+    assert!(
+        archived
+            .evidence
+            .as_deref()
+            .is_some_and(|evidence| evidence.contains("retained for guarded recovery")),
+        "{archived:?}"
+    );
+    let history = task::get_task_history(runtime, &unrecorded.task).unwrap();
+    assert!(
+        history
+            .iter()
+            .all(|entry| entry.event != "landing_retry_reserved"),
+        "the outbox route reserves no waiting-gate retry"
+    );
+    for fixture in [&recorded, &unrecorded] {
+        assert!(
+            !fixture.forge.join("merged").exists(),
+            "the held attempt merged nothing"
+        );
+    }
+}
+
 /// Two owner handoffs accepted and approved for two backlog tasks, each with a
 /// `Pending` landing start request. Returns the owner and each handoff's
 /// `(claim_id, handoff_id)`.
@@ -689,5 +757,6 @@ crate::scenario_table!(
     waiting_gates_resume_and_land_the_same_handoff,
     waiting_retries_are_bounded_and_candidate_stops_stay_parked,
     the_owner_clock_resumes_waiting_landings_but_dry_runs_do_not,
+    a_terminal_landing_job_without_a_recorded_stop_reopens_through_the_outbox,
     an_invalidated_pending_landing_does_not_starve_later_landings
 );

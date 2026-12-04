@@ -14,12 +14,13 @@ use super::super::handoff::{
     record_failed_handoff,
 };
 use super::checkpoint::{recorded_workspace_matches, recovery_run_id};
-use super::divergence::{commit_sha, remote_branch_sha};
+use super::divergence::remote_branch_sha;
 use super::rebase::prepare_pr_handoff_inner;
 use super::rebase_recovery::{RecoveredRewrite, ensure_clean_for_rewrite, recovered_rewrite};
 use crate::context::{
     RebaseRecoveryAttemptScope, Recovery, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
 };
+use crate::executor::automation::vcs::git::commit_sha;
 
 const PREPARE: &str = "prepare_branch";
 const REFRESH: &str = "sync_base_preparation";

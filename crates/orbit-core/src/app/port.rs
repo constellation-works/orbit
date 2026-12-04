@@ -5,6 +5,8 @@
 //! under its port name and asserts at compile time that it satisfies the trait.
 
 use orbit_engine::WorktreeGcResult;
+use orbit_types::workflow::handoff::LandingRetryRequest;
+use serde_json::Value;
 
 use crate::app::automation::{
     AutomationAutoTaskPort, AutomationBoardPort, AutomationNoticePort, AutomationResidentPort,
@@ -12,7 +14,7 @@ use crate::app::automation::{
 };
 use crate::app::crew_memory::CrewMemoryExperimentPort;
 use crate::app::notice::NoticeResidentPort;
-use crate::app::resident::ResidentRoutineStatusPort;
+use crate::app::resident::{ResidentActionTicket, ResidentRoutineStatusPort};
 use crate::app::review::{
     ReviewCandidateSizePort, ReviewDistributedPort, ReviewLandingDispatchPort,
 };
@@ -21,9 +23,10 @@ use crate::app::run::{
     JobDrainPort, JobExperimentPort, JobGcPort, JobPullSettlementPort, ReviewAdmissionHook,
 };
 use crate::app::task::{
-    TaskAutomationPort, TaskCodebasePort, TaskDistributedPort, TaskEvolutionPort,
-    TaskExperimentPort, TaskNoticePort, TaskPluginApplyPort, TaskResidentPort, TaskReviewPort,
-    TaskSweepFilingPort, TaskWorkspaceAutoPort,
+    TaskAgentPort, TaskAutomationPort, TaskCodebasePort, TaskCrewPoolPort, TaskDispatchPort,
+    TaskDistributedPort, TaskEvolutionPort, TaskExperimentPort, TaskNoticePort,
+    TaskPluginApplyPort, TaskPublicationPort, TaskResidentPort, TaskResidentTicket, TaskReviewPort,
+    TaskRiskinessEstimator, TaskRunReadPort, TaskSweepFilingPort, TaskWorkspaceAutoPort,
 };
 use crate::app::{codebase, gc};
 use crate::application::tag_instructions::TagInstructionExperimentPort;
@@ -33,6 +36,7 @@ use crate::unit::distributed::{
 use crate::unit::landing;
 use crate::{OrbitError, OrbitRuntime};
 
+pub(crate) use super::agent::TaskPort as TaskAgent;
 pub(crate) use super::auto_task::{
     AutomationPort as AutomationAutoTask, DistributedPort as DistributedAutoTask,
     JobPort as JobAutoTask,
@@ -87,25 +91,33 @@ const _: () = {
 };
 
 const _: () = {
+    const fn binds_task_agent<T: TaskAgentPort>() {}
     const fn binds_task_automation<T: TaskAutomationPort>() {}
     const fn binds_task_distributed<T: TaskDistributedPort>() {}
     const fn binds_task_evolution<T: TaskEvolutionPort>() {}
-    const fn binds_task_job<T: crate::app::task::TaskJobPort>() {}
+    const fn binds_task_crew_pool<T: TaskCrewPoolPort>() {}
+    const fn binds_task_dispatch<T: TaskDispatchPort>() {}
     const fn binds_task_notice<T: TaskNoticePort>() {}
     const fn binds_task_plugin_apply<T: TaskPluginApplyPort>() {}
+    const fn binds_task_publication<T: TaskPublicationPort>() {}
     const fn binds_task_resident<T: TaskResidentPort>() {}
     const fn binds_task_review<T: TaskReviewPort>() {}
+    const fn binds_task_run_read<T: TaskRunReadPort>() {}
     const fn binds_task_sweep_filing<T: TaskSweepFilingPort>() {}
     const fn binds_task_workspace_auto<T: TaskWorkspaceAutoPort>() {}
 
+    binds_task_agent::<TaskAgent<'_>>();
     binds_task_automation::<TaskAutomation<'_>>();
     binds_task_distributed::<TaskDistributed<'_>>();
     binds_task_evolution::<TaskEvolution<'_>>();
-    binds_task_job::<TaskJob<'_>>();
+    binds_task_crew_pool::<TaskJob<'_>>();
+    binds_task_dispatch::<TaskJob<'_>>();
     binds_task_notice::<TaskNotice<'_>>();
     binds_task_plugin_apply::<TaskPluginApply<'_>>();
+    binds_task_publication::<TaskJob<'_>>();
     binds_task_resident::<TaskResident<'_>>();
     binds_task_review::<TaskReview<'_>>();
+    binds_task_run_read::<TaskJob<'_>>();
     binds_task_sweep_filing::<TaskSweepFiling<'_>>();
     binds_task_workspace_auto::<TaskWorkspaceAuto<'_>>();
 };
@@ -167,6 +179,14 @@ const _: for<'a> fn(&'a TaskCodebase<'a>) -> &'a dyn TaskCodebasePort = |port| p
 
 const _: for<'a> fn(&'a ReviewCandidateSize<'a>) -> &'a dyn ReviewCandidateSizePort = |port| port;
 
+/// `task`'s dashboard reads hold the riskiness model a caller lends as
+/// [`TaskRiskinessEstimator`]; `app::codebase` builds it.
+const _: fn(&codebase::TaskRiskinessModel) -> &dyn TaskRiskinessEstimator = |model| model;
+
+/// A tool call carries `resident`'s ledger ticket as `task`'s
+/// [`TaskResidentTicket`].
+const _: fn(&ResidentActionTicket) -> &dyn TaskResidentTicket = |ticket| ticket;
+
 impl ResidentRoutineStatusPort for ResidentRoutineStatus<'_> {
     fn disabled_resident_cycle_routine_name(&self) -> Option<String> {
         self.disabled_cycle_routine_name()
@@ -180,6 +200,20 @@ impl ResidentRoutineStatusPort for ResidentRoutineStatus<'_> {
 impl ReviewLandingDispatchPort for ReviewLandingDispatch<'_> {
     fn dispatch_recorded_landing_authority(&self) {
         landing::dispatch_recorded_authority(self.0);
+    }
+
+    fn retry_handoff_as_operator(
+        &self,
+        owner_workspace_id: &str,
+        request: &LandingRetryRequest,
+        actor: &str,
+    ) -> Result<(Value, String), OrbitError> {
+        let dispatch =
+            landing::retry_handoff_as_operator(self.0, owner_workspace_id, request, actor)?;
+        let response = serde_json::to_value(&dispatch).map_err(
+            super::tool_fields::serialize_error("serialize landing retry"),
+        )?;
+        Ok((response, dispatch.task_id))
     }
 }
 

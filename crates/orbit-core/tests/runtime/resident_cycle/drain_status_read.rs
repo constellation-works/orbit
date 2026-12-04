@@ -733,6 +733,8 @@ fn denied_workflow_auto_without_mode_records_action_mode_and_liveness() {
             "action": "auto",
             "mode": null,
             "resident_cycle_liveness": true,
+            "denial_correlation_version": 1,
+            "authorization_refusal": true,
         }),
         "{arguments}"
     );
@@ -743,6 +745,78 @@ fn denied_workflow_auto_without_mode_records_action_mode_and_liveness() {
     let error = rows[0].error_message.as_deref().unwrap_or("");
     assert!(!error.contains(SECRET), "{error}");
     assert!(!error.contains(FREE_TEXT), "{error}");
+}
+
+/// A denial's liveness is read from the env the call was dispatched with, not
+/// the runtime's own. Only the explicit env names the live cycle, and the
+/// refusal (a retired plugin callback credential in that env) is raised
+/// before the registered tool runs, so the row's liveness is the dispatch's own
+/// answer (ORB-31669).
+#[test]
+fn denial_liveness_is_read_from_the_dispatching_env_not_the_runtime_env() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::drain_status_read::denial_liveness_is_read_from_the_dispatching_env_not_the_runtime_env",
+    ) {
+        return;
+    }
+    let fx = fixture();
+    let workspace = fx.runtime.workspace_id().unwrap();
+    let watched = fx.task("Watched");
+    let mandate = fx.mandate(&watched);
+    let run = fx.cycle_run(&mandate, "resident-denial-liveness-dispatching-env");
+    fx.begin_cycle(&run, Utc::now());
+
+    // The runtime was composed without the managed-run marker. Only this env
+    // names the live cycle, and the retired token makes the callback refusal.
+    let dispatching = orbit_common::Env::from_vars([
+        ("ORBIT_MANAGED_RUN_CONTEXT", "1"),
+        ("ORBIT_RUN_ID", run.as_str()),
+        ("ORBIT_PLUGIN_CALLBACK", "retired-token"),
+    ]);
+    let (tool, input) = orbit_types::tool::tool_family_call(
+        "orbit.workflow",
+        json!({"action": "auto", "workspace": workspace}),
+    );
+    let error = fx
+        .runtime
+        .execute_tool_command_dispatch_with_session_context_and_env(
+            &dispatching,
+            orbit_core::adapter::command::ToolCommandCall {
+                name: &tool,
+                input,
+                agent_override: None,
+                model_override: None,
+                entry_point: ToolEntryPoint::Cli,
+                session_context: ToolSessionContext {
+                    transport: Some(McpTransport::Local),
+                    ..Default::default()
+                },
+            },
+        )
+        .expect_err("a retired callback credential is refused");
+    assert!(
+        error.to_string().contains("retired callback credential"),
+        "{error}"
+    );
+
+    let rows = orbit_core::app::audit::list_audit_events(
+        &fx.runtime,
+        None,
+        Some("orbit.workflow.auto".to_string()),
+        Some(orbit_types::telemetry::AuditEventStatus::Denied),
+        None,
+        10,
+    )
+    .expect("denial audit rows");
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    let arguments: Value =
+        serde_json::from_str(rows[0].arguments_json.as_deref().expect("arguments_json"))
+            .expect("arguments json");
+    assert_eq!(
+        arguments["resident_cycle_liveness"],
+        json!(true),
+        "liveness must come from the dispatching env: {arguments}"
+    );
 }
 
 #[test]

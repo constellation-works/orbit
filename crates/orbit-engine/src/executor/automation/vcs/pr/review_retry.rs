@@ -5,13 +5,13 @@ use std::time::Duration;
 
 use super::super::checks::rerun_diagnostic::CiRerunDiagnostic;
 use super::super::remote_probe::fixed_wait;
-use super::answers::PullRequestStatus;
 use super::auto_fix::{
     AutoFix, AutoFixPull, CiRerunRecovery, defer_throttled_read, owed_read_wait, recover_ci_rerun,
 };
 use crate::context::{
     HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment as ProcessEnvironment,
 };
+use crate::executor::automation::vcs::pr_answers::answers::PullRequestStatus;
 
 pub(in crate::executor::automation::vcs) enum ReviewCiRetryStep {
     Observe,

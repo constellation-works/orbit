@@ -63,7 +63,7 @@ Two earlier designs already point here. [Orbit core](../orbit-core/1_overview.md
 
 - **Surface.** Code that parses input, calls one operation and renders the result: `orbit-cli`, `orbit-web`, and the MCP transport with its host in the CLI.
 - **Core handle (`Core`).** The opaque value a surface holds for one opened workspace. It has no public method and no public field. It is built by composition and passed to `exec`.
-- **App.** One unit of `orbit-core` for one subject a user can name (`task`, `run`, `plugin`, `notice`). It holds that subject's `Command`, `Outcome` and `Error`, one `exec`, its flows and its rules. This is STD-02 §R45, and the template's `app/<subject>/`.
+- **App.** One unit of `orbit-core` for one subject a user can name (`task`, `run`, `plugin`, `notice`). It defines that subject's `Command`, `Outcome` and public `exec`, along with its flows and rules. The public entry returns shared `orbit_core::Error`; its private `App::Error` may be app-specific and is converted by the `app/exec` chokepoint. This is STD-02 §R45, and the template's `app/<subject>/`.
 - **`exec`.** The one entry point of an app. It authorizes the command, wraps a mutating command in the audit guard, runs it, and returns the outcome. Every surface and every adapter ends here.
 - **Runtime.** The `orbit-runtime` crate: four layers, `Base`, `Stored`, `Host` and `Run`, each adding a capability to the one below. It holds mechanisms and no subject's operation, and only `orbit-core` uses it.
 - **Layer.** One struct of the runtime. A flow takes the lowest layer it needs and cannot reach above it.

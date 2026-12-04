@@ -22,7 +22,7 @@ use super::super::super::baseline::{cached_base_check, known_red};
 use super::super::super::required::command::{VALIDATION_TIMEOUT_MS, run_required_command};
 use super::super::claim::failure_identities;
 #[cfg(unix)]
-use super::super::claim::{BaseFailureVerdict, BaseReplay, ReplayBudget, verify_base_failure};
+use crate::review_gate::{BaseFailureVerdict, BaseReplay, ReplayBudget, verify_base_failure};
 #[cfg(unix)]
 use crate::test_support::impl_test_host;
 
@@ -570,6 +570,18 @@ fn a_candidate_only_failure_yields_base_passes_and_completed_result_is_cached() 
             Some("unknown failure"),
             "reproduced",
         ),
+        (
+            "complete-truncated-diagnostic",
+            "error: release archive is truncated",
+            Some("error: release archive is truncated"),
+            "reproduced",
+        ),
+        (
+            "output-omission-marker",
+            "[stderr truncated: 120 bytes omitted]",
+            Some("[stderr truncated: 120 bytes omitted]"),
+            "inconclusive",
+        ),
     ] {
         let root = tempfile::tempdir_in(canonical_temp_dir()).unwrap();
         let repo = root.path().join("repo");
@@ -634,12 +646,18 @@ fn a_candidate_only_failure_yields_base_passes_and_completed_result_is_cached() 
                     },
                     "{case}"
                 ),
-                "inconclusive" => assert!(
-                    matches!(&check.verdict, BaseFailureVerdict::Inconclusive(reason)
-                    if reason.contains("failure identities are missing")),
-                    "{case}: {:?}",
-                    check.verdict
-                ),
+                "inconclusive" => {
+                    assert!(
+                        matches!(&check.verdict, BaseFailureVerdict::Inconclusive(reason)
+                        if reason.contains("failure identities are missing")),
+                        "{case}: {:?}",
+                        check.verdict
+                    );
+                    if case == "output-omission-marker" {
+                        assert!(check.candidate_log["diagnostic_fingerprint"].is_null());
+                        assert!(check.base_log["diagnostic_fingerprint"].is_null());
+                    }
+                }
                 "reproduced" => {
                     let BaseFailureVerdict::Reproduced { failures } = &check.verdict else {
                         panic!("{case}: {:?}", check.verdict);
@@ -656,6 +674,12 @@ fn a_candidate_only_failure_yields_base_passes_and_completed_result_is_cached() 
                         check.candidate_log["diagnostic_fingerprint"],
                         check.base_log["diagnostic_fingerprint"]
                     );
+                    if case == "complete-truncated-diagnostic" {
+                        assert_eq!(
+                            check.candidate_log["exit_code"], check.base_log["exit_code"],
+                            "the identity-less diagnostic reproduces at equal exit status"
+                        );
+                    }
                 }
                 "contradicted" => assert!(
                     matches!(check.verdict, BaseFailureVerdict::Contradicted(_)),
@@ -1077,6 +1101,94 @@ fn lint_base_replays_confirm_only_the_same_warning() {
             assert!(
                 baseline.is_none_or(|baseline| !baseline.reproduces(&run)),
                 "{case}: delivery never reads it as a red base"
+            );
+        }
+    }
+}
+
+// Compare real command captures and the cached base, including guard output
+// that varies independently of the failing index check.
+#[test]
+#[cfg(unix)]
+fn named_guard_failure_requires_matching_complete_diagnostics() {
+    for (case, extra, detail, reproduced) in [
+        ("same", "", "docs/design/FEATURES.md", true),
+        (
+            "extra",
+            "ci-guardrails: FAILED other.sh (exit 1)",
+            "docs/design/FEATURES.md",
+            false,
+        ),
+        ("different", "", "docs/INDEX.md", false),
+        (
+            "truncated",
+            "[stderr truncated: bytes omitted]",
+            "docs/design/FEATURES.md",
+            false,
+        ),
+        ("missing", "", "", false),
+    ] {
+        let root = tempfile::tempdir_in(canonical_temp_dir()).unwrap();
+        let repo = root.path().join("repo");
+        fs::create_dir_all(&repo).unwrap();
+        git_ok(&repo, &["init", "-q", "-b", "main"]);
+        fs::write(repo.join("Makefile"), "ci-guards:\n\t@./check.sh\n").unwrap();
+        let script = format!(
+            r##"#!/bin/sh
+if [ -f candidate.txt ]; then
+  echo 'checked 42 changed files'
+  echo 'ci-guardrails: other.sh 0.432 s' >&2
+  detail='{detail}'
+  extra='{extra}'
+else
+  echo 'checked 3 changed files'
+  echo 'ci-guardrails: other.sh 0.111 s' >&2
+  detail='docs/design/FEATURES.md'
+  extra=''
+fi
+if [ -n "$detail" ]; then
+  echo "error: $detail is stale; run scripts/generate-doc-indexes.sh" >&2
+fi
+echo 'ci-guardrails: generate-doc-indexes.sh 1.234 s' >&2
+echo 'ci-guardrails: FAILED generate-doc-indexes.sh (exit 1)' >&2
+[ -z "$extra" ] || echo "$extra" >&2
+echo 'ci-guardrails-phase: guard-pool wall_seconds=12 exit=1' >&2
+echo 'ci-guardrails-phase: repository-guards wall_seconds=13 exit=1' >&2
+exit 1
+"##
+        );
+        fs::write(repo.join("check.sh"), script).unwrap();
+        fs::set_permissions(repo.join("check.sh"), fs::Permissions::from_mode(0o755)).unwrap();
+        git_ok(&repo, &["add", "Makefile", "check.sh"]);
+        git_ok(&repo, &["commit", "-q", "-m", "base"]);
+        let base = String::from_utf8(
+            crate::git_test_support::command()
+                .args(["rev-parse", "HEAD"])
+                .current_dir(&repo)
+                .output()
+                .unwrap()
+                .stdout,
+        )
+        .unwrap();
+        fs::write(repo.join("candidate.txt"), "candidate\n").unwrap();
+        git_ok(&repo, &["add", "candidate.txt"]);
+        git_ok(&repo, &["commit", "-q", "-m", "candidate"]);
+        for _ in 0..2 {
+            let check = verify_base_failure(
+                &Host,
+                &repo,
+                base.trim(),
+                "make ci-guards",
+                &[],
+                "jrun-guard-fixture",
+                ReplayBudget::new(COMPARISON_WINDOW),
+            )
+            .unwrap();
+            assert_eq!(
+                matches!(check.verdict, BaseFailureVerdict::Reproduced { .. }),
+                reproduced,
+                "{case}: {:?}",
+                check.verdict
             );
         }
     }

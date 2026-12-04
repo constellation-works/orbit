@@ -11,12 +11,12 @@ use serde_json::{Value, json};
 use super::super::completion_hold::{
     ChangedPaths, evaluate_completion_hold, record_landing_completion_hold,
 };
-use super::super::pr::diagnostics;
-use super::super::pr::{PrMergeState, PullRequestStatus};
 use super::run::LandingPass;
 use crate::context::{
     HandoffLandingStep, HandoffLandingUpdate, HostEnvironment, ReviewGate, RunLifecycle,
 };
+use crate::executor::automation::vcs::pr_answers::answers::PullRequestStatus;
+use crate::executor::automation::vcs::pr_answers::{PrMergeState, diagnostics};
 
 pub(super) fn record<H: ReviewGate + ?Sized>(
     host: &H,
@@ -137,7 +137,9 @@ pub(super) fn hold_pr<H: ReviewGate + ?Sized>(
                 if matches!(
                     context.candidate.delivery,
                     HandoffDelivery::PullRequest { .. }
-                ) && observation.get("transport_retry_exhausted").is_some() =>
+                ) && (observation.get("transport_retry_exhausted").is_some()
+                    || observation.get("quota_exhausted").is_some()
+                    || observation.get("task_boundary_busy").is_some()) =>
             {
                 Some(LandingWaitGate::ForgeObservationUnavailable)
             }

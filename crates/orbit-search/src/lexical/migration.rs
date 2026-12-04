@@ -219,13 +219,6 @@ fn migrate_legacy_task_fts(conn: &Connection) -> Result<(), OrbitError> {
     Ok(())
 }
 
-pub(crate) fn translate_corpus_fts_sql_error(
-    _conn: &Connection,
-    error: rusqlite::Error,
-) -> OrbitError {
-    store_error(error)
-}
-
 /// True when `corpus_fts` still carries the chunk metadata and text itself,
 /// i.e. it predates the external-content layout over `chunks`.
 fn corpus_fts_has_inline_columns(conn: &Connection) -> Result<bool, OrbitError> {
@@ -257,6 +250,6 @@ fn legacy_task_fts_table() -> &'static str {
     concat!("tasks", "_fts")
 }
 
-fn store_error(error: rusqlite::Error) -> OrbitError {
+pub(super) fn store_error(error: rusqlite::Error) -> OrbitError {
     orbit_common::storage::sqlite::sqlite_store_error(error)
 }

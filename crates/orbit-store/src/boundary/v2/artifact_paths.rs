@@ -12,4 +12,5 @@ pub(crate) fn resolve_v2_artifact_file_path(
         &bundle_dir.join(TASK_ARTIFACTS_DIR_NAME),
         blob,
     )
+    .map_err(Into::into)
 }

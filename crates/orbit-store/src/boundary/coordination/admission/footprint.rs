@@ -8,6 +8,18 @@ use super::canonical_footprint;
 use crate::contract::*;
 
 impl TaskCommitBoundary {
+    pub(crate) fn is_no_diff_claim(&self, task_id: &str) -> Result<bool, OrbitError> {
+        if validate_orb_task_id(task_id).is_err() {
+            return Ok(false);
+        }
+        let holder = match self.bundle_store.read_envelope_if_settled(task_id) {
+            Ok(holder) => holder,
+            Err(OrbitError::NotFound { .. }) => None,
+            Err(error) => return Err(error),
+        };
+        Ok(holder.is_some_and(|task| is_no_diff_expected(&task.tags)))
+    }
+
     pub(crate) fn guard_ordinary_footprint(
         &self,
         status: TaskStatus,
@@ -30,16 +42,7 @@ impl TaskCommitBoundary {
         let canonical = canonical_footprint(files, &checkout.repo_root)?;
         let mut protecting = Vec::new();
         for claim in &claims {
-            let holder = if validate_orb_task_id(&claim.task_id).is_ok() {
-                match self.bundle_store.read_envelope_if_settled(&claim.task_id) {
-                    Ok(holder) => holder,
-                    Err(OrbitError::NotFound { .. }) => None,
-                    Err(error) => return Err(error),
-                }
-            } else {
-                None
-            };
-            if !holder.is_some_and(|task| is_no_diff_expected(&task.tags)) {
+            if !self.is_no_diff_claim(&claim.task_id)? {
                 protecting.push(claim);
             }
         }

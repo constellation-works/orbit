@@ -1830,7 +1830,7 @@
       },
       {
         "name": "id",
-        "description": "update: Friction ID (FYYYY-MM-NNN).",
+        "description": "update: Friction ID: FR-NNNN, <workspace>:FYYYY-MM-NNN, or FYYYY-MM-NNN in this workspace.",
         "param_type": "string",
         "required": false
       },
