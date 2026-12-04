@@ -8,7 +8,7 @@ import { humanCrewFor, scheduleFeedbackExpiry } from './task-crew.js';
 import * as taskShared from './task-shared.js';
 import { approvalDecision } from './task-decision.js';
 import { selectTask, stopRowInteraction } from './task-nav.js';
-import { APPROVE_STATUSES, PULL_REQUEST_LINK_STATUSES, SHIP_STATUSES, handoffApproval, postShip, readReviewClaim, reviewApprovalInFlight } from './task-actions.js';
+import { APPROVE_STATUSES, PULL_REQUEST_LINK_STATUSES, SHIP_STATUSES, handoffApproval, postShip, holdReviewApproval, readReviewClaim } from './task-actions.js';
 
 // Row shortcuts (Approve on proposed or review tasks, Ship on backlog): the
 // pending or failed state of each, keyed by workspace-scoped task identity, so a refresh repaints it.
@@ -224,7 +224,12 @@ async function runQuickAction(task, kind, context) {
   if (!canRunQuickAction(task)) return;
   if (quickActionState.get(dispatchKey)?.kind === "pending") return;
   if (kind === "ship" && taskState.shipInFlightTaskIds.has(dispatchKey)) return;
-  if (kind === "approve" && task.status === "review" && reviewApprovalInFlight(task, visit)) return;
+  // The detail's Approve shares this guard; hold it until the approval settles.
+  let releaseApproval = null;
+  if (kind === "approve" && task.status === "review") {
+    releaseApproval = holdReviewApproval(task, visit);
+    if (!releaseApproval) return;
+  }
   quickActionState.set(dispatchKey, { kind: "pending", text: kind });
   if (kind === "ship") taskState.shipInFlightTaskIds.add(dispatchKey);
   rerender(context);
@@ -239,7 +244,7 @@ async function runQuickAction(task, kind, context) {
       let claimed = null;
       if (task.status === "review") {
         // As in the detail panel, an unreadable claim leaves the owner to decide.
-        claimed = await readReviewClaim(task, visit);
+        claimed = await readReviewClaim(task);
         if (!visit.isCurrent()) return;
         if (claimed?.refusal) throw new Error(claimed.refusal);
       }
@@ -263,5 +268,7 @@ async function runQuickAction(task, kind, context) {
       : `${kind} failed: ${error.message || String(error)}${remedy}`, at: Date.now() });
     rerender(context);
     scheduleFeedbackExpiry(quickActionState, dispatchKey, context, QUICK_ACTION_ERROR_MS);
+  } finally {
+    if (releaseApproval) releaseApproval();
   }
 }
