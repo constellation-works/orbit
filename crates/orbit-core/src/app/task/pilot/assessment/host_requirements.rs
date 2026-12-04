@@ -566,7 +566,22 @@ fn mentions_deployed_build_as_subject(tokens: &[String]) -> bool {
 
 fn clause_requires_owner_host(clause: &str) -> bool {
     let tokens = tokenize_owner_prose(clause);
-    let positions = owner_host_positions(&tokens);
+    // The object of a test's assertion describes product behavior, not where
+    // the test itself must execute. Retain any host named before that object.
+    let assertion = tokens
+        .iter()
+        .position(|token| token == "that")
+        .filter(|&index| {
+            has_any_token(&tokens[..index], &["test", "tests"])
+                && has_any_token(
+                    &tokens[..index],
+                    &["verify", "verifies", "check", "checks", "assert", "asserts"],
+                )
+        });
+    let positions: Vec<_> = owner_host_positions(&tokens)
+        .into_iter()
+        .filter(|pos| assertion.is_none_or(|start| *pos < start))
+        .collect();
     if positions.is_empty() {
         return false;
     }
