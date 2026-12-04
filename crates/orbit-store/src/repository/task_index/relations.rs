@@ -17,7 +17,6 @@ use super::allocator::{
 use super::partition_id::validate_partition_id;
 use super::queries::workspace_by_id;
 use super::store::TaskRegistryStore;
-use super::util::{parse_relation_type_name, relation_type_name};
 use crate::contract::DanglingRelationTarget;
 
 // Keep each walk below SQLite's older 999-variable limit. The seed set can
@@ -560,4 +559,33 @@ fn unknown_relation_target(
         ),
     };
     OrbitError::not_found_with_guidance(NotFoundKind::Task, target, guidance)
+}
+
+pub(super) fn relation_type_name(relation_type: TaskRelationType) -> &'static str {
+    match relation_type {
+        TaskRelationType::BlockedBy => "blocked_by",
+        TaskRelationType::ChildOf => "child_of",
+        TaskRelationType::SpawnedFrom => "spawned_from",
+        TaskRelationType::RegressionFrom => "regression_from",
+        TaskRelationType::Supersedes => "supersedes",
+        TaskRelationType::RelatedTo => "related_to",
+        TaskRelationType::CoveredBy => "covered_by",
+        TaskRelationType::Produces => "produces",
+        TaskRelationType::Resolves => "resolves",
+    }
+}
+
+pub(super) fn parse_relation_type_name(raw: &str) -> Result<TaskRelationType, String> {
+    match raw {
+        "blocked_by" => Ok(TaskRelationType::BlockedBy),
+        "child_of" => Ok(TaskRelationType::ChildOf),
+        "spawned_from" => Ok(TaskRelationType::SpawnedFrom),
+        "regression_from" => Ok(TaskRelationType::RegressionFrom),
+        "supersedes" => Ok(TaskRelationType::Supersedes),
+        "related_to" => Ok(TaskRelationType::RelatedTo),
+        "covered_by" => Ok(TaskRelationType::CoveredBy),
+        "produces" => Ok(TaskRelationType::Produces),
+        "resolves" => Ok(TaskRelationType::Resolves),
+        other => Err(format!("unknown task relation type '{other}'")),
+    }
 }

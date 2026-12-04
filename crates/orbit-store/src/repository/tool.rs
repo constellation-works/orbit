@@ -131,11 +131,7 @@ fn tool_from_row(row: &Row<'_>) -> rusqlite::Result<StoredTool> {
 
 fn parse_tool_parameters(raw: &str) -> rusqlite::Result<Vec<orbit_types::tool::ToolParam>> {
     serde_json::from_str(raw).map_err(|error| {
-        rusqlite::Error::FromSqlConversionFailure(
-            raw.len(),
-            rusqlite::types::Type::Text,
-            Box::new(error),
-        )
+        rusqlite::Error::FromSqlConversionFailure(3, rusqlite::types::Type::Text, Box::new(error))
     })
 }
 

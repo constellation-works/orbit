@@ -7,7 +7,6 @@
 //!
 //! `partition_id` derives, validates, and allocates task-store partition ids.
 //! `queries` contains internal SQL helpers and row-to-type mapping.
-//! `util` contains shared path, time and relation helpers used by the registry.
 //! `store` defines `TaskRegistryStore` over the driver handle; the rest of its
 //! implementation is split by concern: `workspaces` (checkout and workspace bindings), `bindings`
 //! (task-bundle bindings), `index` (task index rows and projections) and `allocator`
@@ -35,8 +34,10 @@ mod partition_id;
 mod queries;
 mod relations;
 mod store;
-mod util;
 mod workspaces;
+
+use orbit_common::OrbitError;
+use std::sync::Arc;
 
 pub use crate::contract::{
     AllocatorSeedOutcome, BindWorkspaceParams, DanglingRelationTarget, IndexedTaskRow,
@@ -47,6 +48,62 @@ pub use crate::driver::sqlite::task_index::{task_registry_path, task_workspaces_
 pub(crate) use allocator::parse_orb_task_number;
 pub(crate) use index::{TaskIndexProofRow, TaskIndexSnapshot};
 pub use store::TaskRegistryStore;
+
+struct VersionedConnection<T> {
+    connection: rusqlite::Connection,
+    cached: Option<(String, i64, Arc<T>)>,
+}
+
+/// Retains a partition value on a dedicated connection until another writer commits.
+struct VersionedReader<T> {
+    reader: std::sync::Mutex<Option<VersionedConnection<T>>>,
+}
+
+impl<T> VersionedReader<T> {
+    fn get(
+        &self,
+        db: &crate::driver::sqlite::task_index::TaskIndexDb,
+        partition_id: &str,
+        label: &str,
+        load: impl FnOnce(&rusqlite::Connection) -> Result<Arc<T>, OrbitError>,
+        hit: impl FnOnce(),
+    ) -> Result<Arc<T>, OrbitError> {
+        let mut guard = orbit_common::fs::lock_wait::mutex(&self.reader)
+            .map_err(|error| OrbitError::Store(format!("{label} mutex poisoned: {error}")))?;
+        if guard.is_none() {
+            *guard = Some(VersionedConnection {
+                connection: db.open_reader()?,
+                cached: None,
+            });
+        }
+        let reader = guard
+            .as_mut()
+            .ok_or_else(|| OrbitError::Store(format!("{label} reader missing after open")))?;
+        // Sample before loading: a concurrent commit invalidates the next read.
+        let version = reader
+            .connection
+            .query_row("PRAGMA data_version", [], |row| row.get::<_, i64>(0))
+            .map_err(orbit_common::storage::sqlite::sqlite_store_error)?;
+        if let Some((partition, cached_version, value)) = &reader.cached
+            && partition == partition_id
+            && *cached_version == version
+        {
+            hit();
+            return Ok(Arc::clone(value));
+        }
+        let value = load(&reader.connection)?;
+        reader.cached = Some((partition_id.to_string(), version, Arc::clone(&value)));
+        Ok(value)
+    }
+}
+
+impl<T> Default for VersionedReader<T> {
+    fn default() -> Self {
+        Self {
+            reader: std::sync::Mutex::new(None),
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests;
