@@ -196,7 +196,7 @@ env_vars! {
     );
     const ORBIT_ACTIVITY_DIR: orbit_activity_dir = (
         "Colon-separated activity catalog directories loaded ahead of global and workspace catalogs.",
-        "`ORBIT_V2_CATALOG_DIR`, then the normal catalog paths.",
+        "Normal global and workspace activity catalogs.",
     );
     const ORBIT_ACTIVITY_FS_PROFILE: orbit_activity_fs_profile = (
         "Filesystem profile for the current managed activity.",
@@ -563,10 +563,6 @@ env_vars! {
     const ORBIT_UPGRADE_QUIESCE_SECS: orbit_upgrade_quiesce_secs = (
         "Time in seconds for live participants to yield during a breaking upgrade.",
         "120 seconds.",
-    );
-    const ORBIT_V2_CATALOG_DIR: orbit_v2_catalog_dir = (
-        "Legacy activity catalog directory list used when `ORBIT_ACTIVITY_DIR` is missing or not Unicode.",
-        "Normal global and workspace activity catalogs.",
     );
     const ORBIT_V2_JOB_DIR: orbit_v2_job_dir = (
         "Legacy job catalog directory list used when `ORBIT_JOB_DIR` is missing or not Unicode.",
