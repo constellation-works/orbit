@@ -272,7 +272,8 @@ pub(crate) trait TaskJobPort {
 
     /// Why a requeue of `task` must not preserve `run_id`'s published
     /// candidate: the next run's candidate resume would refuse its source
-    /// identity. `None` when nothing is published or the source passes.
+    /// identity or find no authenticated `pr_open`
+    /// checkpoint. `None` when nothing is published or the source passes.
     fn published_requeue_identity_refusal(
         &self,
         task: &Task,

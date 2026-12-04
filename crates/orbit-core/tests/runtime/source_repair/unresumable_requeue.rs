@@ -142,3 +142,57 @@ pub(super) fn candidate_resume_identity_refusals_name_their_predicate() {
     assert_eq!(resumed["source_run_id"], f.source.run_id);
     checkpoint(&f, &run.run_id, 6, "resume_candidate", resumed);
 }
+
+/// [ORB-31682] The ORB-31580 shape: the run pushed, then `pr_open` failed
+/// (a forge rate limit), so no `pr_open` checkpoint exists. Adoption of such
+/// a source needs that checkpoint, so the requeue escalates with a typed
+/// reason instead of admitting a successor that refuses before implementing.
+/// The same run with its authenticated `pr_open` checkpoint is still
+/// preserved (`candidate_resume_identity_refusals_name_their_predicate`,
+/// `published_completion_requeue_adopts_without_reimplementation`).
+pub(super) fn requeue_refuses_a_push_with_no_pr_open_checkpoint() {
+    let mut f = Fixture::new();
+    publication(&mut f);
+    let mut state = f.state.clone();
+    assert!(state.pipeline.get("push").is_some_and(|v| !v.is_null()));
+    assert!(
+        state
+            .pipeline
+            .as_object_mut()
+            .unwrap()
+            .remove("pr_open")
+            .is_some()
+    );
+    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &state).unwrap();
+    let outcome = final_recovery_requeue(&f);
+    let FinalRecoveryOutcome::Escalated {
+        reason: Some(reason),
+    } = &outcome
+    else {
+        panic!("requeue must not admit a successor: {outcome:?}");
+    };
+    assert!(
+        reason.contains(": pr_checkpoint_missing ("),
+        "the refusal names the missing PR checkpoint: {reason}"
+    );
+    let history = task::get_task_history(&f.runtime, &f.task).unwrap();
+    assert!(
+        !history
+            .iter()
+            .any(|entry| entry.event == "published_owner_requeued"),
+        "no publication is preserved for a successor to adopt"
+    );
+    let recorded = history
+        .iter()
+        .filter(|entry| entry.event == "final_recovery_unresumable_publication")
+        .map(|entry| serde_json::from_str::<Value>(entry.note.as_deref().unwrap()).unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        recorded,
+        vec![json!({
+            "source_run_id": f.source.run_id,
+            "step": "requeue",
+            "reason": "pr_checkpoint_missing"
+        })]
+    );
+}

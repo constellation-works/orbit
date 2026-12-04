@@ -735,7 +735,7 @@ pub(super) fn unresumable_publication(
     };
     let diagnosis = format!(
         "{step} refused: run {} published a candidate the next run cannot resume; its \
-         source is not an exact owner-local single-task execution: {reason}",
+         source fails the check candidate resume applies: {reason}",
         request.run_id
     );
     let human_action = format!(

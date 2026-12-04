@@ -147,6 +147,7 @@ use replay::lost_spawn_reply_reconciles_the_reserved_run_after_older_retries;
 use unresumable_requeue::{
     candidate_resume_identity_refusals_name_their_predicate,
     requeue_refuses_a_publication_candidate_resume_would_refuse,
+    requeue_refuses_a_push_with_no_pr_open_checkpoint,
 };
 
 fn cancelled_candidate_requires_explicit_intent_and_continues_same_branch() {
@@ -974,6 +975,7 @@ crate::scenario_table!(
 crate::scenario_table!(
     cancelled_source_repair_scenarios_02,
     requeue_refuses_a_publication_candidate_resume_would_refuse,
+    requeue_refuses_a_push_with_no_pr_open_checkpoint,
     candidate_resume_identity_refusals_name_their_predicate,
     system_crew_redraws_keep_the_preserved_publication_adoptable,
 );
