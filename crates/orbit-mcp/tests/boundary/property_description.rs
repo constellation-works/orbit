@@ -44,6 +44,10 @@ impl McpHost for AbbreviationHost {
                         "Window end (e.g. 24h). Extra details follow.",
                     ),
                     string_param("ie_hint", "Timeout (i.e. 30s). Extra details follow."),
+                    string_param(
+                        "literal_backtick_hint",
+                        "Use ``foo`bar`` as the label. The complete validation details follow separately.",
+                    ),
                 ],
                 builtin: false,
             },
@@ -165,7 +169,7 @@ async fn descriptions_cover_brackets_and_enum_lists() {
 }
 
 #[tokio::test]
-async fn complete_first_clause_with_eg_is_not_replaced_by_generic_pointer() {
+async fn complete_first_sentence_is_not_replaced_by_generic_pointer() {
     let tools = list_advertised_tools(Arc::new(AbbreviationHost)).await;
     let tool = tools
         .iter()
@@ -186,6 +190,7 @@ async fn complete_first_clause_with_eg_is_not_replaced_by_generic_pointer() {
         ("unbracketed_hint", "Status filter, e.g. `task:open`."),
         ("multi_sentence", "Window end (e.g. 24h)."),
         ("ie_hint", "Timeout (i.e. 30s)."),
+        ("literal_backtick_hint", "Use ``foo`bar`` as the label."),
     ];
     for (field, want) in expected {
         let got = properties
