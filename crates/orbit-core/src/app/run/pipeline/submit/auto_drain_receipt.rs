@@ -255,24 +255,13 @@ pub fn auto_drain_submission_receipt(
                 .captured_auto_concurrency(&invoke.run_id)?;
             let run = crate::app::run::show_job_run_observed(rt, &invoke.run_id)?;
             // The Tool receipt keeps no limit field; the lookup only serves
-            // the task-pilot note below, so a catalog failure stays
-            // best-effort and observable instead of failing the admitted
-            // start (STD-02 R31/R32, R29: the fallback says it is one).
-            match recorded_auto_drain_limit(rt, &run) {
-                Ok(limit) => max_active_leaf_runs = limit,
-                Err(error) => {
-                    tracing::warn!(
-                        run_id = %invoke.run_id,
-                        job_id = %run.job_id,
-                        error = %error,
-                        "best-effort recorded drain limit unreadable; using default",
-                    );
-                    limit_warnings.push(format!(
-                        "could not read recorded drain limit for job '{}': {error}; using default {DEFAULT_AUTO_DRAIN_CONCURRENCY}",
-                        run.job_id,
-                    ));
-                }
-            }
+            // the task-pilot note below.
+            max_active_leaf_runs = best_effort_recorded_auto_drain_limit(
+                recorded_auto_drain_limit(rt, &run),
+                &run,
+                &invoke.run_id,
+                &mut limit_warnings,
+            );
             completion = recorded_auto_drain_completion(&run);
             approve_proposed = recorded_auto_drain_flag(&run, "approve_proposed");
         }
@@ -301,24 +290,14 @@ pub fn auto_drain_submission_receipt(
         }
         (AutoDrainSubmissionSource::Pull { .. }, AutoDrainSubmissionProfile::Tool) => {
             // The Pull Tool receipt keeps no limit field and never adds the
-            // local pilot note, so the lookup is best-effort like the Local
-            // Tool path (STD-02 R31/R32).
+            // local pilot note.
             let run = crate::app::run::show_job_run_observed(rt, &invoke.run_id)?;
-            match recorded_auto_drain_limit(rt, &run) {
-                Ok(limit) => max_active_leaf_runs = limit,
-                Err(error) => {
-                    tracing::warn!(
-                        run_id = %invoke.run_id,
-                        job_id = %run.job_id,
-                        error = %error,
-                        "best-effort recorded drain limit unreadable; using default",
-                    );
-                    limit_warnings.push(format!(
-                        "could not read recorded drain limit for job '{}': {error}; using default {DEFAULT_AUTO_DRAIN_CONCURRENCY}",
-                        run.job_id,
-                    ));
-                }
-            }
+            max_active_leaf_runs = best_effort_recorded_auto_drain_limit(
+                recorded_auto_drain_limit(rt, &run),
+                &run,
+                &invoke.run_id,
+                &mut limit_warnings,
+            );
             allowed_crews = recorded_auto_drain_allowed_crews(&run);
         }
     }
@@ -329,9 +308,8 @@ pub fn auto_drain_submission_receipt(
             AutoDrainSubmissionSource::Pull { .. } => SubmissionKind::PullDrain,
         },
     );
-    // The CLI profile records no limit in the receipt, so read the run's own.
-    // Notice-only like the Tool path: a catalog failure stays best-effort
-    // and observable instead of failing the admitted start (STD-02 R31/R32).
+    // The CLI profile records no limit in the receipt, so read the run's own
+    // for the pilot note only.
     let slots = if matches!(
         (source, profile),
         (
@@ -340,22 +318,12 @@ pub fn auto_drain_submission_receipt(
         )
     ) {
         let run = crate::app::run::show_job_run_observed(rt, &invoke.run_id)?;
-        match recorded_auto_drain_limit(rt, &run) {
-            Ok(limit) => limit,
-            Err(error) => {
-                tracing::warn!(
-                    run_id = %invoke.run_id,
-                    job_id = %run.job_id,
-                    error = %error,
-                    "best-effort recorded drain limit unreadable; using default",
-                );
-                limit_warnings.push(format!(
-                    "could not read recorded drain limit for job '{}': {error}; using default {DEFAULT_AUTO_DRAIN_CONCURRENCY}",
-                    run.job_id,
-                ));
-                json!(DEFAULT_AUTO_DRAIN_CONCURRENCY)
-            }
-        }
+        best_effort_recorded_auto_drain_limit(
+            recorded_auto_drain_limit(rt, &run),
+            &run,
+            &invoke.run_id,
+            &mut limit_warnings,
+        )
     } else {
         max_active_leaf_runs.clone()
     };
@@ -410,6 +378,35 @@ fn recorded_auto_drain_limit(rt: &OrbitRuntime, run: &JobRun) -> Result<Value, O
         .and_then(|input| input.get("max_active_leaf_runs"))
         .cloned()
         .unwrap_or_else(|| json!(DEFAULT_AUTO_DRAIN_CONCURRENCY)))
+}
+
+/// Best-effort recorded drain ceiling for the Tool and CLI receipts.
+///
+/// A catalog failure after admission must not fail the admitted start
+/// (STD-02 R31). It stays observable as a trace and a receipt warning, so
+/// the default ceiling is never silent (R29, R32).
+fn best_effort_recorded_auto_drain_limit(
+    lookup: Result<Value, OrbitError>,
+    run: &JobRun,
+    run_id: &str,
+    limit_warnings: &mut Vec<String>,
+) -> Value {
+    match lookup {
+        Ok(limit) => limit,
+        Err(error) => {
+            tracing::warn!(
+                run_id = %run_id,
+                job_id = %run.job_id,
+                error = %error,
+                "best-effort recorded drain limit unreadable; using default",
+            );
+            limit_warnings.push(format!(
+                "could not read recorded drain limit for job '{}': {error}; using default {DEFAULT_AUTO_DRAIN_CONCURRENCY}",
+                run.job_id,
+            ));
+            json!(DEFAULT_AUTO_DRAIN_CONCURRENCY)
+        }
+    }
 }
 
 /// Slots a recorded drain ceiling contributes to the task-pilot-off note.
