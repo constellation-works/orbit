@@ -46,7 +46,7 @@ impl OrbitToolHost for CoreOrbitToolHost {
     ) -> Result<(), OrbitError> {
         use orbit_common::governance::workspace_claim::WorkspaceClaimVerb;
         match action {
-            OrbitBuiltinAction::Drain(verb) => super::drain_tools::prepare_input(verb, input),
+            OrbitBuiltinAction::Drain(verb) => crate::app::drain::prepare_input(verb, input),
             OrbitBuiltinAction::WorkspaceClaim(verb) => match verb {
                 WorkspaceClaimVerb::Acquire
                 | WorkspaceClaimVerb::Release

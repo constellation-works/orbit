@@ -5,8 +5,7 @@ repo_root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$repo_root"
 
 targets=(
-  "crates/orbit-core/src/adapter/tool_host/task"
-  "crates/orbit-core/src/adapter/tool_host/friction_tools.rs"
+  "crates/orbit-core/src/adapter/tool_host/dispatch.rs"
   "crates/orbit-core/src/app/friction"
   "crates/orbit-core/src/app/task"
   "crates/orbit-tools/src/builtin/orbit/task"
