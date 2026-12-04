@@ -1713,6 +1713,12 @@ for kit_app in host doctor; do
   fi
 done
 
+# Skill owns discovery flows; bootstrap may call the skill app, never the reverse.
+if ! super_chains_into "$core_src" "app/skill" 'crate::bootstrap' named-path; then
+  echo "orbit-core app::skill must not depend on bootstrap"
+  fail=1
+fi
+
 # These moved application subjects still reach adapters or the joiners only
 # through application-owned ports.
 for moved_subject in app/gc app/review app/automation unit/landing unit/managed_asset unit/sweep_filing unit/backlog_forecast unit/workspace_auto unit/admission unit/distributed unit/crew_pool app/run "${task_flows[@]}"; do
