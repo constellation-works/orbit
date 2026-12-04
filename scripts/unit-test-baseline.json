@@ -619,6 +619,7 @@
         "host/plugin/tests/paths.rs::read_pin_file_reports_an_unreadable_pin_file_not_no_pins",
         "host/plugin/tests/sandbox_mask.rs::prepare_refuses_a_linked_tree_or_sentinel",
         "host/plugin/tests/secrets.rs::directory_entries_are_synced_after_create_and_final_removal_under_lock",
+        "host/plugin/tests/secrets.rs::first_noop_publishes_directories_before_later_put",
         "host/plugin/tests/secrets.rs::invalid_names_and_values_are_refused_without_echoing_the_value",
         "host/plugin/tests/secrets.rs::masked_store_stays_unreadable",
         "host/plugin/tests/secrets.rs::permission_drift_is_refused_without_echoing_the_value",

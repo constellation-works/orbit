@@ -198,6 +198,8 @@ impl PluginSecretStore {
         let removed = file.secrets.remove(name).is_some();
         if removed {
             self.write(plugin, file, &lock)?;
+        } else {
+            lock.sync_created_dirs()?;
         }
         Ok(removed)
     }
@@ -222,6 +224,7 @@ impl PluginSecretStore {
             .cloned()
             .collect();
         if removed.is_empty() {
+            lock.sync_created_dirs()?;
             return Ok(removed);
         }
         for name in &removed {
@@ -251,6 +254,7 @@ impl PluginSecretStore {
         if let Some(expected) = expected
             && current.as_deref() != expected
         {
+            lock.sync_created_dirs()?;
             return Ok(PluginSecretSwap::Stale { current });
         }
         let version = fresh_version()?;
@@ -432,6 +436,19 @@ impl PluginSecretStore {
 struct SecretLock {
     _guard: FileLockGuard,
     sync_dirs: Vec<PathBuf>,
+}
+
+impl SecretLock {
+    // A no-op can still have created the store while acquiring its lock.
+    // Publish that chain before a later operation mistakes it for durable.
+    fn sync_created_dirs(&self) -> Result<(), OrbitError> {
+        if self.sync_dirs.len() > 1 {
+            for dir in &self.sync_dirs {
+                sync_store_dir(dir)?;
+            }
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
