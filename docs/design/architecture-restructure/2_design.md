@@ -2,8 +2,8 @@
 title: Architecture Restructure — Design
 owner: claude
 created_date: 2026-11-25
-updated_date: 2026-11-30
-last_validated: 2026-11-27
+updated_date: 2026-12-04
+last_validated: 2026-12-04
 status: Accepted
 feature: architecture-restructure
 doc_role: design
@@ -357,7 +357,7 @@ The starting cycle had three causes, read from the places that closed it:
 | Core app | `task < run < automation < review`, the chain the others are built on | leaf apps, and core apps before it |
 | Composing app | Every other app. They are ordered among themselves | leaf and core apps, and composing apps before it |
 
-- **Target rule.** Once the wrong-direction count reaches zero, an app names only apps below it in the declared order. `app/port.rs` stays the one file that names both sides of a port. A `pub use` counts as naming.
+- **Target rule.** The wrong-direction count has reached zero: its baseline is zero, so any newly counted wrong-direction app or frame place is a hard failure. `app/port.rs` stays the one file that names both sides of a port. A `pub use` counts as naming.
 - **Units keep their places.** The subsystem units stay where the existing chain puts them, and the same list holds apps and units. The tiers name the apps in it.
 - **A tier is a fact the gate checks, not a folder.** The folders stay flat under `app/`. A surface names `orbit_core::app::<subject>`, so a tier in the path would turn every tier change into a change in `orbit-cli` and `orbit-web`.
 - **Where a reader sees it.** `docs/architecture/orbit-core.md` gets one table of the apps in order, with each app's tier and the apps it names, as `ARCHITECTURE.md` has for crates. Each app's `mod.rs` carries the same line in its module documentation, for example `//! Tier: composing. Names: task, run, notice, evolution.` A new edge changes the table and that line in the same change (STD-02 §R6).
@@ -375,18 +375,17 @@ The starting cycle had three causes, read from the places that closed it:
 | Core | `task`, `run`, `automation`, `review` |
 | Composing | `notice`, `evolution`, `codebase`, `resident`, `gc`, `agent`, `search`, `friction`, `crew_memory`, `experiment`, `plugin`, `auto_task`, `config`, `lease`, `routine`, `attention`, `doctor`, `host`, `workspace`, `audit` |
 
-The declared order in [App order](../../architecture/orbit-core.md#app-order) keeps this order for the apps and adds the frame, the subsystem units and the binder. Against that starting order, `scripts/check-architecture-ratchet.py` counts 95 places at `82954878c2` (`app_wrong_direction_places`; `--list` prints each). 20 pairs at 61 places point the wrong way between apps. The largest are `task → run` (21 places), `task → review` (6), `notice → resident` (4) and `crew_memory → experiment` (4). The search is a heuristic, so 20 pairs is an upper bound on the fewest possible. Seven more pairs, at 31 places, have a core app naming a unit that the existing chain puts above it, which the direction script does not refuse: `run → unit::distributed` (16), `run → unit::workspace_auto` (9), `run → unit::pull_drain` (2), and one place each for `run → unit::backlog_forecast`, `task → unit::backlog_forecast`, `task → unit::landing` and `review → unit::landing`. The frame names `audit` at 3 places. `unit::managed_asset`, outside the chain and naming no app or unit, sits lowest, so the leaf `skill` and the core `run` may name it.
+The declared order in [App order](../../architecture/orbit-core.md#app-order) keeps this order for the apps and adds the frame, the subsystem units and the binder. At the historical scan of `82954878c2`, against that starting order, `scripts/check-architecture-ratchet.py` counted 95 places (`app_wrong_direction_places`; `--list` prints each). 20 pairs at 61 places pointed the wrong way between apps. The largest were `task → run` (21 places), `task → review` (6), `notice → resident` (4) and `crew_memory → experiment` (4). The search is a heuristic, so 20 pairs is an upper bound on the fewest possible. Seven more pairs, at 31 places, had a core app naming a unit that the existing chain puts above it, which the direction script did not refuse: `run → unit::distributed` (16), `run → unit::workspace_auto` (9), `run → unit::pull_drain` (2), and one place each for `run → unit::backlog_forecast`, `task → unit::backlog_forecast`, `task → unit::landing` and `review → unit::landing`. The frame named `audit` at 3 places. `unit::managed_asset`, outside the chain and naming no app or unit, sat lowest, so the leaf `skill` and the core `run` could name it.
 
 **The gate.**
 
-- During rollout, `check-dependency-direction.sh` requires each production app-to-app reference to appear in the source app's declared names, while `check-architecture-map.py` keeps the table and each app's tier-and-names `mod.rs` line in sync. A listed higher-app edge remains allowed during rollout; existing targeted prohibitions still apply.
-- The architecture ratchet (§10) counts places where an app or a frame module names something above it, including a leaf app naming any app. That count may fall and may not rise from its baseline. When it reaches zero, the target rule becomes a hard refusal of every wrong-direction edge.
+- During rollout, `check-dependency-direction.sh` requires each production app-to-app reference to appear in the source app's declared names, while `check-architecture-map.py` keeps the table and each app's tier-and-names `mod.rs` line in sync. A listed higher-app edge remains allowed during rollout; existing targeted prohibitions still apply. The architecture ratchet (§10) counts places where an app or a frame module names something above it, including a leaf app naming any app. Its current baseline is zero, so any newly counted wrong-direction app or frame place fails the ratchet.
 
 **Limits.**
 
 - **The order is over whole app folders.** A core app's command files that compose higher apps and units count as wrong edges, and each needs one of the three removals. Splitting a core app into a machinery unit and an entry app would remove them at once. It was not chosen, for the reasons in the [decisions](4_decisions.md#apps-sit-in-three-tiers-above-a-frame).
 - **A port lowers the count without untangling anything.** The task that removes an edge says which of the three ways it used.
-- **The Today figures are from one scan at `2c351f203d`; the wrong-direction figures are the gate's count at `82954878c2`.** Both use the ratchet's masking of comments, literals and test code, and read `crate::app::<name>` paths, grouped imports and `super::` chains that reach `app`; the gate counts one place per line and target. Neither follows a glob import or a name re-exported through a third module, so both undercount there.
+- **The historical scan figures are from one scan at `2c351f203d`; the historical wrong-direction count is from `82954878c2`.** Both use the ratchet's masking of comments, literals and test code, and read `crate::app::<name>` paths, grouped imports and `super::` chains that reach `app`; the gate counts one place per line and target. Neither follows a glob import or a name re-exported through a third module, so both undercount there.
 - **Test code is not covered**, as with the existing path checks.
 
 ## 6. Host traits
@@ -482,7 +481,7 @@ Each rule gets the strongest mechanism available (STD-02 §R6).
 | A surface cannot name the runtime, the store or the engine | `orbit-core` exports `app`, `Core`, `Error` only; surfaces have no edge to the lower crates | crate edge and visibility |
 | An app exposes `Command`, `Outcome` and `exec`; its private implementation may use an app-specific `Error`, which the chokepoint converts to shared `orbit_core::Error`; its flows are private | public entry signatures return the shared error; private child modules hold flows | Rust visibility and signatures; `check-architecture-map.py` checks the app-order row and its `Tier`/`Names` metadata, not whether `Command`, `Outcome`, `Error` or `exec` are defined |
 | Apps and subsystem units follow one declared order | import rule per unit | `check-dependency-direction.sh` |
-| An app names only apps below it, and a leaf app and the frame name none (§5; the table, tier lines and ratchet are built, the count is not zero) | the declared app table, and each app's tier line | `check-dependency-direction.sh` and `check-architecture-map.py`; a ratchet count (`app_wrong_direction_places`) until it is zero |
+| An app names only apps below it, and a leaf app and the frame name none (§5; the table and tier lines are built, and `app_wrong_direction_places` is zero) | the declared app table, and each app's tier line | `check-dependency-direction.sh` and `check-architecture-map.py`; the zero-baseline ratchet rejects any newly counted wrong-direction app or frame place |
 | Every operation is authorized and audited once | `app/exec/` is the only caller of the authorization and audit functions | visibility |
 | A write happens in one transaction | the writer connection is private to the driver; writing methods take `&Tx` | visibility |
 | Only stores that own a database use SQLite | `rusqlite` in four manifests | crate edge |
@@ -493,9 +492,9 @@ Each rule gets the strongest mechanism available (STD-02 §R6).
 | The environment is read once | `std::env` readers disallowed outside `Env::capture` | `clippy.toml` |
 | No function returns the environment from a static | `composition_env`, `captured_env` and `CAPTURED_ENV` do not exist | architecture ratchet (`env_global_accessor_calls`, `env_process_env_method_calls`) |
 
-**Ratchets while the work is in flight.** The end-state gates cannot be switched on until their count is zero, and Orbit lands many unrelated changes a day. So the first task adds one CI check with a checked-in baseline, the pattern `scripts/dashboard-css-literals-baseline.json` already uses: a count may fall, and the baseline is lowered in the same change; it may not rise. The counts: files with an `impl OrbitRuntime` block; files in each surface crate that name `OrbitRuntime`; `ApplicationPort` methods; `*Backend` traits; `Store::open` calls outside composition; writer locks outside `Store::write`; calls of the global environment accessors; `.process_env()` method calls; places that read the worker invocation or the coordination owner; top-level modules of `orbit-runtime` outside the four layers.
+**Ratchets while the work is in flight.** Each end-state gate can be switched on when its own count is zero, and Orbit lands many unrelated changes a day. So the first task adds one CI check with a checked-in baseline, the pattern `scripts/dashboard-css-literals-baseline.json` already uses: a count may fall, and the baseline is lowered in the same change; it may not rise. The counts: wrong-direction app/frame places; files with an `impl OrbitRuntime` block; files in each surface crate that name `OrbitRuntime`; `ApplicationPort` methods; `*Backend` traits; `Store::open` calls outside composition; writer locks outside `Store::write`; calls of the global environment accessors; `.process_env()` method calls; places that read the worker invocation or the coordination owner; top-level modules of `orbit-runtime` outside the four layers.
 
-**Status of the gates.** The ratchet check and its baseline are in place (`scripts/check-architecture-ratchet.py`, `scripts/architecture-ratchet-baseline.json`) [ORB-28362], and the Clippy ban on environment reads is a gate [ORB-28371]. The surface gate is closed: the crate edge and `orbit-core`'s exports replace the ratchet's per-surface `OrbitRuntime` counts, which are retired [ORB-28417]. The other gates in the table wait for their phase.
+**Status of the gates.** The ratchet check and its baseline are in place (`scripts/check-architecture-ratchet.py`, `scripts/architecture-ratchet-baseline.json`) [ORB-28362]. The current baseline has zero `app_wrong_direction_places`, so a newly counted wrong-direction app or frame place fails the ratchet. The Clippy ban on environment reads is a gate [ORB-28371]. The surface gate is closed: the crate edge and `orbit-core`'s exports replace the ratchet's per-surface `OrbitRuntime` counts, which are retired [ORB-28417]. The other gates in the table wait for their phase.
 
 ## 11. Order of work
 
