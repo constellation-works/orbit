@@ -45,20 +45,21 @@ STD-05 §R9 governs state Orbit loads. The granted workspace file is repository 
 ## Schemas without a known `$schema` stay Draft 7
 
 **Recorded:** 2026-12 · [ORB-31382]
+**Updated:** 2026-12 · [ORB-31777]
 **Code anchors:** `crates/orbit-tools/src/plugin/schema.rs::compile_validator`, `crates/orbit-config/src/plugins.rs::compile_schema`, `crates/orbit-store/src/json_schema.rs::validate_schema_document`
 
 ### Context
 
-Plugin tool and config schemas and stored skill output schemas compile with the `jsonschema` crate. Through 0.18 a schema with no `$schema`, or with one the crate did not recognize, was Draft 7; the workspace built without the crate's 2019-09 and 2020-12 features, so even those URIs ran as Draft 7. From 0.25 the crate defaults to Draft 2020-12 and refuses an unrecognized `$schema`. Under 2020-12 `format` is only an annotation, the array form of `items` and `dependencies` stop applying, and published manifests that relied on them would quietly admit inputs they used to refuse.
+Plugin tool and config schemas and stored skill output schemas compile with the `jsonschema` crate. Through 0.18 a schema with no `$schema`, or with one the crate did not recognize, was Draft 7; the workspace built without the crate's 2019-09 and 2020-12 features, so even those URIs ran as Draft 7. From 0.25 the crate defaults to Draft 2020-12 and refuses an unrecognized `$schema`. Under 2020-12 `format` is only an annotation. Array-form `items` is not dropped silently there: the pinned validator refuses it when the schema is built, because the 2020-12 meta-schema accepts only a schema at `items`, so a manifest that used it fails to load rather than admitting more inputs. `dependencies` is not dropped either: the pinned crate still applies it under 2020-12.
 
 ### Decision
 
-Each compile site detects the draft itself and passes it explicitly: no `$schema`, or an unrecognized one, compiles as Draft 7; a Draft 7, 2019-09 or 2020-12 URI compiles as that draft, with that draft's semantics. The skill-schema check still refuses Draft 3 to 6. Apply the same rule to any new site that compiles a schema an author wrote.
+Each compile site detects the draft itself and passes it explicitly: no `$schema`, or an unrecognized one, compiles as Draft 7; a Draft 7, 2019-09 or 2020-12 URI compiles as that draft, with that draft's semantics. The tuple keyword depends on the draft: Draft 7 and 2019-09 take array-form `items`, and 2020-12 takes `prefixItems`, with `items` as the schema for the rest. The skill-schema check still refuses Draft 3 to 6. Apply the same rule to any new site that compiles a schema an author wrote.
 
 ### Consequences
 
-- Existing manifests and skills keep their meaning. A schema that names 2019-09 or 2020-12 now gets it, including `prefixItems`, `dependentRequired` and `format` as an annotation unless the draft's format-assertion vocabulary is used.
-- Alternative refused: taking the crate's 2020-12 default would remove the helper but would change, without an error, what every unversioned schema accepts.
+- Existing manifests and skills keep their meaning. A schema that names 2019-09 or 2020-12 now gets that draft's semantics, including `dependentRequired` and `format` as an annotation unless the draft's format-assertion vocabulary is used. `prefixItems` is 2020-12 only: a 2019-09 schema that uses it has the keyword ignored with no error, so a 2019-09 tuple must use array-form `items`.
+- Alternative refused: taking the crate's 2020-12 default would remove the helper but would change what unversioned schemas accept without an error (a `prefixItems` tuple, for one) and would fail to load any that use array-form `items`.
 - Cost: three crates each carry the same few lines of draft selection, and a schema author must write `$schema` to opt into a newer draft.
 
 ## Task References
