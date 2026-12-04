@@ -105,7 +105,7 @@ fn aggregate_tasks_json(
     entries: &[&WsEntry],
     resume_index: usize,
 ) -> Result<Value, orbit_common::OrbitError> {
-    let home = orbit_common::fs::path::home_dir(&orbit_core::app::host::composition_env()).ok();
+    let home = orbit_common::fs::path::home_dir(state.env()).ok();
     if query.groups_by_status() {
         let section_queries = query.status_section_queries();
         if section_queries.is_empty() {

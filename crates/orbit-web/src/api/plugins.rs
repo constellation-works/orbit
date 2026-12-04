@@ -65,8 +65,7 @@ pub(super) async fn list_plugins(
     let operator = state.operator_session();
     match blocking("list plugins", move || exec(&core, Command::List)).await {
         Ok(Outcome::Listed(plugins)) => Json(Value::Array({
-            let home =
-                orbit_common::fs::path::home_dir(&orbit_core::app::host::composition_env()).ok();
+            let home = orbit_common::fs::path::home_dir(state.env()).ok();
             plugins
                 .iter()
                 .map(|plugin| {
@@ -134,8 +133,7 @@ async fn mutate_plugin(
         tokio::task::spawn_blocking(move || exec(&core, Command::DashboardToggle(toggle))).await;
     match result {
         Ok(Ok(Outcome::DashboardToggled(Some(summary)))) => {
-            let home =
-                orbit_common::fs::path::home_dir(&orbit_core::app::host::composition_env()).ok();
+            let home = orbit_common::fs::path::home_dir(state.env()).ok();
             Json(json!({"plugin": plugin_to_json(&summary, home.as_deref())})).into_response()
         }
         Ok(Ok(Outcome::DashboardToggled(None))) => {
