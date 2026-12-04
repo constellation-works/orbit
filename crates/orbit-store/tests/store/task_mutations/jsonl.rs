@@ -481,7 +481,8 @@ fn corrupt_pending_journal_is_refused_before_recovery_or_reads_change_anything()
         .unwrap()
         .len();
 
-    let corruptions: Vec<(&str, Box<dyn Fn(&mut Journal)>)> = vec![
+    type JournalCorruption = (&'static str, Box<dyn Fn(&mut Journal)>);
+    let corruptions: Vec<JournalCorruption> = vec![
         (
             "unknown document",
             Box::new(|journal| {
@@ -524,8 +525,8 @@ fn corrupt_pending_journal_is_refused_before_recovery_or_reads_change_anything()
         );
 
         for error in [
-            read.err().expect("the read view refuses").to_string(),
-            write.err().expect("recovery refuses").to_string(),
+            read.expect_err("the read view refuses").to_string(),
+            write.expect_err("recovery refuses").to_string(),
         ] {
             assert!(
                 error.contains(expected) && error.contains("pending-write"),
