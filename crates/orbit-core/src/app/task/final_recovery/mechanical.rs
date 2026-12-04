@@ -26,8 +26,9 @@ use orbit_types::workflow::{
     CI_BASE_SUSPECT_EVENT, CiBaseSuspectRecord, PR_AUTO_FIX_BASE_RED_EVENT, PrAutoFixBaseRed,
 };
 
-use super::apply::Plan;
-use super::apply::{recent_requeues, unresumable_publication};
+use super::apply::recent_requeues;
+use super::plan::Plan;
+use super::planning::unresumable_publication;
 use super::request::{FinalRecoveryOutcome, FinalRecoveryRequest, FinalRecoveryRequeueBound};
 use super::{
     FINAL_RECOVERY_CI_RERUN_EVENT, FINAL_RECOVERY_REQUEUED_EVENT, FINAL_RECOVERY_RESUMED_EVENT,
