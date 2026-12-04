@@ -279,6 +279,7 @@ impl WorkspaceFrictions {
                     record: target,
                     path: None,
                 },
+                target_workspace_id: params.target_workspace_id.clone(),
                 dropped_tags,
             })
         })

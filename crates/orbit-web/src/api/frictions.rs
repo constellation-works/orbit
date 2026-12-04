@@ -190,11 +190,13 @@ impl FrictionWs {
             .map_err(|error| Box::new(map_runtime_error(error)))
     }
 
-    /// Run a friction write and drop the workspace's memoized rates, so the
-    /// next read reflects it instead of waiting out the memo.
+    /// Run a friction write and drop the memoized rates, so the next read
+    /// reflects it instead of waiting out the memo. A canonical or
+    /// workspace-qualified address can change a report another workspace
+    /// counts, so every workspace's rates are dropped.
     async fn write(&self, state: &DashboardState, call: FrictionCall) -> Response {
         let result = run_friction(Arc::clone(&self.core), call).await;
-        state.friction_stats_memo().invalidate(&self.runtime);
+        state.friction_stats_memo().clear();
         match result {
             Ok(friction) => Json(friction).into_response(),
             Err(response) => *response,

@@ -31,8 +31,10 @@ orbit friction add \
 | `--tag <TAGS>` | Taxonomy tag. Repeat the flag or comma-separate several. See [Taxonomy](#taxonomy). |
 | `--during-task <TASK>` | The task you were working on. An ID that names no task is refused. |
 
-The record starts as `open`. The command prints its ID, in the form
-`FYYYY-MM-NNN`, which `show`, `update`, `resolve` and `rehome` take.
+The record starts as `open`. The command prints its workspace ID, in the form
+`FYYYY-MM-NNN`, and its `canonical_id`, in the form `FR-0001`. `show`,
+`update`, `resolve` and `rehome` take either; see
+[Refer to a record](#refer-to-a-record).
 
 The record lands in the active workspace. Select another with the global
 `--workspace <SELECTOR>` or `--root <DIR>`.
@@ -123,6 +125,29 @@ orbit friction list --month 2026-10 --model claude --json
 
 For a script, add `--json`, `--format plain` or `--format ndjson` to any
 `orbit friction` command.
+
+### Refer to a record
+
+Every record has a canonical ID such as `FR-0001` that is unique on this
+machine. A monthly ID such as `F2026-12-001` is unique only inside its
+workspace, so two workspaces can each hold a different `F2026-12-001`.
+`show`, `update`, `resolve` and `rehome` accept these forms:
+
+| Form | Selects |
+|---|---|
+| `FR-0001` | That record, whichever workspace it was filed in. |
+| `<machine-id>/FR-0001` | That record when this machine is the named one; never a record from another machine. |
+| `<workspace>:F2026-12-001` | The record filed in that workspace. Use a registered name, a `ws_*` ID or a checkout path. A stored `ws_*` ID still works after the workspace is removed. |
+| `F2026-12-001` | The record in the active workspace, as before. |
+
+When the active workspace has no record with a bare monthly ID but other
+workspaces do, the command fails and lists their canonical IDs, so you can
+choose one. A command never guesses which record you meant.
+
+Inside an Orbit-managed run, a record in another workspace behaves as if it
+does not exist. A record from a removed workspace stays readable, but `update`
+and `resolve` refuse it. `rehome` moves only a record in the active workspace.
+Every record in JSON output carries `canonical_id` and its `workspace_id`.
 
 `orbit search` covers frictions together with tasks, and can reach other
 workspaces. It matches frictions by case-insensitive substring and shows `open`

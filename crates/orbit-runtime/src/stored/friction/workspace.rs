@@ -60,6 +60,23 @@ impl WorkspaceFrictions {
             .foreign_owners_of(&self.workspace_id, id)
     }
 
+    /// The workspace partition these operations are bound to.
+    pub fn workspace_id(&self) -> &str {
+        &self.workspace_id
+    }
+
+    /// Canonical hub IDs of monthly IDs in this partition. A report whose
+    /// backfill has not committed yet is absent from the map.
+    pub fn canonical_ids(
+        &self,
+        ids: &[&str],
+    ) -> Result<std::collections::BTreeMap<String, String>, OrbitError> {
+        self.store
+            .read()?
+            .friction()
+            .canonical_ids(&self.workspace_id, ids)
+    }
+
     pub fn tags(&self) -> Result<Vec<String>, OrbitError> {
         Ok(load_tag_taxonomy(&self.files_root)?.into_iter().collect())
     }

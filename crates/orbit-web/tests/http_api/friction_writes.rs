@@ -113,3 +113,53 @@ fn dashboard_friction_requests_write_no_invocation_audit_row() {
         },
     );
 }
+
+#[test]
+fn dashboard_friction_routes_take_canonical_and_qualified_ids() {
+    isolated(
+        "friction_writes::dashboard_friction_routes_take_canonical_and_qualified_ids",
+        || {
+            let fixture = Fixture::new();
+            let server = fixture.server(true);
+
+            let created = json_ok(server.send(
+                "POST",
+                &format!("/api/frictions{WORKSPACE}"),
+                json!({"body": "Dashboard friction addressed three ways"}),
+            ));
+            let id = created["id"].as_str().expect("friction id");
+            let canonical = created["canonical_id"].as_str().expect("canonical id");
+            let qualified = format!(
+                "{}:{id}",
+                created["workspace_id"].as_str().expect("workspace id")
+            );
+
+            let shown = json_ok(server.get(&format!("/api/frictions/{canonical}{WORKSPACE}")));
+            assert_eq!(shown["id"], id);
+            assert_eq!(shown["canonical_id"], canonical);
+            assert!(shown["tag_options"].is_array());
+
+            let updated = json_ok(server.send(
+                "PATCH",
+                &format!("/api/frictions/{canonical}{WORKSPACE}"),
+                json!({"status": "triaged"}),
+            ));
+            assert_eq!(updated["id"], id);
+            assert_eq!(updated["status"], "triaged");
+            let listed = json_ok(server.get(&format!("/api/frictions{WORKSPACE}")));
+            assert_eq!(listed["stats"]["triaged"], 1, "{listed}");
+
+            let resolved = json_ok(server.send(
+                "POST",
+                &format!("/api/frictions/{qualified}/resolve{WORKSPACE}"),
+                json!({}),
+            ));
+            assert_eq!(resolved["canonical_id"], canonical);
+            assert_eq!(resolved["status"], "resolved");
+            let bare = json_ok(server.get(&format!("/api/frictions/{id}{WORKSPACE}")));
+            assert_eq!(bare["status"], "resolved");
+            let listed = json_ok(server.get(&format!("/api/frictions{WORKSPACE}")));
+            assert_eq!(listed["stats"]["resolved"], 1, "{listed}");
+        },
+    );
+}

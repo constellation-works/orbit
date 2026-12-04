@@ -161,6 +161,10 @@ pub struct GlobalSearchHit {
     pub source: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
+    /// A friction hit's canonical hub ID, which new links and follow-up
+    /// lookups use. `id` keeps the workspace-scoped monthly ID.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub canonical_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

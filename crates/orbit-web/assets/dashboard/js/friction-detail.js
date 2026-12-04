@@ -196,8 +196,11 @@ function buildResolveFooter(friction, write) {
   return el("div", { class: "task-action-footer", role: "region", "aria-label": "Friction actions" }, [actions]);
 }
 
+// The canonical id names the same record from any workspace; a record not yet
+// given one falls back to its workspace-scoped monthly id.
 function frictionPath(visit, friction, suffix = "") {
-  return visit.path(`/api/frictions/${encodeURIComponent(friction.id)}${suffix}`);
+  const id = friction.canonical_id || friction.id;
+  return visit.path(`/api/frictions/${encodeURIComponent(id)}${suffix}`);
 }
 
 // One write from the pill or the footer: clear the last failure, run it, then

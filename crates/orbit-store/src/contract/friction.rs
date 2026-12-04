@@ -98,6 +98,8 @@ pub struct FrictionRehomeOutcome {
     pub source: StoredFrictionRecord,
     /// The copy in the owning workspace, under an ID allocated there.
     pub target: StoredFrictionRecord,
+    /// The workspace partition that stores `target`.
+    pub target_workspace_id: String,
     /// Source tags the owning workspace's taxonomy does not define.
     pub dropped_tags: Vec<String>,
 }

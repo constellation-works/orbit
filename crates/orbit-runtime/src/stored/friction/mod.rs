@@ -2,6 +2,7 @@
 
 mod metrics;
 mod mutations;
+mod reference;
 mod workspace;
 
 use chrono::Utc;
@@ -17,6 +18,9 @@ use crate::workspace::catalog::WorkspaceScope;
 use workspace::validate_workspace_id;
 
 pub use metrics::completed_tasks_by_family;
+pub use reference::{
+    FrictionPartition, FrictionReach, ResolvedFriction, parse_canonical_friction_id,
+};
 pub use workspace::WorkspaceFrictions;
 
 impl RuntimeKernel {

@@ -271,7 +271,7 @@ const UPDATE: FrictionOperation = FrictionOperation {
             preserve_empty: false,
             default: None,
             redact: Redaction::None,
-            mcp_description: Some(Description::Static("Friction ID (FYYYY-MM-NNN).")),
+            mcp_description: Some(FRICTION_ID_HELP),
             cli: Some(CliBinding {
                 kind: CliArgKind::Positional,
                 help: FRICTION_ID_HELP,
@@ -457,7 +457,9 @@ const REHOME: FrictionOperation = FrictionOperation {
     ),
 };
 
-const FRICTION_ID_HELP: Description = Description::Static("Friction record ID, e.g. FYYYY-MM-NNN");
+const FRICTION_ID_HELP: Description = Description::Static(
+    "Friction ID: FR-NNNN, <workspace>:FYYYY-MM-NNN, or FYYYY-MM-NNN in this workspace",
+);
 const BODY_HELP: Description =
     Description::Static("Markdown body describing what happened and why it caused friction");
 // The MCP descriptions carry the authoring guidance an agent needs at call

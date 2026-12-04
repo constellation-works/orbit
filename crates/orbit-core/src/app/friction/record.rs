@@ -8,15 +8,45 @@ use orbit_store::contract::{FrictionRehomeOutcome, StoredFrictionRecord};
 use orbit_types::record::{FrictionRecord, FrictionStatus};
 use serde_json::{Value, json};
 
+use super::reference::identify;
+use crate::runtime::RuntimeKernel;
+
 /// The resolved source record, with the owning workspace's copy as
 /// `rehomed_as` and any tags the target taxonomy lacks as `dropped_tags`.
+/// Both ends carry their own canonical ID and origin workspace, so each stays
+/// addressable after the move.
 pub(super) fn rehome_to_json(
+    runtime: &RuntimeKernel,
     outcome: FrictionRehomeOutcome,
     substitutions: Vec<(String, String)>,
 ) -> Result<Value, OrbitError> {
-    let mut value = record_to_json_with_tag_normalizations(outcome.source, substitutions)?;
+    let source_workspace = runtime.workspace_id()?;
+    let source_id = outcome.source.record.id.clone();
+    let target_id = outcome.target.record.id.clone();
+    let records = runtime.sqlite_store()?;
+    let snapshot = records.read()?;
+    let canonical = |workspace_id: &str, id: &str| {
+        snapshot
+            .friction()
+            .canonical_ids(workspace_id, &[id])
+            .map(|mut found| found.remove(id))
+    };
+    let source_canonical = canonical(&source_workspace, &source_id)?;
+    let target_canonical = canonical(&outcome.target_workspace_id, &target_id)?;
+    let mut value = identify(
+        record_to_json_with_tag_normalizations(outcome.source, substitutions)?,
+        &source_workspace,
+        source_canonical.as_deref(),
+    );
     if let Some(object) = value.as_object_mut() {
-        object.insert("rehomed_as".to_string(), record_to_json(outcome.target)?);
+        object.insert(
+            "rehomed_as".to_string(),
+            identify(
+                record_to_json(outcome.target)?,
+                &outcome.target_workspace_id,
+                target_canonical.as_deref(),
+            ),
+        );
         if !outcome.dropped_tags.is_empty() {
             object.insert("dropped_tags".to_string(), json!(outcome.dropped_tags));
         }
