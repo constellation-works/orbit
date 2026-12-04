@@ -17,14 +17,14 @@ use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::driver::file::task_bundle::bundle_lock_target;
 use crate::driver::file::task_bundle::{
-    ManifestBlobReadFailure, PENDING_WRITE_FILE_NAME, append_jsonl_rows,
-    cleanup_partial_bundle_best_effort, is_unpublished_stub, publish_envelope,
-    read_artifact_manifest_at, read_bundle_at, read_bundle_lightweight_at, read_comments_at,
-    read_envelope_at, read_events_at, read_search_docs_at, read_verified_manifest_blob,
-    recover_pending_write, write_bundle_at,
+    EnvelopeSettlement, ManifestBlobReadFailure, PENDING_WRITE_FILE_NAME, append_jsonl_rows,
+    check_envelope_pending_write, cleanup_partial_bundle_best_effort, is_unpublished_stub,
+    publish_envelope, read_artifact_manifest_at, read_bundle_at, read_bundle_lightweight_at,
+    read_comments_at, read_envelope_at, read_events_at, read_search_docs_at,
+    read_verified_manifest_blob, recover_pending_write, write_bundle_at,
 };
+use crate::driver::file::task_bundle::{bundle_lock_target, bundle_writer_holds};
 use crate::fs::yaml::write_yaml_durable_with;
 use crate::repository::task_index::{TaskBundleBinding, TaskRegistryStore};
 
@@ -616,14 +616,40 @@ impl TaskBundleStoreV2 {
         task_id: &str,
     ) -> Result<Option<TaskEnvelopeV2>, OrbitError> {
         let bundle_dir = self.bundle_path(task_id)?;
-        match hold_step(ENVELOPE_READ_STEP, || {
-            let envelope = read_envelope_at(&bundle_dir)?;
-            crate::driver::file::task_bundle::bundle_io::pending_committed_events_len(&bundle_dir)?;
-            Ok(envelope)
-        }) {
-            Ok(envelope) => Ok(Some(envelope)),
-            Err(err) => skip_if_in_flight(&bundle_dir, err),
-        }
+        hold_step(ENVELOPE_READ_STEP, || {
+            const IN_FLIGHT_ENVELOPE_RECHECKS: usize = 2;
+            let mut rechecks_remaining = IN_FLIGHT_ENVELOPE_RECHECKS;
+            loop {
+                let envelope = match read_envelope_at(&bundle_dir) {
+                    Ok(envelope) => envelope,
+                    Err(err) => return skip_if_in_flight(&bundle_dir, err),
+                };
+                match check_envelope_pending_write(&bundle_dir) {
+                    Ok(EnvelopeSettlement::Settled) => return Ok(Some(envelope)),
+                    Ok(EnvelopeSettlement::RecoveryRequired(err)) => {
+                        // A live `PendingWriteGuard` writer still holds the
+                        // exclusive bundle lock between `rewrite_envelope` and
+                        // `pending.finish()`. Skip it instead of treating the
+                        // in-flight write as requiring recovery; if the lock is
+                        // now free, re-check briefly in case the writer just
+                        // finished `pending.finish()` and unlocked.
+                        if bundle_writer_holds(&bundle_dir) {
+                            orbit_common::tracing::debug!(
+                                target: "orbit.store.task_bundle_v2",
+                                bundle_dir = %bundle_dir.display(),
+                                "skipped a task bundle envelope held by an active pending-write writer",
+                            );
+                            return Ok(None);
+                        }
+                        if rechecks_remaining == 0 {
+                            return skip_if_in_flight(&bundle_dir, err);
+                        }
+                        rechecks_remaining -= 1;
+                    }
+                    Err(err) => return skip_if_in_flight(&bundle_dir, err),
+                }
+            }
+        })
     }
 
     pub(crate) fn rewrite_document(

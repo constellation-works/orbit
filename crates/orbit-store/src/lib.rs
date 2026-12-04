@@ -116,6 +116,18 @@ pub mod test_support {
     pub fn abandon_next_pending_write(bundle_dir: std::path::PathBuf) {
         crate::driver::file::task_bundle::bundle_io::pending_drop_fault::set_abandon(bundle_dir);
     }
+
+    /// Arm the next `PendingWriteGuard::finish` on `bundle_dir` to invoke
+    /// `hook` after committing the envelope and before removing
+    /// `.pending-write.yaml`.
+    pub fn pause_next_pending_write_finish(
+        bundle_dir: std::path::PathBuf,
+        hook: impl FnOnce() + 'static,
+    ) {
+        crate::driver::file::task_bundle::bundle_io::pending_finish_checkpoint::set(
+            bundle_dir, hook,
+        );
+    }
 }
 
 use chrono::{DateTime, Utc};

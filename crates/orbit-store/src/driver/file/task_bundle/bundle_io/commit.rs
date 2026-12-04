@@ -55,6 +55,47 @@ pub(crate) mod drop_fault {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) mod finish_checkpoint {
+    use std::cell::RefCell;
+    use std::path::{Path, PathBuf};
+
+    struct FinishHook {
+        target: PathBuf,
+        hook: Box<dyn FnOnce()>,
+    }
+
+    thread_local! {
+        static HOOK: RefCell<Option<FinishHook>> = const { RefCell::new(None) };
+    }
+
+    pub(crate) fn set(bundle_dir: PathBuf, hook: impl FnOnce() + 'static) {
+        let canonical = std::fs::canonicalize(&bundle_dir).unwrap_or(bundle_dir);
+        HOOK.with(|slot| {
+            *slot.borrow_mut() = Some(FinishHook {
+                target: canonical,
+                hook: Box::new(hook),
+            });
+        });
+    }
+
+    pub(super) fn run(bundle_dir: &Path) {
+        let canonical =
+            std::fs::canonicalize(bundle_dir).unwrap_or_else(|_| bundle_dir.to_path_buf());
+        let hook = HOOK.with(|slot| {
+            let mut slot = slot.borrow_mut();
+            if slot.as_ref().is_some_and(|item| item.target == canonical) {
+                slot.take().map(|item| item.hook)
+            } else {
+                None
+            }
+        });
+        if let Some(hook) = hook {
+            hook();
+        }
+    }
+}
+
 use orbit_common::OrbitError;
 use orbit_common::fs::io::{
     StagedTextFile, atomic_write_text, sync_parent_dir, with_exclusive_file_lock,
@@ -119,6 +160,8 @@ impl PendingWriteGuard {
 
     pub(crate) fn finish(&mut self) {
         self.commit();
+        #[cfg(any(test, feature = "test-support"))]
+        finish_checkpoint::run(&self.bundle_dir);
         self.remove_pending();
     }
 
@@ -163,6 +206,22 @@ impl Drop for PendingWriteGuard {
     }
 }
 
+/// Result of checking `.pending-write.yaml` against the current `task.yaml`.
+pub(crate) enum EnvelopeSettlement {
+    /// Either no pending write exists or `task.yaml` still matches its
+    /// pre-image digest.
+    Settled,
+    /// `.pending-write.yaml` exists beside a changed `task.yaml`, so a reader
+    /// without an active writer must require recovery.
+    RecoveryRequired(OrbitError),
+}
+
+enum PendingWriteInspection {
+    None,
+    PreImage(PendingWrite),
+    ChangedEnvelope,
+}
+
 /// Recover a leftover pending write under the bundle lock, then read.
 pub(crate) fn recover_pending_bundle_at(bundle_dir: &Path) -> Result<TaskBundleV2, OrbitError> {
     with_exclusive_file_lock(
@@ -193,18 +252,45 @@ pub(crate) fn recover_pending_write(bundle_dir: &Path) -> Result<(), OrbitError>
     Ok(())
 }
 
-/// Active pending-write record whose pre-image envelope still matches disk.
-fn active_pending_write(bundle_dir: &Path) -> Result<Option<PendingWrite>, OrbitError> {
+fn inspect_pending_write(bundle_dir: &Path) -> Result<PendingWriteInspection, OrbitError> {
     let Some(pending) = read_pending(bundle_dir)? else {
-        return Ok(None);
+        return Ok(PendingWriteInspection::None);
     };
     if envelope_sha256(bundle_dir)? != pending.envelope_sha256 {
-        return Err(OrbitError::Store(format!(
-            "pending-write recovery required for {} before reading the changed envelope",
-            bundle_dir.display()
-        )));
+        return Ok(PendingWriteInspection::ChangedEnvelope);
     }
-    Ok(Some(pending))
+    Ok(PendingWriteInspection::PreImage(pending))
+}
+
+fn pending_write_recovery_error(bundle_dir: &Path) -> OrbitError {
+    OrbitError::Store(format!(
+        "pending-write recovery required for {} before reading the changed envelope",
+        bundle_dir.display()
+    ))
+}
+
+/// Active pending-write record whose pre-image envelope still matches disk.
+fn active_pending_write(bundle_dir: &Path) -> Result<Option<PendingWrite>, OrbitError> {
+    match inspect_pending_write(bundle_dir)? {
+        PendingWriteInspection::None => Ok(None),
+        PendingWriteInspection::PreImage(pending) => Ok(Some(pending)),
+        PendingWriteInspection::ChangedEnvelope => Err(pending_write_recovery_error(bundle_dir)),
+    }
+}
+
+/// Check whether `bundle_dir`'s `.pending-write.yaml` leaves `task.yaml`
+/// readable or requires recovery before exposing the changed envelope.
+pub(crate) fn check_envelope_pending_write(
+    bundle_dir: &Path,
+) -> Result<EnvelopeSettlement, OrbitError> {
+    match inspect_pending_write(bundle_dir)? {
+        PendingWriteInspection::None | PendingWriteInspection::PreImage(_) => {
+            Ok(EnvelopeSettlement::Settled)
+        }
+        PendingWriteInspection::ChangedEnvelope => Ok(EnvelopeSettlement::RecoveryRequired(
+            pending_write_recovery_error(bundle_dir),
+        )),
+    }
 }
 
 /// Committed `events.jsonl` prefix length when an active pending write's

@@ -360,9 +360,15 @@ fn envelope_sync_failure_preserves_committed_status_and_retry() {
         assert!(store.history.update_task_history(&id, update()).is_err());
         if after_rename {
             assert!(dir.join(".pending-write.yaml").exists());
+            let id_set = std::collections::BTreeSet::from([id.clone()]);
             for error in [
                 store.task.get_task(&id).unwrap_err().to_string(),
                 store.history.get_task_history(&id).unwrap_err().to_string(),
+                store
+                    .task
+                    .observe_task_envelopes_for_ids(&id_set)
+                    .unwrap_err()
+                    .to_string(),
             ] {
                 assert!(error.contains("recovery required"), "{error}");
             }
@@ -845,4 +851,145 @@ fn interrupted_history_write_that_repaired_a_torn_tail_reads_and_recovers_cleanl
         .expect_err("in-process append failure");
     assert!(!dir.join(".pending-write.yaml").exists());
     assert_eq!(fs::read(&comments_path).unwrap(), valid_comments);
+}
+
+#[test]
+fn live_pending_write_between_rename_and_finish_is_skipped_by_settled_envelope_reads() {
+    if !support::isolated(
+        "jsonl::live_pending_write_between_rename_and_finish_is_skipped_by_settled_envelope_reads",
+    ) {
+        return;
+    }
+    let temp = tempdir().unwrap();
+    let store = store(&temp);
+    let id = store
+        .task
+        .create_task(create_params("Live pending writer", TaskStatus::Proposed))
+        .unwrap()
+        .id;
+    let sibling_id = store
+        .task
+        .create_task(create_params("Healthy sibling", TaskStatus::Backlog))
+        .unwrap()
+        .id;
+    let dir = bundle_path(&id);
+
+    // Warm the index so `observe_task_candidates` exercises index freshness
+    // (`read_envelope_if_settled`) rather than an empty-index scan.
+    let initial = store
+        .task
+        .observe_task_candidates(&orbit_store::contract::TaskListFilter::default(), 50)
+        .unwrap();
+    assert_eq!(initial.items.len(), 2);
+
+    let (paused_tx, paused_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let timeout = std::time::Duration::from_secs(10);
+
+    std::thread::scope(|scope| {
+        let store_ref = &store;
+        let id_ref = &id;
+        let dir_ref = &dir;
+        let writer = scope.spawn(move || {
+            orbit_store::test_support::pause_next_pending_write_finish(
+                dir_ref.clone(),
+                move || {
+                    paused_tx
+                        .send(())
+                        .expect("signal post-rename pre-finish window");
+                    release_rx
+                        .recv_timeout(timeout)
+                        .expect("release pending.finish()");
+                },
+            );
+            store_ref
+                .history
+                .update_task_history(
+                    id_ref,
+                    TaskHistoryUpdateParams {
+                        actor: "operator".into(),
+                        status: Some(TaskStatus::InProgress),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+        });
+
+        paused_rx
+            .recv_timeout(timeout)
+            .expect("writer reached window between rewrite_envelope and pending.finish()");
+        assert!(
+            dir.join(".pending-write.yaml").is_file(),
+            ".pending-write.yaml must exist before pending.finish()"
+        );
+
+        let ids = std::collections::BTreeSet::from([id.clone(), sibling_id.clone()]);
+        let settled = store.task.observe_task_envelopes_for_ids(&ids).unwrap();
+        assert_eq!(
+            settled
+                .iter()
+                .map(|env| env.id.as_str())
+                .collect::<Vec<_>>(),
+            vec![sibling_id.as_str()],
+            "settled envelope read must skip live PendingWriteGuard writer between rename and finish"
+        );
+        let observed = store
+            .task
+            .observe_task_candidates(&orbit_store::contract::TaskListFilter::default(), 50)
+            .unwrap();
+        assert_eq!(
+            observed
+                .items
+                .iter()
+                .map(|env| env.id.as_str())
+                .collect::<Vec<_>>(),
+            vec![sibling_id.as_str()],
+            "index observation must skip live PendingWriteGuard writer instead of failing"
+        );
+
+        release_tx.send(()).expect("allow pending.finish()");
+        writer.join().expect("join writer");
+    });
+
+    assert!(!dir.join(".pending-write.yaml").exists());
+    let after_finish = store
+        .task
+        .observe_task_envelopes_for_ids(&std::collections::BTreeSet::from([
+            id.clone(),
+            sibling_id.clone(),
+        ]))
+        .unwrap();
+    let updated = after_finish
+        .iter()
+        .find(|env| env.id == id)
+        .expect("task present once pending.finish() completes");
+    assert_eq!(updated.status, TaskStatus::InProgress);
+
+    // After a failed parent-directory sync leaves `.pending-write.yaml` beside
+    // a changed envelope with no active bundle writer holding the lock,
+    // `read_envelope_if_settled` must still refuse to expose the unsettled envelope.
+    orbit_common::fs::io::fail_next_staged_commit(
+        dir.join(orbit_types::task::TASK_ENVELOPE_FILE_NAME),
+        true,
+    );
+    assert!(
+        store
+            .history
+            .update_task_history(
+                &id,
+                TaskHistoryUpdateParams {
+                    actor: "operator".into(),
+                    status: Some(TaskStatus::Done),
+                    ..Default::default()
+                },
+            )
+            .is_err()
+    );
+    assert!(dir.join(".pending-write.yaml").is_file());
+    let err = store
+        .task
+        .observe_task_envelopes_for_ids(&std::collections::BTreeSet::from([id]))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("recovery required"), "{err}");
 }

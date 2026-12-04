@@ -918,19 +918,7 @@ impl TaskV2Store {
             Ok(Some(binding)) => binding,
             _ => return false,
         };
-        let target = crate::driver::file::task_bundle::bundle_lock_target(&binding.canonical_path);
-        let Some(file_name) = target.file_name().and_then(|name| name.to_str()) else {
-            return false;
-        };
-        let lock_path = target.with_file_name(format!(".{file_name}.lock"));
-        let lock_path = match lock_path.parent().map(std::fs::canonicalize) {
-            Some(Ok(parent)) => parent.join(format!(".{file_name}.lock")),
-            _ => lock_path,
-        };
-        matches!(
-            orbit_common::fs::io::probe_file_lock(&lock_path),
-            Ok(orbit_common::fs::io::FileLockProbe::Held)
-        )
+        crate::driver::file::task_bundle::bundle_writer_holds(&binding.canonical_path)
     }
 
     pub(crate) fn get_task_row_uncached_bare(
