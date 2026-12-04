@@ -18,7 +18,7 @@
 use orbit_common::OrbitError;
 use orbit_common::fs::io::{
     FileLockGuard, FileLockOptions, acquire_exclusive_file_lock, create_private_dir_all,
-    open_read_only_no_follow, write_new_private_text,
+    open_read_only_no_follow, sync_parent_dir, write_new_private_text,
 };
 use orbit_common::security::token;
 use orbit_types::plugin::{is_valid_namespace, is_valid_secret_name};
@@ -362,6 +362,10 @@ impl PluginSecretStore {
             let _ = std::fs::remove_file(&staged);
             return Err(OrbitError::Io(format!("write {}: {error}", path.display())));
         }
+        // The rename is durable only once the directory entry is synced.
+        std::fs::File::open(&self.dir)
+            .and_then(|dir| sync_parent_dir(&dir))
+            .map_err(|error| OrbitError::Io(format!("sync {}: {error}", self.dir.display())))?;
         Ok(())
     }
 
