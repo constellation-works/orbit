@@ -20,7 +20,6 @@ use serde_json::Value;
 
 use crate::OrbitRuntime;
 use crate::app::task;
-use crate::runtime::assets::DEFAULT_TAG_INSTRUCTIONS;
 use crate::runtime::run_input::singular_task_id_from_input;
 
 // Compatibility shim: the commit-pinned readers moved to
@@ -28,6 +27,34 @@ use crate::runtime::run_input::singular_task_id_from_input;
 // Retire it by re-pointing the remaining importers (experiment overlays)
 // at the new home in a follow-up.
 pub(crate) use crate::app::task::{commit_at, read_blob_at};
+
+/// Orbit's shipped tag instructions: the tag (normalized), the role it
+/// addresses and its text. A `[workflow.tag_instructions]` file for the same
+/// tag and role replaces one, and `false` there disables it. Embedded, not
+/// seeded, so every host of one Orbit version ships the same text. Private to
+/// this module, beside the only resolver and capture that read it.
+const DEFAULT_TAG_INSTRUCTIONS: &[(&str, TagInstructionRole, &str)] = &[
+    (
+        "no-diff-expected",
+        TagInstructionRole::Implement,
+        include_str!("../../assets/tag_instructions/no-diff-expected/implement.md"),
+    ),
+    (
+        "skip-validation",
+        TagInstructionRole::Implement,
+        include_str!("../../assets/tag_instructions/skip-validation/implement.md"),
+    ),
+    (
+        "ui",
+        TagInstructionRole::Implement,
+        include_str!("../../assets/tag_instructions/ui/implement.md"),
+    ),
+    (
+        "ui",
+        TagInstructionRole::Review,
+        include_str!("../../assets/tag_instructions/ui/review.md"),
+    ),
+];
 
 /// Most instruction text one claim receipt captures. An entry past it is
 /// captured as a refusal, so the leaf refuses a task it applies to rather
