@@ -3,8 +3,6 @@ use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 
-// ExecutorResourceSpec is the persisted wire shape; ExecutorDef is the runtime shape.
-use crate::resource::ExecutorResourceSpec;
 use crate::timestamp::UtcTimestamp;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
@@ -214,54 +212,6 @@ pub struct ModelPairOverride {
 }
 
 impl ExecutorDef {
-    /// Convert a resource into its runtime definition. Each explicit timestamp
-    /// takes precedence over the corresponding resource timestamp.
-    pub fn from_resource_spec(
-        name: String,
-        spec: ExecutorResourceSpec,
-        created_at: Option<UtcTimestamp>,
-        updated_at: Option<UtcTimestamp>,
-    ) -> Self {
-        let ExecutorResourceSpec {
-            executor_type,
-            command,
-            args,
-            inspection_args,
-            image_input,
-            stdout_format,
-            model_pair_override,
-            model_flag,
-            timeout_seconds,
-            auth_probe,
-            env,
-            sandbox,
-            allow_fallback,
-            host_os,
-            created_at: spec_created_at,
-            updated_at: spec_updated_at,
-        } = spec;
-
-        Self {
-            name,
-            executor_type,
-            command,
-            args,
-            inspection_args,
-            image_input,
-            stdout_format,
-            model_pair_override,
-            model_flag,
-            timeout_seconds,
-            auth_probe,
-            env,
-            sandbox,
-            allow_fallback,
-            host_os,
-            created_at: created_at.or(spec_created_at),
-            updated_at: updated_at.or(spec_updated_at),
-        }
-    }
-
     pub fn model_pair_override(&self) -> Option<&ModelPairOverride> {
         self.model_pair_override.as_ref()
     }

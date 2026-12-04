@@ -90,12 +90,7 @@ sys.stdout.write(json.dumps({{
     executor.spec.sandbox = Some(ExecutorSandboxKind::Off);
     workspace
         .runtime
-        .upsert_executor_def(&ExecutorDef::from_resource_spec(
-            executor.metadata.name,
-            executor.spec,
-            None,
-            None,
-        ))
+        .upsert_executor_def(&executor.spec.into_executor_def(executor.metadata.name))
         .unwrap();
 }
 

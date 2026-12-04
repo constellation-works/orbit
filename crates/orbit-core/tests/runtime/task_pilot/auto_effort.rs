@@ -10,7 +10,7 @@
 use orbit_core::app::task;
 use orbit_types::resource::ExecutorResource;
 use orbit_types::task::TaskComplexity;
-use orbit_types::workflow::{ExecutorDef, ExecutorSandboxKind, JobRunState};
+use orbit_types::workflow::{ExecutorSandboxKind, JobRunState};
 use serde_json::json;
 use std::os::unix::fs::PermissionsExt;
 
@@ -117,12 +117,7 @@ with open({calls:?}, "a", encoding="utf-8") as handle:
     executor.spec.sandbox = Some(ExecutorSandboxKind::Off);
     workspace
         .runtime
-        .upsert_executor_def(&ExecutorDef::from_resource_spec(
-            executor.metadata.name,
-            executor.spec,
-            None,
-            None,
-        ))
+        .upsert_executor_def(&executor.spec.into_executor_def(executor.metadata.name))
         .unwrap();
     calls
 }

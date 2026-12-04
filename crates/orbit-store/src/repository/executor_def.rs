@@ -186,10 +186,5 @@ fn parse_executor_def(content: &str, label: String) -> Result<ExecutorDef, Orbit
         )));
     }
     doc.metadata.validate_name()?;
-    Ok(ExecutorDef::from_resource_spec(
-        doc.metadata.name,
-        doc.spec,
-        None,
-        None,
-    ))
+    Ok(doc.spec.into_executor_def(doc.metadata.name))
 }

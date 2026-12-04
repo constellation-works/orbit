@@ -17,7 +17,7 @@ use orbit_types::resource::ExecutorResource;
 use orbit_types::task::TaskStatus;
 use orbit_types::workflow::activity_job::{JobV2, Provider, V2AuditEvent, V2AuditEventKind};
 use orbit_types::workflow::{
-    ExecutorDef, ExecutorSandboxKind, FOOTPRINT_UNAVAILABLE_ERROR_CODE, HeldFailure, JobRunState,
+    ExecutorSandboxKind, FOOTPRINT_UNAVAILABLE_ERROR_CODE, HeldFailure, JobRunState,
     PR_CONFLICT_RECOVERY_ACTIVITY, PipelineState, STEP_FAILURE_RECOVERY_ACTIVITY,
 };
 use serde_json::json;
@@ -57,12 +57,7 @@ fn busy_deferred_footprint_holds_the_run_and_requeues_the_task() {
     executor.spec.command = Some(cli.path.display().to_string());
     executor.spec.sandbox = Some(ExecutorSandboxKind::Off);
     fx.runtime
-        .upsert_executor_def(&ExecutorDef::from_resource_spec(
-            executor.metadata.name,
-            executor.spec,
-            None,
-            None,
-        ))
+        .upsert_executor_def(&executor.spec.into_executor_def(executor.metadata.name))
         .unwrap();
 
     let jobs_dir = fx.runtime.global_root().join("resources/jobs");
@@ -464,12 +459,7 @@ fn setup_fake_codex(fx: &super::provider_failure_hold::Fixture, marker: &Path, e
     executor.spec.command = Some(cli.path.display().to_string());
     executor.spec.sandbox = Some(ExecutorSandboxKind::Off);
     fx.runtime
-        .upsert_executor_def(&ExecutorDef::from_resource_spec(
-            executor.metadata.name,
-            executor.spec,
-            None,
-            None,
-        ))
+        .upsert_executor_def(&executor.spec.into_executor_def(executor.metadata.name))
         .unwrap();
 }
 
@@ -769,12 +759,7 @@ fn non_footprint_and_stopped_run_recovery_dispatch_errors_preserve_existing_outc
     executor.spec.command = Some(fx.repo.join("missing-codex").display().to_string());
     executor.spec.sandbox = Some(ExecutorSandboxKind::Off);
     fx.runtime
-        .upsert_executor_def(&ExecutorDef::from_resource_spec(
-            executor.metadata.name,
-            executor.spec,
-            None,
-            None,
-        ))
+        .upsert_executor_def(&executor.spec.into_executor_def(executor.metadata.name))
         .unwrap();
 
     let jobs_dir = fx.runtime.global_root().join("resources/jobs");

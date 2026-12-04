@@ -199,8 +199,7 @@ pub(super) fn parse_default_executor_for_platform(
         )));
     }
 
-    let mut def =
-        ExecutorDef::from_resource_spec(resource.metadata.name, resource.spec, None, None);
+    let mut def = resource.spec.into_executor_def(resource.metadata.name);
 
     // Shipped agent assets use their sandbox field as an opt-in marker. Keep
     // sandbox-exec on macOS, translate it to linux-bwrap on Linux, and keep
