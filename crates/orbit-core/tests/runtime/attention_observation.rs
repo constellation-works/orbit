@@ -707,6 +707,41 @@ fn run_stuck_names_the_current_step() {
     jobs.mark_job_run_running(&fresh.run_id, started, dead_pid)
         .unwrap();
 
+    let state_run = jobs
+        .insert_job_run("some_job", 1, started, Some(json!({})), None)
+        .unwrap();
+    jobs.mark_job_run_running(&state_run.run_id, started, std::process::id())
+        .unwrap();
+    let state = PipelineState::new(state_run.run_id.clone(), "some_job".into(), json!({}));
+    jobs.write_run_state(&state_run.run_id, &state).unwrap();
+    let connection = rusqlite::Connection::open(runtime.global_root().join("orbit.db")).unwrap();
+    connection.execute(
+        "UPDATE job_run_states SET pipeline_state_json = json_set(pipeline_state_json, '$.current_step_id', 'execute') WHERE run_id = ?1",
+        [&state_run.run_id],
+    ).unwrap();
+
+    #[cfg(unix)]
+    let foreign = {
+        let run = jobs
+            .insert_job_run("some_job", 1, started, Some(json!({})), None)
+            .unwrap();
+        jobs.mark_job_run_running(&run.run_id, started, std::process::id())
+            .unwrap();
+        let foreign_namespace = match orbit_common::process::identity::current_pid_namespace() {
+            Some("999999999999") => "999999999998",
+            _ => "999999999999",
+        };
+        connection
+            .execute(
+                "UPDATE job_runs SET pid_start_time = ?1 WHERE run_id = ?2",
+                rusqlite::params![
+                    format!("ps-lstart-utc-v2:pidns={foreign_namespace}:1"),
+                    run.run_id
+                ],
+            )
+            .unwrap();
+        run
+    };
     let response = call(&runtime, json!({"kind": "run_stuck"}), &operator);
     let item = |run_id: &str| -> Value {
         response["items"]
@@ -720,6 +755,11 @@ fn run_stuck_names_the_current_step() {
 
     let slow_item = item(&slow.run_id);
     assert_eq!(slow_item["detail"]["cause"], "wall_clock_bound");
+    #[cfg(unix)]
+    assert_eq!(slow_item["detail"]["owner_liveness"], "alive");
+    #[cfg(not(unix))]
+    assert_eq!(slow_item["detail"]["owner_liveness"], "unknown");
+    assert_eq!(slow_item["detail"]["current_step_source"], "step_row");
     assert_eq!(slow_item["detail"]["current_step_id"], "implement");
     assert_eq!(slow_item["detail"]["current_step_status"], "success");
     assert!(slow_item["detail"]["last_progress_at"].is_string());
@@ -731,14 +771,31 @@ fn run_stuck_names_the_current_step() {
     );
 
     let dead_item = item(&dead.run_id);
+    #[cfg(unix)]
     assert_eq!(dead_item["detail"]["cause"], "dead_owner");
+    #[cfg(unix)]
+    assert_eq!(dead_item["detail"]["owner_liveness"], "stopped");
     assert_eq!(dead_item["detail"]["current_step_id"], "worktree_setup");
     assert_eq!(dead_item["detail"]["current_step_status"], "failed");
 
     let fresh_item = item(&fresh.run_id);
+    #[cfg(unix)]
     assert_eq!(fresh_item["detail"]["cause"], "dead_owner");
+    assert_eq!(fresh_item["detail"]["current_step_source"], "none");
     assert!(fresh_item["detail"]["current_step_id"].is_null());
     assert!(fresh_item["detail"]["current_step_status"].is_null());
+    let state_item = item(&state_run.run_id);
+    assert_eq!(state_item["detail"]["current_step_id"], "execute");
+    assert_eq!(state_item["detail"]["current_step_source"], "run_state");
+    assert!(state_item["detail"]["current_step_status"].is_null());
+    #[cfg(unix)]
+    if !cfg!(target_os = "linux")
+        || orbit_common::process::identity::current_pid_namespace().is_some()
+    {
+        let foreign_item = item(&foreign.run_id);
+        assert_eq!(foreign_item["detail"]["owner_liveness"], "unknown");
+        assert_eq!(foreign_item["detail"]["cause"], "wall_clock_bound");
+    }
 }
 
 fn attention_runtime() -> (tempfile::TempDir, OrbitRuntime) {
