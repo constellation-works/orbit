@@ -138,6 +138,8 @@ impl TaskCommitBoundary {
         slow_apply::run();
         // A failed apply drops `apply` whole, leaving its lease dead.
         self.apply_committed(&apply.journal_id, &apply.intent)?;
+        #[cfg(test)]
+        publish_checkpoint::run();
         let DeferredApply { lease, bundle, .. } = apply;
         let path = lease.path().to_path_buf();
         if let Err(error) = lease.release() {
@@ -323,6 +325,29 @@ pub(crate) mod slow_apply {
     }
 
     /// Run `hook` once, in the next commit applied on this thread.
+    pub(crate) fn set(hook: impl FnOnce() + 'static) {
+        HOOK.with(|slot| *slot.borrow_mut() = Some(Box::new(hook)));
+    }
+
+    pub(super) fn run() {
+        if let Some(hook) = HOOK.with(|slot| slot.borrow_mut().take()) {
+            hook();
+        }
+    }
+}
+
+/// A hook run after a commit's apply has published its history and index
+/// row but before it releases the bundle lock, so a test can hold the
+/// published-while-locked window open for a concurrent listing.
+#[cfg(test)]
+pub(crate) mod publish_checkpoint {
+    use std::cell::RefCell;
+
+    thread_local! {
+        static HOOK: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
+    }
+
+    /// Run `hook` once, in the next commit apply on this thread after publish.
     pub(crate) fn set(hook: impl FnOnce() + 'static) {
         HOOK.with(|slot| *slot.borrow_mut() = Some(Box::new(hook)));
     }
