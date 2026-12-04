@@ -173,7 +173,7 @@ application operation.
 
 ## 5. Application-Internal Layering
 
-This section describes the chain that [ORB-17924] through [ORB-22287] built, lowest first. "Outside the chain" below means outside it. [ORB-31022] then declared one total order over every app and subsystem unit, and that is the order the checked-in code follows ([App order](../../architecture/orbit-core.md#app-order)). The chain's names predate it: `job` is now `app::run`.
+This section describes the chain that [ORB-17924] through [ORB-22287] built, lowest first. "Outside the chain" below means outside it. [ORB-31022] declared a total order over every app and subsystem unit as the target. Existing wrong-direction edges remain documented as exceptions and are tracked by the ratchet as they are removed ([App order](../../architecture/orbit-core.md#app-order)). The chain's names predate that order: `job` is now `app::run`.
 
 `application/` is one module tree, but its use-case modules depend on each
 other in a direction too. Nine of them (`task`, `automation`, `job`, `review`,
