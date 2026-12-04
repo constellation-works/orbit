@@ -61,6 +61,77 @@ fn events(log: &Path) -> Vec<Value> {
         .collect()
 }
 
+/// A pre-ledger v5 registry with action keys predates the index `task_type`
+/// column (registry migration 2). Read-only listing and defect projection
+/// must work without it: no type is invented and nothing is adopted.
+#[test]
+fn pre_ledger_v5_registry_without_task_type_lists_and_projects_read_only() {
+    if !allocation_admission_isolated(
+        "task_index::pre_ledger_v5_registry_without_task_type_lists_and_projects_read_only",
+    ) {
+        return;
+    }
+    let root = TempDir::new().unwrap();
+    let owner = Coordinated::open(root.path());
+    let feature = owner.create_task("Feature work");
+    let bug = owner
+        .task_store()
+        .create_task(TaskCreateParams {
+            task_type: orbit_types::task::TaskType::Bug,
+            ..task_params("Defect work", &["src/lib.rs"])
+        })
+        .unwrap();
+    drop(owner);
+
+    let path = task_registry_path(root.path());
+    let sql = rusqlite::Connection::open(&path).unwrap();
+    sql.execute_batch(
+        "DROP TABLE task_decision_request_owners; DROP TABLE task_decision_snapshots;
+         DROP TABLE schema_meta; DROP TABLE task_envelope_stamps;
+         DROP INDEX idx_task_bundle_index_workspace_type_created;
+         ALTER TABLE task_bundle_index DROP COLUMN task_type;
+         PRAGMA user_version = 5;",
+    )
+    .unwrap();
+    drop(sql);
+
+    let read_only = observer(root.path());
+    let mut ordinary = read_only.task.list_tasks().unwrap();
+    ordinary.sort_by(|a, b| a.id.cmp(&b.id));
+    assert_eq!(
+        ordinary.iter().map(|task| &task.id).collect::<Vec<_>>(),
+        [&feature.id, &bug.id]
+    );
+    let bounded = read_only
+        .task
+        .task_candidates(&TaskListFilter::default(), 1)
+        .unwrap();
+    assert_eq!(bounded.items.len(), 1);
+    assert!(
+        read_only.task.task_defect_filings(None).unwrap().is_empty(),
+        "an index that never recorded types names no defects"
+    );
+    drop(read_only);
+
+    let sql = rusqlite::Connection::open(&path).unwrap();
+    let columns: Vec<String> = sql
+        .prepare("PRAGMA table_info(task_bundle_index)")
+        .unwrap()
+        .query_map([], |row| row.get(1))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert!(!columns.iter().any(|column| column == "task_type"));
+    let ledger: i64 = sql
+        .query_row(
+            "SELECT count(*) FROM sqlite_schema WHERE name = 'schema_meta'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(ledger, 0, "observation adopts nothing");
+}
+
 #[test]
 fn read_only_fallback_does_not_suppress_the_next_writer_repair() {
     if !allocation_admission_isolated(

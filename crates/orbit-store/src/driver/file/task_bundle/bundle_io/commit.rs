@@ -14,6 +14,11 @@
 //! truncates jsonl to the recorded lengths, and removes pending. The bundle
 //! returns to its pre-call state.
 //!
+//! A journal is evidence, not trusted input: before abort or the read view
+//! touches anything, its documents must be exactly the canonical slots and its
+//! log lengths must fit the logs on disk. A journal that fails keeps the bundle
+//! and the record as found and reports the cause.
+//!
 //! Failure during abort/recovery: pending remains. The next recover retries.
 //! A settled event/envelope mismatch with no pending file is corruption.
 //!
@@ -167,6 +172,7 @@ pub(crate) fn apply_pending_read_view(
     if envelope_sha256(bundle_dir)? != pending.envelope_sha256 {
         return Ok(());
     }
+    validate_log_bounds(bundle_dir, &pending)?;
     bundle.events = read_jsonl_prefix(&bundle_dir.join(TASK_EVENTS_FILE_NAME), pending.events_len)?;
     bundle.comments = read_jsonl_prefix(
         &bundle_dir.join(TASK_COMMENTS_FILE_NAME),
@@ -243,6 +249,7 @@ fn read_pending(bundle_dir: &Path) -> Result<Option<PendingWrite>, OrbitError> {
                     path.display()
                 )));
             }
+            validate_document_inventory(&path, &pending)?;
             Ok(Some(pending))
         }
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -250,7 +257,85 @@ fn read_pending(bundle_dir: &Path) -> Result<Option<PendingWrite>, OrbitError> {
     }
 }
 
+/// Refuse a journal whose documents are not exactly the four canonical slots.
+///
+/// Abort writes each stored key as a path under the bundle, so an unknown key
+/// would name an arbitrary file and a missing one would leave a slot
+/// unrestored. The journal stays on disk as evidence.
+fn validate_document_inventory(path: &Path, pending: &PendingWrite) -> Result<(), OrbitError> {
+    if let Some(unknown) = pending
+        .documents
+        .keys()
+        .find(|name| !DOCUMENT_FILES.contains(&name.as_str()))
+    {
+        return Err(OrbitError::Store(format!(
+            "invalid pending-write record at {}: unknown document '{unknown}'; the record is \
+             preserved and the bundle is unchanged",
+            path.display()
+        )));
+    }
+    if let Some(missing) = DOCUMENT_FILES
+        .iter()
+        .find(|name| !pending.documents.contains_key(**name))
+    {
+        return Err(OrbitError::Store(format!(
+            "invalid pending-write record at {}: missing document '{missing}'; the record is \
+             preserved and the bundle is unchanged",
+            path.display()
+        )));
+    }
+    Ok(())
+}
+
+/// Refuse a journal whose log lengths the current logs cannot honor.
+///
+/// A recorded length past the end of its file would extend the log on abort,
+/// and one inside a record would leave a cut row. Both mean the journal does
+/// not describe these files, so nothing is restored or truncated.
+fn validate_log_bounds(bundle_dir: &Path, pending: &PendingWrite) -> Result<(), OrbitError> {
+    validate_log_bound(&bundle_dir.join(TASK_EVENTS_FILE_NAME), pending.events_len)?;
+    validate_log_bound(
+        &bundle_dir.join(TASK_COMMENTS_FILE_NAME),
+        pending.comments_len,
+    )
+}
+
+fn validate_log_bound(path: &Path, len: u64) -> Result<(), OrbitError> {
+    let actual = existing_file_len(path)?;
+    let invalid = |reason: String| {
+        OrbitError::Store(format!(
+            "invalid pending-write record for {}: {reason}; the record is preserved and the \
+             bundle is unchanged",
+            path.display()
+        ))
+    };
+    if len > actual {
+        return Err(invalid(format!(
+            "recorded length {len} is past the {actual} bytes on disk"
+        )));
+    }
+    // A log may end in a torn row a crash left; only a cut inside a complete
+    // row is a boundary no append could have recorded.
+    if len > 0 && len < actual {
+        use std::io::{Read, Seek, SeekFrom};
+        let mut options = OpenOptions::new();
+        options.read(true);
+        let mut file = super::open_bundle_file_no_follow(path, &mut options)
+            .map_err(|err| OrbitError::from_write_io(path, err))?;
+        file.seek(SeekFrom::Start(len - 1))
+            .map_err(|err| OrbitError::from_write_io(path, err))?;
+        let mut last = [0u8; 1];
+        file.read_exact(&mut last)
+            .map_err(|err| OrbitError::from_write_io(path, err))?;
+        if last[0] != b'\n' {
+            return Err(invalid(format!("recorded length {len} does not end a row")));
+        }
+    }
+    Ok(())
+}
+
 fn abort_pending(bundle_dir: &Path, pending: &PendingWrite) -> Result<(), OrbitError> {
+    validate_log_bounds(bundle_dir, pending)?;
     truncate_jsonl_file(&bundle_dir.join(TASK_EVENTS_FILE_NAME), pending.events_len)?;
     truncate_jsonl_file(
         &bundle_dir.join(TASK_COMMENTS_FILE_NAME),
@@ -306,15 +391,21 @@ pub(crate) fn truncate_jsonl_file(path: &Path, len: u64) -> Result<(), OrbitErro
     options.write(true);
     match super::open_bundle_file_no_follow(path, &mut options) {
         Ok(file) => {
-            // Already at that length: nothing to cut, and the next append's
-            // sync covers the file's length anyway.
-            if file
+            let actual = file
                 .metadata()
                 .map_err(|err| OrbitError::from_write_io(path, err))?
-                .len()
-                == len
-            {
+                .len();
+            // Already at that length: nothing to cut, and the next append's
+            // sync covers the file's length anyway.
+            if actual == len {
                 return Ok(());
+            }
+            // `set_len` would zero-extend a shorter log to an unverified length.
+            if actual < len {
+                return Err(OrbitError::Store(format!(
+                    "cannot roll back {} to {len} bytes: it holds only {actual}",
+                    path.display()
+                )));
             }
             file.set_len(len)
                 .map_err(|err| OrbitError::from_write_io(path, err))?;
