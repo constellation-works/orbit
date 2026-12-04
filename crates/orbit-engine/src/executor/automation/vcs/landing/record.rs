@@ -137,7 +137,8 @@ pub(super) fn hold_pr<H: ReviewGate + ?Sized>(
                 if matches!(
                     context.candidate.delivery,
                     HandoffDelivery::PullRequest { .. }
-                ) && observation.get("transport_retry_exhausted").is_some() =>
+                ) && (observation.get("transport_retry_exhausted").is_some()
+                    || observation.get("quota_exhausted").is_some()) =>
             {
                 Some(LandingWaitGate::ForgeObservationUnavailable)
             }

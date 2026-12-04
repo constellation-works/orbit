@@ -1869,7 +1869,14 @@ one. From then on:
   the run (`delivery_forge_observation_unavailable`) with the candidate in
   review instead of failing; the owner waiting-gate sweep re-observes the
   forge and opens the next attempt automatically within its retry budget (or
-  an operator can use **Retry landing** / `orbit task retry-handoff`). Other
+  an operator can use **Retry landing** / `orbit task retry-handoff`).
+  Exhausted GitHub quota holds the same way, without in-run retries: a
+  rate-limited read (core or GraphQL), or a merge the host's quota guard
+  refused before sending it. A refused merge never reached GitHub, so its
+  intent resolves as unmerged before the hold. The waiting-gate sweep keeps
+  the gate closed while the host's quota record still shows `core` or
+  `graphql` exhausted; the next attempt rechecks the accepted head and every
+  gate before its one merge. Other
   failures record the attempt `stopped` with the error, so the dashboard and
   `orbit.drain.claims` show the stop instead of an attempt left `dispatched`
   behind a finished job. A failure after the merge request was sent is never

@@ -15,9 +15,29 @@ pub(super) struct AcceptedLanding {
     pub(super) updates: Mutex<Vec<orbit_engine::HandoffLandingUpdate>>,
 }
 
+impl AcceptedLanding {
+    /// Run `hook` once, just before the next merge reaches the provider.
+    pub(super) fn before_merge(&self, hook: impl FnOnce() + Send + 'static) {
+        *locked(&self.host.before_merge) = Some(Box::new(hook));
+    }
+}
+
 impl_test_host! { impl Dispatch for AcceptedLanding {} }
 
-impl_test_host! { impl HostEnvironment for AcceptedLanding {} }
+impl_test_host! {
+    impl HostEnvironment for AcceptedLanding {
+        fn run_private_vcs_operation(&self, operation: &str, input: Value) -> Res<Value> {
+            // A fixture may change host state just before the merge reaches
+            // the real provider adapter.
+            if operation == "pr.merge"
+                && let Some(before_merge) = locked(&self.host.before_merge).take()
+            {
+                before_merge();
+            }
+            run_private_vcs_operation(&orbit_common::Env::capture(), operation, &input)
+        }
+    }
+}
 
 impl_test_host! { impl RuntimeHostRunSettings for AcceptedLanding {} }
 

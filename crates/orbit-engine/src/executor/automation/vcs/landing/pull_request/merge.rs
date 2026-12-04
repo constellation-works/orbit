@@ -1,7 +1,7 @@
 //! Base refresh, merged settlement, pinned identity, draft refusal and the
 //! merge request for one landing poll.
 
-use orbit_common::OrbitError;
+use orbit_common::{OrbitError, PrivateVcsFailureClass};
 use orbit_types::workflow::DeliveryRefusal;
 use serde_json::{Value, json};
 
@@ -335,7 +335,34 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvi
                 &pr_number,
             )?);
         }
-        let response = host.run_private_vcs_operation(operations::PR_MERGE, request)?;
+        let response = match host.run_private_vcs_operation(operations::PR_MERGE, request) {
+            Ok(response) => response,
+            // The host's quota guard refused the merge before starting the
+            // process, so it never reached GitHub: discharge the intent as
+            // unmerged and let the run hold on the quota. Any other failure
+            // may have been sent, so its intent stays open for the next
+            // attempt to reconcile against the pull request.
+            Err(error)
+                if error.private_vcs_failure().is_some_and(|failure| {
+                    failure.class == PrivateVcsFailureClass::LocalMergeQuotaRefused
+                }) =>
+            {
+                let throttle = error
+                    .private_vcs_failure()
+                    .and_then(|failure| failure.read_throttle.as_ref());
+                self.resolve_merge_intent(
+                    false,
+                    &json!({
+                        "reconciled": "merge_unsent",
+                        "pull_request": number,
+                        "quota_resource": throttle.and_then(|t| t.resource.clone()),
+                        "reset_epoch_seconds": throttle.and_then(|t| t.reset_epoch_seconds),
+                    }),
+                )?;
+                return Err(error);
+            }
+            Err(error) => return Err(error),
+        };
         let refusal = match ReviewedMergeOutcome::from_response(&response) {
             // Merged is what the provider reports, not what we asked for.
             ReviewedMergeOutcome::Accepted { .. } => return Ok(Step::Continue),
