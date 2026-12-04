@@ -506,31 +506,16 @@ impl<'a> TaskIndexSelector<'a> {
                 })
                 .collect::<Vec<_>>()
         };
-        let threads = std::thread::available_parallelism()
-            .map_or(1, |parallelism| parallelism.get())
-            .min(MAX_STAMP_THREADS);
-        if rows.len() < PARALLEL_STAMP_MIN_ROWS || threads < 2 {
-            return stamp_rows(rows);
-        }
-        let stamp_rows = &stamp_rows;
-        std::thread::scope(|scope| {
-            let chunks = rows
-                .chunks(rows.len().div_ceil(threads))
-                .map(|chunk| {
-                    let handle = std::thread::Builder::new()
-                        .spawn_scoped(scope, move || stamp_rows(chunk))
-                        .ok();
-                    (chunk, handle)
-                })
-                .collect::<Vec<_>>();
-            chunks
-                .into_iter()
-                .flat_map(|(chunk, handle)| match handle {
-                    Some(handle) => handle.join().unwrap_or_else(|_| vec![None; chunk.len()]),
-                    None => stamp_rows(chunk),
-                })
-                .collect()
-        })
+        parallel_chunks(
+            rows,
+            PARALLEL_STAMP_MIN_ROWS,
+            MAX_STAMP_THREADS,
+            stamp_rows,
+            |chunk| vec![None; chunk.len()],
+        )
+        .into_iter()
+        .flatten()
+        .collect()
     }
 
     fn settled_envelope_matches(

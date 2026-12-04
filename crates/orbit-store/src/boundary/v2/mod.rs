@@ -66,10 +66,11 @@ use sequencing::{next_event_id, next_sequence};
 
 pub(crate) use artifact_paths::normalize_v2_artifact_path;
 pub(crate) use artifact_paths::resolve_v2_artifact_file_path;
-pub(crate) use artifacts::review_report_history;
+pub(crate) use artifacts::{coverage_witness, reject_reserved_artifact, review_report_history};
+pub(crate) use creation_grant::make_creation_grant;
 pub(crate) use index::TaskIndexSelector;
 pub(crate) use sidecars::{task_comment_from_row, task_history_from_events};
-pub(crate) use updates::tags_changed_event;
+pub(crate) use updates::{pending_done_resolves, tags_changed_event};
 
 pub struct TaskV2Store {
     registry: TaskRegistryStore,
@@ -159,6 +160,42 @@ pub(super) fn stamp_pending_events(
     for event in &mut bundle_events[start..] {
         event.stamp_human_provenance(provenance);
     }
+}
+
+fn parallel_chunks<T: Sync, R: Send>(
+    items: &[T],
+    min_items: usize,
+    max_threads: usize,
+    work: impl Fn(&[T]) -> R + Sync,
+    on_panic: impl Fn(&[T]) -> R,
+) -> Vec<R> {
+    let threads = std::thread::available_parallelism()
+        .map_or(1, |p| p.get())
+        .min(max_threads);
+    if items.len() < min_items || threads < 2 || items.is_empty() {
+        return vec![work(items)];
+    }
+    std::thread::scope(|scope| {
+        let work = &work;
+        let handles = items
+            .chunks(items.len().div_ceil(threads))
+            .map(|chunk| {
+                (
+                    chunk,
+                    std::thread::Builder::new()
+                        .spawn_scoped(scope, move || work(chunk))
+                        .ok(),
+                )
+            })
+            .collect::<Vec<_>>();
+        handles
+            .into_iter()
+            .map(|(chunk, handle)| match handle {
+                Some(handle) => handle.join().unwrap_or_else(|_| on_panic(chunk)),
+                None => work(chunk),
+            })
+            .collect()
+    })
 }
 
 #[cfg(test)]
