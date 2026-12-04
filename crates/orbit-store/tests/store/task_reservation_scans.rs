@@ -59,8 +59,39 @@ fn retained_task_reservation_reads_do_not_scan_the_table() {
             }),
         )
         .expect("trace reservation statements");
+    // A file-backed `Store` serves `Store::read()` from pooled `query_only=ON`
+    // reader connections, not the writer connection traced above. Install the
+    // same profile trace on the reader pool's connection so the read-only
+    // `inspect_*` statements below are observed too; sequential reads reuse
+    // this pooled connection. (An in-memory `Store` cannot be used instead:
+    // `reservation_repository` composes a `TaskCommitBoundary` whose journal
+    // binding requires a file-backed journal.)
+    let observed = hits.clone();
+    store
+        .with_read_connection(|conn| {
+            conn.trace_v2(
+                TraceEventCodes::SQLITE_TRACE_PROFILE,
+                Some(move |event: TraceEvent<'_>| {
+                    if let TraceEvent::Profile(statement, _) = event {
+                        let sql = statement.sql();
+                        if sql.contains("task_reservations") && sql.contains("released_at IS NULL")
+                        {
+                            observed.lock().expect("scan hits").push((
+                                sql.to_string(),
+                                statement.get_status(StatementStatus::FullscanStep),
+                            ));
+                        }
+                    }
+                }),
+            )
+            .expect("trace reservation reads");
+            Ok(())
+        })
+        .expect("trace reservation reads");
     let store = reservation_repository(root.path(), store);
+    let traced_len = || hits.lock().expect("scan hits").len();
 
+    let bound_before = traced_len();
     let bound = store
         .inspect_active_task_reservations("/ws", Some("ws"))
         .expect("inspect bound workspace");
@@ -72,6 +103,14 @@ fn retained_task_reservation_reads_do_not_scan_the_table() {
         ["active-legacy", "active-ws"],
         "a workspace id sees its rows plus legacy null-workspace rows, and not released or expired history"
     );
+    let bound_hits = hits.lock().expect("scan hits")[bound_before..].to_vec();
+    assert!(
+        bound_hits
+            .iter()
+            .any(|(sql, _)| sql.contains("task_ids_json") && sql.contains("expires_at >")),
+        "the trace must observe the workspace-bound inspect_active_task_reservations read, not only Store::write() queries"
+    );
+    let legacy_before = traced_len();
     let legacy = store
         .inspect_active_task_reservations("/ws", None)
         .expect("inspect legacy workspace");
@@ -82,6 +121,13 @@ fn retained_task_reservation_reads_do_not_scan_the_table() {
             .collect::<Vec<_>>(),
         ["active-legacy", "active-ws", "active-other"],
         "an absent workspace id sees every active row of the orbit dir"
+    );
+    let legacy_hits = hits.lock().expect("scan hits")[legacy_before..].to_vec();
+    assert!(
+        legacy_hits
+            .iter()
+            .any(|(sql, _)| sql.contains("task_ids_json") && sql.contains("expires_at >")),
+        "the trace must observe the legacy inspect_active_task_reservations read, not only Store::write() queries"
     );
 
     let conflicts = store
@@ -139,9 +185,17 @@ fn retained_task_reservation_reads_do_not_scan_the_table() {
             release_metadata_json: None,
         })
         .expect("release by owner");
+    let leases_before = traced_len();
     store
         .inspect_active_leases("/ws", Some("ws"))
         .expect("inspect leases");
+    let lease_hits = hits.lock().expect("scan hits")[leases_before..].to_vec();
+    assert!(
+        lease_hits
+            .iter()
+            .any(|(sql, _)| sql.contains("heartbeat_at") && sql.contains("expires_at >")),
+        "the trace must observe the inspect_active_leases read, not only Store::write() queries"
+    );
     store.list_active_leases("/ws", None).expect("list leases");
     store
         .show_workspace_claim("/ws", Some("ws"))
