@@ -84,7 +84,7 @@ pub use orbit_runtime::{
     resolve_root_path_value,
 };
 pub use preset::WorkspacePreset;
-pub(crate) use product_profile::ProductProfile;
+pub(crate) use product_profile::{claim_root, validate_roots};
 pub use register::{
     CheckoutRegistration, DashboardRegistration, HubCoordinationExecutor, RegisterRefusal,
     RegisterReplicaError, RegisteredCheckout, RegisteredReplica, ReplicaRegistration,
