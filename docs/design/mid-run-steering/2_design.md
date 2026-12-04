@@ -81,6 +81,10 @@ The runtime refreshes steering settings at prompt and gate checkpoints through t
 
 The isolated runtime [replay suite](../../../crates/orbit-core/tests/runtime/mid_run_steering/replay.rs) executes the shipped local and PR pipeline heads through the real steering hooks and `git_commit`, with provider work scripted. It replays guidance at least seven minutes after dispatch without a wall-clock wait: a repair safe point carries it before commit, or the gate spends a round to deliver it. Migration cases edit config without reopening the running runtime and verify the no-watermark baseline and inert leftover state. The adjacent gate suite covers exhausted and unobservable rounds holding as `steering_unconsumed`; watermark, delivery and activity-rendering cases cover default-off prompt and record inertness. The integration and migration closeout is recorded in [ORB-16606].
 
+### Proposed delivery inside an implementation step
+
+The [implementer comment hook](./specs/implementer-comment-hook.md) proposes an additional delivery point inside an active provider session. It shares the owner comment log, watermark and promotion gate with step-boundary steering. A provider becomes eligible only after a headless integration check demonstrates that hook output reaches the next model input.
+
 ## 6. Concerns & Honest Limitations
 
 - **Delivery is not compliance.** The host can prove a comment entered a prompt; it cannot prove the model weighted it correctly. The gate guarantees the agent *saw* the guidance before promotion, and review remains the judge of whether the candidate honoured it. Any stronger claim would have to read the response envelope, which this design refuses to do.
