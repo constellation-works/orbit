@@ -979,6 +979,10 @@ impl TaskV2Store {
             &self.envelope_cache,
         )
     }
+
+    pub(super) fn bundle_writer_holds(&self, task_id: &str) -> bool {
+        self.index_selector().bundle_writer_holds(task_id)
+    }
 }
 
 fn format_unresolved_edges(unresolved: &[DanglingRelationTarget]) -> String {

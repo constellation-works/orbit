@@ -943,6 +943,78 @@ fn assert_slow_commit_dependency_overlay(owner: &Owner, reader_tasks: &Arc<TaskV
     release_tx.send(()).expect("release B apply");
     committer.join().expect("B committer finishes");
 
+    // The archived envelope is visible before its index row and history are
+    // published. All compact listing variants must retain B's indexed Done.
+    let writer = owner.boundary_with(FileLockOptions {
+        timeout: HANDSHAKE_TIMEOUT,
+        warn_after: HANDSHAKE_TIMEOUT,
+        record_shared_holders: true,
+        warn_held_after: Some(Duration::ZERO),
+        prefer_exclusive_waiters: true,
+    });
+    let b_id = target_b.id.clone();
+    let (applying_tx, applying) = mpsc::channel();
+    let (release_tx, release) = mpsc::channel();
+    let committer = std::thread::spawn(move || {
+        slow_apply::set(move || {
+            applying_tx.send(()).expect("signal archive apply");
+            release
+                .recv_timeout(HANDSHAKE_TIMEOUT)
+                .expect("release archive");
+        });
+        writer
+            .commit_task_transition(&TaskCoordinationCommitParams {
+                task_id: b_id,
+                actor: "codex".into(),
+                expected_status: vec![TaskStatus::Done],
+                status: Some(TaskStatus::Archived),
+                ..TaskCoordinationCommitParams::default()
+            })
+            .expect("archive B")
+    });
+    applying
+        .recv_timeout(HANDSHAKE_TIMEOUT)
+        .expect("archive reaches apply");
+    for variant in 0..4 {
+        let (page, reads) = measure(&|| {
+            let hydration = TaskListHydration::EnvelopeOnly;
+            match variant {
+                0 => reader_tasks.query_task_rows(
+                    &backlog_filter,
+                    LIMIT,
+                    Some(&ready_residual),
+                    hydration,
+                ),
+                1 => reader_tasks
+                    .query_task_row_pages(
+                        &[(backlog_filter.clone(), LIMIT)],
+                        Some(&ready_residual),
+                        hydration,
+                    )
+                    .map(|mut pages| pages.pop().expect("one page")),
+                2 => reader_tasks.observe_task_rows(
+                    &backlog_filter,
+                    LIMIT,
+                    Some(&ready_residual),
+                    hydration,
+                ),
+                _ => reader_tasks
+                    .observe_task_row_pages(
+                        &[(backlog_filter.clone(), LIMIT)],
+                        Some(&ready_residual),
+                        hydration,
+                    )
+                    .map(|mut pages| pages.pop().expect("one page")),
+            }
+            .expect("ready listing during archive")
+        });
+        assert_eq!(reads, 0);
+        assert_eq!(page.status_by_id.get(&target_b.id), Some(&TaskStatus::Done));
+        assert!(page.items.iter().any(|row| row.task.id == dependent_a.id));
+    }
+    release_tx.send(()).expect("release archive apply");
+    committer.join().expect("archive committer finishes");
+
     // 3. Also verify slow commit C (Backlog -> InProgress) keeps D unready and
     // reports C as InProgress in compact status_by_id.
     let writer = owner.boundary_with(FileLockOptions {
