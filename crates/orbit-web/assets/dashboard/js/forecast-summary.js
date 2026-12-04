@@ -659,13 +659,30 @@ function wholeUsd(value) {
   return n == null ? "—" : `$${Math.round(n).toLocaleString()}`;
 }
 
+/// Short visible reason for the unavailable compact link, by class. Empty uses
+/// the Forecast page's own words so the two surfaces agree; a failed read
+/// names the load failure; every other state keeps the summary's reason, so a
+/// model gap stays distinguishable (for example unsupported follow-up work).
+export function drainBacklogUnavailableReason(summary) {
+  if (!summary) return "Couldn't load the backlog forecast";
+  switch (summary.reasonKind) {
+    case "empty": return "Nothing to forecast";
+    case "transport": return "Couldn't load the backlog forecast";
+    case "no_history": return "No delivery history to sample";
+    case "horizon": return "Beyond the 90-day horizon";
+    case "return_tail_unsupported": return "Unsupported return tail";
+    case "subset": return "Not every task can be scheduled";
+    default: return summary.reason || "Backlog forecast unavailable";
+  }
+}
+
 /// Compact link to Analytics › Forecast: time to drain, cost and tokens as
 /// rows (p50 marked on a flat line, shading out to p90, figures beside), with a
 /// freshness label for all the snapshot's figures. Counts and exact cost are
 /// in its tooltip and accessible text. When the adjusted forecast is
-/// unavailable the link shows that state and labels any muted rows as a
-/// pre-regression baseline. The reason, freshness and baseline caveat remain
-/// in the tooltip and accessible text.
+/// unavailable the link shows that state with the short visible reason beside
+/// it and labels any muted rows as a pre-regression baseline. The full reason,
+/// freshness and baseline caveat remain in the tooltip and accessible text.
 export function drainBacklogForecastLink(summary) {
   const unavailable = !summary || Boolean(summary.unavailable);
   const link = el("a", { class: unavailable ? "drain-backlog-forecast unavailable" : "drain-backlog-forecast" });
@@ -678,6 +695,7 @@ export function drainBacklogForecastLink(summary) {
     if (summary) link.dataset.forecastReason = summary.reasonKind || "unknown";
     const bars = backlogBarList(summary?.baselineBars, null, "pre-regression baseline");
     link.append(el("span", { class: "drain-section-label", text: "Backlog forecast unavailable" }));
+    link.append(el("span", { class: "drain-backlog-forecast-reason", text: `· ${drainBacklogUnavailableReason(summary)}` }));
     link.append(el("span", { class: "drain-backlog-forecast-go", text: "›", "aria-hidden": "true" }));
     if (bars) {
       bars.classList.add("baseline");
