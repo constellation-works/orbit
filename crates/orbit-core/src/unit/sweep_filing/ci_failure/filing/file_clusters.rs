@@ -285,8 +285,8 @@ where
                     description.push_str(&format!(
                         "- Aggregate job `{}` in run `{}` ({}) failed only on this job.\n",
                         display(&folded_cluster.job),
-                        value_string(run, "run_id"),
-                        display(&value_string(run, "url")),
+                        value_string(&run.row, "run_id"),
+                        display(&value_string(&run.row, "url")),
                     ));
                 }
             }
