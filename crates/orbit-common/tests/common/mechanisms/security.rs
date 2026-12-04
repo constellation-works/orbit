@@ -458,6 +458,75 @@ fn explicit_value_masking_exposes_adjacent_credential_boundary() {
 }
 
 #[test]
+fn explicit_value_masking_masks_boundary_exposed_credentials_containing_inner_literals() {
+    let api_key_secrets = ["prefix".to_owned(), "foo".to_owned()];
+    for raw in [
+        "prefixapi_key=foosecret99",
+        "prefixapiKey=abc_foo_secret99",
+        "prefixserviceApiKey=secretfoo",
+    ] {
+        let key = raw
+            .strip_prefix("prefix")
+            .unwrap()
+            .split('=')
+            .next()
+            .unwrap();
+        assert_eq!(
+            redact_secret_values_text(raw, &api_key_secrets),
+            format!("[REDACTED]{key}=[REDACTED]"),
+            "boundary-exposed assignment with inner literal: {raw}"
+        );
+    }
+    assert_eq!(
+        redact_secret_values_text("prefix[api_key=abcfoosecret99] after", &api_key_secrets),
+        "[REDACTED][api_key=[REDACTED]] after"
+    );
+    assert_eq!(
+        redact_secret_values_text(r#"{"msg":"prefixapi_key=foosecret99"}"#, &api_key_secrets),
+        r#"{"msg":"[REDACTED]api_key=[REDACTED]"}"#
+    );
+    assert_eq!(
+        redact_secret_values_text("xapi_key=xsecret99", &["x".to_owned()]),
+        "[REDACTED]api_key=[REDACTED]"
+    );
+
+    let sk_secrets = ["prefix".to_owned(), "secret".to_owned()];
+    let sk_input = "prefixsk-abcde_secret_123456789012345";
+    assert_eq!(
+        redact_secret_values_text(sk_input, &sk_secrets),
+        "[REDACTED][REDACTED]"
+    );
+    assert_eq!(
+        redact_secret_values_with_redactor(sk_input, &sk_secrets, argv_redactor()),
+        "[REDACTED][REDACTED]"
+    );
+
+    // A long inner literal still satisfies the 20-char http_default floor on
+    // the original token, while a short token expanded by `[REDACTED]` does not.
+    assert_eq!(
+        redact_secret_values_text(
+            "prefixsk-secret12345678901234_tail",
+            &["prefix".to_owned(), "secret12345678901234".to_owned()],
+        ),
+        "[REDACTED][REDACTED]"
+    );
+    assert_eq!(
+        redact_secret_values_text("xsk-abcde_x_123456789012345", &["x".to_owned()]),
+        "[REDACTED][REDACTED]"
+    );
+    let short_sk = "prefixsk-a_b_c_12345";
+    let short_secrets = ["prefix".to_owned(), "a".to_owned(), "b".to_owned()];
+    assert_eq!(
+        redact_secret_values_text(short_sk, &short_secrets),
+        "[REDACTED]sk-[REDACTED]_[REDACTED]_c_12345"
+    );
+    assert_eq!(
+        redact_secret_values_with_redactor(short_sk, &short_secrets, argv_redactor()),
+        "[REDACTED][REDACTED]"
+    );
+}
+
+#[test]
 fn explicit_values_do_not_duplicate_empty_json_credential_markers() {
     let cases = [
         (
