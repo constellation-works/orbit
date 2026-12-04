@@ -89,15 +89,10 @@ pub(crate) fn read_verified_manifest_blob(
 
 /// Copy every blob referenced by `manifest` from `source_bundle_dir` into
 /// `dest_bundle_dir`, validating source content against the manifest as it
-/// goes. Used by `orbit task import` to round-trip `artifacts/files/**`
+/// goes. Staged bundle publication calls it to copy `artifacts/files/**`
 /// alongside the manifest — [`write_bundle_at`] intentionally writes only the
 /// manifest so callers can decide where blob bytes come from (a fresh
-/// `TaskBundleV2` has none; import staging supplies them from the extracted
-/// archive).
-///
-/// This is also the primitive to reach for when backfilling blobs onto an
-/// already-landed bundle whose files were lost (see the module-level docs on
-/// backfill in `task_migration::mod`).
+/// `TaskBundleV2` has none; the caller's artifact source supplies them).
 pub(crate) fn copy_artifact_blobs(
     source_bundle_dir: &Path,
     dest_bundle_dir: &Path,

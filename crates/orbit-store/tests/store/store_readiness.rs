@@ -193,3 +193,91 @@ fn forward_compatible_read_only_store_keeps_migration_refusal() {
     assert!(matches!(error, OrbitError::Migration(_)), "{error}");
     assert_eq!(std::fs::read(&database).unwrap(), before);
 }
+
+fn sidecars(database: &Path) -> Vec<std::path::PathBuf> {
+    ["-wal", "-shm"]
+        .into_iter()
+        .map(|suffix| {
+            let mut name = database.as_os_str().to_owned();
+            name.push(suffix);
+            std::path::PathBuf::from(name)
+        })
+        .collect()
+}
+
+/// `orbit migrate --dry-run` observes the ledger of a checkpointed WAL
+/// database without creating `-wal`/`-shm` and without migrating it.
+#[test]
+fn ledger_inspection_of_a_checkpointed_wal_store_creates_no_sidecars() {
+    if !store_readiness_isolated(
+        "ledger_inspection_of_a_checkpointed_wal_store_creates_no_sidecars",
+    ) {
+        return;
+    }
+    let root = TempDir::new().unwrap();
+    let database = supported_database(root.path());
+    let conn = Connection::open(&database).unwrap();
+    let mode: String = conn
+        .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(mode, "wal", "fixture must be a WAL database");
+    conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
+        .unwrap();
+    drop(conn);
+    for sidecar in sidecars(&database) {
+        let _ = std::fs::remove_file(sidecar);
+    }
+    let before = std::fs::read(&database).unwrap();
+
+    let status = read_schema_ledger_status(&database).expect("inspect checkpointed store");
+
+    assert_eq!(status.current_version, SUPPORTED_SCHEMA_VERSION);
+    assert!(status.pending.is_empty());
+    assert_eq!(std::fs::read(&database).unwrap(), before, "nothing migrated");
+    for sidecar in sidecars(&database) {
+        assert!(!sidecar.exists(), "{} was created", sidecar.display());
+    }
+}
+
+/// While a writer holds the database open its wal-index is live, and the
+/// inspection reads through it without disturbing either sidecar.
+#[test]
+fn ledger_inspection_of_an_already_open_wal_store_reads_the_live_ledger() {
+    if !store_readiness_isolated(
+        "ledger_inspection_of_an_already_open_wal_store_reads_the_live_ledger",
+    ) {
+        return;
+    }
+    let root = TempDir::new().unwrap();
+    let database = supported_database(root.path());
+    let store = Store::open(&database).expect("open store");
+
+    let status = read_schema_ledger_status(&database).expect("inspect open store");
+
+    assert_eq!(status.current_version, SUPPORTED_SCHEMA_VERSION);
+    assert!(status.pending.is_empty());
+    for sidecar in sidecars(&database) {
+        assert!(sidecar.exists(), "{} is the writer's", sidecar.display());
+    }
+    store.write(|tx| tx.tool().set_enabled("fixture", false)).unwrap();
+    drop(store);
+}
+
+/// An unavailable observation keeps the shared opener's typed error instead
+/// of falling back to a raw open that would create the missing wal-index.
+#[test]
+fn ledger_inspection_of_a_wal_store_with_orphaned_shm_is_refused() {
+    if !store_readiness_isolated("ledger_inspection_of_a_wal_store_with_orphaned_shm_is_refused") {
+        return;
+    }
+    let root = TempDir::new().unwrap();
+    let database = supported_database(root.path());
+    let [wal, shm] = <[_; 2]>::try_from(sidecars(&database)).unwrap();
+    let _ = std::fs::remove_file(&wal);
+    std::fs::write(&shm, b"orphan").unwrap();
+
+    let error = read_schema_ledger_status(&database).expect_err("unusable wal-index");
+
+    assert!(error.to_string().contains("-shm"), "{error}");
+    assert!(!wal.exists(), "no -wal is created");
+}

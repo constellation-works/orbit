@@ -6,6 +6,63 @@ use tempfile::tempdir;
 
 use super::*;
 
+/// A pending-write journal built by hand for the task's current envelope, so a
+/// test can corrupt exactly one field of a record the store would have left.
+struct Journal {
+    dir: std::path::PathBuf,
+    events_len: u64,
+    comments_len: u64,
+    documents: Vec<(String, String)>,
+}
+
+impl Journal {
+    fn of(id: &str) -> Self {
+        use orbit_types::task::{
+            TASK_ACCEPTANCE_FILE_NAME, TASK_COMMENTS_FILE_NAME, TASK_DESCRIPTION_FILE_NAME,
+            TASK_EVENTS_FILE_NAME, TASK_EXECUTION_SUMMARY_FILE_NAME, TASK_PLAN_FILE_NAME,
+        };
+        let dir = bundle_path(id);
+        let len = |name: &str| fs::metadata(dir.join(name)).map_or(0, |meta| meta.len());
+        let documents = [
+            TASK_DESCRIPTION_FILE_NAME,
+            TASK_ACCEPTANCE_FILE_NAME,
+            TASK_PLAN_FILE_NAME,
+            TASK_EXECUTION_SUMMARY_FILE_NAME,
+        ]
+        .map(|name| {
+            (
+                name.to_string(),
+                fs::read_to_string(dir.join(name)).unwrap(),
+            )
+        });
+        Self {
+            dir: dir.clone(),
+            events_len: len(TASK_EVENTS_FILE_NAME),
+            comments_len: len(TASK_COMMENTS_FILE_NAME),
+            documents: documents.into(),
+        }
+    }
+
+    fn write(&self) {
+        let envelope = fs::read(self.dir.join(orbit_types::task::TASK_ENVELOPE_FILE_NAME)).unwrap();
+        let documents = self
+            .documents
+            .iter()
+            .map(|(name, body)| format!("  {}: {}\n", json(name), json(body)))
+            .collect::<String>();
+        fs::write(
+            self.dir.join(".pending-write.yaml"),
+            format!(
+                "schema_version: 1\nevents_len: {}\ncomments_len: {}\nenvelope_sha256: {}\ndocuments:\n{documents}",
+                self.events_len,
+                self.comments_len,
+                orbit_common::security::release::sha256_hex(&envelope),
+            ),
+        )
+        .unwrap();
+    }
+}
+
 #[test]
 fn torn_utf8_comment_tail_is_ignored_on_read_and_removed_before_append() {
     if !support::isolated(
@@ -364,4 +421,166 @@ fn envelope_sync_failure_preserves_committed_status_and_retry() {
             "changed document"
         );
     }
+}
+
+/// JSON strings are valid YAML flow scalars.
+fn json(value: &str) -> String {
+    serde_json::to_string(value).unwrap()
+}
+
+fn files_in(dir: &std::path::Path) -> std::collections::BTreeMap<String, Vec<u8>> {
+    fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| {
+            let entry = entry.unwrap();
+            (
+                entry.file_name().to_string_lossy().into_owned(),
+                fs::read(entry.path()).unwrap_or_default(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn corrupt_pending_journal_is_refused_before_recovery_or_reads_change_anything() {
+    if !support::isolated(
+        "jsonl::corrupt_pending_journal_is_refused_before_recovery_or_reads_change_anything",
+    ) {
+        return;
+    }
+    use orbit_types::task::{TASK_COMMENTS_FILE_NAME, TASK_DESCRIPTION_FILE_NAME};
+    let temp = tempdir().unwrap();
+    let store = store(&temp);
+    let id = store
+        .task
+        .create_task(create_params("Corrupt journal", TaskStatus::Backlog))
+        .unwrap()
+        .id;
+    // Two comment rows, so a recorded length can fall inside the log.
+    for message in ["first", "second"] {
+        store
+            .history
+            .update_task_history(
+                &id,
+                TaskHistoryUpdateParams {
+                    actor: "test".into(),
+                    append_comments: vec![TaskComment {
+                        at: Utc::now(),
+                        by: "test".into(),
+                        message: message.into(),
+                        operation_id: None,
+                    }],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+    }
+    let dir = bundle_path(&id);
+    let outside = dir.parent().unwrap().join("escaped.txt");
+    let comments_len = fs::metadata(dir.join(TASK_COMMENTS_FILE_NAME))
+        .unwrap()
+        .len();
+
+    let corruptions: Vec<(&str, Box<dyn Fn(&mut Journal)>)> = vec![
+        (
+            "unknown document",
+            Box::new(|journal| {
+                journal
+                    .documents
+                    .push(("../escaped.txt".into(), "overwritten".into()));
+            }),
+        ),
+        (
+            "missing document",
+            Box::new(|journal| {
+                journal
+                    .documents
+                    .retain(|(name, _)| name != TASK_DESCRIPTION_FILE_NAME);
+            }),
+        ),
+        (
+            "is past the",
+            Box::new(|journal| journal.events_len += 4096),
+        ),
+        (
+            "does not end a row",
+            Box::new(move |journal| journal.comments_len = comments_len / 2),
+        ),
+    ];
+    for (expected, corrupt) in corruptions {
+        let mut journal = Journal::of(&id);
+        corrupt(&mut journal);
+        journal.write();
+        let before = files_in(&dir);
+
+        let read = store.history.get_task_history(&id);
+        let write = store.history.update_task_history(
+            &id,
+            TaskHistoryUpdateParams {
+                actor: "test".into(),
+                status: Some(TaskStatus::Proposed),
+                ..Default::default()
+            },
+        );
+
+        for error in [
+            read.err().expect("the read view refuses").to_string(),
+            write.err().expect("recovery refuses").to_string(),
+        ] {
+            assert!(
+                error.contains(expected) && error.contains("pending-write"),
+                "{expected}: {error}"
+            );
+        }
+        assert_eq!(
+            files_in(&dir),
+            before,
+            "{expected}: bundle and journal kept"
+        );
+        assert!(!outside.exists(), "{expected}: nothing escaped the bundle");
+        fs::remove_file(dir.join(".pending-write.yaml")).unwrap();
+    }
+}
+
+#[test]
+fn valid_pending_journal_recovers_through_the_ordinary_write_path() {
+    if !support::isolated("jsonl::valid_pending_journal_recovers_through_the_ordinary_write_path") {
+        return;
+    }
+    use orbit_types::task::{TASK_DESCRIPTION_FILE_NAME, TASK_EVENTS_FILE_NAME};
+    let temp = tempdir().unwrap();
+    let store = store(&temp);
+    let created = store
+        .task
+        .create_task(create_params("Valid journal", TaskStatus::Backlog))
+        .unwrap();
+    let dir = bundle_path(&created.id);
+    let events = dir.join(TASK_EVENTS_FILE_NAME);
+    let before = fs::read(&events).unwrap();
+    Journal::of(&created.id).write();
+    // The interrupted write appended a row and rewrote a document.
+    let mut grown = before.clone();
+    grown.extend_from_slice(&before);
+    fs::write(&events, grown).unwrap();
+    fs::write(dir.join(TASK_DESCRIPTION_FILE_NAME), "half written").unwrap();
+
+    let view = store.task.get_task(&created.id).unwrap().unwrap();
+    assert_eq!(view.description, created.description);
+    store
+        .history
+        .update_task_history(
+            &created.id,
+            TaskHistoryUpdateParams {
+                actor: "test".into(),
+                status: Some(TaskStatus::Proposed),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+    let task = store.task.get_task(&created.id).unwrap().unwrap();
+    assert_eq!(task.description, created.description);
+    assert_eq!(task.status, TaskStatus::Proposed);
+    assert!(!dir.join(".pending-write.yaml").exists());
+    assert!(fs::read(&events).unwrap().starts_with(&before));
 }

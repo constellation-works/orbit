@@ -56,8 +56,7 @@ mod v2_audit_events;
 mod worker_resource_limits;
 mod workspace_ownership;
 
-use orbit_common::storage::sqlite::sqlite_error;
-use orbit_common::{OrbitError, StorageLayer};
+use orbit_common::OrbitError;
 use rusqlite::Connection;
 use std::path::Path;
 
@@ -980,7 +979,8 @@ pub struct SchemaLedgerStatus {
 ///
 /// A database whose recorded schema version is newer than this binary
 /// supports is decided by its forward-compatibility record (ORB-12434):
-/// `Ok(Some(..))` means the caller must hold the connection read-only, and
+/// `Ok(Some(..))` means the caller may open it, read-only unless the record's
+/// newer entries are all additive ([`ForwardCompatibleOpen::writable`]), and
 /// an error means the database must not be opened at all.
 pub(crate) fn apply_schema(conn: &Connection) -> Result<Option<ForwardCompatibleOpen>, OrbitError> {
     ledger::run_store_migrations(conn, MIGRATIONS, None)
@@ -995,25 +995,16 @@ pub(crate) fn apply_schema_at_path(
 
 /// Inspect the migration ledger of the store database at `db_path` without
 /// opening it for writing — and therefore without triggering the automatic
-/// migrations that [`crate::Store::open`] applies. A missing database reads
-/// as version 0 with every registry migration pending (opening it would
-/// create and migrate it). Powers `orbit migrate --dry-run`.
+/// migrations that [`crate::Store::open`] applies or creating SQLite sidecars.
+/// A missing database reads as version 0 with every registry migration
+/// pending (opening it would create and migrate it). Powers
+/// `orbit migrate --dry-run`.
 pub fn read_schema_ledger_status(db_path: &Path) -> Result<SchemaLedgerStatus, OrbitError> {
     let (current_version, forward_compatible) = if db_path.exists() {
-        let conn = Connection::open_with_flags(
-            db_path,
-            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
-        )
-        .map_err(|e| {
-            sqlite_error(
-                StorageLayer::Store,
-                &e,
-                format!(
-                    "cannot open store database '{}' read-only: {e}",
-                    db_path.display()
-                ),
-            )
-        })?;
+        // The shared observational opener: a raw read-only open of a
+        // checkpointed WAL database would create its `-wal` and `-shm`
+        // sidecars on the first query, or fail where it cannot.
+        let conn = orbit_common::storage::sqlite::open_observational(db_path)?.connection;
         let current_version = current_schema_version(&conn)?;
         let forward_compatible = if current_version > SUPPORTED_SCHEMA_VERSION {
             orbit_common::storage::sqlite::ledger::read_compat_record(&conn)
