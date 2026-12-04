@@ -1,7 +1,6 @@
 //! Validation evidence and the bounded cache of validated trees.
 
 use orbit_common::OrbitError;
-use orbit_engine::RunLifecycle;
 
 use crate::OrbitRuntime;
 use crate::app::task;
@@ -73,7 +72,8 @@ pub(super) fn record_flaky_validation(
     record: &orbit_types::workflow::FlakyValidation,
 ) -> Result<(), OrbitError> {
     crate::app::review::flaky::record_frictions(runtime, task_id, record)?;
-    super::EngineHost::new(runtime).apply_task_automation_update(
+    super::task_automation::apply_task_automation_update(
+        runtime,
         task_id,
         orbit_engine::TaskAutomationUpdate {
             append_history: vec![orbit_types::task::TaskHistoryEntry {

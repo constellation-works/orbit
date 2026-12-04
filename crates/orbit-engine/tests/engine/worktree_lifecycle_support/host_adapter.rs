@@ -3,8 +3,7 @@
 use orbit_common::NotFoundKind;
 use orbit_engine::test_support::impl_test_host;
 use orbit_engine::{
-    FinalRecoveryAdmission, FinalRecoveryApplied, ResolvedCliExecutor, StepRecoveryAdmission,
-    TaskAutomationUpdate,
+    FinalRecoveryAdmission, FinalRecoveryApplied, ResolvedCliExecutor, TaskAutomationUpdate,
 };
 
 use super::*;
@@ -721,17 +720,6 @@ impl_test_host! {
                 Some(reason) => Err(OrbitError::Execution(reason)),
                 None => Ok(()),
             }
-        }
-
-        fn authorize_step_recovery(
-            &self,
-            _run_id: &str,
-            _step_id: &str,
-        ) -> Result<StepRecoveryAdmission, OrbitError> {
-            Ok(match self.recovery_revocation.lock().unwrap().clone() {
-                Some(reason) => StepRecoveryAdmission::Denied { reason },
-                None => StepRecoveryAdmission::Allowed,
-            })
         }
     }
 }

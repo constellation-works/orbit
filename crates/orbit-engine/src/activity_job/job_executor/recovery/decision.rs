@@ -6,9 +6,7 @@ use orbit_types::workflow::activity_job::StepRecoveryDecisionRecord;
 use super::invocation::{RecoveryDispatch, RecoveryDispatchError, dispatch_recovery};
 use super::observation::RecoveryObservation;
 use super::*;
-use crate::context::{
-    StepRecoveryAdmission, StepRecoveryDecisionRead, StepRecoveryDecisionSlot, StepRecoveryVerdict,
-};
+use crate::context::{StepRecoveryDecisionRead, StepRecoveryDecisionSlot, StepRecoveryVerdict};
 
 /// What a recovery invocation admits for its failed step.
 pub(super) enum RecoveryAdmission {
@@ -134,19 +132,7 @@ pub(super) fn attempt_recovery_activity(
         );
     }
 
-    let result = match ctx.host.authorize_step_recovery(&ctx.run_id, &step.id) {
-        Ok(StepRecoveryAdmission::Allowed | StepRecoveryAdmission::Reserved { .. }) => {
-            dispatch_recovery(step, ctx, recovery, failure, attempt, max_attempts)
-        }
-        Ok(StepRecoveryAdmission::Denied { reason }) => Err(RecoveryDispatchError::Failed {
-            phase: "authorization",
-            message: reason,
-        }),
-        Err(error) => Err(RecoveryDispatchError::Failed {
-            phase: "authorization",
-            message: error.to_string(),
-        }),
-    };
+    let result = dispatch_recovery(step, ctx, recovery, failure, attempt, max_attempts);
 
     let mut held_dispatch: Option<DispatchError> = None;
     let (recovery_succeeded, failure_phase, error_message, output, read, recovery_model) =

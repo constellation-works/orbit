@@ -6,7 +6,7 @@
 //! the way through.
 
 pub(in crate::adapter::engine_host) mod activity_tools;
-mod agent;
+pub(in crate::adapter::engine_host) mod agent;
 mod auto_task;
 mod checkpoints;
 mod claims;

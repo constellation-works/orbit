@@ -5,23 +5,16 @@ use std::path::Path;
 use crate::context::hosts::{
     ClaimExecutionContext, HandoffLandingContext, HandoffLandingUpdate, PrAutoFixAdmission,
     PrAutoFixRequest, ReviewLandingRequest, ReviewReleaseRequest, ReviewReportCorrectionRequest,
-    ReviewerInvocationRequest, StepRecoveryAdmission, StepRecoveryDecisionRead,
-    StepRecoveryDecisionRequest, StepRecoveryDecisionSlot,
+    ReviewerInvocationRequest, StepRecoveryDecisionRead, StepRecoveryDecisionRequest,
+    StepRecoveryDecisionSlot,
 };
 
-/// Review and delivery gates: step-recovery authorization, source repair
+/// Review and delivery gates: step-recovery decisions, source repair
 /// and pull-request admissions, review landings, handoff landings, and claim
 /// handoff records.
 pub trait ReviewGate: Send + Sync {
     // ── Step-recovery hooks [ORB-11332] ────────────────────────────────
 
-    /// Ask before dispatching a step-recovery hook. A host that gates
-    /// recovery answers `Denied` with the reason.
-    fn authorize_step_recovery(
-        &self,
-        run_id: &str,
-        step_id: &str,
-    ) -> Result<StepRecoveryAdmission, OrbitError>;
     /// Allocate the run-local file one `step_failure_recovery` invocation
     /// writes its decision to, beneath the assigned worktree's scratch
     /// directory [ORB-14152]. Hosts without the capability return `Ok(None)`:
