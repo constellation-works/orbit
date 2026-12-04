@@ -37,13 +37,15 @@ pub fn gh_exec_request(
 /// diagnostic carries them; an absent one stays unknown.
 pub(crate) fn read_throttle(diagnostic: &str) -> Option<ProviderReadThrottle> {
     let lower = diagnostic.to_ascii_lowercase();
-    if !(has_status(&lower, "403") || has_status(&lower, "429")) {
-        return None;
-    }
     let principal = ["user ID ", "installation ID "]
         .iter()
         .find_map(|kind| limited_account(diagnostic, kind));
-    if principal.is_none() && !lower.contains("secondary rate limit") {
+    let has_http_throttle = has_status(&lower, "403") || has_status(&lower, "429");
+    let is_graphql_limit =
+        principal.is_some() && lower.contains("graphql: api rate limit already exceeded for ");
+    if !is_graphql_limit
+        && (!has_http_throttle || (principal.is_none() && !lower.contains("secondary rate limit")))
+    {
         return None;
     }
     let mut throttle = ProviderReadThrottle {
@@ -78,15 +80,23 @@ fn has_status(lower: &str, status: &str) -> bool {
     })
 }
 
-/// `user ID 123` from `API rate limit exceeded for user ID 123.`.
+/// `user ID 123` from `API rate limit exceeded for user ID 123.` or the
+/// GraphQL `API rate limit already exceeded for user ID 123.` display.
 fn limited_account(diagnostic: &str, kind: &str) -> Option<String> {
-    let (_, rest) = diagnostic.split_once(&format!("API rate limit exceeded for {kind}"))?;
-    let digits = rest
-        .bytes()
-        .take_while(u8::is_ascii_digit)
-        .take(MAX_TOKEN_BYTES)
-        .count();
-    (digits > 0).then(|| format!("{kind}{}", &rest[..digits]))
+    [
+        "API rate limit exceeded for ",
+        "API rate limit already exceeded for ",
+    ]
+    .iter()
+    .find_map(|prefix| {
+        let (_, rest) = diagnostic.split_once(&format!("{prefix}{kind}"))?;
+        let digits = rest
+            .bytes()
+            .take_while(u8::is_ascii_digit)
+            .take(MAX_TOKEN_BYTES)
+            .count();
+        (digits > 0).then(|| format!("{kind}{}", &rest[..digits]))
+    })
 }
 
 /// A bounded header token; anything else is unknown, never guessed.
@@ -97,4 +107,81 @@ fn token(value: &str) -> Option<String> {
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || b"-_:.".contains(&byte)))
     .then(|| value.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{limited_account, read_throttle};
+
+    #[test]
+    fn limited_account_extracts_graphql_and_rest_numeric_ids() {
+        assert_eq!(
+            limited_account(
+                "GraphQL: API rate limit already exceeded for user ID 270255973.",
+                "user ID "
+            )
+            .as_deref(),
+            Some("user ID 270255973")
+        );
+        assert_eq!(
+            limited_account(
+                "GraphQL: API rate limit already exceeded for installation ID 42.",
+                "installation ID "
+            )
+            .as_deref(),
+            Some("installation ID 42")
+        );
+        assert_eq!(
+            limited_account(
+                "gh: API rate limit exceeded for user ID 270255973. (HTTP 403)",
+                "user ID "
+            )
+            .as_deref(),
+            Some("user ID 270255973")
+        );
+        assert_eq!(
+            limited_account(
+                "GraphQL: API rate limit already exceeded for 203.0.113.9.",
+                "user ID "
+            ),
+            None
+        );
+        assert_eq!(
+            limited_account(
+                "GraphQL: API rate limit already exceeded for user ID .",
+                "user ID "
+            ),
+            None
+        );
+        assert_eq!(
+            limited_account("GraphQL: Something went wrong", "user ID "),
+            None
+        );
+    }
+
+    #[test]
+    fn read_throttle_attributes_graphql_and_rejects_unauthenticated_or_unrelated() {
+        let graphql =
+            read_throttle("GraphQL: API rate limit already exceeded for user ID 270255973.")
+                .expect("GraphQL rate limit attributes user ID");
+        assert_eq!(graphql.principal.as_deref(), Some("user ID 270255973"));
+
+        let installation =
+            read_throttle("GraphQL: API rate limit already exceeded for installation ID 42.")
+                .expect("GraphQL rate limit attributes installation ID");
+        assert_eq!(
+            installation.principal.as_deref(),
+            Some("installation ID 42")
+        );
+
+        assert_eq!(
+            read_throttle("GraphQL: API rate limit already exceeded for 203.0.113.9."),
+            None
+        );
+        assert_eq!(
+            read_throttle("GraphQL: API rate limit already exceeded for user ID ."),
+            None
+        );
+        assert_eq!(read_throttle("GraphQL: Something went wrong"), None);
+    }
 }
