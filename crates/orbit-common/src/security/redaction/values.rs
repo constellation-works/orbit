@@ -18,11 +18,12 @@ struct MaskedSpan {
 }
 
 /// Scrub supplied secret values from captured text: every secret value, and its
-/// JSON-string and Debug encodings, becomes `[REDACTED]`, then credential shapes
-/// are scrubbed. Overlapping literal and credential-pattern spans are merged on
-/// the original text so neither pass splits the other's span. For captured
-/// process output (a log, a stdout document) that may echo values the caller
-/// handed the process.
+/// JSON-string and Debug encodings, becomes `[REDACTED]`. Literal and
+/// credential-pattern spans are found on the original text, and credential
+/// patterns also run on literal-masked text to catch exposed boundaries. All
+/// spans are merged before rendering so overlapping matches are not split. For
+/// captured process output (a log, a stdout document) that may echo values the
+/// caller handed the process.
 pub fn redact_secret_values_text(text: &str, secrets: &[String]) -> String {
     redact_secret_values_with_redactor(text, secrets, &PatternRedactor::http_default())
 }
@@ -55,7 +56,10 @@ fn redact_values_text(text: &str, variants: &[String], redactor: &PatternRedacto
         return redactor.apply_str(text);
     }
     let segments = redactor.apply_with_segments(text);
-    let masked = merge_masked_spans(&literal_spans, &segments);
+    let exposed = redactor.apply_with_literal_spans(text, &literal_spans);
+    let mut all_segments = segments.clone();
+    all_segments.extend(exposed);
+    let masked = merge_masked_spans(&literal_spans, &all_segments);
     render_merged(text, &segments, &masked)
 }
 

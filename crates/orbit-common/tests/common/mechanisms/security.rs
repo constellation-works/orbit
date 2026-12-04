@@ -443,6 +443,21 @@ fn explicit_values_advance_past_multibyte_characters_when_overlapping() {
 }
 
 #[test]
+fn explicit_value_masking_exposes_adjacent_credential_boundary() {
+    let secrets = ["prefix".to_owned()];
+    let long_key = format!("sk-{}", "a".repeat(24));
+    let stdout = format!("prefix{long_key}");
+    assert_eq!(
+        redact_secret_values_text(&stdout, &secrets),
+        "[REDACTED][REDACTED_SECRET]"
+    );
+    assert_eq!(
+        redact_secret_values_with_redactor("prefixsk-short99", &secrets, argv_redactor()),
+        "[REDACTED][REDACTED_API_KEY]"
+    );
+}
+
+#[test]
 fn explicit_values_and_credential_patterns_merge_overlapping_spans_in_either_direction() {
     let argv = argv_redactor();
 

@@ -427,11 +427,53 @@ impl PatternRedactor {
         if input.is_empty() {
             return Vec::new();
         }
-        let mut segments = vec![RedactionSegment::Original {
+        let segments = vec![RedactionSegment::Original {
             start: 0,
             end: input.len(),
         }];
-        let mut cur = input.to_string();
+        self.apply_to_segments(input, segments)
+    }
+
+    /// Match again with literal spans masked, preserving their original offsets.
+    pub(super) fn apply_with_literal_spans(
+        &self,
+        input: &str,
+        literal_spans: &[(usize, usize)],
+    ) -> Vec<RedactionSegment> {
+        let mut segments = Vec::new();
+        let mut cursor = 0;
+        for &(start, end) in literal_spans {
+            if cursor < start {
+                segments.push(RedactionSegment::Original {
+                    start: cursor,
+                    end: start,
+                });
+            }
+            segments.push(RedactionSegment::Redacted {
+                start,
+                end,
+                marker: "[REDACTED]",
+            });
+            cursor = end;
+        }
+        if cursor < input.len() {
+            segments.push(RedactionSegment::Original {
+                start: cursor,
+                end: input.len(),
+            });
+        }
+        self.apply_to_segments(input, segments)
+    }
+
+    fn apply_to_segments(
+        &self,
+        input: &str,
+        mut segments: Vec<RedactionSegment>,
+    ) -> Vec<RedactionSegment> {
+        let mut cur = String::new();
+        for segment in &segments {
+            segment.push_text(input, &mut cur);
+        }
         for rule in &self.patterns {
             let mut matches = rule.regex.captures_iter(&cur).peekable();
             if matches.peek().is_none() {
