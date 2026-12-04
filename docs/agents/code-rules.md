@@ -23,8 +23,8 @@ or table and `rg --files` for a named golden). Declare an exact companion as a
   with an id-route change. Declare the fixture for either change.
 - The derived `authorization_matrix.json` golden, asserted by
   `authorization_matrix_matches_live_registry`, has one row per registered
-  builtin and governed operation. Declare it when a builtin tool is added,
-  removed or renamed; placement and id-route changes alone do not change it.
+  builtin, advertised or not, and governed operation. Declare it when a
+  builtin tool is added, removed or renamed; placement and id-route changes alone do not change it.
   Regenerate it with the documented golden command and review the diff; never
   hand-edit it.
 - Inspect the handwritten `GOVERNED_TOOL_PLACEMENT` table, asserted against the
@@ -46,7 +46,7 @@ The handwritten per-role MCP surface budget is `mcp_role_budgets.json` in the
 `role_surface.rs` reads it. Locate it at the revision being scoped with
 `rg --files -g 'mcp_role_budgets.json'`, verify the matching include in
 `role_surface.rs`, and declare its exact workspace-relative path as a `file:`
-selector.
+selector when the trigger below applies.
 
 Its ceilings bound each role's tool count and approximate tokens (serialized
 name, description and input-schema byte count divided by four). Declare this
@@ -57,6 +57,10 @@ description and input schema unchanged does not trigger it. Keep the measured
 surface within the recorded ceilings. If a change requires more surface, raise
 only the affected ceiling in this file as a reviewed decision and explain in
 the PR why the role needs the extra surface, as the file comment requires.
+
+These five companions imply no other golden, snapshot, tool-list or routing
+file; any further companion needs its own source evidence. Separate rules below
+apply when their own triggers are met.
 
 Resident tool rights, control actions and descriptions are defined in
 `crates/orbit-common/src/governance/resident.rs`; include that source when a
