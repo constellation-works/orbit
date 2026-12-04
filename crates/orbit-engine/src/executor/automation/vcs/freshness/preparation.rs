@@ -243,36 +243,43 @@ pub(super) fn synchronize<
                         latest = Some(next);
                     }
                     Err(reason) => {
-                        let detail = format!(
-                            "{reason}; original stale preparation error: {}; attempt trace: {}",
-                            latest
-                                .as_ref()
-                                .map(|value| &value["original_error"])
-                                .unwrap_or(&json!(error.to_string())),
-                            latest
-                                .as_ref()
-                                .map(|value| &value["attempt_trace"])
-                                .unwrap_or(&Value::Null),
-                        );
-                        return Err(match reason {
-                            OrbitError::DeliveryRefused {
-                                refusal: DeliveryRefusal::BaseChaseExhausted,
-                                ..
-                            } => exhausted(detail),
-                            OrbitError::Execution(ref message)
-                                if latest.is_some()
-                                    && message
-                                        == "prepared_base_refresh_refused: fresh preparation deadline exhausted" =>
-                            {
-                                exhausted(detail)
-                            }
-                            _ => refusal(detail),
-                        });
+                        return Err(refresh_failure(reason, latest.as_ref(), &error));
                     }
                 }
             }
             Err(error) => return Err(error),
         }
+    }
+}
+
+fn refresh_failure(
+    reason: OrbitError,
+    latest: Option<&Value>,
+    original: &OrbitError,
+) -> OrbitError {
+    let (is_exhausted, reason) = match reason {
+        error @ OrbitError::DeliveryRefused {
+            refusal: DeliveryRefusal::BaseChaseExhausted,
+            ..
+        } => (true, error.to_string()),
+        OrbitError::GitDeadlineExhausted => {
+            (true, "fresh preparation deadline exhausted".to_string())
+        }
+        other => (false, other.to_string()),
+    };
+    let detail = format!(
+        "{reason}; original stale preparation error: {}; attempt trace: {}",
+        latest
+            .map(|value| &value["original_error"])
+            .unwrap_or(&json!(original.to_string())),
+        latest
+            .map(|value| &value["attempt_trace"])
+            .unwrap_or(&Value::Null),
+    );
+    if is_exhausted {
+        exhausted(detail)
+    } else {
+        refusal(detail)
     }
 }
 

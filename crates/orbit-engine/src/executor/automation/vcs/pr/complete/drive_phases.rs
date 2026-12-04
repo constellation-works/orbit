@@ -644,9 +644,9 @@ impl<H: ?Sized> PollDriver<'_, H> {
                     Ok(CiRerunRecovery::BackingOff(reason)) => {
                         CiRerunRecoveryOutcome::BackingOff(reason.as_str())
                     }
-                    Ok(CiRerunRecovery::Waiting(reason)) => {
-                        CiRerunRecoveryOutcome::Waiting(reason.as_str())
-                    }
+                    Ok(
+                        CiRerunRecovery::Waiting(reason) | CiRerunRecovery::ReservedWaiting(reason),
+                    ) => CiRerunRecoveryOutcome::Waiting(reason.as_str()),
                     Ok(CiRerunRecovery::Retried) => CiRerunRecoveryOutcome::Retried,
                     Ok(CiRerunRecovery::NotEligible) => CiRerunRecoveryOutcome::NotEligible,
                     Ok(CiRerunRecovery::Stopped(reason)) => {

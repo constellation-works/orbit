@@ -131,12 +131,7 @@ pub(super) fn command_timeout(args: &[&str]) -> Result<u64, OrbitError> {
         Some(deadline) => deadline
             .checked_duration_since(Instant::now())
             .map(|remaining| timeout.min(remaining.as_millis().max(1) as u64))
-            .ok_or_else(|| {
-                OrbitError::Execution(
-                    "prepared_base_refresh_refused: fresh preparation deadline exhausted"
-                        .to_string(),
-                )
-            }),
+            .ok_or_else(|| OrbitError::GitDeadlineExhausted),
         None => Ok(timeout),
     })
 }

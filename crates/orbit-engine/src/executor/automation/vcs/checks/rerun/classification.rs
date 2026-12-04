@@ -11,9 +11,7 @@ use super::super::{
 };
 use super::conclusion::conclusion_root;
 use super::send::send_reserved_rerun;
-use super::{
-    CiRerunStep, PlanMismatch, RerunPlanRequest, authenticated_plan, is_no_authenticated_plan_error,
-};
+use super::{CiRerunStep, PlanError, RerunPlanRequest, authenticated_plan};
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle};
 
 /// The landing identity an unchanged-head rerun is planned for: the owner
@@ -87,8 +85,8 @@ pub(in crate::executor::automation::vcs::checks) fn request_classification_rerun
     };
     let plan = match authenticated_plan(host, &request) {
         Ok(Ok(plan)) => plan,
-        Ok(Err(PlanMismatch)) => return Ok(None),
-        Err(error) => return Err(error),
+        Ok(Err(PlanError::Mismatch)) => return Ok(None),
+        Ok(Err(PlanError::Unreadable(error))) | Err(error) => return Err(error),
     };
     match host.admit_ci_rerun(
         tasks,
@@ -211,15 +209,13 @@ pub(in crate::executor::automation::vcs) fn request_no_edit_repair_rerun<
     };
     let plan = match authenticated_plan(host, &request) {
         Ok(Ok(plan)) => plan,
-        Ok(Err(PlanMismatch)) => {
+        Ok(Err(PlanError::Mismatch)) => {
             return Ok(CiRerunStep::Wait(
                 "CI retry plan differs from the exact classified request".into(),
             ));
         }
+        Ok(Err(PlanError::Unreadable(error))) => return Err(error),
         Err(error) => {
-            if is_no_authenticated_plan_error(&error) {
-                return Err(error);
-            }
             if error
                 .private_vcs_failure()
                 .is_some_and(|failure| failure.read_throttle.is_some())
@@ -281,7 +277,7 @@ pub(in crate::executor::automation::vcs) fn request_no_edit_repair_rerun<
                     deadline_ms,
                 )))
             } else {
-                Ok(CiRerunStep::Wait(format!(
+                Ok(CiRerunStep::ReservedWait(format!(
                     "CI retry was reserved for run {} attempt {} on head {}; observing without resending, including after an unknown reply",
                     previous.run_id, previous.run_attempt, previous.head_sha
                 )))
