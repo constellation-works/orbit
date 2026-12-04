@@ -47,8 +47,10 @@ CLI's help, so verify flags against the provider CLI first.
 
 ## Envelope
 
-Every executor file is a schema version 2 resource envelope. The file name,
-without `.yaml`, must match `metadata.name`. To override a field, copy the
+Every executor file is a schema version 2 resource envelope. Keep the file name,
+without `.yaml`, equal to `metadata.name`: Orbit registers an executor under
+`metadata.name`, so a file whose two differ leaves the executor you meant to
+override undefined. To override a field, copy the
 installed file and change only the `spec` entries you mean to. For example,
 this Codex definition on Linux restricts `host_os`:
 
@@ -81,8 +83,8 @@ Start from your installed file: its `sandbox` value is already the one seeded
 for your platform.
 
 A file fails to load, with an error that names it, when `schemaVersion` is
-unsupported, `kind` is not `Executor`, `metadata.name` does not match the file
-name, or a checked field such as `host_os` holds an invalid value.
+unsupported, `kind` is not `Executor`, or a checked field such as `host_os`
+holds an invalid value.
 
 ## `spec` fields
 
