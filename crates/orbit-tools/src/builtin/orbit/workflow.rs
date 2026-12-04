@@ -106,19 +106,6 @@ impl GuardedModes for WorkflowVerb {
             | WorkflowVerb::Ship => Ok(()),
         }
     }
-
-    fn schema_extension(self) -> Option<fn(&mut Value)> {
-        match self {
-            WorkflowVerb::Auto
-            | WorkflowVerb::Land
-            | WorkflowVerb::Refresh
-            | WorkflowVerb::RunList
-            | WorkflowVerb::RunResume
-            | WorkflowVerb::RunObserve
-            | WorkflowVerb::RunShow
-            | WorkflowVerb::Ship => None,
-        }
-    }
 }
 
 /// A managed run finishes its own leaf mandate; follow-up dispatch is its
