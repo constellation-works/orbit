@@ -519,18 +519,10 @@ pub(crate) fn record_finding_verification(
                 status: rejected.then_some(TaskStatus::Rejected),
                 status_event: rejected.then(|| FINDING_REJECTED_EVENT.to_string()),
                 status_note: rejected.then(|| record.rejection_note()),
-                append_history: vec![TaskHistoryEntry {
-                    at: now,
-                    by: FINDING_VERIFICATION_ACTOR.to_string(),
-                    event: FINDING_VERIFIED_EVENT.to_string(),
-                    note: Some(note.clone()),
-                    from_status: None,
-                    to_status: None,
-                    operation_id: None,
-                    decision: None,
-                    surface: None,
-                    caller: None,
-                }],
+                append_history: vec![
+                    TaskHistoryEntry::new(now, FINDING_VERIFICATION_ACTOR, FINDING_VERIFIED_EVENT)
+                        .with_note(Some(note.clone())),
+                ],
                 append_comments: vec![TaskComment {
                     at: now,
                     by: FINDING_VERIFICATION_ACTOR.to_string(),

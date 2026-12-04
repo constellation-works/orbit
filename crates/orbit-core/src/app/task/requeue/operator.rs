@@ -40,28 +40,21 @@ pub(crate) fn write_candidate_requeue(
         .job_run_id
         .as_ref()
         .filter(|_| requeue.preserved.is_some())
-        .map(|run_id| TaskHistoryEntry {
-            at: Utc::now(),
-            by: SYSTEM_ACTOR_LABEL.to_string(),
-            event: FINAL_RECOVERY_DECIDED_EVENT.to_string(),
-            note: Some(format!(
-                "{} (run_id={run_id}): outcome=requeued",
-                requeue.decision
-            )),
-            from_status: None,
-            to_status: None,
-            operation_id: None,
-            decision: Some(TaskDecision::FinalRecovery {
-                run_id: run_id.clone(),
-                decision: requeue.decision.to_string(),
-                outcome: RecordedFinalRecovery::Requeued,
-                // A requeue judges no fault.
-                fault: Default::default(),
-                fault_evidence: String::new(),
-                fault_judged_by: None,
-            }),
-            surface: None,
-            caller: None,
+        .map(|run_id| {
+            TaskHistoryEntry::new(Utc::now(), SYSTEM_ACTOR_LABEL, FINAL_RECOVERY_DECIDED_EVENT)
+                .with_note(Some(format!(
+                    "{} (run_id={run_id}): outcome=requeued",
+                    requeue.decision
+                )))
+                .with_decision(Some(TaskDecision::FinalRecovery {
+                    run_id: run_id.clone(),
+                    decision: requeue.decision.to_string(),
+                    outcome: RecordedFinalRecovery::Requeued,
+                    // A requeue judges no fault.
+                    fault: Default::default(),
+                    fault_evidence: String::new(),
+                    fault_judged_by: None,
+                }))
         });
     rt.stores().task_records().update(
         &task.id,
@@ -318,24 +311,16 @@ fn requeue_blocked_task_by(
             operation_id: None,
         };
         let (status_note, preserved, history) = if discard {
-            let discarded = TaskHistoryEntry {
-                at: now,
-                by: actor.clone(),
-                event: CANDIDATE_DISCARDED_EVENT.to_string(),
-                note: Some(match current.job_run_id.as_deref() {
-                    Some(run_id) => format!(
-                        "discarded the candidate run `{run_id}` published; the next run implements fresh"
-                    ),
-                    None => "discarded any preserved candidate; the next run implements fresh"
-                        .to_string(),
-                }),
-                from_status: None,
-                to_status: None,
-                operation_id: None,
-                decision: None,
-                surface: None,
-                caller: None,
+            let note = match current.job_run_id.as_deref() {
+                Some(run_id) => format!(
+                    "discarded the candidate run `{run_id}` published; the next run implements fresh"
+                ),
+                None => {
+                    "discarded any preserved candidate; the next run implements fresh".to_string()
+                }
             };
+            let discarded = TaskHistoryEntry::new(now, actor.clone(), CANDIDATE_DISCARDED_EVENT)
+                .with_note(Some(note));
             (
                 format!("requeued to implement fresh: {reason}"),
                 None,

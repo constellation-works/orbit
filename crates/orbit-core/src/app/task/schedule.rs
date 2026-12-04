@@ -63,18 +63,10 @@ pub(crate) fn record_schedule_override(
         task_id,
         TaskRecordUpdateParams {
             actor: actor.to_string(),
-            append_history: vec![TaskHistoryEntry {
-                at: Utc::now(),
-                by: actor.to_string(),
-                event: SCHEDULE_OVERRIDDEN_EVENT.to_string(),
-                note: Some(schedule_override_note(not_before, actor)),
-                from_status: None,
-                to_status: None,
-                operation_id: None,
-                decision: None,
-                surface: None,
-                caller: None,
-            }],
+            append_history: vec![
+                TaskHistoryEntry::new(Utc::now(), actor.to_string(), SCHEDULE_OVERRIDDEN_EVENT)
+                    .with_note(Some(schedule_override_note(not_before, actor))),
+            ],
             ..Default::default()
         },
     )?;

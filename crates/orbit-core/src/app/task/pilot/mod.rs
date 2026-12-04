@@ -247,20 +247,11 @@ pub(super) const PILOT_NORMALIZATIONS: &str = "pilot_normalizations";
 /// undecided. The note keeps the JSON text history views have always shown;
 /// readers take the run from the typed decision.
 pub(crate) fn unresolved_pilot_entry(run_id: &str, at: DateTime<Utc>) -> TaskHistoryEntry {
-    TaskHistoryEntry {
-        at,
-        by: SYSTEM_ACTOR_LABEL.to_string(),
-        event: UNRESOLVED_PILOT_EVENT.to_string(),
-        note: Some(json!({ "pilot_run_id": run_id }).to_string()),
-        from_status: None,
-        to_status: None,
-        operation_id: None,
-        decision: Some(TaskDecision::PilotUnresolved {
+    TaskHistoryEntry::new(at, SYSTEM_ACTOR_LABEL, UNRESOLVED_PILOT_EVENT)
+        .with_note(Some(json!({ "pilot_run_id": run_id }).to_string()))
+        .with_decision(Some(TaskDecision::PilotUnresolved {
             pilot_run_id: run_id.to_string(),
-        }),
-        surface: None,
-        caller: None,
-    }
+        }))
 }
 
 /// The run an undecided-pilot record names: its typed decision, or the JSON

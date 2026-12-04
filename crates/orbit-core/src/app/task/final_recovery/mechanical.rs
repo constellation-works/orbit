@@ -423,18 +423,7 @@ fn request_bound() -> FinalRecoveryRequeueBound {
 
 /// A system history entry with `note`, stamped now.
 fn system_entry(event: &str, note: String) -> TaskHistoryEntry {
-    TaskHistoryEntry {
-        at: Utc::now(),
-        by: SYSTEM_ACTOR_LABEL.to_string(),
-        event: event.to_string(),
-        note: Some(note),
-        from_status: None,
-        to_status: None,
-        operation_id: None,
-        decision: None,
-        surface: None,
-        caller: None,
-    }
+    TaskHistoryEntry::new(Utc::now(), SYSTEM_ACTOR_LABEL, event.to_string()).with_note(Some(note))
 }
 
 /// The part of `history` that is the task's current block episode, when an

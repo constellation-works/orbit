@@ -259,18 +259,12 @@ fn record_recheck(
 }
 
 fn recheck_entry(kind: RecheckKind, why: &str) -> TaskHistoryEntry {
-    TaskHistoryEntry {
-        at: chrono::Utc::now(),
-        by: SYSTEM_ACTOR_LABEL.to_string(),
-        event: BLOCKED_TASK_RECHECKED_EVENT.to_string(),
-        note: Some(format!("kind={} why={why}", kind.as_str())),
-        from_status: None,
-        to_status: None,
-        operation_id: None,
-        decision: None,
-        surface: None,
-        caller: None,
-    }
+    TaskHistoryEntry::new(
+        chrono::Utc::now(),
+        SYSTEM_ACTOR_LABEL,
+        BLOCKED_TASK_RECHECKED_EVENT,
+    )
+    .with_note(Some(format!("kind={} why={why}", kind.as_str())))
 }
 
 fn warn_left_blocked(task_id: &str, check: &str, error: &OrbitError) {

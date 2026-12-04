@@ -345,18 +345,11 @@ fn record_baseline_hold_verdict(
             task_id,
             TaskRecordUpdateParams {
                 actor: "system".into(),
-                append_history: vec![TaskHistoryEntry {
-                    at: Utc::now(),
-                    by: "system".into(),
-                    event: BASELINE_RED_HOLD_VERDICT_EVENT.into(),
-                    note: Some(note.clone()),
-                    from_status: None,
-                    to_status: None,
-                    operation_id: None,
-                    decision: Some(TaskDecision::BaselineHoldVerdict(verdict.clone())),
-                    surface: None,
-                    caller: None,
-                }],
+                append_history: vec![
+                    TaskHistoryEntry::new(Utc::now(), "system", BASELINE_RED_HOLD_VERDICT_EVENT)
+                        .with_note(Some(note.clone()))
+                        .with_decision(Some(TaskDecision::BaselineHoldVerdict(verdict.clone()))),
+                ],
                 expected_status,
                 ..Default::default()
             },

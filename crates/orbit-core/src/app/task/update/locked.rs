@@ -431,18 +431,14 @@ pub(super) fn update_task_locked(
     if let Some(note) = params.finding_acceptance.clone() {
         // Outside the specification, so the preserved candidate still
         // implements the task the next run resumes.
-        append_history.push(TaskHistoryEntry {
-            at: chrono::Utc::now(),
-            by: effective_label.clone(),
-            event: FINDING_ACCEPTANCE_EVENT.to_string(),
-            note: Some(note),
-            from_status: None,
-            to_status: None,
-            operation_id: None,
-            decision: None,
-            surface: None,
-            caller: None,
-        });
+        append_history.push(
+            TaskHistoryEntry::new(
+                chrono::Utc::now(),
+                effective_label.clone(),
+                FINDING_ACCEPTANCE_EVENT,
+            )
+            .with_note(Some(note)),
+        );
     }
     if let Some(edit) = crate::app::task::pilot::pilot_requirement_edit_history(
         rt,
@@ -478,17 +474,16 @@ pub(super) fn update_task_locked(
         // The `requeued` decision is written only with its preservation
         // record, exactly as `write_candidate_requeue` writes it.
         if let Some(run_id) = task.job_run_id.clone() {
-            append_history.push(TaskHistoryEntry {
-                at: chrono::Utc::now(),
-                by: SYSTEM_ACTOR_LABEL.to_string(),
-                event: FINAL_RECOVERY_DECIDED_EVENT.to_string(),
-                note: Some(format!(
+            append_history.push(
+                TaskHistoryEntry::new(
+                    chrono::Utc::now(),
+                    SYSTEM_ACTOR_LABEL,
+                    FINAL_RECOVERY_DECIDED_EVENT,
+                )
+                .with_note(Some(format!(
                     "operator_requeue (run_id={run_id}): outcome=requeued"
-                )),
-                from_status: None,
-                to_status: None,
-                operation_id: None,
-                decision: Some(TaskDecision::FinalRecovery {
+                )))
+                .with_decision(Some(TaskDecision::FinalRecovery {
                     run_id,
                     decision: "operator_requeue".to_string(),
                     outcome: RecordedFinalRecovery::Requeued,
@@ -496,10 +491,8 @@ pub(super) fn update_task_locked(
                     fault: Default::default(),
                     fault_evidence: String::new(),
                     fault_judged_by: None,
-                }),
-                surface: None,
-                caller: None,
-            });
+                })),
+            );
         }
         append_history.push(preserved);
     }
@@ -534,25 +527,24 @@ pub(super) fn update_task_locked(
         let after_source = crew_source
             .clone()
             .unwrap_or_else(|| task.crew_source.clone());
-        append_history.push(TaskHistoryEntry {
-            at: chrono::Utc::now(),
-            by: effective_label.clone(),
-            event: CREW_ASSIGNED_EVENT.to_string(),
-            note: Some(format!(
+        append_history.push(
+            TaskHistoryEntry::new(
+                chrono::Utc::now(),
+                effective_label.clone(),
+                CREW_ASSIGNED_EVENT,
+            )
+            .with_note(Some(format!(
                 "crew changed from `{}` to `{}` via {source}",
                 describe_optional_field_value(task.crew.as_deref()),
                 describe_optional_field_value(replacement.as_deref()),
-            )),
-            from_status: None,
-            to_status: None,
-            operation_id: None,
-            decision: Some(TaskDecision::CrewAssignment(RecordedCrewAssignment::new(
-                CrewAssignmentState::new(task.crew.clone(), task.crew_source.clone()),
-                CrewAssignmentState::new(replacement.clone(), after_source),
+            )))
+            .with_decision(Some(TaskDecision::CrewAssignment(
+                RecordedCrewAssignment::new(
+                    CrewAssignmentState::new(task.crew.clone(), task.crew_source.clone()),
+                    CrewAssignmentState::new(replacement.clone(), after_source),
+                ),
             ))),
-            surface: None,
-            caller: None,
-        });
+        );
     }
     if let (Some((before, state)), Some(after)) =
         (&granted_tools_change, params.granted_tools.as_deref())
@@ -560,61 +552,45 @@ pub(super) fn update_task_locked(
         // [granted-tools §1] Who changed the grant (`by`, the attributed
         // writer the chokepoint admitted as an operator), both tool sets,
         // and the run/claim state the change window admitted it in.
-        append_history.push(TaskHistoryEntry {
-            at: chrono::Utc::now(),
-            by: effective_label.clone(),
-            event: GRANTED_TOOLS_CHANGED_EVENT.to_string(),
-            note: Some(granted_tools_change_note(before, after, state)),
-            from_status: None,
-            to_status: None,
-            operation_id: None,
-            decision: None,
-            surface: None,
-            caller: None,
-        });
+        append_history.push(
+            TaskHistoryEntry::new(
+                chrono::Utc::now(),
+                effective_label.clone(),
+                GRANTED_TOOLS_CHANGED_EVENT,
+            )
+            .with_note(Some(granted_tools_change_note(before, after, state))),
+        );
     }
     if params.discard_candidate {
         // [ORB-13985] `candidate_resume` honours a discard recorded since
         // the candidate's run began, so the next run implements fresh.
-        append_history.push(TaskHistoryEntry {
-                at: chrono::Utc::now(),
-                by: effective_label.clone(),
-                event: CANDIDATE_DISCARDED_EVENT.to_string(),
-                note: Some(match task.job_run_id.as_deref() {
-                    Some(run_id) => format!(
-                        "discarded any candidate run `{run_id}` preserved; the next run implements fresh"
-                    ),
-                    None => "discarded any preserved candidate; the next run implements fresh"
-                        .to_string(),
-                }),
-                from_status: None,
-                to_status: None,
-                operation_id: None,
-                decision: None,
-                surface: None,
-                caller: None,
-            });
+        let note = match task.job_run_id.as_deref() {
+            Some(run_id) => format!(
+                "discarded any candidate run `{run_id}` preserved; the next run implements fresh"
+            ),
+            None => "discarded any preserved candidate; the next run implements fresh".to_string(),
+        };
+        append_history.push(
+            TaskHistoryEntry::new(
+                chrono::Utc::now(),
+                effective_label.clone(),
+                CANDIDATE_DISCARDED_EVENT,
+            )
+            .with_note(Some(note)),
+        );
     }
     if let Some(replacement) = source_task_id_replacement {
         // ORB-10311: record the explicit previous and replacement source
         // ids (with a clear marker for the unset case) so the change is
         // auditable from history alone.
-        append_history.push(TaskHistoryEntry {
-            at: chrono::Utc::now(),
-            by: effective_label.clone(),
-            event: "updated".to_string(),
-            note: Some(format!(
-                "source_task_id changed: {} → {}",
-                describe_optional_field_value(task.source_task_id()),
-                describe_optional_field_value(replacement),
-            )),
-            from_status: None,
-            to_status: None,
-            operation_id: None,
-            decision: None,
-            surface: None,
-            caller: None,
-        });
+        append_history.push(
+            TaskHistoryEntry::new(chrono::Utc::now(), effective_label.clone(), "updated")
+                .with_note(Some(format!(
+                    "source_task_id changed: {} → {}",
+                    describe_optional_field_value(task.source_task_id()),
+                    describe_optional_field_value(replacement),
+                ))),
+        );
     }
     // A forced transition is still a transition: naming it in history is
     // what separates a human override from a governed lifecycle move.

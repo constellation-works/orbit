@@ -252,18 +252,10 @@ pub(super) fn answer_decision_request_admitted(
                     confirmation: None,
                     apply,
                 };
-                let entry = TaskHistoryEntry {
-                    at: now,
-                    by: actor_label.clone(),
-                    event: DECISION_ANSWERED_EVENT.to_string(),
-                    note: serde_json::to_string(&resolution).ok(),
-                    from_status: None,
-                    to_status: None,
-                    operation_id: Some(request.id.clone()),
-                    decision: None,
-                    surface: None,
-                    caller: None,
-                };
+                let entry =
+                    TaskHistoryEntry::new(now, actor_label.clone(), DECISION_ANSWERED_EVENT)
+                        .with_note(serde_json::to_string(&resolution).ok())
+                        .with_operation_id(Some(request.id.clone()));
                 (resolution, entry)
             };
             let early = rejects_blocked.then(|| vec![compose(None).1]);

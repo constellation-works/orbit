@@ -76,20 +76,17 @@ pub(super) fn record_flaky_validation(
         runtime,
         task_id,
         orbit_engine::TaskAutomationUpdate {
-            append_history: vec![orbit_types::task::TaskHistoryEntry {
-                at: chrono::Utc::now(),
-                by: "system".into(),
-                event: orbit_types::workflow::FLAKY_VALIDATION_EVENT.into(),
-                note: Some(record.text()),
-                from_status: None,
-                to_status: None,
-                operation_id: None,
-                decision: Some(orbit_types::task::TaskDecision::FlakyValidation(
-                    record.clone(),
+            append_history: vec![
+                orbit_types::task::TaskHistoryEntry::new(
+                    chrono::Utc::now(),
+                    "system",
+                    orbit_types::workflow::FLAKY_VALIDATION_EVENT,
+                )
+                .with_note(Some(record.text()))
+                .with_decision(Some(
+                    orbit_types::task::TaskDecision::FlakyValidation(record.clone()),
                 )),
-                surface: None,
-                caller: None,
-            }],
+            ],
             ..Default::default()
         },
     )

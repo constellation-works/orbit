@@ -118,29 +118,24 @@ pub(crate) fn rerate_task_crew(
             None => "the task no longer classifies to a type pool".to_string(),
         }
     };
-    Ok(Some(TaskHistoryEntry {
-        at: chrono::Utc::now(),
-        by: "system".to_string(),
-        event: CREW_REDRAWN_EVENT.to_string(),
-        note: Some(format!(
-            "crew redrawn from {} (`{}`) to {} (`{}`) after {reason}",
-            source,
-            before.crew.as_deref().unwrap_or("(none)"),
-            task.crew_source
-                .as_ref()
-                .map_or("unassigned".to_string(), ToString::to_string),
-            task.crew.as_deref().unwrap_or("(none)"),
-        )),
-        from_status: None,
-        to_status: None,
-        operation_id: None,
-        decision: Some(TaskDecision::CrewAssignment(RecordedCrewAssignment::new(
-            before,
-            CrewAssignmentState::new(task.crew.clone(), task.crew_source.clone()),
-        ))),
-        surface: None,
-        caller: None,
-    }))
+    Ok(Some(
+        TaskHistoryEntry::new(chrono::Utc::now(), "system", CREW_REDRAWN_EVENT)
+            .with_note(Some(format!(
+                "crew redrawn from {} (`{}`) to {} (`{}`) after {reason}",
+                source,
+                before.crew.as_deref().unwrap_or("(none)"),
+                task.crew_source
+                    .as_ref()
+                    .map_or("unassigned".to_string(), ToString::to_string),
+                task.crew.as_deref().unwrap_or("(none)"),
+            )))
+            .with_decision(Some(TaskDecision::CrewAssignment(
+                RecordedCrewAssignment::new(
+                    before,
+                    CrewAssignmentState::new(task.crew.clone(), task.crew_source.clone()),
+                ),
+            ))),
+    ))
 }
 
 /// Decide the crew a task is created with [ORB-12717].

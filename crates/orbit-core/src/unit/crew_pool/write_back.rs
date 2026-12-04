@@ -382,30 +382,28 @@ fn write_task_crew(
                 actor: SYSTEM_ACTOR_LABEL.to_string(),
                 crew: Some(Some(crew.to_string())),
                 crew_source: Some(Some(written.source.clone())),
-                append_history: vec![TaskHistoryEntry {
-                    at: now,
-                    by: SYSTEM_ACTOR_LABEL.to_string(),
-                    event: CREW_ASSIGNED_EVENT.to_string(),
-                    // The new crew stays the note's last backticked
-                    // name for readers of entries without a decision.
-                    note: Some(format!(
-                        "crew changed from `{}` to `{crew}` {}",
-                        current.crew.as_deref().unwrap_or("(none)"),
-                        written.cause,
-                    )),
-                    from_status: None,
-                    to_status: None,
-                    operation_id: None,
-                    decision: Some(TaskDecision::CrewAssignment(RecordedCrewAssignment::new(
-                        CrewAssignmentState::new(current.crew.clone(), current.crew_source.clone()),
-                        CrewAssignmentState::new(
-                            Some(crew.to_string()),
-                            Some(written.source.clone()),
-                        ),
-                    ))),
-                    surface: None,
-                    caller: None,
-                }],
+                append_history: vec![
+                    TaskHistoryEntry::new(now, SYSTEM_ACTOR_LABEL, CREW_ASSIGNED_EVENT)
+                        // The new crew stays the note's last backticked
+                        // name for readers of entries without a decision.
+                        .with_note(Some(format!(
+                            "crew changed from `{}` to `{crew}` {}",
+                            current.crew.as_deref().unwrap_or("(none)"),
+                            written.cause,
+                        )))
+                        .with_decision(Some(TaskDecision::CrewAssignment(
+                            RecordedCrewAssignment::new(
+                                CrewAssignmentState::new(
+                                    current.crew.clone(),
+                                    current.crew_source.clone(),
+                                ),
+                                CrewAssignmentState::new(
+                                    Some(crew.to_string()),
+                                    Some(written.source.clone()),
+                                ),
+                            ),
+                        ))),
+                ],
                 expected_status: Some(vec![current.status]),
                 ..Default::default()
             },

@@ -112,16 +112,8 @@ pub(crate) fn readiness_waiver_history(
             json!({ "tag": READINESS_WAIVED_TAG, "restored": gaps }),
         )
     };
-    Some(TaskHistoryEntry {
-        at: chrono::Utc::now(),
-        by: actor.to_string(),
-        event: event.to_string(),
-        note: Some(note.to_string()),
-        from_status: None,
-        to_status: None,
-        operation_id: None,
-        decision: None,
-        surface: None,
-        caller: None,
-    })
+    Some(
+        TaskHistoryEntry::new(chrono::Utc::now(), actor.to_string(), event.to_string())
+            .with_note(Some(note.to_string())),
+    )
 }

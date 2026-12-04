@@ -88,18 +88,10 @@ impl ResidentCycleMutation<'_> {
                 task_id,
                 TaskRecordUpdateParams {
                     actor: "system".into(),
-                    append_history: vec![TaskHistoryEntry {
-                        at: Utc::now(),
-                        by: "system".into(),
-                        event: RESIDENT_CYCLE_CHANGED_EVENT.into(),
-                        note: Some(note),
-                        from_status: None,
-                        to_status: None,
-                        operation_id: None,
-                        decision: None,
-                        surface: None,
-                        caller: None,
-                    }],
+                    append_history: vec![
+                        TaskHistoryEntry::new(Utc::now(), "system", RESIDENT_CYCLE_CHANGED_EVENT)
+                            .with_note(Some(note)),
+                    ],
                     ..Default::default()
                 },
             )?;

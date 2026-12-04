@@ -370,18 +370,17 @@ fn close_open_task_prs(
                 if let Err(error) = task::append_system_history(
                     rt,
                     &task.id,
-                    vec![TaskHistoryEntry {
-                        at: chrono::Utc::now(),
-                        by: SYSTEM_ACTOR_LABEL.to_string(),
-                        event: "pull_request_closed".to_string(),
-                        note: Some(format!("Closed pull request #{}: {comment}", pr.number)),
-                        from_status: None,
-                        to_status: None,
-                        operation_id: None,
-                        decision: None,
-                        surface: None,
-                        caller: None,
-                    }],
+                    vec![
+                        TaskHistoryEntry::new(
+                            chrono::Utc::now(),
+                            SYSTEM_ACTOR_LABEL,
+                            "pull_request_closed",
+                        )
+                        .with_note(Some(format!(
+                            "Closed pull request #{}: {comment}",
+                            pr.number
+                        ))),
+                    ],
                 ) {
                     warn_pr_closure(
                         rt,

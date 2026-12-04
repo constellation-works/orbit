@@ -931,18 +931,9 @@ pub(crate) fn append_resident_history(
         task_id,
         TaskRecordUpdateParams {
             actor: "system".into(),
-            append_history: vec![TaskHistoryEntry {
-                at: Utc::now(),
-                by: "system".into(),
-                event: event.into(),
-                note: Some(note),
-                from_status: None,
-                to_status: None,
-                operation_id: None,
-                decision: None,
-                surface: None,
-                caller: None,
-            }],
+            append_history: vec![
+                TaskHistoryEntry::new(Utc::now(), "system", event).with_note(Some(note)),
+            ],
             ..Default::default()
         },
     )?;

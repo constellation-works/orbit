@@ -364,18 +364,14 @@ fn requeue_transient_infra_block(
                     decision: "infra_requeue",
                     comment: None,
                     preserved: preserved.clone(),
-                    history: vec![TaskHistoryEntry {
-                        at: Utc::now(),
-                        by: SYSTEM_ACTOR_LABEL.to_string(),
-                        event: TRANSIENT_INFRA_REQUEUED_EVENT.to_string(),
-                        note: Some(note),
-                        from_status: None,
-                        to_status: None,
-                        operation_id: None,
-                        decision: None,
-                        surface: None,
-                        caller: None,
-                    }],
+                    history: vec![
+                        TaskHistoryEntry::new(
+                            Utc::now(),
+                            SYSTEM_ACTOR_LABEL,
+                            TRANSIENT_INFRA_REQUEUED_EVENT,
+                        )
+                        .with_note(Some(note)),
+                    ],
                 },
             )?;
             cleared = Some(current);
@@ -446,18 +442,10 @@ fn record_transient_infra_attempt(
                 &scanned.task_id,
                 StoreTaskUpdateParams {
                     actor: SYSTEM_ACTOR_LABEL.to_string(),
-                    append_history: vec![TaskHistoryEntry {
-                        at: Utc::now(),
-                        by: SYSTEM_ACTOR_LABEL.to_string(),
-                        event: event.to_string(),
-                        note: Some(format!("run_id={}: {reason}", scanned.run_id)),
-                        from_status: None,
-                        to_status: None,
-                        operation_id: None,
-                        decision: None,
-                        surface: None,
-                        caller: None,
-                    }],
+                    append_history: vec![
+                        TaskHistoryEntry::new(Utc::now(), SYSTEM_ACTOR_LABEL, event.to_string())
+                            .with_note(Some(format!("run_id={}: {reason}", scanned.run_id))),
+                    ],
                     expected_status: Some(vec![TaskStatus::Blocked]),
                     ..Default::default()
                 },

@@ -45,24 +45,17 @@ pub(super) fn write_plan(
         .filter(|_| plan.status == TaskStatus::Blocked);
     // The comment is the human-readable record; the typed decision is
     // what a replay and the blocked-task backstop read back.
-    let decided = plan.outcome.applied().map(|outcome| TaskHistoryEntry {
-        at: comment.at,
-        by: SYSTEM_ACTOR_LABEL.to_string(),
-        event: FINAL_RECOVERY_DECIDED_EVENT.to_string(),
-        note: plan.comment.lines().next().map(str::to_string),
-        from_status: None,
-        to_status: None,
-        operation_id: None,
-        decision: Some(TaskDecision::FinalRecovery {
-            run_id: request.run_id.clone(),
-            decision: decision.kind().to_string(),
-            outcome,
-            fault: fault.fault,
-            fault_evidence: fault.fault_evidence.clone(),
-            fault_judged_by: fault.judged_by.clone(),
-        }),
-        surface: None,
-        caller: None,
+    let decided = plan.outcome.applied().map(|outcome| {
+        TaskHistoryEntry::new(comment.at, SYSTEM_ACTOR_LABEL, FINAL_RECOVERY_DECIDED_EVENT)
+            .with_note(plan.comment.lines().next().map(str::to_string))
+            .with_decision(Some(TaskDecision::FinalRecovery {
+                run_id: request.run_id.clone(),
+                decision: decision.kind().to_string(),
+                outcome,
+                fault: fault.fault,
+                fault_evidence: fault.fault_evidence.clone(),
+                fault_judged_by: fault.judged_by.clone(),
+            }))
     });
     let published = if matches!(plan.outcome, FinalRecoveryOutcome::Requeued) && !plan.readmitted {
         crate::app::port::TaskJob(rt).published_owner_preservation(task, &request.run_id)?
@@ -73,17 +66,13 @@ pub(super) fn write_plan(
         .infra
         .as_ref()
         .map(|infra| {
-            serde_json::to_string(infra).map(|note| TaskHistoryEntry {
-                at: comment.at,
-                by: SYSTEM_ACTOR_LABEL.to_string(),
-                event: TRANSIENT_INFRA_BLOCKED_EVENT.to_string(),
-                note: Some(note),
-                from_status: None,
-                to_status: None,
-                operation_id: None,
-                decision: None,
-                surface: None,
-                caller: None,
+            serde_json::to_string(infra).map(|note| {
+                TaskHistoryEntry::new(
+                    comment.at,
+                    SYSTEM_ACTOR_LABEL,
+                    TRANSIENT_INFRA_BLOCKED_EVENT,
+                )
+                .with_note(Some(note))
             })
         })
         .transpose()
