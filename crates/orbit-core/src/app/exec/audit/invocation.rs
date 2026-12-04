@@ -1,13 +1,11 @@
 //! The command-line invocation row and its drop guard.
 
-use std::ffi::OsStr;
-use std::time::Instant;
-
-use orbit_common::OrbitError;
 use orbit_common::observability::audit_id::audit_execution_id;
 use orbit_common::security::redaction::redact_sensitive_env_text;
 use orbit_store::AuditEventInsertParams;
 use orbit_types::telemetry::AuditEventStatus;
+use std::ffi::OsStr;
+use std::time::Instant;
 
 use crate::app::exec::Operation;
 use crate::app::exec::operation::AuditRole;
@@ -142,19 +140,7 @@ impl AuditGuard {
 
     /// Record the error the command ended with.
     pub(in crate::app) fn failed(&mut self, error: &Error) {
-        let denial = match error {
-            OrbitError::PolicyDenied(message) | OrbitError::CapabilityDenied(message) => {
-                Some(message.clone())
-            }
-            OrbitError::AuthorizationDenied(_) => Some(error.to_string()),
-            OrbitError::DecisionRefused { code, .. } if code.is_policy_denial() => {
-                Some(error.to_string())
-            }
-            OrbitError::NoticeRefused { code, .. } if code.is_policy_denial() => {
-                Some(error.to_string())
-            }
-            _ => None,
-        };
+        let denial = super::cli_refusal_message(error);
         self.status = match denial {
             Some(_) => AuditEventStatus::Denied,
             None => AuditEventStatus::Failure,

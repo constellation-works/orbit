@@ -8,16 +8,14 @@
 //! row) is written by the scope itself, from the [`CommandMeta`] the command
 //! line declared, so every invocation leaves exactly one row.
 
-use std::cell::RefCell;
-use std::ffi::OsStr;
-use std::fmt;
-use std::time::Instant;
-
-use orbit_common::OrbitError;
 use orbit_common::observability::audit_id::audit_execution_id;
 use orbit_common::security::redaction::redact_sensitive_env_text;
 use orbit_store::AuditEventInsertParams;
 use orbit_types::telemetry::AuditEventStatus;
+use std::cell::RefCell;
+use std::ffi::OsStr;
+use std::fmt;
+use std::time::Instant;
 
 use super::exec::AuditGuard;
 use crate::adapter::command::take_tool_audit_recorded;
@@ -266,19 +264,10 @@ impl OwnRow {
                 audit_message.map(str::to_owned),
             ),
             Ok(()) => (AuditEventStatus::Success, 0, None),
-            Err(OrbitError::PolicyDenied(message) | OrbitError::CapabilityDenied(message)) => {
-                (AuditEventStatus::Denied, 1, Some(message.clone()))
-            }
-            Err(error @ OrbitError::AuthorizationDenied(_)) => {
-                (AuditEventStatus::Denied, 1, Some(error.to_string()))
-            }
-            Err(error @ OrbitError::DecisionRefused { code, .. }) if code.is_policy_denial() => {
-                (AuditEventStatus::Denied, 1, Some(error.to_string()))
-            }
-            Err(error @ OrbitError::NoticeRefused { code, .. }) if code.is_policy_denial() => {
-                (AuditEventStatus::Denied, 1, Some(error.to_string()))
-            }
-            Err(error) => (AuditEventStatus::Failure, 1, Some(error.to_string())),
+            Err(error) => match crate::app::exec::cli_refusal_message(error) {
+                Some(message) => (AuditEventStatus::Denied, 1, Some(message)),
+                None => (AuditEventStatus::Failure, 1, Some(error.to_string())),
+            },
         };
         self.status = status;
         self.exit_code = exit_code;
