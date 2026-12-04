@@ -520,8 +520,8 @@ pub(in crate::api) async fn auto_drain_readiness(
         .as_deref()
         .map(orbit_common::protocol::tool_input::split_csv)
         .unwrap_or_default();
-    let hosts = state.hosts().snapshot;
     match blocking("auto-drain readiness", move || {
+        let hosts = state.hosts().snapshot;
         exec(
             &core,
             drain::dashboard_readiness(
