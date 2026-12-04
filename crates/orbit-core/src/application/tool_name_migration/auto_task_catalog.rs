@@ -119,11 +119,22 @@ fn split_yaml_comment(line: &str) -> (&str, &str) {
 pub(super) fn rewrite_yaml_list_item_tokens(
     line: &str,
     token_len: impl Fn(&str) -> usize,
-    mut map: impl FnMut(&str) -> Option<String>,
+    map: impl FnMut(&str) -> Option<String>,
 ) -> String {
     let (code, comment) = split_yaml_comment(line);
+    let mut rewritten = rewrite_yaml_list_item_tokens_including_comments(code, token_len, map);
+    rewritten.push_str(comment);
+    rewritten
+}
+
+// Historical scanner, retained only to prove interrupted writes made by it.
+fn rewrite_yaml_list_item_tokens_including_comments(
+    line: &str,
+    token_len: impl Fn(&str) -> usize,
+    mut map: impl FnMut(&str) -> Option<String>,
+) -> String {
     let mut rewritten = String::with_capacity(line.len());
-    let mut rest = code;
+    let mut rest = line;
     while let Some(start) = rest.find(is_tool_name_char) {
         let (before, tail) = rest.split_at(start);
         let (token, after) = tail.split_at(token_len(tail));
@@ -144,8 +155,16 @@ pub(super) fn rewrite_yaml_list_item_tokens(
         rest = after;
     }
     rewritten.push_str(rest);
-    rewritten.push_str(comment);
     rewritten
+}
+
+/// Replay the former scanner solely to recognize its published bytes.
+pub(super) fn historical_yaml_list_tool_names(raw: &str, key: &str) -> String {
+    rewrite_yaml_keyed_list(raw, key, |line| {
+        rewrite_yaml_list_item_tokens_including_comments(line, tool_name_len, |token| {
+            is_tool_family_operation(token).then(|| tool_requirement_name(token).into_owned())
+        })
+    })
 }
 
 /// The byte length of the plain tool-name token at the start of `text`.

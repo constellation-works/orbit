@@ -12,7 +12,8 @@ use std::path::{Path, PathBuf};
 
 use super::ToolNameRewrite;
 use super::auto_task_catalog::{
-    rewrite_yaml_keyed_list, rewrite_yaml_list_item_tokens, tool_name_len,
+    historical_yaml_list_tool_names, rewrite_yaml_keyed_list, rewrite_yaml_list_item_tokens,
+    tool_name_len,
 };
 use super::plugin_manifest::plugin_manifest_tool_rewrite;
 
@@ -93,7 +94,17 @@ pub(super) fn consented_yaml_tool_rewrite(
             return None;
         }
         let (healed, rewrite) = forward_rewrite(original)?;
-        (healed == raw).then_some(rewrite)
+        if healed == raw {
+            return Some(rewrite);
+        }
+        // The former scanner also rewrote list-shaped comments. Reproduce its
+        // exact bytes and require the same parsed document as the current
+        // validated rewrite before recognizing an interrupted historical write.
+        let historical = historical_yaml_list_tool_names(original, key);
+        (historical == raw
+            && serde_yaml::from_str::<serde_yaml::Value>(&historical).ok()?
+                == serde_yaml::from_str::<serde_yaml::Value>(&healed).ok()?)
+        .then_some(rewrite)
     };
     if let Some(original) = state_dir
         .and_then(|dir| retained_original_path(dir, subdir, stored_digest))
