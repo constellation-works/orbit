@@ -401,11 +401,11 @@ moved the backlog forecast out of `task` to its own place in the chain:
   `application` or `adapter` names `crate::bootstrap` or `crate::composition` by
   path, grouped tree or `super::` chain, or calls an inherent `OrbitRuntime`
   method that an `impl OrbitRuntime` block under `composition/` or
-  `bootstrap/` defines with a visibility that reaches it. Same-named lines (the
-  lexical index store's `reindex_tasks` and the `#[cfg(test)]` fixture's
-  `OrbitRuntime::from_roots`) are exact-line allowances. Runtime may not name
-  application, adapter, bootstrap or composition, or call inherent methods
-  defined by application or adapter; the guard checks those edges too.
+  `bootstrap/` defines with a visibility that reaches it. A same-named line (the
+  `#[cfg(test)]` fixture's `OrbitRuntime::from_roots`) is an exact-line
+  allowance. Runtime may not name application, adapter, bootstrap or
+  composition, or call inherent methods defined by application or adapter; the
+  guard checks those edges too.
 
 The chain, lowest first, is `contracts < task < job <
 automation < review < distributed < pull_drain < admission < workspace_auto <
