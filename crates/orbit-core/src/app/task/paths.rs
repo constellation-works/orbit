@@ -1,7 +1,8 @@
 use chrono::Utc;
 use orbit_common::OrbitError;
+use orbit_common::fs::physical::canonicalize_existing_prefix;
 use orbit_common::fs::selector::{
-    anchor_path, canonical_selector_in_workspace, canonicalize_existing_prefix, exists_in_workspace,
+    anchor_path, canonical_selector_in_workspace, exists_in_workspace,
 };
 use orbit_types::task::{
     CONTEXT_FILES_PRUNED_EVENT, ContextCreationState, MAX_CONTEXT_CREATION_SELECTORS,

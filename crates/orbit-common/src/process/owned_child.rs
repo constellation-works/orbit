@@ -82,7 +82,7 @@ impl OwnedChild {
         poll_interval: Duration,
     ) -> io::Result<()> {
         if !self.reaped {
-            Self::terminate_spawned(&mut self.child, signal, grace, poll_interval)?;
+            terminate_child(&mut self.child, signal, grace, poll_interval)?;
             self.mark_reaped();
         }
         Ok(())
@@ -92,7 +92,7 @@ impl OwnedChild {
     /// Cleanup errors are best effort, as they are on drop.
     pub fn kill_and_reap(&mut self) {
         if !self.reaped {
-            Self::kill_and_reap_spawned(&mut self.child);
+            kill_and_reap_child(&mut self.child);
             self.mark_reaped();
         }
     }
@@ -137,51 +137,6 @@ impl OwnedChild {
         let _ = (leader, signal);
         Ok(())
     }
-
-    /// Transitional adapter for callers still holding a bare spawned child.
-    /// Uses the same safe group signals and bounded drain as owned cleanup.
-    pub fn kill_and_reap_spawned(child: &mut Child) {
-        let pid = child.id();
-        let _ = Self::signal_spawned_group(pid, 9);
-        let _ = child.kill();
-        let _ = child.wait();
-        #[cfg(unix)]
-        drain_group(pid);
-    }
-
-    /// Transitional adapter for a bare spawned child, including descendants
-    /// whose leader has already exited. Uses the owned handle's signal checks.
-    ///
-    /// # Errors
-    /// Returns an error if polling the child fails.
-    pub fn terminate_spawned(
-        child: &mut Child,
-        signal: i32,
-        grace: Duration,
-        poll_interval: Duration,
-    ) -> io::Result<()> {
-        #[cfg(unix)]
-        {
-            let pid = child.id();
-            let _ = Self::signal_spawned_group(pid, signal);
-            let deadline = Instant::now() + grace;
-            loop {
-                // An empty original group does not imply the child exited:
-                // it may have joined another group that we must not signal.
-                if child.try_wait()?.is_some() && group_exited(pid) {
-                    return Ok(());
-                }
-                if Instant::now() >= deadline {
-                    break;
-                }
-                thread::sleep(poll_interval);
-            }
-        }
-        #[cfg(not(unix))]
-        let _ = (signal, grace, poll_interval);
-        Self::kill_and_reap_spawned(child);
-        Ok(())
-    }
 }
 
 impl From<Child> for OwnedChild {
@@ -194,6 +149,47 @@ impl Drop for OwnedChild {
     fn drop(&mut self) {
         self.kill_and_reap();
     }
+}
+
+/// Kill the child's group and the child, reap it, then drain the group.
+fn kill_and_reap_child(child: &mut Child) {
+    let pid = child.id();
+    let _ = OwnedChild::signal_spawned_group(pid, 9);
+    let _ = child.kill();
+    let _ = child.wait();
+    #[cfg(unix)]
+    drain_group(pid);
+}
+
+/// Signal the child's group, wait up to `grace` for the child and its group to
+/// exit, then kill and reap.
+fn terminate_child(
+    child: &mut Child,
+    signal: i32,
+    grace: Duration,
+    poll_interval: Duration,
+) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        let pid = child.id();
+        let _ = OwnedChild::signal_spawned_group(pid, signal);
+        let deadline = Instant::now() + grace;
+        loop {
+            // An empty original group does not imply the child exited:
+            // it may have joined another group that we must not signal.
+            if child.try_wait()?.is_some() && group_exited(pid) {
+                return Ok(());
+            }
+            if Instant::now() >= deadline {
+                break;
+            }
+            thread::sleep(poll_interval);
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = (signal, grace, poll_interval);
+    kill_and_reap_child(child);
+    Ok(())
 }
 
 #[cfg(unix)]
