@@ -58,6 +58,7 @@ fn audit(runtime: &OrbitRuntime, workspace_id: &str) -> Vec<(String, String, Str
     runtime
         .audit_dangling_relations(Some(workspace_id))
         .expect("audit relations")
+        .dangling
         .into_iter()
         .map(|edge| {
             (
@@ -140,6 +141,88 @@ fn task_relations_reports_a_canonical_dangling_edge_the_index_lost() {
         task_relations_row(&runtime).status,
         WorkspaceDoctorStatus::Ok
     );
+}
+
+/// A writer paused between its envelope rewrite and `pending.finish()` holds
+/// the only bundle with a dangling edge. The audit cannot read it, so the row
+/// must warn that the audit is incomplete (and still name an edge it did
+/// find) rather than report an empty result as healthy, and it must leave
+/// the writer's journal alone.
+fn task_relations_probe_warns_when_a_pending_writer_hides_the_dangling_source() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let runtime = workspace_runtime(&temp);
+    let target = add_task(&runtime, "Retired provenance", Vec::new());
+    let mut relations = allowed_relations();
+    relations.push(relation(TaskRelationType::SpawnedFrom, &target));
+    let source = add_task(&runtime, "Spawned", relations);
+    task::delete_task(&runtime, &target).expect("delete target");
+    let workspace_id = runtime.workspace_id().expect("workspace id");
+    let bundle = orbit_cmd::task_store_partition_path(&temp.path().join("global"), &workspace_id)
+        .join(&source);
+    let pending = bundle.join(".pending-write.yaml");
+
+    let (paused_tx, paused_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let timeout = std::time::Duration::from_secs(10);
+    std::thread::scope(|scope| {
+        let runtime = &runtime;
+        let source = &source;
+        let bundle = bundle.clone();
+        let writer = scope.spawn(move || {
+            orbit_core::test_support::fixture_store::test_support::pause_next_pending_write_finish(
+                bundle,
+                move || {
+                    paused_tx.send(()).expect("signal the paused writer");
+                    release_rx
+                        .recv_timeout(timeout)
+                        .expect("release pending.finish()");
+                },
+            );
+            task::update_task_as_human(
+                runtime,
+                source,
+                TaskUpdateParams {
+                    status: Some(orbit_types::task::TaskStatus::InProgress),
+                    comment: Some("Paused write.".to_string()),
+                    ..Default::default()
+                },
+                "operator".to_string(),
+            )
+            .expect("history write");
+        });
+        paused_rx
+            .recv_timeout(timeout)
+            .expect("writer paused after rewriting the envelope");
+        assert!(pending.is_file(), "the writer's journal is still pending");
+
+        let row = task_relations_row(&runtime);
+        assert_eq!(
+            row.status,
+            WorkspaceDoctorStatus::Warning,
+            "{}",
+            row.message
+        );
+        assert!(
+            row.message.contains("audit incomplete") && row.message.contains(source.as_str()),
+            "{}",
+            row.message
+        );
+        assert!(row.remediation.is_some(), "{row:?}");
+        assert!(pending.is_file(), "the probe must not settle the journal");
+
+        release_tx.send(()).expect("allow pending.finish()");
+        writer.join().expect("join writer");
+    });
+    assert!(!pending.exists());
+
+    let row = task_relations_row(&runtime);
+    assert_eq!(row.status, WorkspaceDoctorStatus::Warning, "{row:?}");
+    assert!(
+        row.message.contains(&source) && row.message.contains("spawned_from"),
+        "{}",
+        row.message
+    );
+    assert!(!row.message.contains("audit incomplete"), "{}", row.message);
 }
 
 /// STD-01 §R31: the relation audit observes the registry. One that is gone
@@ -382,6 +465,10 @@ fn doctor_runtime_contracts() {
         (
             "task_relations_reports_a_canonical_dangling_edge_the_index_lost",
             task_relations_reports_a_canonical_dangling_edge_the_index_lost as fn(),
+        ),
+        (
+            "task_relations_probe_warns_when_a_pending_writer_hides_the_dangling_source",
+            task_relations_probe_warns_when_a_pending_writer_hides_the_dangling_source as fn(),
         ),
         (
             "task_relations_probe_reports_a_missing_registry_without_creating_it",
