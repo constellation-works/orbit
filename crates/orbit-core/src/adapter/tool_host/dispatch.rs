@@ -283,7 +283,11 @@ fn execute_admitted(
             Some(MutationAudit {
                 verb: "desktop_write",
                 detail: json!({"tool": "orbit.desktop.task.write"}),
-                requested_target: None,
+                requested_target: input
+                    .get("operation")
+                    .and_then(|operation| operation.get("id"))
+                    .and_then(Value::as_str)
+                    .map(ToOwned::to_owned),
             }),
             |(_, outcome): &(Value, MutationOutcome)| outcome.clone(),
             || super::desktop::task::write(runtime, session_context, input, agent, model),
