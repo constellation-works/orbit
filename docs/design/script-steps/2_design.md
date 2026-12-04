@@ -2,7 +2,7 @@
 title: Script Steps — Design
 owner: claude
 created_date: 2026-10-27
-updated_date: 2026-11-28
+updated_date: 2026-12-04
 last_validated: 2026-11-21
 status: Draft
 feature: script-steps
@@ -346,12 +346,16 @@ text to catch newly exposed boundaries. Only some rules constrain which masked
 literals they can cross, checking the original characters against their own
 value syntax. The `sk-` token rules allow token characters and use a literal-pass
 expression that hides an original `[REDACTED]`, so that marker cannot bridge
-those rules. API-key assignment rules allow non-whitespace value characters
-other than quotes, commas, semicolons, brackets, `)` and `}`; query `key=` rules
-also stop at `&`. Those rules match `[REDACTED...]` placeholders and do not hide
-an original `[REDACTED]`, which can be consumed as value text. Quoted JSON
-API-key rules have no bridge predicate, so their value expressions can span a
-masked literal without checking its original characters. Other rules see
+those rules. Among API-key assignment rules, only the unquoted same-line rules
+use bridge predicates; the query `key=` rule also uses one. They check the
+original characters with the corresponding value-character predicate: API-key
+values stop at whitespace, quotes, commas, semicolons, brackets, `)` and `}`,
+while query values also stop at `&`. These rules match `[REDACTED...]`
+placeholders and leave an original `[REDACTED]` available to be consumed as
+value text. Quoted JSON API-key rules and quoted
+same-line API-key assignments have no bridge predicate or placeholder
+alternative, so their value expressions can span a masked literal without
+checking its original characters. Other rules see
 `[REDACTED]` as ordinary input in the second pass; whether it matches depends on
 their regex. All discovered spans are merged before rendering. So
 the audit entry, `orbit run show` and `orbit script history` never hold a passed value.
