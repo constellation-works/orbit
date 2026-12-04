@@ -1415,6 +1415,13 @@ function initTabsImpl(ctx) {
     refresh: false,
     fromAddress: true,
   });
+}
+
+/// Begin the dashboard's first refresh and its polling cadence. Separate from
+/// `initTabs` so the requested route's frame can show before host and
+/// workspace discovery settles.
+export function startRouterPolling() {
+  const ctx = getCtx();
   initBackgroundNotifications();
   startDashboardPolling(() => ctx.refreshDashboard({ poll: true }));
 }

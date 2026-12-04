@@ -25,7 +25,7 @@ import {
   fetchAndRenderExperiments, placeholdExperimentsAggregate, setExperimentId, experimentsRoute, onExperimentTabPick,
 } from './js/experiments.js';
 import { getIncidentClass, getIncidentWindow } from './js/incidents.js';
-import { destinationLabel, initRouter, initTabs as iT, navigateToRun as nTR, recordRoutedHref, returnFromRunDetail, runDetailBackLabel, scopeRouteHash, setActiveTab as sAT, setRunDetailSubtab, syncPluginsRailState, } from './js/router.js';
+import { destinationLabel, initRouter, initTabs as iT, navigateToRun as nTR, recordRoutedHref, returnFromRunDetail, runDetailBackLabel, scopeRouteHash, setActiveTab as sAT, setRunDetailSubtab, startRouterPolling, syncPluginsRailState, } from './js/router.js';
 import { initRuns, jobRunsQuery, runsQueryKey, mergeRunsWithFriction, renderRuns, runIsCancellable, buildCancelRunButton, buildReplayRunButton } from './js/runs.js';
 import { fetchAndRenderAutoDrainPane, fetchAndRenderOperations, fetchAndRenderJobs, initOperations, peekJobFailures, peekRoutineFailures, startFleetIndicatorRefresh } from './js/operations.js';
 import { onDrainReadinessChange } from './js/drain-waits.js';
@@ -1167,6 +1167,9 @@ function fetchAndRenderTasks({ includeCrews = true } = {}) {
   }, "tasks-count");
 }
 
+// How long the first workspace pick waits for the fleet's live drains.
+const LIVE_DRAIN_GRACE_MS = 750;
+
 // ORB-00030: discover servable workspaces and, in global mode, install a
 // header selector. Runs before the first refresh so the initial fetches target
 // the right workspace, and again for each host selected [ORB-14680]: a
@@ -1279,7 +1282,13 @@ async function initWorkspaceSelector() {
       const revision = getWorkspaceRevision();
       let fleet;
       try {
-        fleet = await fetchJson("/api/fleet/drains");
+        // A live drain is a preference, not a need: a fleet that answers
+        // slowly (an unreachable host) must not hold the first view, so past
+        // the grace the registry default opens.
+        fleet = await Promise.race([
+          fetchJson("/api/fleet/drains"),
+          new Promise(resolve => setTimeout(resolve, LIVE_DRAIN_GRACE_MS, null)),
+        ]);
       } catch (error) {
         console.error("Unable to read drains for the initial workspace", error);
       }
@@ -1980,6 +1989,8 @@ function markRefreshStale(stale) {
 // rebuild belongs to the host visit that started it.
 let workspacesWanted = false;
 let workspaceRebuild = null;
+// The first host and workspace discovery, while it is still settling.
+let initialScopePending = null;
 
 /// True once the selected host can be shown and its workspaces are loaded. A
 /// remote host's connection state is read on every refresh while it stays
@@ -2049,9 +2060,13 @@ function showHostUnavailable(now) {
 // quiet.
 async function refreshDashboard({ poll = false } = {}) {
   const sequence = ++refreshSequence;
-  const host = getHost();
   setMetaText("fetching…");
   $("conn-status").className = "status-dot orange";
+  if (initialScopePending) {
+    await initialScopePending;
+    if (sequence !== refreshSequence) return null;
+  }
+  const host = getHost();
   if (host || workspacesWanted || workspaceRebuild) {
     const ready = await ensureHostScope();
     if (sequence !== refreshSequence || host !== getHost()) return null;
@@ -2224,13 +2239,25 @@ const rctx = routerContext();
 rctx.resetFleetView = resetHostsView;
 rctx.setFleetTab = setFleetTab;
 initRouter(rctx);
-// Resolve the host, then its workspaces, before the router fires its first
-// refresh so the initial fetches carry the right scope (top-level await;
-// app.js is an ES module). An unavailable host defers its workspaces to the
-// refresh that finds it reachable.
-await initHostSwitcher({ select: selectHost });
-workspacesWanted = true;
-await ensureHostScope();
+// The requested route's frame (its pane and rail highlight, with the pane's
+// own loading state) shows before any host or workspace discovery, so a slow
+// host never leaves the page empty or pointing at the wrong view. The
+// remembered dock collapse is applied first: an explicit dock target clears
+// it, and that clear has to see the preference this load just restored.
+initDockToggle();
+initRailToggle();
+iT();
+// Resolve the host, then its workspaces, before the first refresh so the
+// initial fetches carry the right scope (top-level await; app.js is an ES
+// module). A refresh asked for meanwhile waits on the same settle. An
+// unavailable host defers its workspaces to the refresh that finds it
+// reachable.
+initialScopePending = (async () => {
+  await initHostSwitcher({ select: selectHost });
+  workspacesWanted = true;
+  await ensureHostScope();
+})().finally(() => { initialScopePending = null; });
+await initialScopePending;
 // Discovery may select an owned board; later scope changes leave the linked
 // replica history, while Back/Forward restores the address for that visit.
 onWorkspaceChange(() => { if (!workspaceRebuild) clearHistoryWorkspace(); });
@@ -2243,12 +2270,7 @@ startChangeStream();
 // host cannot delay the selected view. Both reuse the same in-flight read;
 // warmup paints the indicator when the snapshot arrives.
 void startFleetIndicatorRefresh().catch(error => console.error(error));
-// The remembered collapse is applied before the first route. An explicit
-// dock target clears it, and that clear has to see the preference this load
-// just restored.
-initDockToggle();
-initRailToggle();
-iT();
+startRouterPolling();
 
 initLogTail();
 // The status bar opens the full tail in the Tasks dock.
