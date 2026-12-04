@@ -959,7 +959,7 @@ button.provider-usage:focus-visible { outline: 2px solid var(--accent); outline-
 #dashboard-theme label:hover { color: var(--accent); }
 #dashboard-theme label:has(:checked) {
   color: var(--accent);
-  background: var(--bg-control);
+  background-color: var(--bg-control);
   box-shadow: inset 0 0 0 1px var(--border-strong);
 }
 #dashboard-theme label:has(:focus-visible) { outline: 2px solid var(--accent); }
@@ -970,7 +970,7 @@ button.provider-usage:focus-visible { outline: 2px solid var(--accent); outline-
   #dashboard-theme label:hover { color: Highlight; }
   #dashboard-theme label:has(:checked) {
     color: HighlightText;
-    background: Highlight;
+    background-color: Highlight;
   }
   #dashboard-theme label:has(:focus-visible) { outline-color: CanvasText; }
 }
@@ -1043,7 +1043,24 @@ button.provider-usage:focus-visible { outline: 2px solid var(--accent); outline-
   }
 
   .topbar .topbar-task-actions { flex: none; gap: var(--space-6); }
-  #dashboard-theme label { width: 44px; height: 44px; }
+  /* A label cannot take a pseudo-element across its input, so its 44px box is
+     the touch target and its top and bottom band is a transparent border. The
+     checked fill and frame stop at the 34px padding edge, level with Search and
+     New task, and the focus ring hugs that frame (STD-07 R6, R40). */
+  #dashboard-theme label {
+    box-sizing: border-box;
+    width: 44px;
+    height: 44px;
+    border-width: var(--phone-band) 0;
+    border-style: solid;
+    border-color: transparent;
+    background-clip: padding-box;
+  }
+  #dashboard-theme input {
+    inset: calc(-1 * var(--phone-band)) 0;
+    height: auto;
+  }
+  #dashboard-theme label:has(:focus-visible) { outline-offset: calc(-1 * (var(--phone-band) + 2px)); }
   .topbar .phone-search-open { display: inline-flex; }
   .topbar :is(.phone-search-open, #task-create-open) svg { width: 18px; height: 18px; }
   .topbar :is(.phone-search-open, #task-create-open) {
@@ -1197,6 +1214,14 @@ button.provider-usage:focus-visible { outline: 2px solid var(--accent); outline-
   .phone-more > header .esc-close { height: 44px; }
   #phone-more-entries { overflow: auto; padding: var(--space-4) var(--space-8) var(--space-8); overscroll-behavior: contain; }
   .phone-more .tab { min-height: 44px; }
+  .phone-more-theme {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: var(--space-4) var(--space-4) var(--space-4) var(--space-12);
+    border-top: 1px solid var(--hair);
+    color: var(--fg-soft);
+  }
   .phone-health-heading { display: flex; align-items: center; min-height: 44px; padding-inline: var(--space-10); }
   .phone-more .rail-subtabs {
     display: flex;

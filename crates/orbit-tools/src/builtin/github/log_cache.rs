@@ -39,6 +39,7 @@
 //! write the cache is a miss, never a read error.
 
 use orbit_common::security::redaction::redact_all;
+use orbit_types::identity::lower_hex;
 use sha2::{Digest, Sha256};
 use std::fs::{self, File};
 use std::io::Read;
@@ -93,13 +94,7 @@ impl LogCacheKey {
             hasher.update(part.as_bytes());
             hasher.update([0]);
         }
-        Self(
-            hasher
-                .finalize()
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect(),
-        )
+        Self(lower_hex(hasher.finalize()))
     }
 }
 

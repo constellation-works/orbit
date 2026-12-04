@@ -28,8 +28,9 @@ mod update;
 use orbit_common::OrbitError;
 use orbit_common::governance::friction::FrictionVerb;
 use orbit_common::governance::operation::OperationVerb;
+use orbit_common::security::redaction::redact_sensitive_env_json;
 use orbit_tools::ToolContext;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 use super::exec::{self, App, Operation};
 use crate::Core;
@@ -59,6 +60,12 @@ pub enum Command {
     Resolve(Input),
     /// Move a record into the workspace that owns it.
     Rehome(Input),
+    /// Read one dashboard friction list page plus the workspace tag taxonomy in
+    /// one store open, without traversing the generic tool entry twice.
+    DashboardList(Input),
+    /// Compute workspace friction rates for the dashboard without traversing
+    /// the generic tool entry.
+    DashboardStats,
     /// Read the workspace's configured friction tag taxonomy for MCP schema decoration.
     TagTaxonomy,
 }
@@ -88,7 +95,7 @@ impl Command {
             Self::Update(_) => Some(FrictionVerb::Update),
             Self::Resolve(_) => Some(FrictionVerb::Resolve),
             Self::Rehome(_) => Some(FrictionVerb::Rehome),
-            Self::TagTaxonomy => None,
+            Self::DashboardList(_) | Self::DashboardStats | Self::TagTaxonomy => None,
         }
     }
 
@@ -102,7 +109,7 @@ impl Command {
             | Self::Update(input)
             | Self::Resolve(input)
             | Self::Rehome(input) => Some(input),
-            Self::TagTaxonomy => None,
+            Self::DashboardList(_) | Self::DashboardStats | Self::TagTaxonomy => None,
         }
     }
 
@@ -116,7 +123,7 @@ impl Command {
             Self::Update(input) => Some((FrictionVerb::Update, input)),
             Self::Resolve(input) => Some((FrictionVerb::Resolve, input)),
             Self::Rehome(input) => Some((FrictionVerb::Rehome, input)),
-            Self::TagTaxonomy => None,
+            Self::DashboardList(_) | Self::DashboardStats | Self::TagTaxonomy => None,
         }
     }
 }
@@ -181,6 +188,13 @@ pub enum Outcome {
     Resolved(Value),
     /// The record `rehome` moved.
     Rehomed(Value),
+    /// One dashboard list page together with the workspace's taxonomy tags.
+    DashboardListed {
+        /// The `orbit.friction.list` payload (`{records, notes}` or record array).
+        items: Value,
+        /// The `orbit.friction.tags` JSON array.
+        tags: Value,
+    },
     /// The workspace's friction tag taxonomy.
     TagTaxonomy(Vec<(String, String)>),
 }
@@ -210,7 +224,18 @@ impl Outcome {
             | Self::Updated(value)
             | Self::Resolved(value)
             | Self::Rehomed(value) => value,
+            Self::DashboardListed { items, .. } => items,
             Self::TagTaxonomy(_) => Value::Null,
+        }
+    }
+
+    /// The `(items, tags)` pair answered by [`Command::DashboardList`].
+    pub fn into_dashboard_listed(self) -> Result<(Value, Value), crate::Error> {
+        match self {
+            Self::DashboardListed { items, tags } => Ok((items, tags)),
+            _ => Err(OrbitError::Execution(
+                "friction command answered an outcome other than DashboardListed".to_string(),
+            )),
         }
     }
 
@@ -225,87 +250,117 @@ impl Outcome {
     }
 }
 
-/// Why a friction command failed.
-#[derive(Debug, thiserror::Error)]
-pub enum Error {
-    /// A flow, or the tool entry in front of it, refused or failed the
-    /// command. The friction code the flows call reports the shared error.
-    #[error(transparent)]
-    Flow(#[from] OrbitError),
-}
-
-impl From<Error> for crate::Error {
-    fn from(error: Error) -> Self {
-        match error {
-            Error::Flow(error) => error,
-        }
-    }
-}
-
 struct FrictionApp;
 
 impl App for FrictionApp {
     type Command = Command;
     type Outcome = Outcome;
-    type Error = Error;
+    type Error = crate::Error;
 
     fn operation(command: &Command) -> Operation {
-        match (command.verb(), command.input()) {
-            (Some(verb), Some(input)) => Operation::of(verb, &input.fields),
-            _ => Operation::dashboard_read("friction", "tag-taxonomy"),
+        match command {
+            Command::DashboardList(_) => Operation::dashboard_read("friction", "list"),
+            Command::DashboardStats => Operation::dashboard_read("friction", "stats"),
+            Command::TagTaxonomy => Operation::dashboard_read("friction", "tag-taxonomy"),
+            _ => match (command.verb(), command.input()) {
+                (Some(verb), Some(input)) => Operation::of(verb, &input.fields),
+                _ => Operation::dashboard_read("friction", "tag-taxonomy"),
+            },
         }
     }
 
-    fn run(core: &Core, command: Command) -> Result<Outcome, Error> {
+    fn run(core: &Core, command: Command) -> Result<Outcome, crate::Error> {
         let runtime = core.runtime();
-        let Some((verb, Input { fields, reporter })) = command.into_verb_input() else {
-            return Ok(Outcome::TagTaxonomy(runtime.friction_tag_taxonomy()?));
-        };
-        let value = match core.caller() {
-            // The handler table: exhaustive, so a new verb has no flow until
-            // it is given one. The tool entry checked the fields against the
-            // verb's spec, so the flows read canonical parameter names and
-            // keep only content rules.
-            Caller::Tool => {
-                let model = match reporter {
-                    Reporter::Session => None,
-                    Reporter::Trusted(label) => Some(label),
-                };
-                if matches!(verb, FrictionVerb::Add | FrictionVerb::Rehome) {
-                    runtime.ensure_coordination_task_write_permitted()?;
+        match command {
+            Command::TagTaxonomy => Ok(Outcome::TagTaxonomy(runtime.friction_tag_taxonomy()?)),
+            Command::DashboardList(Input { fields, .. }) => {
+                if runtime.run().claim_owner().is_some() {
+                    let items = ToolInvocationPort::run_tool_with_context(
+                        runtime,
+                        FrictionVerb::List.tool_name(),
+                        fields,
+                        ToolContext::default(),
+                    )?;
+                    let tags = ToolInvocationPort::run_tool_with_context(
+                        runtime,
+                        FrictionVerb::Tags.tool_name(),
+                        Value::Object(Map::new()),
+                        ToolContext::default(),
+                    )?;
+                    return Ok(Outcome::DashboardListed { items, tags });
                 }
-                // Re-wraps the input the tool entry already parsed.
-                let input = verb.spec().parse_input(fields)?;
-                match verb {
-                    FrictionVerb::Add => add::add(runtime, &input, model),
-                    FrictionVerb::List => list::list(runtime, &input),
-                    FrictionVerb::Show => show::show(runtime, &input),
-                    FrictionVerb::Stats => stats::stats(runtime),
-                    FrictionVerb::Tags => tags::tags(runtime),
-                    FrictionVerb::Update => update::update(runtime, &input),
-                    FrictionVerb::Resolve => resolve::resolve(runtime, &input),
-                    FrictionVerb::Rehome => rehome::rehome(runtime, &input),
-                }?
+                let spec = FrictionVerb::List.spec();
+                let parsed = spec.parse_input_fields(fields)?;
+                spec.require_input_fields(&parsed)?;
+                let store = crate::runtime::stored::friction::store_for(runtime)?;
+                let items = redact_sensitive_env_json(list::list_in(&store, &parsed)?);
+                let tags = redact_sensitive_env_json(json!(store.tags()?));
+                Ok(Outcome::DashboardListed { items, tags })
             }
-            Caller::CommandLine | Caller::Session(_) => {
-                // The trusted label lives in the tool context, never in the
-                // fields a caller controls.
-                let tool_context = ToolContext {
-                    trusted_actor_label: match reporter {
-                        Reporter::Session => None,
-                        Reporter::Trusted(label) => Some(label),
-                    },
-                    ..Default::default()
+            Command::DashboardStats => {
+                if runtime.run().claim_owner().is_some() {
+                    let value = ToolInvocationPort::run_tool_with_context(
+                        runtime,
+                        FrictionVerb::Stats.tool_name(),
+                        Value::Object(Map::new()),
+                        ToolContext::default(),
+                    )?;
+                    return Ok(Outcome::Stats(value));
+                }
+                let value = redact_sensitive_env_json(stats::stats(runtime)?);
+                Ok(Outcome::Stats(value))
+            }
+            command => {
+                let Some((verb, Input { fields, reporter })) = command.into_verb_input() else {
+                    return Ok(Outcome::TagTaxonomy(runtime.friction_tag_taxonomy()?));
                 };
-                ToolInvocationPort::run_tool_with_context(
-                    runtime,
-                    verb.tool_name(),
-                    fields,
-                    tool_context,
-                )?
+                let value = match core.caller() {
+                    // The handler table: exhaustive, so a new verb has no flow until
+                    // it is given one. The tool entry checked the fields against the
+                    // verb's spec, so the flows read canonical parameter names and
+                    // keep only content rules.
+                    Caller::Tool => {
+                        let model = match reporter {
+                            Reporter::Session => None,
+                            Reporter::Trusted(label) => Some(label),
+                        };
+                        if matches!(verb, FrictionVerb::Add | FrictionVerb::Rehome) {
+                            runtime.ensure_coordination_task_write_permitted()?;
+                        }
+                        // Re-wraps the input the tool entry already parsed.
+                        let input = verb.spec().parse_input(fields)?;
+                        match verb {
+                            FrictionVerb::Add => add::add(runtime, &input, model),
+                            FrictionVerb::List => list::list(runtime, &input),
+                            FrictionVerb::Show => show::show(runtime, &input),
+                            FrictionVerb::Stats => stats::stats(runtime),
+                            FrictionVerb::Tags => tags::tags(runtime),
+                            FrictionVerb::Update => update::update(runtime, &input),
+                            FrictionVerb::Resolve => resolve::resolve(runtime, &input),
+                            FrictionVerb::Rehome => rehome::rehome(runtime, &input),
+                        }?
+                    }
+                    Caller::CommandLine | Caller::Session(_) => {
+                        // The trusted label lives in the tool context, never in the
+                        // fields a caller controls.
+                        let tool_context = ToolContext {
+                            trusted_actor_label: match reporter {
+                                Reporter::Session => None,
+                                Reporter::Trusted(label) => Some(label),
+                            },
+                            ..Default::default()
+                        };
+                        ToolInvocationPort::run_tool_with_context(
+                            runtime,
+                            verb.tool_name(),
+                            fields,
+                            tool_context,
+                        )?
+                    }
+                };
+                Ok(Outcome::new(verb, value))
             }
-        };
-        Ok(Outcome::new(verb, value))
+        }
     }
 }
 

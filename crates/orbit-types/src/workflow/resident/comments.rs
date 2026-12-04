@@ -318,7 +318,7 @@ impl ResidentCheckpoint {
             nonempty(reason, "wake.reasons")?;
         }
         let digest = self.wake.digest.strip_prefix("sha256:").unwrap_or_default();
-        if digest.len() != 64 || !digest.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        if !crate::identity::is_sha256_hex(digest) {
             return Err(invalid("`wake.digest` must be a sha256 digest"));
         }
         nonempty(&self.next_wake.reason, "next_wake.reason")?;

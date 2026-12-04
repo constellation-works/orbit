@@ -147,36 +147,19 @@ impl Outcome {
     }
 }
 
-/// Why a crew memory command failed.
-#[derive(Debug, thiserror::Error)]
-pub enum Error {
-    /// A flow, or the tool entry in front of it, refused or failed the
-    /// command.
-    #[error(transparent)]
-    Flow(#[from] OrbitError),
-}
-
-impl From<Error> for crate::Error {
-    fn from(error: Error) -> Self {
-        match error {
-            Error::Flow(error) => error,
-        }
-    }
-}
-
 struct CrewMemoryApp;
 
 impl App for CrewMemoryApp {
     type Command = Command;
     type Outcome = Outcome;
-    type Error = Error;
+    type Error = crate::Error;
 
     fn operation(command: &Command) -> Operation {
         // The generic tool entry decides the tool row.
         Operation::of(command.verb, &command.input.fields).without_tool_row()
     }
 
-    fn run(core: &Core, command: Command) -> Result<Outcome, Error> {
+    fn run(core: &Core, command: Command) -> Result<Outcome, crate::Error> {
         let Command { verb, input } = command;
         let value = tool_call::run(core, verb, input, |runtime, input, caller| {
             operation::dispatch(runtime, verb, input, caller)

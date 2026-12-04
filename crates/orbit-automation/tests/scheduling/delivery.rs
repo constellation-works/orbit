@@ -621,3 +621,283 @@ fn a_lost_baseline_race_defers_instead_of_reporting_its_unwritten_state() {
         Some(winner)
     );
 }
+
+fn exclusion_for(commits: &[usize], after: SourceRevision, key: &str) -> ExcludedDelivery {
+    let first = commits[0];
+    ExcludedDelivery {
+        delivery: Delivery {
+            key: key.into(),
+            repository: "owner/repo".into(),
+            branch: "agent-main".into(),
+            before: revision(first - 1),
+            after,
+            commits: commits.iter().map(|n| revision(*n).commit).collect(),
+            task_ids: vec![format!("task-{key}")],
+            unattributed: None,
+            evidence_reference: format!("https://github.com/owner/repo/pull/{key}"),
+            evidence_digest: format!("evidence-{key}"),
+            landed_at: now(),
+        },
+        exclusion: DeliveryExclusion {
+            attempt_id: format!("attempt-{key}"),
+            assurance: "accepted".into(),
+            task_meaning_digest: format!("digest-{key}"),
+            final_candidate_tree: format!("tree-{key}"),
+        },
+        decided_at: now(),
+    }
+}
+
+fn seed_consumer_state(raw: &Store, state: &AutomationState) {
+    let json = serde_json::to_string(state).unwrap();
+    raw.connection()
+        .lock()
+        .unwrap()
+        .execute(
+            "INSERT OR REPLACE INTO automation_consumers VALUES (?1, ?2, ?3)",
+            [state.consumer.clone(), state.generation.to_string(), json],
+        )
+        .unwrap();
+}
+
+#[test]
+fn excluded_prefix_planner_picks_longest_prefix_and_first_closing_boundary() {
+    let (raw, store, host, mut trigger) = setup_raw();
+    trigger.coverage = CoverageClass::LandedCodeReviewV1;
+
+    // Two consecutive exclusions (`c1`, `c2..=c3`), a second exclusion at `c1`
+    // with a distinct tree, and an unresolved `c4` stopping the prefix.
+    let first_c1 = SourceRevision {
+        commit: revision(1).commit,
+        tree: "t1-first".into(),
+    };
+    let second_c1 = SourceRevision {
+        commit: revision(1).commit,
+        tree: "t1-second".into(),
+    };
+    let d1_first = exclusion_for(&[1], first_c1.clone(), "d1-first");
+    let d1_second = exclusion_for(&[1], second_c1, "d1-second");
+    let d2 = exclusion_for(&[2, 3], revision(3), "d2");
+    let d_tail = exclusion_for(&[5], revision(5), "d-tail");
+
+    let mut base = AutomationState {
+        members: None,
+        consumer: CONSUMER.into(),
+        epoch: "v1".into(),
+        trigger: Some(trigger.clone()),
+        repository: "owner/repo".into(),
+        branch: trigger.branch.clone(),
+        generation: 1,
+        baseline: revision(0),
+        observed: revision(5),
+        covered: revision(0),
+        pending_commits: (1..=5).map(|n| revision(n).commit).collect(),
+        pending: vec![],
+        waived: vec![],
+        excluded: vec![
+            d1_first.clone(),
+            d1_second.clone(),
+            d2.clone(),
+            d_tail.clone(),
+        ],
+        unresolved: [(revision(4).commit, "missing".into())].into(),
+        associations: [(revision(1).commit, None), (revision(3).commit, None)].into(),
+        lookup_retries: [(
+            revision(4).commit,
+            AssociationLookupRetry {
+                last_checked_at: now(),
+                attempts: 1,
+            },
+        )]
+        .into(),
+        active: None,
+        stall: None,
+    };
+
+    // Preview and live evaluation retire `[c1, c2, c3]` (longest eligible prefix)
+    // and retain `d_tail` and `c4..=c5` without creating any receipt.
+    seed_consumer_state(&raw, &base);
+    *host.page.lock().unwrap() = SourcePage {
+        from: revision(5),
+        through: revision(5),
+        commits: vec![],
+        deliveries: vec![],
+        unresolved: Default::default(),
+        associations: Default::default(),
+        lookup_retries: Default::default(),
+        exclusions: Default::default(),
+        complete: true,
+    };
+
+    let preview = delivery::evaluate(
+        &store,
+        &host,
+        Evaluation {
+            consumer: CONSUMER,
+            epoch: "v1",
+            trigger: &trigger,
+            enabled: true,
+            dry_run: true,
+            now: now(),
+        },
+    )
+    .unwrap();
+    let preview_state = preview.state.unwrap();
+    assert_eq!(preview_state.covered, revision(3));
+    assert_eq!(preview_state.pending_commits, ["c4", "c5"]);
+    assert_eq!(preview_state.excluded, std::slice::from_ref(&d_tail));
+    assert!(!preview_state.associations.contains_key("c1"));
+    assert!(!preview_state.associations.contains_key("c3"));
+    assert!(preview_state.unresolved.contains_key("c4"));
+    assert!(preview_state.lookup_retries.contains_key("c4"));
+
+    let live = evaluate(&store, &host, &trigger, true);
+    let live_state = live.state.unwrap();
+    assert_eq!(live_state.covered, revision(3));
+    assert_eq!(live_state.pending_commits, ["c4", "c5"]);
+    assert_eq!(live_state.excluded, std::slice::from_ref(&d_tail));
+    assert!(live.receipts.is_empty());
+
+    // When `c2..=c3` is blocked by an unresolved `c3`, the split exclusion
+    // leaves only `[c1]` eligible, and the planner picks the first matching
+    // boundary (`d1_first.delivery.after`) in exclusion order.
+    base.generation += 1;
+    base.unresolved.insert(revision(3).commit, "missing".into());
+    base.excluded = vec![d1_first, d1_second, d2];
+    seed_consumer_state(&raw, &base);
+    let split = evaluate(&store, &host, &trigger, true).state.unwrap();
+    assert_eq!(split.covered, first_c1);
+    assert_eq!(split.pending_commits, ["c2", "c3", "c4", "c5"]);
+    assert_eq!(split.excluded.len(), 1);
+    assert_eq!(split.excluded[0].delivery.key, "d2");
+}
+
+#[test]
+fn excluded_prefix_validator_accepts_shorter_prefixes_and_enforces_exact_rules() {
+    let (raw, store, _host, trigger) = setup_raw();
+    let first_c1 = SourceRevision {
+        commit: revision(1).commit,
+        tree: "t1-first".into(),
+    };
+    let second_c1 = SourceRevision {
+        commit: revision(1).commit,
+        tree: "t1-second".into(),
+    };
+    let d1_first = exclusion_for(&[1], first_c1.clone(), "d1-first");
+    let d1_second = exclusion_for(&[1], second_c1.clone(), "d1-second");
+    let d2 = exclusion_for(&[2, 3], revision(3), "d2");
+
+    let previous = AutomationState {
+        members: None,
+        consumer: CONSUMER.into(),
+        epoch: "v1".into(),
+        trigger: Some(trigger.clone()),
+        repository: "owner/repo".into(),
+        branch: trigger.branch.clone(),
+        generation: 1,
+        baseline: revision(0),
+        observed: revision(4),
+        covered: revision(0),
+        pending_commits: (1..=4).map(|n| revision(n).commit).collect(),
+        pending: vec![],
+        waived: vec![],
+        excluded: vec![d1_first, d1_second, d2.clone()],
+        unresolved: [(revision(4).commit, "missing".into())].into(),
+        associations: [(revision(1).commit, None), (revision(2).commit, None)].into(),
+        lookup_retries: [(
+            revision(4).commit,
+            AssociationLookupRetry {
+                last_checked_at: now(),
+                attempts: 1,
+            },
+        )]
+        .into(),
+        active: None,
+        stall: None,
+    };
+    seed_consumer_state(&raw, &previous);
+
+    // Shorter eligible prefix `[c1]` is accepted with either closing exclusion's
+    // exact full `SourceRevision` (and no receipt is created).
+    for matching_c1 in [first_c1.clone(), second_c1] {
+        let mut shorter = previous.clone();
+        shorter.generation += 1;
+        shorter.covered = matching_c1;
+        shorter.pending_commits = (2..=4).map(|n| revision(n).commit).collect();
+        shorter.excluded = vec![d2.clone()];
+        shorter.associations.remove("c1");
+        assert!(
+            store
+                .write(|tx| orbit_automation::checkpoint::commit_state(
+                    tx, &previous, &shorter, None
+                ))
+                .unwrap()
+        );
+        assert!(
+            store
+                .read()
+                .and_then(|snapshot| snapshot.automation().receipts(CONSUMER, 10))
+                .unwrap()
+                .is_empty()
+        );
+        seed_consumer_state(&raw, &previous);
+    }
+
+    // Wrong tree at a matching commit, split exclusion (`[c1, c2]`), wrong
+    // generation, mutated `observed`, and stale `excluded` / `associations`
+    // are all refused.
+    let mut wrong_tree = previous.clone();
+    wrong_tree.generation += 1;
+    wrong_tree.covered = SourceRevision {
+        commit: revision(1).commit,
+        tree: "wrong-tree".into(),
+    };
+    wrong_tree.pending_commits = (2..=4).map(|n| revision(n).commit).collect();
+    wrong_tree.excluded = vec![d2.clone()];
+    wrong_tree.associations.remove("c1");
+
+    let mut split = previous.clone();
+    split.generation += 1;
+    split.covered = revision(2);
+    split.pending_commits = (3..=4).map(|n| revision(n).commit).collect();
+    split.excluded = vec![d2.clone()];
+    split.associations.remove("c1");
+    split.associations.remove("c2");
+
+    let mut bad_generation = previous.clone();
+    bad_generation.generation += 2;
+    bad_generation.covered = first_c1.clone();
+    bad_generation.pending_commits = (2..=4).map(|n| revision(n).commit).collect();
+    bad_generation.excluded = vec![d2.clone()];
+    bad_generation.associations.remove("c1");
+
+    let mut mutated_observed = previous.clone();
+    mutated_observed.generation += 1;
+    mutated_observed.observed = revision(5);
+    mutated_observed.covered = first_c1.clone();
+    mutated_observed.pending_commits = (2..=4).map(|n| revision(n).commit).collect();
+    mutated_observed.excluded = vec![d2.clone()];
+    mutated_observed.associations.remove("c1");
+
+    let mut leaked_association = previous.clone();
+    leaked_association.generation += 1;
+    leaked_association.covered = first_c1;
+    leaked_association.pending_commits = (2..=4).map(|n| revision(n).commit).collect();
+    leaked_association.excluded = vec![d2];
+
+    for invalid in [
+        wrong_tree,
+        split,
+        bad_generation,
+        mutated_observed,
+        leaked_association,
+    ] {
+        assert!(
+            store
+                .write(|tx| orbit_automation::checkpoint::commit_state(
+                    tx, &previous, &invalid, None
+                ))
+                .is_err()
+        );
+    }
+}

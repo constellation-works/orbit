@@ -38,6 +38,7 @@ pub(in crate::executor::automation::vcs) enum CiRerunStep {
     /// A durable infrastructure backoff; it never expires into source repair.
     Backoff(String),
     Wait(String),
+    ReservedWait(String),
     /// [ORB-21586] The retry's evidence could not be read or authenticated,
     /// for this reason. Unlike [`CiRerunStep::Wait`], nothing is in flight:
     /// the landing bounds how often it repeats before it escalates.
@@ -83,25 +84,27 @@ impl RerunPlanRequest<'_> {
     }
 }
 
-/// The adapter's plan did not match the exact request that was sent.
-pub(super) struct PlanMismatch;
-
-/// Whether `error` is the deserialisation failure [`authenticated_plan`]
-/// itself produced, as opposed to a failure of the request it sent.
-pub(super) fn is_no_authenticated_plan_error(error: &OrbitError) -> bool {
-    matches!(error, OrbitError::Execution(message) if message == NO_AUTHENTICATED_PLAN)
+pub(super) enum PlanError {
+    Mismatch,
+    Unreadable(OrbitError),
 }
 
 pub(super) fn authenticated_plan<H: HostEnvironment + ?Sized>(
     host: &H,
     request: &RerunPlanRequest<'_>,
-) -> Result<Result<CiRerunPlan, PlanMismatch>, OrbitError> {
+) -> Result<Result<CiRerunPlan, PlanError>, OrbitError> {
     let response = host.run_private_vcs_operation(operations::CI_RERUN_PLAN, request.to_input())?;
-    let plan: CiRerunPlan = serde_json::from_value(response["plan"].clone())
-        .map_err(|_| OrbitError::Execution(NO_AUTHENTICATED_PLAN.into()))?;
+    let plan: CiRerunPlan = match serde_json::from_value(response["plan"].clone()) {
+        Ok(plan) => plan,
+        Err(_) => {
+            return Ok(Err(PlanError::Unreadable(OrbitError::Execution(
+                NO_AUTHENTICATED_PLAN.into(),
+            ))));
+        }
+    };
     Ok(if request.accepts(&plan) {
         Ok(plan)
     } else {
-        Err(PlanMismatch)
+        Err(PlanError::Mismatch)
     })
 }

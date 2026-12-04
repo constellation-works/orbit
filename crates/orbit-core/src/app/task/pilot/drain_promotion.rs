@@ -753,7 +753,7 @@ pub(super) fn classify_reuse(
     let Some((_, receipt)) = super::pilot_receipts(&comments).next() else {
         return Ok(ExplicitAssessmentReuse::NotReusable);
     };
-    if !super::is_operation_id(receipt.operation_id) {
+    if !orbit_types::identity::is_sha256_hex(receipt.operation_id) {
         return Ok(ExplicitAssessmentReuse::NotReusable);
     }
     let audit = match promotion_policy {

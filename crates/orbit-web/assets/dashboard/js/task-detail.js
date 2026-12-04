@@ -815,6 +815,140 @@ function buildDetailTabs(task, detail, tabs, context) {
   const base = `detail-${task.id}`;
   const strip = el("div", { class: "detail-tabs" });
   const list = el("div", { class: "detail-tablist", role: "tablist", "aria-label": "Task detail sections" });
+  const buttons = new Map();
+  const menuItems = new Map();
+  const tabEntries = new Map();
+  const panels = new Map();
+  const available = new Set(tabs.filter((tab) => tab.available !== false).map((tab) => tab.name));
+  const runsNode = tabs.find((tab) => tab.name === "runs")?.content || null;
+  let current = null;
+  const overflowController = createDetailTabsOverflow({
+    base,
+    strip,
+    list,
+    available,
+    buttons,
+    menuItems,
+    getCurrent: () => current,
+  });
+  const { overflow, menu, syncTabLayout, queueTabLayout, closeMenu, clearPointerInside } = overflowController;
+  strip.append(list, overflow);
+  const countController = createTabCountObserver({
+    tabEntries,
+    onLayoutChange: syncTabLayout,
+  });
+  const originalTeardown = detail.teardown;
+  detail.teardown = () => {
+    overflowController.teardown();
+    countController.disconnect();
+    originalTeardown?.();
+  };
+  // A remembered tab that is not in the strip yet (Delivery before its read
+  // lands) shows Overview and opens once it appears, unless the operator
+  // picks a tab first.
+  let waiting = null;
+  const activate = (name, { focus = false } = {}) => {
+    const next = panels.has(name) && available.has(name) ? name : "overview";
+    waiting = next === name ? null : name;
+    current = next;
+    if (next === name) activeDetailTab = next;
+    for (const [key, button] of buttons) {
+      const on = key === next;
+      button.setAttribute("aria-selected", String(on));
+      button.tabIndex = on ? 0 : -1;
+      button.classList.toggle("active", on);
+      panels.get(key).hidden = !on;
+    }
+    for (const footer of detail.querySelectorAll(".task-action-footer")) footer.hidden = footer.dataset.footerTab !== next;
+    syncTabLayout();
+    if (focus) buttons.get(next).focus();
+    if (next === "runs") loadTaskRuns(task, context, runsNode);
+  };
+  for (const tab of tabs) {
+    const countText = formatTabCountText(tab.count, tab.showZeroCount);
+    const accessibleLabel = formatTabAccessibleLabel(tab.label, countText);
+    const countEl = el("span", { class: "detail-tab-count", text: countText });
+    const button = el("button", {
+      class: "detail-tab",
+      type: "button",
+      role: "tab",
+      id: `${base}-tab-${tab.name}`,
+      "aria-controls": `${base}-panel-${tab.name}`,
+      "aria-label": accessibleLabel,
+    }, [
+      el("span", { class: "detail-tab-label-full", text: tab.label }),
+      countEl,
+    ]);
+    button.dataset.tab = tab.name;
+    button.addEventListener("click", (event) => {
+      event.stopPropagation();
+      activate(tab.name);
+    });
+    buttons.set(tab.name, button);
+    if (available.has(tab.name)) list.appendChild(button);
+    const item = el("button", {
+      class: "detail-tabs-menu-item",
+      type: "button",
+      role: "menuitem",
+      text: accessibleLabel,
+      "aria-label": accessibleLabel,
+    });
+    item.hidden = true;
+    item.addEventListener("click", (event) => {
+      event.stopPropagation();
+      clearPointerInside();
+      closeMenu();
+      activate(tab.name, { focus: true });
+    });
+    menuItems.set(tab.name, item);
+    menu.appendChild(item);
+    tabEntries.set(tab.name, { tab, button, countEl, item });
+    countController.observeCount(countEl);
+    const panel = el("div", {
+      class: "detail-tabpanel",
+      role: "tabpanel",
+      id: `${base}-panel-${tab.name}`,
+      "aria-labelledby": button.id,
+    }, [tab.content]);
+    panel.dataset.tabPanel = tab.name;
+    panels.set(tab.name, panel);
+  }
+  list.addEventListener("keydown", (event) => {
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    const names = tabs.map((tab) => tab.name).filter((name) => available.has(name));
+    const at = Math.max(0, names.indexOf(current));
+    let next = null;
+    if (event.key === "ArrowRight") next = names[(at + 1) % names.length];
+    else if (event.key === "ArrowLeft") next = names[(at - 1 + names.length) % names.length];
+    else if (event.key === "Home") next = names[0];
+    else if (event.key === "End") next = names[names.length - 1];
+    if (!next) return;
+    event.preventDefault();
+    activate(next, { focus: true });
+  });
+  detail.activateTab = (name, opts) => activate(DETAIL_TAB_NAMES.includes(name) ? name : "overview", opts);
+  detail.setTabCount = countController.setTabCount;
+  detail.setTabAvailable = (name, on) => {
+    const button = buttons.get(name);
+    if (!button || available.has(name) === Boolean(on)) return;
+    if (on) {
+      available.add(name);
+      const after = tabs.slice(tabs.findIndex((tab) => tab.name === name) + 1).find((tab) => available.has(tab.name));
+      list.insertBefore(button, after ? buttons.get(after.name) : null);
+      if (waiting === name) activate(name);
+      else syncTabLayout();
+    } else {
+      available.delete(name);
+      if (button.parentNode) button.parentNode.removeChild(button);
+      if (current === name) activate(name);
+      else syncTabLayout();
+    }
+  };
+  queueTabLayout();
+  return [strip, ...panels.values()];
+}
+
+function createDetailTabsOverflow({ base, strip, list, available, buttons, menuItems, getCurrent }) {
   const overflow = el("div", { class: "detail-tabs-overflow" });
   const more = el("button", {
     class: "detail-tabs-more",
@@ -834,14 +968,6 @@ function buildDetailTabs(task, detail, tabs, context) {
   });
   menu.hidden = true;
   overflow.append(more, menu);
-  strip.append(list, overflow);
-  const buttons = new Map();
-  const menuItems = new Map();
-  const tabEntries = new Map();
-  const panels = new Map();
-  const available = new Set(tabs.filter((tab) => tab.available !== false).map((tab) => tab.name));
-  const runsNode = tabs.find((tab) => tab.name === "runs")?.content || null;
-  let current = null;
   let tornDown = false;
   const closeMenu = () => {
     menu.hidden = true;
@@ -859,6 +985,7 @@ function buildDetailTabs(task, detail, tabs, context) {
     if (!fits()) strip.setAttribute("data-condensed", "");
     if (!fits()) {
       more.hidden = false;
+      const current = getCurrent();
       for (const name of DETAIL_TAB_OVERFLOW_ORDER) {
         const button = buttons.get(name);
         if (!button || !available.has(name) || name === current) continue;
@@ -952,11 +1079,39 @@ function buildDetailTabs(task, detail, tabs, context) {
     document.addEventListener("pointercancel", schedulePointerReset);
     document.addEventListener("mouseup", schedulePointerReset);
   }
+  let layoutObserver = null;
+  if (typeof ResizeObserver !== "undefined") {
+    layoutObserver = new ResizeObserver(syncTabLayout);
+    layoutObserver.observe(strip);
+  } else if (typeof window !== "undefined") {
+    window.addEventListener("resize", syncTabLayout);
+  }
+  if (typeof document !== "undefined" && document.fonts?.ready && typeof document.fonts.ready.then === "function") {
+    document.fonts.ready.then(() => {
+      if (!tornDown) syncTabLayout();
+    });
+  }
+  const teardown = () => {
+    tornDown = true;
+    clearPointerInside();
+    layoutObserver?.disconnect();
+    if (typeof window !== "undefined") window.removeEventListener("resize", syncTabLayout);
+    if (typeof document !== "undefined") {
+      document.removeEventListener("pointerdown", onDocumentPointerDown);
+      document.removeEventListener("pointerup", schedulePointerReset);
+      document.removeEventListener("pointercancel", schedulePointerReset);
+      document.removeEventListener("mouseup", schedulePointerReset);
+    }
+  };
+  return { overflow, menu, syncTabLayout, queueTabLayout, closeMenu, clearPointerInside, teardown };
+}
+
+function createTabCountObserver({ tabEntries, onLayoutChange }) {
   const syncTabLabel = (name) => {
     const entry = tabEntries.get(name);
     if (!entry) return false;
     const countText = entry.countEl.textContent || "";
-    const accessibleLabel = countText ? `${entry.tab.label} ${countText}` : entry.tab.label;
+    const accessibleLabel = formatTabAccessibleLabel(entry.tab.label, countText);
     let changed = false;
     if (entry.button.getAttribute("aria-label") !== accessibleLabel) {
       entry.button.setAttribute("aria-label", accessibleLabel);
@@ -972,13 +1127,6 @@ function buildDetailTabs(task, detail, tabs, context) {
     }
     return changed;
   };
-  let layoutObserver = null;
-  if (typeof ResizeObserver !== "undefined") {
-    layoutObserver = new ResizeObserver(syncTabLayout);
-    layoutObserver.observe(strip);
-  } else if (typeof window !== "undefined") {
-    window.addEventListener("resize", syncTabLayout);
-  }
   let countObserver = null;
   if (typeof MutationObserver !== "undefined") {
     countObserver = new MutationObserver((records) => {
@@ -991,144 +1139,35 @@ function buildDetailTabs(task, detail, tabs, context) {
         seen.add(name);
         if (syncTabLabel(name)) changed = true;
       }
-      if (changed) syncTabLayout();
+      if (changed) onLayoutChange();
     });
   }
-  if (typeof document !== "undefined" && document.fonts?.ready && typeof document.fonts.ready.then === "function") {
-    document.fonts.ready.then(() => {
-      if (!tornDown) syncTabLayout();
-    });
-  }
-  const originalTeardown = detail.teardown;
-  detail.teardown = () => {
-    tornDown = true;
-    clearPointerInside();
-    countObserver?.disconnect();
-    layoutObserver?.disconnect();
-    if (typeof window !== "undefined") window.removeEventListener("resize", syncTabLayout);
-    if (typeof document !== "undefined") {
-      document.removeEventListener("pointerdown", onDocumentPointerDown);
-      document.removeEventListener("pointerup", schedulePointerReset);
-      document.removeEventListener("pointercancel", schedulePointerReset);
-      document.removeEventListener("mouseup", schedulePointerReset);
-    }
-    originalTeardown?.();
-  };
-  // A remembered tab that is not in the strip yet (Delivery before its read
-  // lands) shows Overview and opens once it appears, unless the operator
-  // picks a tab first.
-  let waiting = null;
-  const activate = (name, { focus = false } = {}) => {
-    const next = panels.has(name) && available.has(name) ? name : "overview";
-    waiting = next === name ? null : name;
-    current = next;
-    if (next === name) activeDetailTab = next;
-    for (const [key, button] of buttons) {
-      const on = key === next;
-      button.setAttribute("aria-selected", String(on));
-      button.tabIndex = on ? 0 : -1;
-      button.classList.toggle("active", on);
-      panels.get(key).hidden = !on;
-    }
-    for (const footer of detail.querySelectorAll(".task-action-footer")) footer.hidden = footer.dataset.footerTab !== next;
-    syncTabLayout();
-    if (focus) buttons.get(next).focus();
-    if (next === "runs") loadTaskRuns(task, context, runsNode);
-  };
-  for (const tab of tabs) {
-    const countText = tab.count != null && (tab.count > 0 || tab.showZeroCount) ? String(tab.count) : "";
-    const accessibleLabel = countText ? `${tab.label} ${countText}` : tab.label;
-    const countEl = el("span", { class: "detail-tab-count", text: countText });
-    const button = el("button", {
-      class: "detail-tab",
-      type: "button",
-      role: "tab",
-      id: `${base}-tab-${tab.name}`,
-      "aria-controls": `${base}-panel-${tab.name}`,
-      "aria-label": accessibleLabel,
-    }, [
-      el("span", { class: "detail-tab-label-full", text: tab.label }),
-      countEl,
-    ]);
-    button.dataset.tab = tab.name;
-    button.addEventListener("click", (event) => {
-      event.stopPropagation();
-      activate(tab.name);
-    });
-    buttons.set(tab.name, button);
-    if (available.has(tab.name)) list.appendChild(button);
-    const item = el("button", {
-      class: "detail-tabs-menu-item",
-      type: "button",
-      role: "menuitem",
-      text: accessibleLabel,
-      "aria-label": accessibleLabel,
-    });
-    item.hidden = true;
-    item.addEventListener("click", (event) => {
-      event.stopPropagation();
-      clearPointerInside();
-      closeMenu();
-      activate(tab.name, { focus: true });
-    });
-    menuItems.set(tab.name, item);
-    menu.appendChild(item);
-    tabEntries.set(tab.name, { tab, button, countEl, item });
+  const observeCount = (countEl) => {
     countObserver?.observe(countEl, { childList: true, characterData: true, subtree: true });
-    const panel = el("div", {
-      class: "detail-tabpanel",
-      role: "tabpanel",
-      id: `${base}-panel-${tab.name}`,
-      "aria-labelledby": button.id,
-    }, [tab.content]);
-    panel.dataset.tabPanel = tab.name;
-    panels.set(tab.name, panel);
-  }
-  list.addEventListener("keydown", (event) => {
-    if (event.altKey || event.ctrlKey || event.metaKey) return;
-    const names = tabs.map((tab) => tab.name).filter((name) => available.has(name));
-    const at = Math.max(0, names.indexOf(current));
-    let next = null;
-    if (event.key === "ArrowRight") next = names[(at + 1) % names.length];
-    else if (event.key === "ArrowLeft") next = names[(at - 1 + names.length) % names.length];
-    else if (event.key === "Home") next = names[0];
-    else if (event.key === "End") next = names[names.length - 1];
-    if (!next) return;
-    event.preventDefault();
-    activate(next, { focus: true });
-  });
-  detail.activateTab = (name, opts) => activate(DETAIL_TAB_NAMES.includes(name) ? name : "overview", opts);
-  detail.setTabCount = (name, count) => {
+  };
+  const setTabCount = (name, count) => {
     const entry = tabEntries.get(name);
     if (!entry) return;
-    const countText = count == null || count === ""
-      ? ""
-      : typeof count === "string"
-        ? count
-        : (count > 0 || entry.tab.showZeroCount ? String(count) : "");
+    const countText = formatTabCountText(count, entry.tab.showZeroCount);
     const textChanged = entry.countEl.textContent !== countText;
     if (textChanged) entry.countEl.textContent = countText;
     const labelChanged = syncTabLabel(name);
-    if (textChanged || labelChanged) syncTabLayout();
+    if (textChanged || labelChanged) onLayoutChange();
   };
-  detail.setTabAvailable = (name, on) => {
-    const button = buttons.get(name);
-    if (!button || available.has(name) === Boolean(on)) return;
-    if (on) {
-      available.add(name);
-      const after = tabs.slice(tabs.findIndex((tab) => tab.name === name) + 1).find((tab) => available.has(tab.name));
-      list.insertBefore(button, after ? buttons.get(after.name) : null);
-      if (waiting === name) activate(name);
-      else syncTabLayout();
-    } else {
-      available.delete(name);
-      if (button.parentNode) button.parentNode.removeChild(button);
-      if (current === name) activate(name);
-      else syncTabLayout();
-    }
+  const disconnect = () => {
+    countObserver?.disconnect();
   };
-  queueTabLayout();
-  return [strip, ...panels.values()];
+  return { observeCount, syncTabLabel, setTabCount, disconnect };
+}
+
+function formatTabCountText(count, showZeroCount) {
+  if (count == null || count === "") return "";
+  if (typeof count === "string") return count;
+  return count > 0 || showZeroCount ? String(count) : "";
+}
+
+function formatTabAccessibleLabel(label, countText) {
+  return countText ? `${label} ${countText}` : label;
 }
 // The Runs tab: the runs that carried this task, newest first, from the job
 // store's task filter. Read when the tab shows, at most once per freshness

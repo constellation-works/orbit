@@ -159,8 +159,8 @@ Symptoms:
 Confirm:
 
 ```bash
-ps -axo pid,ppid,stat,etime,command | rg 'orbit|mcp|semantic|docs index'
-rg -n 'database is locked|embedded_chunks|skipped_fields' ~/.orbit/state/logs .orbit/state/audit
+ps -axo pid,ppid,stat,etime,command | rg 'orbit|mcp|semantic'
+rg -n 'database is locked' ~/.orbit/state/logs .orbit/state/audit
 ```
 
 Solution:

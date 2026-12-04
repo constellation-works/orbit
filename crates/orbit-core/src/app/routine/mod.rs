@@ -218,6 +218,8 @@ pub enum DashboardWritten {
     /// A definition edit: what it changed, why it was refused without
     /// writing, or the error its write failed with.
     Edited(Result<Result<RoutineEditOutcome, RoutineEditRefusal>, OrbitError>),
+    /// A toggle and its task-pilot transition.
+    Toggled(Result<Result<RoutineEnabledOutcome, RoutineEditRefusal>, OrbitError>),
     /// The session may edit triggers; the undecoded body was not applied.
     TriggerAdmitted,
     /// What a clock control did.
@@ -253,28 +255,12 @@ pub enum Outcome {
     Dashboard(DashboardWritten),
 }
 
-/// Why a routine command failed.
-#[derive(Debug, thiserror::Error)]
-pub enum Error {
-    /// A flow refused or failed the command.
-    #[error(transparent)]
-    Flow(#[from] OrbitError),
-}
-
-impl From<Error> for crate::Error {
-    fn from(error: Error) -> Self {
-        match error {
-            Error::Flow(error) => error,
-        }
-    }
-}
-
 struct RoutineApp;
 
 impl App for RoutineApp {
     type Command = Command;
     type Outcome = Outcome;
-    type Error = Error;
+    type Error = crate::Error;
 
     fn operation(command: &Command) -> Operation {
         match command {
@@ -289,7 +275,7 @@ impl App for RoutineApp {
         }
     }
 
-    fn run(core: &Core, command: Command) -> Result<Outcome, Error> {
+    fn run(core: &Core, command: Command) -> Result<Outcome, crate::Error> {
         Ok(match command {
             Command::SetEnabled {
                 name,

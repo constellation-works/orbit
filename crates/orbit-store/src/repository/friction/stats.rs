@@ -19,7 +19,7 @@ pub(super) fn status_counts(
     workspace_id: &str,
 ) -> Result<BTreeMap<String, u64>, OrbitError> {
     let mut statement = conn
-        .prepare(
+        .prepare_cached(
             "SELECT status, COUNT(*) FROM friction_records
              WHERE workspace_id = ?1 GROUP BY status",
         )
@@ -64,7 +64,7 @@ pub(super) fn counts_by_model(
     workspace_id: &str,
 ) -> Result<Vec<FrictionReportedCount>, OrbitError> {
     let mut statement = conn
-        .prepare(
+        .prepare_cached(
             "SELECT model, COUNT(*) FROM friction_records
              WHERE workspace_id = ?1 GROUP BY model",
         )
@@ -86,7 +86,7 @@ pub(super) fn counts_by_tag_and_model(
     workspace_id: &str,
 ) -> Result<Vec<(String, String, u64)>, OrbitError> {
     let mut statement = conn
-        .prepare(
+        .prepare_cached(
             "SELECT t.tag, r.model, COUNT(*)
              FROM friction_record_tags t
              JOIN friction_records r

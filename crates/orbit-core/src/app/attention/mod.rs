@@ -41,8 +41,6 @@ mod wait;
 
 mod wait_grant;
 
-use crate::app::resident;
-use orbit_common::OrbitError;
 use orbit_common::governance::attention::AttentionVerb;
 use serde_json::{Map, Value};
 
@@ -50,6 +48,7 @@ use super::exec::{self, App, Operation};
 use super::tool_call;
 pub use super::tool_call::Input;
 use crate::Core;
+use crate::app::resident;
 use query::{
     ATTENTION_AGE_BUMP_HOURS, ATTENTION_CI_CACHE_SECONDS, ATTENTION_RUN_STUCK_AFTER_MINUTES,
     ATTENTION_RUN_WINDOW_HOURS, ATTENTION_SOURCE_TIMEOUT_SECONDS,
@@ -83,29 +82,12 @@ pub enum Outcome {
     Waited(AttentionWaitOutcome),
 }
 
-/// Why an attention command failed.
-#[derive(Debug, thiserror::Error)]
-pub enum Error {
-    /// A flow, or the tool entry in front of it, refused or failed the
-    /// command.
-    #[error(transparent)]
-    Flow(#[from] OrbitError),
-}
-
-impl From<Error> for crate::Error {
-    fn from(error: Error) -> Self {
-        match error {
-            Error::Flow(error) => error,
-        }
-    }
-}
-
 struct AttentionApp;
 
 impl App for AttentionApp {
     type Command = Command;
     type Outcome = Outcome;
-    type Error = Error;
+    type Error = crate::Error;
 
     fn operation(command: &Command) -> Operation {
         // The generic tool entry decides the read's tool row; the wait calls
@@ -121,7 +103,7 @@ impl App for AttentionApp {
         }
     }
 
-    fn run(core: &Core, command: Command) -> Result<Outcome, Error> {
+    fn run(core: &Core, command: Command) -> Result<Outcome, crate::Error> {
         Ok(match command {
             Command::Query(input) => Outcome::Envelope(tool_call::run_unparsed(
                 core,

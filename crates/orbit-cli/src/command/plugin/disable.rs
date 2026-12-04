@@ -9,7 +9,9 @@ use crate::command::{CommandOut, ExecuteCore, Payload};
 pub struct PluginDisableArgs {
     /// Plugin namespace
     pub name: String,
-    /// Which enable state to write. `host` (the default) disables the plugin
+    /// Enable state to write: `host` (default) or `workspace`
+    ///
+    /// `host` (the default) disables the plugin
     /// on this machine for every workspace and unlinks its skills.
     /// `workspace` switches it off only in the selected workspace
     /// (`--workspace` or the current directory); the host row, other

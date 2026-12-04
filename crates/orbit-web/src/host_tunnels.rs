@@ -217,6 +217,11 @@ impl Drop for Lease {
     }
 }
 
+enum IdentityReadPurpose {
+    Establish,
+    WriteRefresh,
+}
+
 /// Every host tunnel this dashboard process owns.
 pub(crate) struct HostTunnels {
     config: TunnelConfig,
@@ -258,7 +263,13 @@ impl HostTunnels {
         let timeout = self.config.identity_timeout;
         let cancel = Arc::clone(&self.closing);
         let identity = tokio::task::spawn_blocking(move || {
-            read_identity(&identity_target, local_port, timeout, Some(&cancel))
+            read_identity(
+                &identity_target,
+                local_port,
+                timeout,
+                Some(&cancel),
+                IdentityReadPurpose::WriteRefresh,
+            )
         })
         .await
         .map_err(|error| format!("read remote dashboard identity: {error}"))?
@@ -449,6 +460,7 @@ impl HostTunnels {
             local_port,
             self.config.identity_timeout,
             Some(self.closing.as_ref()),
+            IdentityReadPurpose::Establish,
         );
         // The child holds its `-L` listener until it exits, so a child still
         // running after the read means its forward answered it. One that
@@ -589,6 +601,7 @@ fn read_identity(
     local_port: u16,
     timeout: Duration,
     cancel: Option<&AtomicBool>,
+    purpose: IdentityReadPurpose,
 ) -> Result<RemoteIdentity, ForwardError> {
     let (status, body) = match http_get(local_port, "/api/hosts?probe=false", timeout, cancel) {
         Ok(response) => response,
@@ -638,9 +651,13 @@ fn read_identity(
         None => Err(ForwardError::registry(
             HostRegistryCode::HostIdentityMismatch,
             format!(
-                "the dashboard on host '{}' did not report its machine_id (HTTP {status}); \
-                 the tunnel was closed",
-                target.name
+                "the dashboard on host '{}' did not report its machine_id (HTTP {status}); {}",
+                target.name,
+                match purpose {
+                    IdentityReadPurpose::Establish => "the tunnel was closed",
+                    IdentityReadPurpose::WriteRefresh =>
+                        "the write was refused and the identity check did not close the tunnel",
+                }
             ),
         )),
     }

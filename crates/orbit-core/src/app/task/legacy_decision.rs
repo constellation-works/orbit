@@ -60,7 +60,7 @@ pub(crate) fn no_target_pilot_assessment_marker(note: &str) -> Option<(TaskStatu
     let (_, marker) = note.split_once(" [no-target-assessed:")?;
     let (marker, _) = marker.split_once(']')?;
     let (status, fingerprint) = marker.split_once(':')?;
-    if fingerprint.len() != 64 || !fingerprint.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+    if !orbit_types::identity::is_sha256_hex(fingerprint) {
         return None;
     }
     Some((status.parse().ok()?, fingerprint))

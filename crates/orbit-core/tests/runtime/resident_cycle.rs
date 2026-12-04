@@ -2368,10 +2368,33 @@ fn a_stopped_assignment_whose_live_cycle_dies_is_handed_to_review_without_a_new_
     // Killed before finalization: no checkpoint, no finalize.
     fx.stop_run(&run, JobRunState::Failed);
 
+    // A preview sees the stopped mandate but must not synthesize a checkpoint,
+    // clear the dead cycle or advance the assignment.
+    let recovery_at = Utc::now() + Duration::minutes(11);
+    evaluate_routine(&fx.automation_runtime(), &routine(), true, recovery_at).unwrap();
+    assert_eq!(
+        task::get_task(&fx.runtime, &mandate).unwrap().status,
+        TaskStatus::InProgress,
+        "preview leaves the stopped assignment unchanged"
+    );
+    let preview_state = resident::show_resident_mandate(&fx.runtime, &mandate).unwrap();
+    assert_eq!(preview_state["live_cycle"]["cycle"], dead_cycle);
+    assert!(
+        !task::get_task_comments(&fx.runtime, &mandate)
+            .unwrap()
+            .iter()
+            .filter_map(|comment| ResidentComment::parse(&comment.message).ok())
+            .any(
+                |comment| matches!(comment, ResidentComment::Checkpoint(record)
+                if record.cycle == dead_cycle && record.outcome == "incomplete")
+            ),
+        "preview does not synthesize the dead cycle's checkpoint"
+    );
+
     // The next observe for the mandate starts no agent cycle, but recovers
     // the handoff.
     let recovery_run = fx.cycle_run(&mandate, "resident-cycle-recovery");
-    let recovered = fx.begin_cycle(&recovery_run, Utc::now() + Duration::minutes(11));
+    let recovered = fx.begin_cycle(&recovery_run, recovery_at);
     assert_eq!(recovered["cycle_count"], 0, "{recovered}");
     assert_eq!(
         recovered["skip_reason"], "mandate_not_active",

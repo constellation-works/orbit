@@ -1,21 +1,34 @@
 # Dashboard theme
 
 The **Theme** control sits in the dashboard's top bar, beside **Notify** and
-**New task**. It has three icon choices:
+**New task**. It offers three choices: **Dark**, **Light** and **System**.
+Orbit has used two forms of the control:
 
-- **Dark** (moon): the default, the dark palette.
-- **Light** (sun): the light palette.
-- **System** (monitor): light or dark, following the operating system's appearance as the
-  browser reports it. It follows a change to that setting while the tab is open.
+- **Icon control** (post-v0.57.0 development builds that include the icon-choices change): three icon buttons.
+  - **Dark** (moon): the default, the dark palette.
+  - **Light** (sun): the light palette.
+  - **System** (monitor): light or dark, following the operating system's
+    appearance as the browser reports it. It follows a change to that setting
+    while the tab is open.
+- **Dropdown** (v0.56.0, v0.57.0, and post-v0.57.0 development builds before the icon-choices change): a box showing the current choice — **Dark**, **Light** or **System** (initially **Dark**) — whose accessible name is **Theme**, with no icons.
 
 The choice belongs to one browser. Nothing on the host stores or configures it:
-no `orbit config` key or server setting holds it. Theme selection appears in Orbit
-0.56.0 and later; an older dashboard has no **Theme** control.
+no `orbit config` key or server setting holds it. Theme selection appears in
+Orbit 0.56.0 and later; an older dashboard has no **Theme** control.
+
+## Which control you have
+
+Three icons in the top bar mean the icon control. A box showing **Dark**,
+**Light** or **System** means the dropdown (its accessible name is **Theme**).
+To confirm in the browser's developer
+console, run `document.getElementById("dashboard-theme").tagName`: it prints
+`"DIV"` for the icon control and `"SELECT"` for the dropdown.
 
 ## Choose a theme
 
 1. Open the dashboard. See [Dashboard](remote-access-dashboard.md#dashboard).
-2. In the top bar, choose **Dark**, **Light** or **System** in **Theme**. The
+2. In the top bar, choose **Dark**, **Light** or **System** in **Theme**: click
+   the icon on the icon control, or open the dropdown and pick the name. The
    change applies at once.
 
 ## Saved choice
@@ -41,11 +54,14 @@ without a reload. Dark and Light ignore the operating system's setting.
 
 ## Verify
 
-1. Choose **Light**. The page turns light and the sun is selected.
-2. Reload. The page opens light and the sun is still selected, which confirms
-   the saved choice.
+1. Choose **Light**. The page turns light. On the icon control the sun is
+   selected; on the dropdown the box shows **Light**.
+2. Reload. The page opens light and the control still shows Light, which
+   confirms the saved choice: the sun stays selected on the icon control, and
+   **Light** stays in the dropdown.
 3. Choose **System**. With the operating system set to light appearance the page
-   is light; switch it to dark appearance and the page turns dark, with no reload.
+   is light; switch it to dark appearance and the page turns dark, with no
+   reload.
 4. Choose **Dark** and change the operating system's appearance. The page stays
    dark.
 5. Confirm the default: remove the `orbit.dashboard.theme` entry from the
@@ -53,7 +69,10 @@ without a reload. Dark and Light ignore the operating system's setting.
    dashboard in a private window, then reload. It opens in Dark.
 6. To read the applied theme exactly, run `document.documentElement.dataset.theme`
    in the browser's developer console. It prints `"dark"` or `"light"`, never
-   `"system"`.
+   `"system"`. To read the control's chosen value, run
+   `document.getElementById("dashboard-theme").value` on the dropdown, or
+   `document.querySelector("#dashboard-theme input:checked").value` on the icon
+   control.
 
 A result that differs from these steps usually means a different address: check
 the address bar, because each address has its own saved choice.

@@ -54,9 +54,8 @@ use crate::boundary::coordination::TaskCommitBoundary;
 use crate::boundary::v2_bundle::{TaskBundleStoreV2, TaskBundleV2, TaskDocumentV2};
 use crate::contract::{
     RegisteredTaskResolution, TaskArtifactUpdateParams, TaskCreateParams, TaskDocumentUpdateParams,
-    TaskHistoryUpdateParams,
+    TaskHistoryUpdateParams, sort_task_created_desc_id_asc,
 };
-use crate::driver::file::sort::sort_by_created_desc_id_asc;
 use crate::repository::task_index::{TaskIndexFilter, TaskRegistryStore};
 use acceptance::{parse_acceptance, render_acceptance};
 use creation_grant::{append_creation_grant, creation_state, reject_forged_grant};

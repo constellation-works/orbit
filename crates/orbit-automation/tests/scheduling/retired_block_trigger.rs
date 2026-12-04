@@ -5,7 +5,7 @@
 //! job still ships for manual triage [ORB-22844].
 
 use orbit_automation::routines::loader::{
-    ROUTINES_DIR, RoutineCatalogLookup, RoutineSource, collect_routines, retired_trigger_of_reason,
+    ROUTINES_DIR, RoutineCatalogLookup, RoutineSource, collect_routines,
 };
 use orbit_types::workflow::automation::members::StateTriggerKind;
 use std::fs;
@@ -103,14 +103,14 @@ fn a_blocked_task_triage_routine_file_loads_inert_with_a_migration_message() {
     };
     assert_eq!(block_name, "blocked-task-triage-polaris");
     assert!(
-        retired_trigger_of_reason(&block.reason) == Some(StateTriggerKind::BlockEscalated)
+        block.retired_trigger == Some(StateTriggerKind::BlockEscalated)
             && block.reason.contains("final recovery"),
         "the reason names the retirement and where blocked tasks go now: {}",
         block.reason
     );
     assert_eq!(pilot_name, "pilot-warning-triage-polaris");
     assert!(
-        retired_trigger_of_reason(&pilot.reason) == Some(StateTriggerKind::PilotWarningsHeld)
+        pilot.retired_trigger == Some(StateTriggerKind::PilotWarningsHeld)
             && pilot.reason.contains("Triage action"),
         "the reason names the retirement and the manual triage that remains: {}",
         pilot.reason

@@ -538,6 +538,17 @@ function syncRailScrollCues() {
     strip.classList.toggle("has-overflow-start", canScroll && strip.scrollTop > 1);
     strip.classList.toggle("has-overflow-end", canScroll && strip.scrollTop + strip.clientHeight < strip.scrollHeight - 1);
   }
+  syncHorizontalTabScrollCues();
+}
+
+// Show the same edge cue on the two dashboard tab strips that scroll
+// horizontally on narrow screens.
+function syncHorizontalTabScrollCues() {
+  for (const strip of document.querySelectorAll("#agents-roles, .fc-tabs")) {
+    const canScroll = strip.scrollWidth > strip.clientWidth + 1;
+    strip.classList.toggle("has-overflow-start", canScroll && strip.scrollLeft > 1);
+    strip.classList.toggle("has-overflow-end", canScroll && strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 1);
+  }
 }
 
 function setActiveTabImpl(ctx, raw, opts = {}) {
@@ -1087,6 +1098,10 @@ function initPhoneNavigation() {
   const bar = $("phone-nav");
   const sheet = $("phone-more");
   const entries = $("phone-more-entries");
+  const themeHome = document.querySelector(".phone-more-theme");
+  const themePicker = $("dashboard-theme");
+  const themeMarker = document.createComment("Theme picker position");
+  themePicker.before(themeMarker);
   const more = $("phone-more-open");
   const popover = $("rail-views-popover");
   const popoverTitle = $("rail-views-popover-title");
@@ -1217,6 +1232,10 @@ function initPhoneNavigation() {
       if (scopeInHeader) scope.append(node);
       else marker.after(node);
     }
+    // The sheet owns the theme choice on phones: three 44px targets would
+    // leave the header's host and workspace names too narrow to read.
+    if (phone.matches) themeHome.append(themePicker);
+    else themeMarker.after(themePicker);
     for (const { node, target, marker } of navPlacements) {
       if (phone.matches) {
         if (target === bar) more.before(node);
@@ -1259,6 +1278,15 @@ function initTabsImpl(ctx) {
   for (const entry of document.querySelectorAll(".rail, .rail-foot, .rail .tabs, .rail .tab, .rail-subtabs .subtab")) {
     railLayout.observe(entry);
   }
+  const horizontalTabCueChanges = new MutationObserver(syncHorizontalTabScrollCues);
+  for (const root of document.querySelectorAll("#agents-roles, #analytics-forecast-main")) {
+    horizontalTabCueChanges.observe(root, { childList: true, characterData: true, subtree: true });
+  }
+  document.addEventListener("scroll", (event) => {
+    if (event.target?.matches?.("#agents-roles, .fc-tabs")) syncHorizontalTabScrollCues();
+  }, { capture: true, passive: true });
+  window.addEventListener("resize", syncHorizontalTabScrollCues, { passive: true });
+  syncHorizontalTabScrollCues();
   $("skip-link")?.addEventListener("click", (event) => {
     const main = activePaneMain();
     if (!main) return;

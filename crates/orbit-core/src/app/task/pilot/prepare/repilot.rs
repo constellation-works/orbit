@@ -192,7 +192,7 @@ pub(super) fn stale_repilot_candidate(
     let Some((_, receipt)) = super::super::pilot_receipts(&comments).next() else {
         return Ok(Some(false));
     };
-    if !super::super::is_operation_id(receipt.operation_id) {
+    if !orbit_types::identity::is_sha256_hex(receipt.operation_id) {
         return Ok(Some(false));
     }
     let Ok(audit) = serde_json::from_str::<Value>(receipt.body) else {

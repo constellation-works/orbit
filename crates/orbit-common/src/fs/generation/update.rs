@@ -332,7 +332,7 @@ impl GenerationUpdate {
         identity: Option<(&CompatibilityIdentity, Access)>,
         participant: Option<&Participant<'_>>,
     ) -> Result<GenerationGuard, OrbitError> {
-        if digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_hexdigit()) {
+        if !orbit_types::identity::is_sha256_hex(digest) {
             return Err(refusal::upgrade_admission_refusal(
                 UpgradeAdmissionRefusalKind::Other,
                 "invalid executable digest",

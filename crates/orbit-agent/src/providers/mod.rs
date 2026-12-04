@@ -13,6 +13,7 @@ pub(crate) mod grok;
 mod long_prompt;
 pub(crate) mod muse;
 pub(crate) mod ollama;
+pub(crate) mod registry;
 mod usage_window;
 
 use orbit_types::telemetry::{InvocationTrace, ToolCallTrace};
@@ -52,14 +53,22 @@ pub(crate) fn build_invocation_spec(
 /// Whether the provider's CLI runtime supports resuming a conversation from a
 /// `conversation_ref`.
 pub fn provider_supports_continuity(provider: Provider) -> bool {
-    crate::AgentConfig::from_provider_and_cli_config(
-        provider.as_str(),
-        provider.as_str(),
-        None,
-        &std::collections::HashMap::new(),
-    )
-    .and_then(|config| crate::Agent::new(&config))
-    .is_ok_and(|agent| agent.supports_continuity())
+    let registry = registry::ProviderRegistry::default();
+    let name = provider.as_str();
+    registry
+        .factory_for_provider(name)
+        .or_else(|_| registry.factory_for_cli(name))
+        .and_then(|factory| {
+            let config = crate::types::AgentConfig {
+                command: name.to_string(),
+                model: None,
+                reasoning_effort: None,
+                provider_key: factory.key(),
+                provider_options: factory.options_from_config(&std::collections::HashMap::new())?,
+            };
+            registry::resolve_runtime(&registry, &config)
+        })
+        .is_ok_and(|runtime| runtime.supports_continuity())
 }
 
 /// Normalize a provider's raw stdout for invocation tracing and diagnostics.

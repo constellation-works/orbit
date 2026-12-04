@@ -146,7 +146,7 @@ pub(super) fn list_records(
         predicate.sql
     );
 
-    let mut statement = conn.prepare(&sql).map_err(sqlite_store_error)?;
+    let mut statement = conn.prepare_cached(&sql).map_err(sqlite_store_error)?;
     let rows = statement
         .query_map(rusqlite::params_from_iter(params.iter()), |row| {
             Ok(decode_record(row))

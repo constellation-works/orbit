@@ -36,7 +36,7 @@ pub(super) const ARTIFACT_PUT: TaskOperation = TaskOperation {
                 ParamType::String,
                 "Source file inside workspace (write evidence under `.orbit/tmp/`).",
                 CliArgKind::Positional,
-                "Source file to store as a task artifact, up to 1 MiB. Any content is accepted; the media type comes from the file name, and unknown extensions are stored as application/octet-stream. Resolved against the current directory, not the checkout root, so a file that exists only at the checkout root is refused with the absolute path to pass. Then confined to the workspace checkout after symlink resolution: sources that escape it, including under `/tmp`, are refused, so write evidence under `.orbit/tmp/` (`$ORBIT_SCRATCH_DIR`)",
+                "Source file to store as a task artifact, up to 1 MiB, inside the workspace\n\nAny content is accepted; the media type comes from the file name, and unknown extensions are stored as application/octet-stream. Resolved against the current directory, not the checkout root, so a file that exists only at the checkout root is refused with the absolute path to pass. Then confined to the workspace checkout after symlink resolution: sources that escape it, including under `/tmp`, are refused, so write evidence under `.orbit/tmp/` (`$ORBIT_SCRATCH_DIR`)",
             ),
             &["sourcePath", "source-path"],
         )),

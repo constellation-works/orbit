@@ -85,7 +85,7 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 /// reaches the operator.
 pub fn normalize_sha256(value: &str, label: &str) -> Result<String, OrbitError> {
     let normalized = value.trim().to_ascii_lowercase();
-    if normalized.len() != 64 || !normalized.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+    if !orbit_types::identity::is_sha256_hex(&normalized) {
         return Err(OrbitError::InvalidInput(format!(
             "{label} must be a 64-character hex SHA-256 digest"
         )));

@@ -3,10 +3,11 @@
 
 use orbit_common::OrbitError;
 use orbit_types::task::TaskPilotState;
+use std::path::Path;
 
-use super::Statuses;
 use super::status::toggle_listed_routine;
 use super::{RoutineEditRefusal, RoutineEnabledOutcome, TaskPilotSwitch};
+use super::{RoutineStatusReport, Statuses};
 use crate::OrbitRuntime;
 use crate::app::automation::FootprintPilots;
 
@@ -39,10 +40,8 @@ pub(super) fn set_enabled(
             )
         })
         .unwrap_or_default();
-    // The same predicate admission reads, before and after the edit, so the
-    // notice names a switch this edit made and no other.
-    let before = FootprintPilots::load(runtime).state();
-    let edit = toggle_listed_routine(
+    let edit = toggle_enabled(
+        runtime.clone(),
         &report,
         name,
         Some((&source_workspace, &shared_root)),
@@ -61,14 +60,33 @@ pub(super) fn set_enabled(
         )),
         other => other.into(),
     })?;
-    let after = FootprintPilots::load(runtime).state();
+    Ok(edit)
+}
+
+/// Toggle a selected routine and report any task-pilot transition.
+pub(super) fn toggle_enabled(
+    runtime: OrbitRuntime,
+    report: &RoutineStatusReport,
+    name: &str,
+    source: Option<(&str, &Path)>,
+    target: &str,
+    expected_enabled: bool,
+    enabled: bool,
+) -> Result<Result<RoutineEnabledOutcome, RoutineEditRefusal>, OrbitError> {
+    let before = FootprintPilots::load(&runtime).state();
+    let edit = match toggle_listed_routine(report, name, source, target, expected_enabled, enabled)?
+    {
+        Ok(edit) => edit,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    let after = FootprintPilots::load(&runtime).state();
     let pilot = match (before, after) {
         (TaskPilotState::Enabled, TaskPilotState::Off) => Some(TaskPilotSwitch::Off),
         (TaskPilotState::Off, TaskPilotState::Enabled) => Some(TaskPilotSwitch::On),
         _ => None,
     };
-    Ok(RoutineEnabledOutcome {
+    Ok(Ok(RoutineEnabledOutcome {
         changed: edit.changed,
         pilot,
-    })
+    }))
 }

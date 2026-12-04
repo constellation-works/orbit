@@ -761,6 +761,74 @@ fn forwarded_writes_need_the_operator_session() {
     );
 }
 
+/// A reused forward must refuse a write when its identity can no longer be verified.
+#[test]
+fn reused_tunnel_refuses_write_when_identity_loses_machine_id() {
+    isolated(
+        "host_forward::reused_tunnel_refuses_write_when_identity_loses_machine_id",
+        || {
+            let a = Fixture::new();
+            let b = Fixture::host("hostb", "HB");
+            let machine_id = b.machine_id();
+            let invalid = Arc::new(AtomicBool::new(false));
+            let mutations = Arc::new(AtomicUsize::new(0));
+            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+            let remote_port = listener.local_addr().unwrap().port();
+            let flag = Arc::clone(&invalid);
+            let writes = Arc::clone(&mutations);
+            thread::spawn(move || {
+                for stream in listener.incoming() {
+                    let Ok(mut stream) = stream else { break };
+                    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                    let mut buf = [0u8; 4096];
+                    let n = stream.read(&mut buf).unwrap_or(0);
+                    let request = &buf[..n];
+                    let body = if request.starts_with(b"GET /api/hosts?probe=false ") {
+                        if flag.load(Ordering::SeqCst) {
+                            json!({"hosts": [{"local": true}]})
+                        } else {
+                            json!({"hosts": [{"local": true, "machine_id": machine_id}]})
+                        }
+                    } else {
+                        if request.starts_with(b"POST ") {
+                            writes.fetch_add(1, Ordering::SeqCst);
+                        }
+                        json!({})
+                    };
+                    let body = body.to_string();
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                }
+            });
+            write_hosts(&a, &[("hostb", &b.machine_id(), "hostb-ssh", "HB")]);
+            let stub = StubSsh::new(json!({"hostb-ssh": {"attach": remote_port}}));
+            let server = a.server_with_path(true, stub.bin());
+            json_ok(server.get(&format!("/api/on/hostb/tasks{WS}")));
+            assert_eq!(stub.calls().len(), 1);
+            invalid.store(true, Ordering::SeqCst);
+            let response = error_code(
+                server.send(
+                    "POST",
+                    &format!("/api/on/hostb/tasks/anything/comments{WS}"),
+                    json!({"message": "refused"}),
+                ),
+                502,
+                "unreachable_destination",
+            );
+            let message = response["error"].as_str().unwrap();
+            assert!(message.contains("did not close the tunnel"), "{message}");
+            assert_eq!(mutations.load(Ordering::SeqCst), 0);
+            assert_eq!(stub.calls().len(), 1, "no second transport was started");
+            json_ok(server.get(&format!("/api/on/hostb/tasks{WS}")));
+            assert_eq!(stub.calls().len(), 1, "the existing tunnel was reused");
+            assert!(alive(&stub.calls()[0]));
+        },
+    );
+}
+
 /// Models a rolling upgrade while preserving the attached TCP endpoint.
 #[test]
 fn attached_tunnel_refreshes_write_capability_before_each_mutation() {

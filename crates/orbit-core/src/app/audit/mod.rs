@@ -194,28 +194,12 @@ pub enum Outcome {
     LogTail(Box<LogTailSession>),
 }
 
-/// Why an audit command failed.
-#[derive(Debug, thiserror::Error)]
-pub enum Error {
-    /// The flow failed.
-    #[error(transparent)]
-    Flow(#[from] OrbitError),
-}
-
-impl From<Error> for crate::Error {
-    fn from(error: Error) -> Self {
-        match error {
-            Error::Flow(error) => error,
-        }
-    }
-}
-
 struct AuditApp;
 
 impl App for AuditApp {
     type Command = Command;
     type Outcome = Outcome;
-    type Error = Error;
+    type Error = crate::Error;
 
     fn operation(command: &Self::Command) -> Operation {
         match command {
@@ -250,7 +234,7 @@ impl App for AuditApp {
         }
     }
 
-    fn run(core: &Core, command: Self::Command) -> Result<Outcome, Error> {
+    fn run(core: &Core, command: Self::Command) -> Result<Outcome, crate::Error> {
         let runtime = core.runtime();
         Ok(match command {
             Command::List { columns, profile } => {
@@ -307,8 +291,7 @@ impl App for AuditApp {
                 if !confirm {
                     return Err(OrbitError::InvalidInput(
                         "audit pruning is irreversible; pass --confirm to proceed".to_string(),
-                    )
-                    .into());
+                    ));
                 }
                 Outcome::Pruned(event::prune_audit_events(runtime, &cutoff)?)
             }

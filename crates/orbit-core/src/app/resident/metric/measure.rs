@@ -13,7 +13,7 @@ use super::report::MetricsReportKind;
 use super::{report, window};
 use crate::OrbitRuntime;
 use crate::app::resident::control::RESIDENT_CONTROL_EVENT;
-use crate::app::resident::due::started_cycles;
+use crate::app::resident::due;
 use crate::app::task;
 
 /// How one referenced task resolved for the metrics read.
@@ -301,16 +301,8 @@ fn metrics_watched_tasks(
         && let Ok(mandate) = &view.mandate
     {
         watched.extend(mandate.watch.tasks.iter().cloned());
-        if !mandate.watch.tags.is_empty() {
-            for other in task::list_task_metadata(rt)? {
-                if other
-                    .tags
-                    .iter()
-                    .any(|tag| mandate.watch.tags.contains(tag))
-                {
-                    watched.insert(other.id.to_string());
-                }
-            }
+        for other in due::resident_watch_tag_tasks(rt.stored(), &mandate.watch.tags)? {
+            watched.insert(other.id.to_string());
         }
     }
     for (_, checkpoint) in timed_checkpoints {
@@ -655,7 +647,7 @@ fn measure_recovery(
     span_end: DateTime<Utc>,
 ) -> (usize, Vec<f64>, f64, usize, usize) {
     // --- Recovery cost --------------------------------------------
-    let cycles = started_cycles(history);
+    let cycles = due::started_cycles(history);
     let cycle_start: BTreeMap<String, DateTime<Utc>> = cycles
         .iter()
         .map(|cycle| (cycle.live.cycle.clone(), cycle.at))

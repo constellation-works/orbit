@@ -408,7 +408,8 @@ fn emit_provider_credential_read_reallow(provider: &str, home: Option<&OsStr>, o
     let Some(home) = non_empty_env_path(home) else {
         return;
     };
-    let keychains = crate::physical_with_missing_tail(&home.join(USER_KEYCHAINS_SUBPATH));
+    let keychains =
+        crate::path_identity::physical_with_missing_tail(&home.join(USER_KEYCHAINS_SUBPATH));
     out.push_str(&format!(
         "(allow file-read* (subpath \"{}\"))\n",
         super::sbpl_filter::sbpl_escape(&keychains.display().to_string())
@@ -424,7 +425,7 @@ fn emit_default_credential_read_denies(
     out: &mut String,
 ) {
     for deny in credential_read_denies(home, cargo_home) {
-        let path = crate::physical_with_missing_tail(&deny.path)
+        let path = crate::path_identity::physical_with_missing_tail(&deny.path)
             .display()
             .to_string();
         if deny.file {
@@ -708,7 +709,7 @@ pub fn append_macos_network_access(profile: &mut String, access: MacosNetworkAcc
 /// `/private/var` path even when a caller supplied `/var`.
 pub fn append_macos_subpath_mask(profile: &mut String, subpaths: &[PathBuf]) {
     for path in subpaths {
-        let physical = crate::physical_with_missing_tail(path);
+        let physical = crate::path_identity::physical_with_missing_tail(path);
         profile.push_str(&format!(
             "(deny file-read* file-write* (subpath \"{0}\"))\n\
              (deny network-outbound (remote unix-socket (subpath \"{0}\")))\n",
@@ -726,7 +727,7 @@ pub fn append_macos_subpath_mask(profile: &mut String, subpaths: &[PathBuf]) {
 /// physically first, as for the subpath mask.
 pub fn append_macos_file_mask(profile: &mut String, files: &[PathBuf]) {
     for path in files {
-        let physical = crate::physical_with_missing_tail(path);
+        let physical = crate::path_identity::physical_with_missing_tail(path);
         profile.push_str(&format!(
             "(deny file-read* file-write* (literal \"{}\"))\n",
             super::sbpl_filter::sbpl_escape(&physical.display().to_string())
@@ -759,7 +760,7 @@ pub fn append_macos_read_boundary(
 ) {
     let denied: Vec<PathBuf> = denied_subpaths
         .iter()
-        .map(|path| crate::physical_with_missing_tail(path))
+        .map(|path| crate::path_identity::physical_with_missing_tail(path))
         .collect();
     for path in &denied {
         profile.push_str(&format!(
@@ -769,11 +770,11 @@ pub fn append_macos_read_boundary(
     }
     let readable_trees: Vec<PathBuf> = readable_subpaths
         .iter()
-        .map(|path| crate::physical_with_missing_tail(path))
+        .map(|path| crate::path_identity::physical_with_missing_tail(path))
         .collect();
     let readable_leaves: Vec<PathBuf> = readable_files
         .iter()
-        .map(|path| crate::physical_with_missing_tail(path))
+        .map(|path| crate::path_identity::physical_with_missing_tail(path))
         .collect();
     let mut metadata_ancestors = std::collections::BTreeSet::new();
     for path in readable_trees.iter().chain(&readable_leaves) {

@@ -82,23 +82,27 @@ impl FrictionCall {
         }
     }
 
-    /// `orbit.friction` action `add` requires a non-empty `model`; when the caller
-    /// supplies no attribution, default to the human actor label rather than a
-    /// model constant. No other friction verb consumes `model`. A call that
-    /// carries the human label is the operator's own, so it is attributed to
-    /// them by the entry rather than by the field.
-    fn into_command(mut self) -> Command {
+    fn into_input(mut self) -> Input {
         if self.verb == FrictionVerb::Add {
             self.input
                 .entry("model".to_string())
                 .or_insert_with(|| Value::String(HUMAN_ACTOR_LABEL.to_string()));
         }
-        let input = if self.input.get("model").and_then(Value::as_str) == Some(HUMAN_ACTOR_LABEL) {
+        if self.input.get("model").and_then(Value::as_str) == Some(HUMAN_ACTOR_LABEL) {
             Input::from_human(self.input)
         } else {
             Input::new(self.input)
-        };
-        Command::new(self.verb, input)
+        }
+    }
+
+    /// `orbit.friction` action `add` requires a non-empty `model`; when the caller
+    /// supplies no attribution, default to the human actor label rather than a
+    /// model constant. No other friction verb consumes `model`. A call that
+    /// carries the human label is the operator's own, so it is attributed to
+    /// them by the entry rather than by the field.
+    fn into_command(self) -> Command {
+        let verb = self.verb;
+        Command::new(verb, self.into_input())
     }
 }
 
@@ -180,8 +184,7 @@ impl FrictionWs {
         state
             .friction_stats_memo()
             .get_or_compute(&self.runtime, (), FRICTION_STATS_TTL, move || {
-                friction::exec(&core, FrictionCall::new(FrictionVerb::Stats).into_command())
-                    .map(Outcome::into_value)
+                friction::exec(&core, Command::DashboardStats).map(Outcome::into_value)
             })
             .await
             .map_err(|error| Box::new(map_runtime_error(error)))
@@ -245,14 +248,10 @@ pub(super) async fn list_frictions(
     }
 
     let list_core = Arc::clone(&ws.core);
+    let list_input = call.into_input();
     let (listed, stats) = tokio::join!(
         blocking("friction list", move || {
-            let run = |call: FrictionCall| {
-                friction::exec(&list_core, call.into_command()).map(Outcome::into_value)
-            };
-            let items = run(call)?;
-            let tags = run(FrictionCall::new(FrictionVerb::Tags))?;
-            Ok((items, tags))
+            friction::exec(&list_core, Command::DashboardList(list_input))?.into_dashboard_listed()
         }),
         ws.stats(&state),
     );

@@ -348,7 +348,7 @@ impl ArtifactManifestFileV2 {
     pub fn validate(&self) -> Result<(), TaskError> {
         validate_relative_artifact_path(&self.path)?;
         validate_relative_artifact_path(&self.blob)?;
-        if !is_sha256_hex(&self.sha256) {
+        if !crate::identity::is_lower_sha256_hex(&self.sha256) {
             return Err(TaskError::Invalid(
                 "artifact sha256 must be 64 lowercase hexadecimal characters".to_string(),
             ));
@@ -717,14 +717,6 @@ pub fn validate_relative_artifact_path(path: &str) -> Result<(), TaskError> {
         ));
     }
     Ok(())
-}
-
-fn is_sha256_hex(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .as_bytes()
-            .iter()
-            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 fn validate_schema_version(schema_version: u32, label: &str) -> Result<(), TaskError> {

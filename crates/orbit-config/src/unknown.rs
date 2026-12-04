@@ -40,7 +40,6 @@ pub fn unknown_config_keys_present(document: &toml::Value) -> Vec<UnknownConfigK
         )
         .chain([
             "runtime.backend",
-            "routines",
             "plugins",
             "plugin_enablement",
             crate::tag_instructions::TAG_INSTRUCTIONS_KEY,

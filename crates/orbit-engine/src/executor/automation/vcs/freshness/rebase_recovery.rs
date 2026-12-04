@@ -2,14 +2,14 @@
 
 use orbit_common::{OrbitError, RecoverableVcsConflict};
 use serde_json::{Value, json};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use super::super::super::input::{input_string_field, required_input_string};
 use super::super::absorbed::{
     ABSORBING_STEP, AbsorbedReason, AbsorbedRefusal, covering_commit, task_scope_digest,
 };
 use super::super::git::{
-    git_output, git_output_raw, git_success, git_timeout_error, timeout_recovery_error,
+    git_output_raw, git_path, git_success, git_timeout_error, timeout_recovery_error,
 };
 use super::super::handoff::{HandoffContext, rebase_in_progress};
 use super::checkpoint::{RecoveryCheckpointLookup, recovery_checkpoint_lookup, recovery_run_id};
@@ -318,18 +318,8 @@ fn read_rebase_state(
     name: &str,
 ) -> Result<Option<String>, OrbitError> {
     for dir in ["rebase-merge", "rebase-apply"] {
-        let rel = match git_output(
-            process_env,
-            workspace_path,
-            &["rev-parse", "--git-path", &format!("{dir}/{name}")],
-        ) {
-            Ok(value) => value,
-            Err(_) => continue,
-        };
-        let path = if Path::new(&rel).is_absolute() {
-            PathBuf::from(rel)
-        } else {
-            workspace_path.join(rel)
+        let Ok(path) = git_path(process_env, workspace_path, &format!("{dir}/{name}")) else {
+            continue;
         };
         if let Ok(contents) = std::fs::read_to_string(&path) {
             let trimmed = contents.trim();

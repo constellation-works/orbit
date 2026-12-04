@@ -6,13 +6,7 @@ use super::*;
 /// with the migration note instead of a did-you-mean, so the operator learns
 /// the key is gone rather than misspelled. Delete an entry together with its
 /// load warning once the release window has passed.
-// compat-until: 2026-11-17 (dbfbcc5b1550)
-pub(crate) const REMOVED_CONFIG_KEYS: &[(&str, &str)] = &[(
-    "plugin.legacy_callback_identity",
-    "plugin callbacks require the host-issued session descriptor; the environment token and \
-         process ancestry no longer authorize callbacks. Delete this key and keep file descriptor \
-         3 open across backend wrappers, exec and setsid",
-)];
+pub(crate) const REMOVED_CONFIG_KEYS: &[(&str, &str)] = &[];
 
 /// Keys retired from the registry that still load: loading translates each
 /// into its replacement ([`crate::alias`]) or, where its note says so,
@@ -55,15 +49,6 @@ pub(crate) const DEPRECATED_CONFIG_KEYS: &[(&str, &str)] = &[
         // compat-until: 2026-12-07 (1bd67f79b9b9)
         "workflow.purpose_crews.explorer",
         "ignored: explorer delegation was removed; remove this key",
-    ),
-    // compat-until: 2026-12-01 (4716319b4216)
-    (
-        "commit.planned_by_trailer",
-        "ignored: Planned-By is no longer written; read the implementer from Co-authored-by or task attribution",
-    ),
-    (
-        "commit.implemented_by_trailer",
-        "ignored: Implemented-By is no longer written; read the implementer from Co-authored-by or task attribution",
     ),
     (
         // compat-until: 2026-11-03 (499c63001662)

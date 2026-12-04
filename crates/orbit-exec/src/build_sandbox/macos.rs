@@ -141,7 +141,7 @@ pub(super) fn subpath(path: &Path) -> String {
 
 /// Seatbelt matches the kernel's physical path (`/private/var`, not `/var`).
 pub(super) fn physical(path: &Path) -> String {
-    crate::physical_with_missing_tail(path)
+    crate::path_identity::physical_with_missing_tail(path)
         .display()
         .to_string()
 }

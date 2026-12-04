@@ -3,10 +3,9 @@ use orbit_common::env_vars;
 use orbit_types::identity::ReasoningEffort;
 use std::collections::HashMap;
 
-use crate::agent::{AgentConfig, ProviderOptions};
 use crate::providers::muse::muse_cli::{MUSE_PROMPT_FILE_FLAG, MuseCliTransport};
 use crate::runtime::{AgentRuntime, AgentRuntimeFactory};
-use crate::types::{AgentInvocationSpec, AgentRequest};
+use crate::types::{AgentConfig, AgentInvocationSpec, AgentRequest, ProviderOptions};
 
 const RUNTIME_KEY: &str = "muse";
 

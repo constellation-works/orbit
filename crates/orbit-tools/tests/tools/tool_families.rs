@@ -278,3 +278,57 @@ fn each_family_refuses_a_missing_unknown_or_misplaced_selector() {
         }
     }
 }
+
+#[test]
+fn standalone_action_tools_check_action_before_other_required_fields() {
+    let registry = registry();
+    for (tool, expected_actions) in [
+        (
+            "orbit.resident.control",
+            "pause, resume, stop, wake, takeover, release",
+        ),
+        ("orbit.task.block_triage", "candidates, propose, report"),
+    ] {
+        for (input, fragment) in [
+            (json!({}), "requires `action`"),
+            (json!({"action": null}), "requires `action`"),
+            (json!({"action": 123}), "`action` must be a string"),
+            (json!({"action": "bogus"}), "unknown"),
+        ] {
+            let message = invalid_input(&registry, tool, input.clone());
+            assert!(
+                message.contains(fragment) && message.contains(expected_actions),
+                "{tool} {input}: {message}"
+            );
+        }
+    }
+
+    assert_eq!(
+        invalid_input(
+            &registry,
+            "orbit.resident.control",
+            json!({"action": "pause"})
+        ),
+        "missing `task_id`"
+    );
+    assert_eq!(
+        invalid_input(
+            &registry,
+            "orbit.resident.control",
+            json!({"task_id": "ORB-1", "action": "pause"}),
+        ),
+        "missing `reason`"
+    );
+
+    // Family members whose `action` travels as `mode` keep their own family
+    // required-field checks.
+    let reconcile_missing = invalid_input(
+        &registry,
+        "orbit.task.recover",
+        json!({"action": "reconcile_review", "mode": "bogus"}),
+    );
+    assert!(
+        reconcile_missing.contains("missing `id`"),
+        "{reconcile_missing}"
+    );
+}

@@ -2,10 +2,9 @@ use orbit_common::OrbitError;
 use orbit_common::env_vars;
 use std::collections::HashMap;
 
-use crate::agent::{AgentConfig, ProviderOptions};
 use crate::providers::copilot::copilot_cli::CopilotCliTransport;
 use crate::runtime::{AgentRuntime, AgentRuntimeFactory};
-use crate::types::{AgentInvocationSpec, AgentRequest};
+use crate::types::{AgentConfig, AgentInvocationSpec, AgentRequest, ProviderOptions};
 
 const RUNTIME_KEY: &str = "copilot";
 

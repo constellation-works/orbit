@@ -75,8 +75,9 @@ pub struct ToolRunArgs {
     /// Check tool admission and required parameters without executing
     #[arg(long)]
     pub dry_run: bool,
-    /// Comma-separated top-level fields to keep from object output. For an
-    /// envelope-shaped result (e.g. `orbit.task.list`'s `{tasks, total,
+    /// Comma-separated top-level fields to keep from object output
+    ///
+    /// For an envelope-shaped result (e.g. `orbit.task.list`'s `{tasks, total,
     /// truncated}`), fields project each record inside the envelope's
     /// record array instead of the envelope's own top-level keys. Task
     /// writes (add/update/reject) return the record without append-heavy
@@ -85,13 +86,15 @@ pub struct ToolRunArgs {
     /// a committed write whose audit row could not be saved.
     #[arg(long, value_delimiter = ',', conflicts_with = "full")]
     pub fields: Vec<String>,
-    /// Return the tool's full unfiltered JSON output. This still expands
-    /// compact list and artifact.put output. Task writes still omit
+    /// Return the tool's full unfiltered JSON output
+    ///
+    /// This still expands compact list and artifact.put output. Task writes still omit
     /// `comments` and `history`; request them with `--input '{"fields":["comments","history"]}'`.
     #[arg(long)]
     pub full: bool,
-    /// Host that the input's `workspace` (or `--workspace`) names, by
-    /// registered host name or `machine_id` (see `orbit host list`). Orbit
+    /// Host that the input's `workspace` names, by host name or `machine_id`
+    ///
+    /// Use a registered host name or `machine_id` (see `orbit host list`). Orbit
     /// reads that host's live workspace list and delivers the call to the
     /// selector it lists.
     #[arg(long, value_name = "HOST")]

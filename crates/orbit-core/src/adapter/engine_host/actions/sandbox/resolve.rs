@@ -610,7 +610,7 @@ fn append_contained_runtime_modify_root(
 /// containment in `root` cannot be established.
 #[cfg(any(target_os = "macos", all(target_os = "linux", test)))]
 fn contained_runtime_store(root: &Path, relative: &str) -> Option<PathBuf> {
-    let physical = orbit_exec::physical_with_missing_tail(&root.join(relative));
+    let physical = orbit_common::fs::physical::physical_with_missing_tail(&root.join(relative));
     let mut ancestor = physical.as_path();
     let contained = physical.starts_with(root)
         && loop {

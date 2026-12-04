@@ -14,11 +14,15 @@ reason in the tooltip and accessible text. It
 resamples delivery history and simulates the drain's admission behavior:
 dependencies, file locks, dispatch order, CPU and memory fit, blocked, failed
 and retried runs, review modes, and expected regression rework.
-**Analytics › Forecast** adds the exact cost, backlog and
-in-progress counts, assumptions, and how earlier forecasts scored. When the
-adjusted forecast is unavailable the card link reads **Backlog forecast
-unavailable** and shows only the muted fallback rows with a drawable
-percentile, labelled **Pre-regression baseline**, with no **Unknown** rows;
+The link's tooltip gives the cost range to the cent below $100 and to the whole
+dollar from $100, with the backlog and in-progress counts. **Analytics › Forecast**
+uses the same USD precision and adds assumptions and how earlier forecasts
+scored, but its range can differ: the Tasks card uses the default 30-day history
+with no new arrivals, while Analytics reflects its selected **History** and
+**Scenario**.
+When the adjusted forecast is unavailable the card link reads **Backlog forecast
+unavailable** and shows only the muted fallback rows with a drawable percentile,
+labelled **Pre-regression baseline**, with no **Unknown** rows;
 the reason, freshness and baseline caveat stay in the link tooltip and
 accessible text, and with no drawable baseline the link shows the unavailable
 state without figures.

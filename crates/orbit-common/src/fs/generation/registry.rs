@@ -18,6 +18,7 @@
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use fs2::FileExt;
+use orbit_types::identity::lower_hex;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::fs::{File, OpenOptions};
@@ -216,11 +217,7 @@ pub(super) fn register(root: &Path, record: &ParticipantRecord) -> Option<Regist
     let _ = live_participants(&root, None, true);
     let mut nonce = [0u8; 8];
     getrandom::fill(&mut nonce).ok()?;
-    let name = format!(
-        "{}-{}.json",
-        record.pid,
-        nonce.iter().map(|b| format!("{b:02x}")).collect::<String>()
-    );
+    let name = format!("{}-{}.json", record.pid, lower_hex(nonce));
     let path = dir.join(&name);
     let staged = dir.join(format!("{name}.{STAGED_EXTENSION}"));
     if !path.starts_with(&dir) || !staged.starts_with(&dir) {

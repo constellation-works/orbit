@@ -115,10 +115,6 @@ fn key_of(_file: &File) -> Option<ImageKey> {
     None
 }
 
-fn is_sha256_hex(digest: &str) -> bool {
-    digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit())
-}
-
 fn load(path: &Path) -> Option<Cache> {
     let mut raw = String::new();
     File::open(path)
@@ -188,7 +184,7 @@ pub(super) fn digest_with_cache(
         cache
             .entries
             .into_iter()
-            .find(|entry| entry.key == key && is_sha256_hex(&entry.sha256))
+            .find(|entry| entry.key == key && orbit_types::identity::is_sha256_hex(&entry.sha256))
     }) {
         return Ok((entry.sha256, None));
     }

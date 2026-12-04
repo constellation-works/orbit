@@ -2,8 +2,9 @@
 
 use orbit_tools::github_cli::strip_ansi_sequences;
 use orbit_types::workflow::{
-    BoundCiDiagnosticUnit, CiErrorGap, CiErrorOperation, CiErrorStage, CiRetryableError,
-    CiStepAttribution,
+    BoundCiDiagnosticUnit, CONCURRENCY_CANCELLATION_FIELD, CiErrorGap, CiErrorOperation,
+    CiErrorStage, CiRetryableError, CiStepAttribution, job_concurrency_cancellation,
+    job_is_inconclusive_cancellation,
 };
 use serde_json::{Value, json};
 
@@ -11,10 +12,7 @@ use super::collect::{
     Bounds, investigation_slots, push_retryable_error, push_typed_retryable_error,
 };
 use super::log_signature::{StepBinding, step_binding};
-use super::partition::{
-    CONCURRENCY_CANCELLATION_FIELD, job_concurrency_cancellation, job_is_inconclusive_cancellation,
-    run_is_completed,
-};
+use super::partition::run_is_completed;
 use super::query::{CiQueries, LogScope};
 
 /// The findings for a cancelled run whose expansion has nothing to repair —

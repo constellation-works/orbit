@@ -28,9 +28,7 @@ use super::unreadable_log::{
     UNREADABLE_LOG_RERUN_PENDING, UnreadableLogRetry, retry_unreadable_log,
     unreadable_log_rerun_pending,
 };
-use super::{
-    CiRerunStep, PlanMismatch, RerunPlanRequest, authenticated_plan, is_no_authenticated_plan_error,
-};
+use super::{CiRerunStep, PlanError, RerunPlanRequest, authenticated_plan};
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment};
 
 /// What one unchanged-head retry plan reads: the owner tasks or handoff,
@@ -64,9 +62,11 @@ pub(in crate::executor::automation::vcs) fn plan_ci_rerun<
     let mut diagnostic = CiRerunDiagnostic::for_status(status);
     let result = plan_ci_rerun_observed(host, inputs, &mut diagnostic);
     *observation = match &result {
-        Ok(CiRerunStep::Wait(reason) | CiRerunStep::Unreadable(reason)) => {
-            Some(diagnostic.with_reason(reason))
-        }
+        Ok(
+            CiRerunStep::Wait(reason)
+            | CiRerunStep::ReservedWait(reason)
+            | CiRerunStep::Unreadable(reason),
+        ) => Some(diagnostic.with_reason(reason)),
         Err(error) => Some(diagnostic.with_error(error)),
         _ => None,
     };
@@ -136,7 +136,9 @@ fn plan_ci_rerun_observed<
     if owner_history.as_ref().is_some_and(|history| {
         unreadable_log_rerun_pending(history, &pr.to_string(), head, &jobs, &runs)
     }) {
-        return Ok(CiRerunStep::Wait(UNREADABLE_LOG_RERUN_PENDING.into()));
+        return Ok(CiRerunStep::ReservedWait(
+            UNREADABLE_LOG_RERUN_PENDING.into(),
+        ));
     }
     let recover_unreadable_log = |diagnostic: &CiRerunDiagnostic, error| {
         if matches!(error, OrbitError::Execution(_))
@@ -394,17 +396,17 @@ fn plan_ci_rerun_observed<
     diagnostic.job_id = None;
     let plan = match authenticated_plan(host, &request) {
         Ok(Ok(plan)) => plan,
-        Ok(Err(PlanMismatch)) => {
+        Ok(Err(PlanError::Mismatch)) => {
             diagnostic.stage = CiRerunStage::PlanIdentity;
             return Ok(CiRerunStep::Wait(
                 "CI retry plan differs from the exact classified request".into(),
             ));
         }
+        Ok(Err(PlanError::Unreadable(error))) => {
+            diagnostic.stage = CiRerunStage::PlanIdentity;
+            return Err(error);
+        }
         Err(error) => {
-            if is_no_authenticated_plan_error(&error) {
-                diagnostic.stage = CiRerunStage::PlanIdentity;
-                return Err(error);
-            }
             *diagnostic = diagnostic.clone().with_error(&error);
             if error
                 .private_vcs_failure()
@@ -508,7 +510,7 @@ fn plan_ci_rerun_observed<
                 record_cancellation_exhausted(host, tasks, handoff, &stop)?;
                 return Ok(CiRerunStep::BudgetSpent(stop));
             }
-            Ok(CiRerunStep::Wait(format!(
+            Ok(CiRerunStep::ReservedWait(format!(
                 "CI retry was reserved for run {} attempt {} on head {}; observing without resending, including after an unknown reply",
                 previous.run_id, previous.run_attempt, previous.head_sha
             )))

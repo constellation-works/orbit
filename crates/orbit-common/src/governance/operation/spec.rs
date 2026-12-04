@@ -1,10 +1,12 @@
-use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
+use orbit_types::tool::{
+    McpIdRouteDeclaration, McpToolScope, TOOL_ACTION_FIELD, tool_family_of_operation,
+};
 use serde_json::{Map, Value};
 
 use super::input::non_negative_integer;
 use super::{
-    CliBinding, CliHelp, Description, Effect, OperationInput, ParamSpec, ParamType, RetiredField,
-    UnknownFields,
+    CliBinding, CliHelp, Description, Effect, EnumValue, OperationInput, ParamSpec, ParamType,
+    RetiredField, UnknownFields,
 };
 use crate::OrbitError;
 use crate::protocol::tool_input::{
@@ -235,6 +237,23 @@ impl<V: 'static> OperationSpec<V> {
             return Err(self.unknown_field_refusal(&unknown_fields));
         }
 
+        if let Some(values) = self.standalone_action_enum() {
+            match object.get(TOOL_ACTION_FIELD) {
+                None => {}
+                Some(Value::Null) => {
+                    object.remove(TOOL_ACTION_FIELD);
+                }
+                Some(value) if !value.is_string() => {
+                    return Err(OrbitError::InvalidInput(format!(
+                        "`{}` `{TOOL_ACTION_FIELD}` must be a string: one of {}",
+                        self.tool_name,
+                        enum_wire_names(values)
+                    )));
+                }
+                Some(_) => {}
+            }
+        }
+
         for param in self.wire_params() {
             match object.get(param.name) {
                 None => {}
@@ -251,9 +270,50 @@ impl<V: 'static> OperationSpec<V> {
         })
     }
 
+    /// Required `action` enum values when this spec defines a standalone
+    /// `action`-dispatched tool (not a family member whose `action` may travel
+    /// as `mode`).
+    fn standalone_action_enum(&self) -> Option<&'static [EnumValue]> {
+        if tool_family_of_operation(self.tool_name).is_some() {
+            return None;
+        }
+        self.wire_params().find_map(|param| {
+            if param.required
+                && param.name == TOOL_ACTION_FIELD
+                && let ParamType::Enum(values) = param.param_type
+            {
+                Some(values)
+            } else {
+                None
+            }
+        })
+    }
+
     /// Require this operation's mandatory fields on already parsed input.
+    ///
+    /// A standalone tool with a required `action` enum validates `action`
+    /// first so a missing or unknown action is never masked by another
+    /// missing required field.
     pub fn require_input_fields(&self, input: &OperationInput) -> Result<(), OrbitError> {
         let input = input.as_value();
+        if let Some(values) = self.standalone_action_enum() {
+            let expected = enum_wire_names(values);
+            let selected = match input.get(TOOL_ACTION_FIELD).and_then(Value::as_str) {
+                Some(raw) => raw.trim(),
+                None => {
+                    return Err(OrbitError::InvalidInput(format!(
+                        "`{}` requires `{TOOL_ACTION_FIELD}`: one of {expected}",
+                        self.tool_name
+                    )));
+                }
+            };
+            if !values.iter().any(|allowed| allowed.wire_name() == selected) {
+                return Err(OrbitError::InvalidInput(format!(
+                    "unknown `{}` {TOOL_ACTION_FIELD} `{selected}`; expected one of {expected}",
+                    self.tool_name
+                )));
+            }
+        }
         if let Some(missing) = self.wire_params().find(|param| {
             param.required
                 && !TOOL_INPUT_IDENTITY_KEYS.contains(&param.name)
@@ -276,6 +336,15 @@ impl<V: 'static> OperationSpec<V> {
         }
         Ok(())
     }
+}
+
+/// Comma-separated wire names of an enum parameter's allowed values.
+fn enum_wire_names(values: &[EnumValue]) -> String {
+    values
+        .iter()
+        .map(EnumValue::wire_name)
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// Join labels as alternatives: `a`, `a or b`, `a, b, or c`.

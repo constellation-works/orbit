@@ -8,7 +8,7 @@ use orbit_common::governance::authorization::{
 };
 use serde_json::{Value, json};
 
-use super::status::toggle_listed_routine;
+use super::toggle::toggle_enabled;
 use super::trigger_edit::edit_listed_routine_trigger;
 use super::{ClockAction, ClockControl, ClockControlled, DashboardWrite, DashboardWritten};
 use super::{
@@ -76,7 +76,8 @@ pub(super) fn write(
             statuses,
         } => {
             let report = statuses()?;
-            DashboardWritten::Edited(toggle_listed_routine(
+            DashboardWritten::Toggled(toggle_enabled(
+                core.runtime().clone(),
                 &report,
                 &routine.name,
                 Some((&routine.source, &shared_root)),
@@ -145,17 +146,21 @@ pub(super) fn row(
             Some(format!("{}: {}", refusal.code(), refusal.message()))
         }
         DashboardWritten::Breaker(Err(_)) => Some("routine breaker update failed".to_string()),
-        DashboardWritten::Edited(Ok(Ok(_))) => None,
+        DashboardWritten::Toggled(Ok(Ok(_))) | DashboardWritten::Edited(Ok(Ok(_))) => None,
         // An unlisted routine has nothing to audit.
-        DashboardWritten::Edited(Ok(Err(RoutineEditRefusal::NotFound { .. }))) => {
+        DashboardWritten::Toggled(Ok(Err(RoutineEditRefusal::NotFound { .. })))
+        | DashboardWritten::Edited(Ok(Err(RoutineEditRefusal::NotFound { .. }))) => {
             return None;
         }
         // Every other refusal (owner authority, workspace, stale
         // state, retargeted definition) wrote nothing; audit it.
-        DashboardWritten::Edited(Ok(Err(refusal))) => {
+        DashboardWritten::Toggled(Ok(Err(refusal)))
+        | DashboardWritten::Edited(Ok(Err(refusal))) => {
             Some(format!("{}: {}", refusal.code(), refusal.message()))
         }
-        DashboardWritten::Edited(Err(error)) => Some(error.to_string()),
+        DashboardWritten::Toggled(Err(error)) | DashboardWritten::Edited(Err(error)) => {
+            Some(error.to_string())
+        }
         DashboardWritten::TriggerAdmitted
         | DashboardWritten::Clock(
             ClockControlled::MachineMismatch { .. } | ClockControlled::Stale(_),

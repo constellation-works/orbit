@@ -1,14 +1,12 @@
 //! Classification of repository-wide runs into current, stale, in-flight and
 //! deferred evidence.
 
+use orbit_types::workflow::job_is_inconclusive_cancellation;
 use serde_json::{Value, json};
 
 use super::refs::{CandidateProbeResults, RefKind, ScannedRef};
 use super::run_event::is_branch_event;
 use super::unsuccessful_conclusion;
-
-/// Where collection records a job's concurrency-cancellation annotation.
-pub(super) const CONCURRENCY_CANCELLATION_FIELD: &str = "concurrency_cancellation";
 
 /// Where each run lands once it has been classified.
 #[derive(Default)]
@@ -297,40 +295,6 @@ pub(super) fn run_is_unsuccessful(run: &Value) -> bool {
 
 pub(super) fn run_is_cancelled(run: &Value) -> bool {
     run.get("conclusion").and_then(Value::as_str) == Some("cancelled")
-}
-
-/// A cancelled job with no failed step is not a repair target: GitHub often
-/// reports `steps: []` and 404s the job log. Neither is a job a workflow
-/// concurrency group cancelled for a newer run: its interrupted step reads as
-/// failed and its log is often incomplete, but nothing in it failed. Either
-/// way cancellation is still not a pass.
-pub(super) fn job_is_inconclusive_cancellation(job: &Value) -> bool {
-    job.get("conclusion").and_then(Value::as_str) == Some("cancelled")
-        && (job
-            .get("failed_steps")
-            .and_then(Value::as_array)
-            .is_none_or(Vec::is_empty)
-            || job_concurrency_cancellation(job).is_some())
-}
-
-/// The concurrency-cancellation annotation collection attached to this job.
-pub(super) fn job_concurrency_cancellation(job: &Value) -> Option<&str> {
-    job.get(CONCURRENCY_CANCELLATION_FIELD)
-        .and_then(Value::as_str)
-}
-
-pub(super) fn is_inconclusive_cancellation(failure: &Value) -> bool {
-    if failure.get("evidence_state").and_then(Value::as_str) == Some("inconclusive") {
-        return true;
-    }
-    match failure.get("failed_jobs").and_then(Value::as_array) {
-        Some(jobs) if !jobs.is_empty() => jobs.iter().all(job_is_inconclusive_cancellation),
-        Some(_) | None => {
-            // An unexpanded cancelled run might still hide failed steps.
-            run_is_cancelled(failure)
-                && failure.get("investigated").and_then(Value::as_bool) == Some(true)
-        }
-    }
 }
 
 fn has_failed_jobs(failure: &Value) -> bool {

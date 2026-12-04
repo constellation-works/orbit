@@ -114,28 +114,12 @@ impl Outcome {
     }
 }
 
-/// Why a lease command failed.
-#[derive(Debug, thiserror::Error)]
-pub enum Error {
-    /// Input validation, policy, authorization, or runtime execution failed.
-    #[error(transparent)]
-    Flow(#[from] OrbitError),
-}
-
-impl From<Error> for crate::Error {
-    fn from(error: Error) -> Self {
-        match error {
-            Error::Flow(error) => error,
-        }
-    }
-}
-
 struct LeaseApp;
 
 impl App for LeaseApp {
     type Command = Command;
     type Outcome = Outcome;
-    type Error = Error;
+    type Error = crate::Error;
 
     fn operation(command: &Self::Command) -> Operation {
         let subcommand = match command {
@@ -181,7 +165,6 @@ impl App for LeaseApp {
                 })
             }
         }
-        .map_err(Error::from)
     }
 }
 

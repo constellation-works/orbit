@@ -19,10 +19,8 @@ mod view;
 
 mod write;
 
-use std::path::PathBuf;
-
-use orbit_common::OrbitError;
 use serde_json::Value;
+use std::path::PathBuf;
 
 use super::exec::{self, App, DashboardRow, Operation};
 use crate::Core;
@@ -112,28 +110,12 @@ pub enum Outcome {
     DashboardWritten(DashboardConfigWriteResult),
 }
 
-/// Why a configuration command failed.
-#[derive(Debug, thiserror::Error)]
-pub enum Error {
-    /// The flow failed.
-    #[error(transparent)]
-    Flow(#[from] OrbitError),
-}
-
-impl From<Error> for crate::Error {
-    fn from(error: Error) -> Self {
-        match error {
-            Error::Flow(error) => error,
-        }
-    }
-}
-
 struct ConfigApp;
 
 impl App for ConfigApp {
     type Command = Command;
     type Outcome = Outcome;
-    type Error = Error;
+    type Error = crate::Error;
 
     fn operation(command: &Self::Command) -> Operation {
         let subcommand = match command {
@@ -149,7 +131,7 @@ impl App for ConfigApp {
         Operation::command("config", subcommand).target(Some("config"), None)
     }
 
-    fn run(core: &Core, command: Self::Command) -> Result<Outcome, Error> {
+    fn run(core: &Core, command: Self::Command) -> Result<Outcome, crate::Error> {
         let runtime = core.runtime();
         Ok(match command {
             Command::Show { scope } => Outcome::Shown(Box::new(read::show(core, scope)?)),

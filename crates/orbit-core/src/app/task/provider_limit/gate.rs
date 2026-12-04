@@ -34,7 +34,10 @@ use chrono::{DateTime, Duration, Utc};
 use orbit_common::OrbitError;
 use orbit_config::{ProviderLimitExplicitCrews, ProviderLimitPolicy, ProviderLimitThreshold};
 use orbit_types::identity::Crew;
-use orbit_types::task::{CrewSource, RedrawReason, Task};
+use orbit_types::task::{
+    CREW_ASSIGNED_EVENT, CrewAssignmentCause, CrewSource, RecordedCrewAssignment, RedrawReason,
+    Task, TaskComment,
+};
 use orbit_types::telemetry::{ProviderLimitObservation, ProviderLimitSource};
 use orbit_types::workflow::{ProviderFailureClass, ProviderFailureHold, provider_account_label};
 use std::collections::BTreeSet;
@@ -260,14 +263,39 @@ pub(crate) fn provider_limit_waits(
 
 /// Whether an operator crew change after a provider-limit reassignment
 /// superseded that reassignment [ORB-17638]: a `crew_assigned` entry
-/// later than the latest reassignment warning. The reassignment's own
-/// history entry shares the warning's timestamp, so it never counts.
+/// later than the latest reassignment. Typed assignment history supplies
+/// the comparison timestamp when present; tasks whose reassignment
+/// predates [`CrewAssignmentCause`] fall back to the legacy warning
+/// comment prefix. The reassignment's own history entry shares that
+/// timestamp, so it never counts.
 pub(crate) fn provider_limit_reassignment_overridden(
     rt: &OrbitRuntime,
     task: &Task,
 ) -> Result<bool, OrbitError> {
-    let comments = task::get_task_comments(rt, &task.id)?;
-    let Some(last_warning) = comments
+    let history = task::get_task_history(rt, &task.id)?;
+    let last_reassignment = match RecordedCrewAssignment::latest_cause_at(
+        &history,
+        CrewAssignmentCause::ProviderLimitReassignment,
+    ) {
+        Some(at) => at,
+        None => {
+            let comments = task::get_task_comments(rt, &task.id)?;
+            let Some(at) = legacy_provider_limit_reassignment_at(&comments) else {
+                return Ok(false);
+            };
+            at
+        }
+    };
+    Ok(history
+        .iter()
+        .any(|entry| entry.event == CREW_ASSIGNED_EVENT && entry.at > last_reassignment))
+}
+
+/// Legacy fallback for tasks whose provider-limit reassignment predates
+/// [`CrewAssignmentCause`]: recover the latest reassignment timestamp from
+/// the prefixed warning comment.
+fn legacy_provider_limit_reassignment_at(comments: &[TaskComment]) -> Option<DateTime<Utc>> {
+    comments
         .iter()
         .filter(|comment| {
             comment
@@ -276,13 +304,6 @@ pub(crate) fn provider_limit_reassignment_overridden(
         })
         .map(|comment| comment.at)
         .max()
-    else {
-        return Ok(false);
-    };
-    let history = task::get_task_history(rt, &task.id)?;
-    Ok(history
-        .iter()
-        .any(|entry| entry.event == "crew_assigned" && entry.at > last_warning))
 }
 
 /// Whether `task`'s crew is its own choice — an explicit assignment or a

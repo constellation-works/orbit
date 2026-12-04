@@ -85,14 +85,23 @@ fn error_payload_for_surface(
 /// before name translation. The remedy is not a quote of caller input, so the
 /// echo rule in [`advertise_tool_names_for_call`] must not be what decides it:
 /// a sent `path` of the same name would otherwise keep the dotted tool.
+///
+/// The family appends the remedy once, at the very end of the refusal, and
+/// only for a `list` or `read` action. Only that trailing hint is rewritten:
+/// the same words inside a quoted caller value (a rejected `action`) are the
+/// caller's text and stay as sent.
 fn artifact_listing_remedy(message: &str, surface: McpErrorSurface) -> String {
     const REMEDY: &str = "`orbit.task.show` with `fields: [\"artifacts\"]`";
+    const HINT: &str = "; to list task artifacts, use ";
+    let Some(head) = message
+        .strip_suffix(REMEDY)
+        .and_then(|head| head.strip_suffix(HINT))
+    else {
+        return message.to_owned();
+    };
     if surface.task_show {
-        message.replace(REMEDY, "`orbit_task_show` with `field: \"artifacts\"`")
+        format!("{head}{HINT}`orbit_task_show` with `field: \"artifacts\"`")
     } else {
-        message.replace(
-            &format!("to list task artifacts, use {REMEDY}"),
-            "ask an operator to list task artifacts",
-        )
+        format!("{head}; ask an operator to list task artifacts")
     }
 }

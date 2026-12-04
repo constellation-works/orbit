@@ -12,11 +12,14 @@ pub struct PluginUpgradeArgs {
     pub name: String,
     /// Explicit replacement source (required); recorded sources are not trusted
     pub source: Option<String>,
-    /// `sha256:<hex>` the archive at an `https://` source must hash to.
+    /// `sha256:<hex>` the archive at an `https://` source must hash to
+    ///
     /// Required for such a source: the replacement archive is a new download
     /// and needs its own pin.
     #[arg(long)]
     pub digest: Option<String>,
+    /// Permission grants authorizing the new manifest (comma-separated)
+    ///
     /// Complete permission grant set authorizing and enabling the new manifest
     /// (repeatable, comma-separated): fs, network, env_pass, orbit_tools,
     /// unsandboxed, agent_tools. Without it, widened requests disable the plugin and clear
@@ -25,7 +28,9 @@ pub struct PluginUpgradeArgs {
     /// `orbit plugin enable --grant` documents.
     #[arg(long = "grant", value_delimiter = ',')]
     pub grants: Vec<String>,
-    /// Consent to build this source on this host. A `git+<url>#<full
+    /// Consent to build this source on this host
+    ///
+    /// A `git+<url>#<full
     /// commit id>` source whose manifest declares `spec.build` is refused
     /// without it, even when the commit and command are unchanged; the
     /// refusal prints the build plan to review. Consent covers this one

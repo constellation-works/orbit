@@ -10,6 +10,7 @@
 //! not name `pr`. The order is `pr_answers < candidate_resume < pr`.
 
 pub(in crate::executor::automation::vcs) mod answers;
+pub(in crate::executor::automation::vcs) mod current_gate;
 pub(in crate::executor::automation::vcs) mod diagnostics;
 pub(in crate::executor::automation::vcs) mod identity;
 pub(in crate::executor::automation::vcs) mod merge_state;
