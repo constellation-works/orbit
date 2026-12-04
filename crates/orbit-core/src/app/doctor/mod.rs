@@ -88,6 +88,7 @@ use std::sync::Arc;
 
 use fs2::FileExt;
 use orbit_common::{Env, OrbitError};
+use orbit_exec::BwrapProbeOutcome;
 use orbit_store::contract::AdmissionReceiptStorage;
 use orbit_store::maintenance::migration::SUPPORTED_SCHEMA_VERSION;
 use orbit_types::policy::FsCheckResult;
@@ -99,7 +100,6 @@ use serde::Serialize;
 use super::exec::{self, App, Operation};
 use crate::Core;
 use crate::OrbitRuntime;
-use crate::bootstrap::linux_sandbox_host::BwrapProbeOutcome;
 
 pub use crate::app::automation::AttemptPinCleanup;
 pub use artifact::{
