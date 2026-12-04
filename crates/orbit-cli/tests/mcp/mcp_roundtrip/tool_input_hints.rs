@@ -488,3 +488,27 @@ fn mcp_refusals_echo_caller_values_that_match_a_tool_name() {
     let text = stderr(&refused);
     assert!(text.contains("action `orbit.task.show`"), "{text}");
 }
+
+#[test]
+fn mcp_artifact_listing_remedy_is_advertised_beside_a_same_named_path() {
+    let workspace = McpWorkspace::init();
+    let mut client = workspace.serve();
+    let task_id = client.add_task("Listing remedy", "Remedy shares a name with a path");
+    // `list` is refused before the path is read, so the path is never echoed:
+    // the remedy's own `orbit.task.show` is the only such name in the message.
+    let error = client.call_tool_err(
+        "orbit_task_artifact",
+        json!({"action": "list", "id": task_id, "path": "orbit.task.show"}),
+    );
+    let message = error["message"].as_str().expect("message");
+    assert!(
+        message.contains("`orbit_task_show` with `field: \"artifacts\"`"),
+        "{message}"
+    );
+    assert!(!message.contains("fields"), "{message}");
+    assert_eq!(
+        dotted_tool_names(message),
+        Vec::<String>::new(),
+        "{message}"
+    );
+}
