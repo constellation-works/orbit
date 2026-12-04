@@ -31,8 +31,9 @@
   diff, recording each through the supported `orbit.task.update` relations
   write (or in its artifact plus one deduplicated gap task when that write
   cannot change an existing link). Caps classification at 20 links per run,
-  oldest regression `created_at` first, recording the remainder in
-  `pending_classification` (IDs and count); each subsequent run reads the
+  oldest regression `created_at` first, recording the remainder and every
+  attempted link left unsettled by a transient failure in
+  `pending_classification` (IDs, reason and count); each subsequent run reads the
   previous artifact, re-verifies its recorded classifications by reading the
   links back, and resumes from `pending_classification`. Clusters regressions
   classified so far by nature × escape × layer plus a one-line mechanism

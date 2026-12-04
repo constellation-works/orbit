@@ -309,8 +309,9 @@ re-init does not overwrite a workspace-authored definition of the same name.
   its artifact plus one deduplicated gap task). Each run reads the previous
   artifact, re-verifies its recorded classifications by reading the links back,
   and classifies at most 20 links per run, oldest regression `created_at`
-  first, recording the remainder in `pending_classification` (IDs and count) so
-  the next run can resume. It clusters regressions classified so far by
+  first, recording the remainder and every attempted link left unsettled by a
+  transient failure in `pending_classification` (IDs, reason and count) so the
+  next run resumes and retries them. It clusters regressions classified so far by
   nature × escape × layer plus a one-line mechanism (labelling clusters partial
   while links remain pending), and files at most 3 `proposed` remedy tasks for
   clusters of 3 or more regressions in 30 days. Each task names the highest-reliability expressive rung and why
