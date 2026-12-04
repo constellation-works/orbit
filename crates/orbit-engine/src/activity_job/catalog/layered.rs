@@ -59,31 +59,14 @@ impl<T> LayeredCatalog<T> {
     where
         A: CatalogAdapter<Asset = T>,
     {
-        let mut local_entries: BTreeMap<String, (T, PathBuf)> = BTreeMap::new();
+        let mut local_entries = BTreeMap::new();
         let mut skipped = Vec::new();
         for path in files {
-            let yaml = std::fs::read_to_string(path).map_err(|source| CatalogError::ReadFile {
-                path: path.clone(),
-                source,
-            })?;
-            let Some(asset) = adapter.load(path, &yaml, &mut skipped)? else {
-                continue;
-            };
-            if let Some((_, prev)) = local_entries.get(&asset.name) {
-                return Err(adapter.duplicate_name(asset.name, prev.clone(), path.clone()));
+            if let Some(asset) = read_layer_asset(path, adapter, &mut skipped)? {
+                admit_layer_entry(&mut local_entries, adapter, path, asset)?;
             }
-            local_entries.insert(asset.name, (asset.spec, path.clone()));
         }
-        for (name, (spec, path)) in local_entries {
-            if withdrawn_names.contains(&name) {
-                continue;
-            }
-            if self.sources.contains_key(&name) {
-                continue;
-            }
-            self.sources.insert(name.clone(), path);
-            self.entries.insert(name, spec);
-        }
+        self.publish_layer(local_entries, withdrawn_names, |_| true);
         Ok(skipped)
     }
 
@@ -91,7 +74,7 @@ impl<T> LayeredCatalog<T> {
         &mut self,
         dir: &Path,
         adapter: &A,
-        mut include_name: F,
+        include_name: F,
         mut parse_errors: Option<&mut Vec<CatalogError>>,
         withdrawn_names: &BTreeSet<String>,
     ) -> Result<Vec<PathBuf>, CatalogError>
@@ -99,14 +82,10 @@ impl<T> LayeredCatalog<T> {
         A: CatalogAdapter<Asset = T>,
         F: FnMut(&str) -> bool,
     {
-        let mut local_entries: BTreeMap<String, (T, PathBuf)> = BTreeMap::new();
+        let mut local_entries = BTreeMap::new();
         let mut skipped = Vec::new();
         walk_dir(dir, &mut |path| {
-            let yaml = std::fs::read_to_string(path).map_err(|source| CatalogError::ReadFile {
-                path: path.to_path_buf(),
-                source,
-            })?;
-            let asset = match adapter.load(path, &yaml, &mut skipped) {
+            let asset = match read_layer_asset(path, adapter, &mut skipped) {
                 Ok(asset) => asset,
                 Err(error @ CatalogError::Parse { .. }) => {
                     if let Some(errors) = parse_errors.as_deref_mut() {
@@ -117,16 +96,24 @@ impl<T> LayeredCatalog<T> {
                 }
                 Err(error) => return Err(error),
             };
-            let Some(asset) = asset else {
-                return Ok(());
-            };
-            if let Some((_, prev)) = local_entries.get(&asset.name) {
-                return Err(adapter.duplicate_name(asset.name, prev.clone(), path.to_path_buf()));
+            if let Some(asset) = asset {
+                admit_layer_entry(&mut local_entries, adapter, path, asset)?;
             }
-            local_entries.insert(asset.name, (asset.spec, path.to_path_buf()));
             Ok(())
         })?;
 
+        self.publish_layer(local_entries, withdrawn_names, include_name);
+        Ok(skipped)
+    }
+
+    fn publish_layer<F>(
+        &mut self,
+        local_entries: BTreeMap<String, (T, PathBuf)>,
+        withdrawn_names: &BTreeSet<String>,
+        mut include_name: F,
+    ) where
+        F: FnMut(&str) -> bool,
+    {
         for (name, (spec, path)) in local_entries {
             if withdrawn_names.contains(&name) {
                 continue;
@@ -140,8 +127,6 @@ impl<T> LayeredCatalog<T> {
             self.sources.insert(name.clone(), path);
             self.entries.insert(name, spec);
         }
-
-        Ok(skipped)
     }
 }
 
@@ -189,5 +174,30 @@ pub(super) fn walk_dir(
             cb(&path)?;
         }
     }
+    Ok(())
+}
+
+fn read_layer_asset<A: CatalogAdapter>(
+    path: &Path,
+    adapter: &A,
+    skipped: &mut Vec<PathBuf>,
+) -> Result<Option<LoadedCatalogAsset<A::Asset>>, CatalogError> {
+    let yaml = std::fs::read_to_string(path).map_err(|source| CatalogError::ReadFile {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    adapter.load(path, &yaml, skipped)
+}
+
+fn admit_layer_entry<A: CatalogAdapter>(
+    local_entries: &mut BTreeMap<String, (A::Asset, PathBuf)>,
+    adapter: &A,
+    path: &Path,
+    asset: LoadedCatalogAsset<A::Asset>,
+) -> Result<(), CatalogError> {
+    if let Some((_, prev)) = local_entries.get(&asset.name) {
+        return Err(adapter.duplicate_name(asset.name, prev.clone(), path.to_path_buf()));
+    }
+    local_entries.insert(asset.name, (asset.spec, path.to_path_buf()));
     Ok(())
 }
