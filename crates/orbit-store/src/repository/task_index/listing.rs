@@ -29,7 +29,7 @@ use crate::contract::{
 const TERMINAL_STATUSES: [TaskStatus; 3] =
     [TaskStatus::Done, TaskStatus::Archived, TaskStatus::Rejected];
 
-const ID_CHUNK: usize = 500;
+pub(crate) const ID_CHUNK: usize = 500;
 
 impl TaskRegistryStore {
     /// Every index row of a workspace with listing and defect projection

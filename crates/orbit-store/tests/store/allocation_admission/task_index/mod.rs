@@ -630,6 +630,258 @@ fn coordinated_listing_reads_a_stale_row_from_its_bundle_without_scanning_the_wo
     );
 }
 
+/// ORB-31855: when dependency targets have unrepaired stale bundle envelopes
+/// (observational listings or read-only registries that cannot repair SQLite),
+/// `query_task_rows`, `query_task_row_pages`, and `observe_task_rows` overlay
+/// those stale envelope statuses onto `page.status_by_id` before evaluating
+/// `--ready` predicates and still apply `satisfy_completed_archived_dependencies`
+/// when an override status is `archived`.
+#[test]
+fn listing_overlays_unrepaired_stale_dependency_statuses_including_archived_satisfaction() {
+    const CLOSED: usize = 200;
+    if !allocation_admission_isolated(
+        "task_index::listing_overlays_unrepaired_stale_dependency_statuses_including_archived_satisfaction",
+    ) {
+        return;
+    }
+    let root = TempDir::new().unwrap();
+    let owner = Coordinated::open(root.path());
+    for index in 0..CLOSED {
+        owner.create_task_with_status(
+            &format!("Closed {index}"),
+            &["src/lib.rs"],
+            TaskStatus::Done,
+            None,
+        );
+    }
+
+    let create_dep_task = |title: &str, deps: Vec<String>| {
+        owner
+            .task_store()
+            .create_task(TaskCreateParams {
+                dependencies: deps,
+                status: TaskStatus::Backlog,
+                ..task_params(title, &["src/dep.rs"])
+            })
+            .expect("create task")
+    };
+    let commit_status = |task_id: &str, from: TaskStatus, to: TaskStatus| {
+        owner
+            .backends
+            .commit_boundary
+            .commit_task_transition(&orbit_store::contract::TaskCoordinationCommitParams {
+                task_id: task_id.to_string(),
+                actor: "codex".into(),
+                expected_status: vec![from],
+                status: Some(to),
+                ..orbit_store::contract::TaskCoordinationCommitParams::default()
+            })
+            .expect("commit transition");
+    };
+
+    // 1. Stale `done` target whose SQLite row still says `in-progress`.
+    let b_done = create_dep_task("B done", Vec::new());
+    commit_status(&b_done.id, TaskStatus::Backlog, TaskStatus::InProgress);
+    commit_status(&b_done.id, TaskStatus::InProgress, TaskStatus::Done);
+    let a_done = create_dep_task("A blocked by B done", vec![b_done.id.clone()]);
+
+    // 2. Stale `archived` target that completed `done` before archiving,
+    //    whose SQLite row still says `in-progress`.
+    let b_arch_done = create_dep_task("B archived after done", Vec::new());
+    commit_status(&b_arch_done.id, TaskStatus::Backlog, TaskStatus::InProgress);
+    commit_status(&b_arch_done.id, TaskStatus::InProgress, TaskStatus::Done);
+    commit_status(&b_arch_done.id, TaskStatus::Done, TaskStatus::Archived);
+    let a_arch_done = create_dep_task(
+        "A blocked by B archived after done",
+        vec![b_arch_done.id.clone()],
+    );
+
+    // 3. Stale `archived` target that never reached `done`, whose SQLite row
+    //    falsely says `done`.
+    let b_arch_backlog = create_dep_task("B archived from backlog", Vec::new());
+    commit_status(
+        &b_arch_backlog.id,
+        TaskStatus::Backlog,
+        TaskStatus::Archived,
+    );
+    let a_arch_backlog = create_dep_task(
+        "A blocked by B archived from backlog",
+        vec![b_arch_backlog.id.clone()],
+    );
+
+    let backlog_filter = TaskListFilter {
+        statuses: Some(vec![TaskStatus::Backlog]),
+        ..TaskListFilter::default()
+    };
+    let read_only = observer(root.path());
+    // Warm index stamps before tampering SQLite.
+    read_only
+        .task
+        .observe_task_rows(&backlog_filter, 50, None, TaskListHydration::EnvelopeOnly)
+        .unwrap();
+
+    let sql = rusqlite::Connection::open(task_registry_path(root.path())).unwrap();
+    sql.execute(
+        "UPDATE task_bundle_index SET status = 'in-progress' WHERE task_id = ?1",
+        [&b_done.id],
+    )
+    .unwrap();
+    sql.execute(
+        "UPDATE task_bundle_index SET status = 'in-progress' WHERE task_id = ?1",
+        [&b_arch_done.id],
+    )
+    .unwrap();
+    sql.execute(
+        "UPDATE task_bundle_index SET status = 'done' WHERE task_id = ?1",
+        [&b_arch_backlog.id],
+    )
+    .unwrap();
+
+    let ready_residual =
+        |task: &orbit_types::task::Task,
+         statuses: &std::collections::BTreeMap<String, TaskStatus>| {
+            let reference_index =
+                orbit_types::task::TaskReferenceIndex::from_status_index(statuses);
+            orbit_types::task::task_dependencies_ready_with_index(task, statuses, &reference_index)
+        };
+    let bundle_reads = |op: &dyn Fn() -> orbit_store::contract::TaskPage| {
+        let before = orbit_store::test_support::listing_bundle_reads();
+        let page = op();
+        (
+            page,
+            orbit_store::test_support::listing_bundle_reads() - before,
+        )
+    };
+
+    for hydration in [TaskListHydration::EnvelopeOnly, TaskListHydration::Full] {
+        // 3 stale bundles + at most 3 backlog bundles when Full, never all 200+ tasks.
+        let max_reads = match hydration {
+            TaskListHydration::EnvelopeOnly => 3,
+            TaskListHydration::Full => 6,
+        };
+        let pages = [
+            bundle_reads(&|| {
+                read_only
+                    .task
+                    .observe_task_rows(&backlog_filter, 50, Some(&ready_residual), hydration)
+                    .unwrap()
+            }),
+            bundle_reads(&|| {
+                read_only
+                    .task
+                    .query_task_rows(&backlog_filter, 50, Some(&ready_residual), hydration)
+                    .unwrap()
+            }),
+            bundle_reads(&|| {
+                read_only
+                    .task
+                    .query_task_row_pages(
+                        &[(backlog_filter.clone(), 50)],
+                        Some(&ready_residual),
+                        hydration,
+                    )
+                    .unwrap()
+                    .pop()
+                    .unwrap()
+            }),
+        ];
+        for (page, reads) in pages {
+            assert!(
+                reads <= max_reads,
+                "stale overlay must not scan all {} tasks (got {reads} reads)",
+                CLOSED + 6
+            );
+            assert_eq!(page.status_by_id.get(&b_done.id), Some(&TaskStatus::Done));
+            assert_eq!(
+                page.status_by_id.get(&b_arch_done.id),
+                Some(&TaskStatus::Done),
+                "archived override that completed `done` first must satisfy dependencies"
+            );
+            assert_eq!(
+                page.status_by_id.get(&b_arch_backlog.id),
+                Some(&TaskStatus::Archived),
+                "archived override that never completed `done` must stay archived"
+            );
+            let ready_ids = page
+                .items
+                .iter()
+                .map(|row| row.task.id.as_str())
+                .collect::<Vec<_>>();
+            assert!(ready_ids.contains(&a_done.id.as_str()));
+            assert!(ready_ids.contains(&a_arch_done.id.as_str()));
+            assert!(!ready_ids.contains(&a_arch_backlog.id.as_str()));
+            assert_eq!(page.total, 2);
+        }
+    }
+
+    // Read-only paths left SQLite untouched.
+    assert_eq!(
+        sql.query_row(
+            "SELECT status FROM task_bundle_index WHERE task_id = ?1",
+            [&b_done.id],
+            |row| row.get::<_, String>(0)
+        )
+        .unwrap(),
+        "in-progress"
+    );
+
+    // Incomplete index (usable == None) on read-only paths also overlays
+    // scanned bundle envelopes onto status_by_id without SQLite repair.
+    sql.execute(
+        "DELETE FROM task_bundle_index WHERE task_id = ?1",
+        [&b_done.id],
+    )
+    .unwrap();
+    for page in [
+        read_only
+            .task
+            .observe_task_rows(
+                &backlog_filter,
+                50,
+                Some(&ready_residual),
+                TaskListHydration::EnvelopeOnly,
+            )
+            .unwrap(),
+        read_only
+            .task
+            .query_task_rows(
+                &backlog_filter,
+                50,
+                Some(&ready_residual),
+                TaskListHydration::EnvelopeOnly,
+            )
+            .unwrap(),
+        read_only
+            .task
+            .query_task_row_pages(
+                &[(backlog_filter.clone(), 50)],
+                Some(&ready_residual),
+                TaskListHydration::EnvelopeOnly,
+            )
+            .unwrap()
+            .pop()
+            .unwrap(),
+    ] {
+        assert_eq!(page.status_by_id.get(&b_done.id), Some(&TaskStatus::Done));
+        assert_eq!(
+            page.status_by_id.get(&b_arch_done.id),
+            Some(&TaskStatus::Done)
+        );
+        assert_eq!(
+            page.status_by_id.get(&b_arch_backlog.id),
+            Some(&TaskStatus::Archived)
+        );
+        let ready_ids = page
+            .items
+            .iter()
+            .map(|row| row.task.id.as_str())
+            .collect::<Vec<_>>();
+        assert!(ready_ids.contains(&a_done.id.as_str()));
+        assert!(ready_ids.contains(&a_arch_done.id.as_str()));
+        assert!(!ready_ids.contains(&a_arch_backlog.id.as_str()));
+    }
+}
+
 /// A restored envelope can move a child without changing scalar metadata.
 /// Both observation and repair must find it before narrowing by parent.
 #[test]
