@@ -6,14 +6,14 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 use super::super::git::{fetch_remote_base, git_command_success};
-use super::super::pr::diagnostics;
-use super::super::pr::{PrMergeState, classify_pr_state, read_pr_status};
 use super::observe::{adopt_base_update, observe_candidate, pin_for, resolve_landing_ref};
 use super::record::{complete, describe, record, stop, stop_pr};
 use super::run::LandingPass;
 use crate::context::{
     HandoffLandingStep, HostEnvironment, ReviewGate, RuntimeHostProcessEnvironment,
 };
+use crate::executor::automation::vcs::pr_answers::answers::read_pr_status;
+use crate::executor::automation::vcs::pr_answers::{PrMergeState, classify_pr_state, diagnostics};
 
 /// The owner's view of the landing branch, refreshed once per attempt.
 ///

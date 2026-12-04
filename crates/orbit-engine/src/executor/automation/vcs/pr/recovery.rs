@@ -3,11 +3,11 @@
 use serde_json::{Value, json};
 use std::path::Path;
 
-use super::answers::{CheckState, read_required_checks};
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment};
 use crate::executor::automation::vcs::checks::{
     HeadCheckEvidence, HeadCheckRead, head_check_evidence,
 };
+use crate::executor::automation::vcs::pr_answers::answers::{CheckState, read_required_checks};
 
 /// Whether current checks authorize a complete recovery diagnosis.
 pub(crate) enum CompletionRecoveryChecks {

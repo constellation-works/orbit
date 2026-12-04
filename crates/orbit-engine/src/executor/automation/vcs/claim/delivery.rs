@@ -3,9 +3,9 @@ use orbit_types::workflow::handoff::HandoffDelivery;
 use serde_json::Value;
 use std::path::Path;
 
-use super::super::git::git_output;
 use super::input::refused;
 use crate::context::ClaimExecutionContext;
+use crate::executor::automation::vcs::git::{git_output, slug};
 
 /// The delivery this claim's ship mode produces. `pr` needs the number the
 /// run's own `pr_open` step observed; `local` publishes nothing.
@@ -78,14 +78,4 @@ pub(super) fn repository(
     .ok()
     .and_then(|url| slug(&url))
     .unwrap_or_else(|| fallback.to_string())
-}
-
-pub(in crate::executor::automation::vcs) fn slug(remote_url: &str) -> Option<String> {
-    let trimmed = remote_url.trim().trim_end_matches('/');
-    let trimmed = trimmed.strip_suffix(".git").unwrap_or(trimmed);
-    let tail = trimmed.rsplit_once(':').map_or(trimmed, |(_, tail)| tail);
-    let mut segments = tail.rsplitn(3, '/');
-    let name = segments.next()?;
-    let owner = segments.next()?;
-    (!name.is_empty() && !owner.is_empty()).then(|| format!("{owner}/{name}"))
 }

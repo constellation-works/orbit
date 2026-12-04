@@ -7,11 +7,14 @@ use serde_json::{Value, json};
 use super::super::git::{fetch_remote_base, git_output};
 use super::super::operations::{self, CiCommitJobsAnswer, CiJobConclusion, CiJobStatus};
 use super::super::pr::{
-    BlockedCheckWait, OwedHostedChecks, PrMergeState, ReviewDecision, UnreportedChecks,
-    checked_pr_state, classify_pr_state, owed_hosted_checks, read_pr_status,
-    read_required_checks_observed, resolve_permitted_merge,
+    BlockedCheckWait, OwedHostedChecks, UnreportedChecks, checked_pr_state, owed_hosted_checks,
+    resolve_permitted_merge,
 };
 use crate::context::{HandoffLandingContext, HostEnvironment, RuntimeHostProcessEnvironment};
+use crate::executor::automation::vcs::pr_answers::answers::{
+    ReviewDecision, read_pr_status, read_required_checks_observed,
+};
+use crate::executor::automation::vcs::pr_answers::{PrMergeState, classify_pr_state};
 
 /// Observe whether a stopped waiting gate has cleared without mutating the
 /// forge or candidate. This grants only a new attempt: normal landing rechecks

@@ -28,8 +28,8 @@ use serde_json::json;
 use std::path::Path;
 
 use super::super::super::operations;
-use super::super::answers::PullRequestStatus;
 use crate::context::{HostEnvironment, RunLifecycle, TaskAutomationUpdate};
+use crate::executor::automation::vcs::pr_answers::answers::PullRequestStatus;
 
 /// How long a published head may report no run of any required check
 /// before completion re-requests its checks.

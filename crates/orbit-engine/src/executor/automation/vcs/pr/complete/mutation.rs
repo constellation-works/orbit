@@ -12,10 +12,10 @@ use super::super::super::super::input::input_string_field;
 use super::super::super::commit::squash_merge_fields;
 use super::super::super::handoff::load_handoff_context;
 use super::super::super::operations;
-use super::super::answers::ReviewedMergeOutcome;
 use super::super::merge::{MergeStrategy, PermittedMerge, resolve_permitted_merge};
 use super::merge_quota::record_unsent_merge;
 use crate::context::{HostEnvironment, RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::executor::automation::vcs::pr_answers::answers::ReviewedMergeOutcome;
 
 /// What completion's durable task history allows a failed read to become.
 enum CompletionHistory {

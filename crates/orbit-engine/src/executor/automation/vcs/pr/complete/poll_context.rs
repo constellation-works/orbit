@@ -10,10 +10,10 @@ use super::poll_state::{DriveScope, MergeState, RedBaseStep, WaitBudget};
 use crate::context::{HostEnvironment, RunLifecycle, RuntimeHostProcessEnvironment};
 use crate::executor::automation::input::input_string_field;
 use crate::executor::automation::vcs::checks::DeferredLogRead;
-use crate::executor::automation::vcs::pr::answers::PullRequestStatus;
 use crate::executor::automation::vcs::pr::auto_fix::{
     self, AutoFix, defer_throttled_read, red_base_wait, stopped,
 };
+use crate::executor::automation::vcs::pr_answers::answers::PullRequestStatus;
 use crate::executor::automation::vcs::remote_probe::fixed_wait as sleep;
 
 /// The drive scope and budget of one poll, with whether its reads follow a
@@ -115,7 +115,7 @@ impl<'r, 'a, H: ?Sized> PollContext<'r, 'a, H> {
         };
         if record.landed_base.is_none()
             && let Some(base) = input_string_field(scope.input, "base")
-            && let Ok((_, branch, tip)) =
+            && let Ok(crate::executor::automation::vcs::freshness::PrBase { branch, tip, .. }) =
                 auto_fix::resolve_base(scope.host, scope.workspace(), scope.input, &base, None)
         {
             record.landed_base = Some(tip);

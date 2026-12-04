@@ -8,9 +8,9 @@ use orbit_types::workflow::{PR_BASE_INHERITED_REFRESH_CAUSE, pr_base_update_rese
 use super::poll_state::{DriveScope, RefreshState};
 use crate::context::{RunLifecycle, RuntimeHostProcessEnvironment};
 use crate::executor::automation::vcs::checks::verify_refreshed_head_from_base;
-use crate::executor::automation::vcs::pr::answers::PullRequestStatus;
 use crate::executor::automation::vcs::pr::auto_fix::AutoFix;
-use crate::executor::automation::vcs::pr::delivery::DeliveryPin;
+use crate::executor::automation::vcs::pr_answers::DeliveryPin;
+use crate::executor::automation::vcs::pr_answers::answers::PullRequestStatus;
 
 /// Pin a moved head as the candidate when it is this pull request's
 /// reserved base-inherited refresh of the pinned candidate and

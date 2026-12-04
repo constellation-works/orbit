@@ -3,14 +3,13 @@ use orbit_types::workflow::automation::SourceRevision;
 use orbit_types::workflow::handoff::{AcceptedHandoff, HandoffCandidate, HandoffDelivery};
 use std::path::Path;
 
-use super::super::git::{git_output, git_success};
 use super::super::pr_answers::{
     DeliveryPin, PrMergeState, PullRequestStatus, classify_pr_state, read_pr_status,
 };
 use super::super::review_gate::revision;
 use super::input::refused;
-use super::slug;
 use crate::context::{HostEnvironment, RuntimeHostProcessEnvironment};
+use crate::executor::automation::vcs::git::{git_output, git_success, slug};
 
 /// Resolve one accepted revision in the *owner's* checkout, fetching it first
 /// when the object only exists on the remote [ORB-12500].

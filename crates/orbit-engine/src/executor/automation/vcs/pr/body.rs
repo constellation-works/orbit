@@ -7,12 +7,14 @@ use orbit_types::workflow::{
 use std::collections::BTreeMap;
 
 use super::super::attribution::orchestration_trailer;
-use super::super::conventions::{TaskValues, render_freshness_list};
 use super::super::forge_text;
 use super::super::freshness::BranchFreshness;
 use super::screenshots::Screenshots;
-use super::{meaningful_execution_summary, render_acceptance_criteria, task_url};
 use crate::context::PrConfig;
+use crate::executor::automation::vcs::conventions::{
+    TaskValues, meaningful_execution_summary, render_acceptance_criteria, render_freshness_list,
+    task_url,
+};
 
 pub(super) const GITHUB_PR_BODY_BYTE_LIMIT: usize = 65_536;
 

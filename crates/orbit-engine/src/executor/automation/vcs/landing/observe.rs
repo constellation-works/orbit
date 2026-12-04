@@ -7,11 +7,12 @@ use std::path::Path;
 
 use super::super::checks::verify_published_base_update;
 use super::super::git::{fetch_remote_base, git_command_success, git_output};
-use super::super::pr::{DeliveryPin, PullRequestStatus};
 use super::intent::LandingView;
 use super::record::stop;
 use super::run::LandingPass;
 use crate::context::{HandoffLandingContext, ReviewGate, RuntimeHostProcessEnvironment};
+use crate::executor::automation::vcs::pr_answers::DeliveryPin;
+use crate::executor::automation::vcs::pr_answers::answers::PullRequestStatus;
 
 /// Observe the candidate, recording a durable stop when it cannot be confirmed.
 ///

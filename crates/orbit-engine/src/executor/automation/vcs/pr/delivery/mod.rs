@@ -19,12 +19,7 @@
 
 mod state;
 
-// Compatibility shim: the pin and merge-state classifier live in
-// `vcs::pr_answers`. Retire this re-export once callers import that module
-// directly (follow-up).
-pub(in crate::executor::automation::vcs) use super::super::pr_answers::{
-    DeliveryEvidence, DeliveryPin, PrMergeState, classify_pr_state,
-};
+pub(in crate::executor::automation::vcs::pr) use state::UNSETTLED_BLOCKED_POLLS;
 pub(in crate::executor::automation::vcs) use state::{
     BlockedCheckWait, OwedHostedChecks, UnreportedChecks, checked_pr_state, owed_hosted_checks,
 };

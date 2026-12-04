@@ -12,17 +12,21 @@ use super::super::super::base::refresh::RefreshStep;
 use super::super::super::checks::{CheckRecovery, failed_checks};
 use super::super::super::completion_hold::pull_request_changed_paths;
 use super::super::super::git::{fetch_remote_base, git_command_success};
-use super::super::super::pr::diagnostics;
-use super::super::super::pr::{
-    DeliveryPin, OwedHostedChecks, PrMergeState, PullRequestStatus, UnreportedChecks,
-    classify_pr_state, owed_hosted_checks, read_pr_status, read_pr_status_before,
-};
 use super::super::super::remote_probe::fixed_wait as sleep;
 use super::super::intent::LandingView;
 use super::super::observe::{adopt_base_update, pin_for};
 use super::super::record::{completion_hold_stop, describe, hold_pr, stop_pr};
 use super::super::run::{LandingBudget, LandingPass};
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::executor::automation::vcs::pr::{
+    OwedHostedChecks, UnreportedChecks, owed_hosted_checks,
+};
+use crate::executor::automation::vcs::pr_answers::answers::{
+    PullRequestStatus, read_pr_status, read_pr_status_before,
+};
+use crate::executor::automation::vcs::pr_answers::{
+    DeliveryPin, PrMergeState, classify_pr_state, diagnostics,
+};
 
 /// What a landing phase tells the poll loop to do next. Errors stay `Err`.
 pub(super) enum Step {

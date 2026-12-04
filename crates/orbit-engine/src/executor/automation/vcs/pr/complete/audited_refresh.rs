@@ -8,8 +8,8 @@ use super::poll_state::{DriveScope, RefreshState};
 use crate::context::{ReviewGate, RuntimeHostProcessEnvironment};
 use crate::executor::automation::vcs::checks::verify_refreshed_head_from_base;
 use crate::executor::automation::vcs::git::git_output;
-use crate::executor::automation::vcs::pr::answers::PullRequestStatus;
-use crate::executor::automation::vcs::pr::delivery::DeliveryPin;
+use crate::executor::automation::vcs::pr_answers::DeliveryPin;
+use crate::executor::automation::vcs::pr_answers::answers::PullRequestStatus;
 
 /// Accept an out-of-run refresh only when the exact first-parent path
 /// matches successful Orbit refreshes of this task and PR.

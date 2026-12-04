@@ -10,7 +10,6 @@ use std::path::Path;
 
 use super::super::claim::carry_to_durable_ref;
 use super::super::commit::{capture_uncommitted_diff, partial_repair_message};
-use super::super::freshness::{commit_sha, rebase_belongs_to_attempt, rebase_provenance_summary};
 use super::super::git::{BINARY_PATCH_DIFF_ARGS, git_output, git_output_bytes, git_output_paths};
 use super::super::push::push_batch_changes_inner;
 use super::super::resume::ensure_retry_descends_from;
@@ -25,6 +24,10 @@ use crate::context::{
 use crate::executor::automation::input::{
     canonicalize_existing_dir, input_string_field, required_input_string,
 };
+use crate::executor::automation::vcs::freshness::{
+    rebase_belongs_to_attempt, rebase_provenance_summary,
+};
+use crate::executor::automation::vcs::git::commit_sha;
 
 /// The settlement step of the before-landing review.
 const LANDING_SETTLE_STEP: &str = "landing_review_gate_settle";

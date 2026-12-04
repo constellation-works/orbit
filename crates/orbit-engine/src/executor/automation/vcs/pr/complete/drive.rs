@@ -18,8 +18,8 @@ use crate::executor::automation::vcs::completion_hold::CompletionHoldCheck;
 use crate::executor::automation::vcs::pr::auto_fix::{
     AutoFix, LocalRepair, adopt_published_repairs, publish_local_repair, stopped,
 };
-use crate::executor::automation::vcs::pr::delivery::{DeliveryEvidence, DeliveryPin};
 use crate::executor::automation::vcs::pr::head_lag::HeadLag;
+use crate::executor::automation::vcs::pr_answers::{DeliveryEvidence, DeliveryPin};
 
 /// Default budget for waiting out required checks before giving up.
 const DEFAULT_MAX_WAIT_SECONDS: u64 = 3600;

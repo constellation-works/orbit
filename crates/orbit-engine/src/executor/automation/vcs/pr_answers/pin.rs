@@ -1,14 +1,9 @@
 use orbit_common::OrbitError;
 use orbit_types::workflow::DeliveryRefusal;
 use serde_json::{Value, json};
-use std::path::Path;
 
 use super::answers::PullRequestStatus;
 use crate::executor::automation::input::input_string_field;
-use crate::executor::automation::vcs::freshness::{branch_freshness_against_ref, commit_sha};
-use crate::executor::automation::vcs::git::{
-    base_sync_mode_from_input, resolve_worktree_start_point,
-};
 
 /// The candidate identity a completion-authorized run is allowed to deliver.
 ///
@@ -168,57 +163,6 @@ impl DeliveryPin {
             base_ref: status.base_branch.clone(),
             head_sha: status.head_sha.clone(),
             merge_commit,
-        })
-    }
-
-    /// Report measured local ancestry beside a blocked completion.
-    ///
-    /// Local candidate/base ancestry alone does not establish which merge
-    /// commit CI tested: a branch can stay behind while CI tests a merge
-    /// with the current base, and checks can be rerun. Without CI run or
-    /// tested merge-commit provenance, this note states only the measured
-    /// ancestry and that uncertainty. The answer is best effort: it needs a
-    /// readable local checkout, and a refusal is never withheld because the
-    /// diagnosis was unavailable.
-    pub(in crate::executor::automation::vcs) fn base_advance_note(
-        &self,
-        process_env: &orbit_common::Env,
-        input: &Value,
-        workspace_path: &str,
-    ) -> Option<String> {
-        let (candidate_sha, base) = (self.candidate_sha.as_deref()?, self.base.as_deref()?);
-        let workspace = Path::new(workspace_path);
-        let base_ref = resolve_worktree_start_point(
-            process_env,
-            workspace,
-            base,
-            base_sync_mode_from_input(input).ok()?,
-        )
-        .ok()?;
-        let base_sha = commit_sha(process_env, workspace, &base_ref).ok()?;
-        let freshness = branch_freshness_against_ref(
-            process_env,
-            workspace,
-            candidate_sha,
-            &base_ref,
-            &base_sha,
-        )
-        .ok()?;
-
-        Some(if freshness.commits_behind == 0 {
-            format!(
-                " The published candidate {candidate_sha} is current with base '{base}' \
-                 ({base_sha}) as measured locally; no CI run or tested merge-commit \
-                 provenance was read, so this alone does not establish which merge CI tested."
-            )
-        } else {
-            format!(
-                " The published candidate {candidate_sha} is {} commits behind base '{base}' \
-                 ({base_sha}) as measured locally; no CI run or tested merge-commit \
-                 provenance was read, so this alone does not establish that red required \
-                 checks ran against a stale merge ref.",
-                freshness.commits_behind
-            )
         })
     }
 }

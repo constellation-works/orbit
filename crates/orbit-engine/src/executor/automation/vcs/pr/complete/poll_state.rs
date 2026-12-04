@@ -18,11 +18,12 @@ use crate::executor::automation::input::input_string_field;
 use crate::executor::automation::vcs::checks::rerun_diagnostic::CiRerunDiagnostic;
 use crate::executor::automation::vcs::completion_deadline::now_ms;
 use crate::executor::automation::vcs::completion_hold::CompletionHoldCheck;
-use crate::executor::automation::vcs::pr::answers::PullRequestStatus;
 use crate::executor::automation::vcs::pr::auto_fix::{AutoFix, AutoFixPull};
-use crate::executor::automation::vcs::pr::delivery::{DeliveryPin, PrMergeState, UnreportedChecks};
+use crate::executor::automation::vcs::pr::delivery::UnreportedChecks;
 use crate::executor::automation::vcs::pr::head_lag::HeadLag;
 use crate::executor::automation::vcs::pr::merge::PermittedMerge;
+use crate::executor::automation::vcs::pr_answers::answers::PullRequestStatus;
+use crate::executor::automation::vcs::pr_answers::{DeliveryPin, PrMergeState};
 use crate::executor::automation::vcs::remote_probe::fixed_wait as sleep;
 
 /// Poll state shared by the phases, owned by one driver.
