@@ -447,7 +447,7 @@ pub(crate) fn environment_record(environment: &ValidationEnvironment) -> Value {
         "probe_mode": environment.probe_mode.map(|mode| mode.as_str()),
         "fallback_reason": environment.fallback_reason,
         "config_path": environment.config_path,
-        "path_mode": environment.path_mode.as_str(),
+        "path_mode": "prepend",
         "build_output": {
             "env": environment.build_output_env,
             "directory": environment.build_output_dir,

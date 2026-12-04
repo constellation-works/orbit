@@ -12,8 +12,8 @@
 //! overlays the toolchain variables the owner user's *interactive login shell* exports —
 //! [`LOGIN_SHELL_TOOLCHAIN_VARS`] only, never the rest of the login
 //! environment, so the allowlist model still decides everything else. An
-//! operator can prepend or replace PATH entries and disable the login-shell
-//! probe. Every resolution records which [`ValidationEnvSource`] decided PATH.
+//! operator can prepend PATH entries. Every resolution records which
+//! [`ValidationEnvSource`] decided PATH.
 //! Agent sessions receive the configured entries first
 //! ([`ValidationEnvPolicy::agent_environment`]), so a reviewer's `python3` is
 //! the one validation runs, and every other resolved PATH entry after their
@@ -28,8 +28,6 @@
 //! The probe runs `<shell> -i -l -c "exec /bin/sh -c '<printer>'"`, reading
 //! interactive rc files as well as profiles. Startup failure, nonzero exit,
 //! timeout or a missing marker triggers a fallback to `<shell> -l -c …`.
-//! A policy with [`ValidationEnvPolicy::interactive`] off uses only that
-//! login probe; configured runtimes always try the interactive one first.
 //! Each attempt has a bounded timeout and null stdin. The printer writes a
 //! marker and then one NUL-terminated record per toolchain variable, ignoring
 //! banners and rc output. Successful probes ignore stderr (including bash's
@@ -80,26 +78,6 @@ pub const LOGIN_SHELL_CACHE_TTL: Duration = Duration::from_secs(120);
 /// Precedes the printed records, so profile output before it is ignored.
 const LOGIN_ENV_MARKER: &str = "__ORBIT_VALIDATION_LOGIN_ENV__";
 
-/// The former `workflow.validation_env.shell_probe = "interactive"` default,
-/// fixed when the key was removed [ORB-22808]: required validation resolves
-/// PATH and toolchain locators from the owner's login shell.
-pub const VALIDATION_LOGIN_SHELL: bool = true;
-
-/// The interactive half of the former `workflow.validation_env.shell_probe =
-/// "interactive"` default [ORB-22808]: an interactive login shell is tried
-/// before the login-only fallback.
-pub const VALIDATION_INTERACTIVE_PROBE: bool = true;
-
-/// The former `workflow.validation_env.path_mode` default, fixed when the key
-/// was removed [ORB-22808]: configured PATH entries come before the resolved
-/// PATH.
-pub const VALIDATION_PATH_MODE: ValidationPathMode = ValidationPathMode::Prepend;
-
-/// The former `workflow.validation_env.cargo_incremental` default, fixed when
-/// the key was removed [ORB-22808]: a runner that binds a host validation
-/// target forces `CARGO_INCREMENTAL=0`.
-pub const VALIDATION_CARGO_INCREMENTAL: bool = false;
-
 /// Where the validation PATH came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ValidationEnvSource {
@@ -141,75 +119,23 @@ impl LoginShellMode {
     }
 }
 
-/// How `workflow.validation_env.path` combines with the resolved PATH.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum ValidationPathMode {
-    /// Configured entries come first, then the resolved PATH.
-    #[default]
-    Prepend,
-    /// Configured entries are the whole PATH.
-    Replace,
-}
-
-impl ValidationPathMode {
-    /// Parse the configured spelling (`prepend` or `replace`).
-    pub fn parse(raw: &str) -> Option<Self> {
-        match raw.trim() {
-            "prepend" => Some(Self::Prepend),
-            "replace" => Some(Self::Replace),
-            _ => None,
-        }
-    }
-
-    /// The configured spelling.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Prepend => "prepend",
-            Self::Replace => "replace",
-        }
-    }
-}
-
 /// Operator policy for the validation environment
 /// (`[workflow.validation_env]`).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ValidationEnvPolicy {
-    /// Resolve PATH and toolchain locators from the login shell.
-    pub login_shell: bool,
-    /// Try an interactive login shell before the login-only fallback.
-    pub interactive: bool,
     /// Configured PATH entries; `~/` expands to the environment's `HOME`.
     pub path: Vec<String>,
-    /// How [`Self::path`] combines with the resolved PATH.
-    pub path_mode: ValidationPathMode,
     /// Output variables bound to managed host output by validation runners.
     /// Empty means no output allocation or environment override.
     pub build_output_env: Vec<String>,
-    /// When false ([`VALIDATION_CARGO_INCREMENTAL`]), a runner that binds a
-    /// host validation target forces `CARGO_INCREMENTAL=0`. True leaves
-    /// `CARGO_INCREMENTAL` untouched.
-    pub cargo_incremental: bool,
-}
-
-impl Default for ValidationEnvPolicy {
-    fn default() -> Self {
-        Self {
-            login_shell: VALIDATION_LOGIN_SHELL,
-            interactive: VALIDATION_INTERACTIVE_PROBE,
-            path: Vec::new(),
-            path_mode: VALIDATION_PATH_MODE,
-            build_output_env: Vec::new(),
-            cargo_incremental: VALIDATION_CARGO_INCREMENTAL,
-        }
-    }
 }
 
 impl ValidationEnvPolicy {
     /// `env` with [`Self::path`] ahead of its PATH, so the interpreter and
     /// tools a reviewer or implementer runs are the ones required validation
-    /// runs with [ORB-15204]. The entries are prepended under either
-    /// [`Self::path_mode`], because the rest of PATH still locates the
-    /// provider CLI. The login-shell probe is not applied here: an agent
+    /// runs with [ORB-15204]. The entries are prepended because the rest of
+    /// PATH still locates the provider CLI. The login-shell probe is not
+    /// applied here: an agent
     /// session's dispatch also appends the probed entries through
     /// [`ValidationEnvironment::extend_agent_environment`], and a command
     /// `proc.spawn` runs inside that session inherits them. A provider that
@@ -317,23 +243,9 @@ impl LoginShell {
         env: &orbit_common::Env,
         base: &[(String, String)],
     ) -> Result<LoginShellEnv, String> {
-        self.resolve_with_interactive(env, base, true)
-    }
-
-    /// Probe now, optionally trying interactive startup before login-only.
-    pub(crate) fn resolve_with_interactive(
-        &self,
-        env: &orbit_common::Env,
-        base: &[(String, String)],
-        interactive: bool,
-    ) -> Result<LoginShellEnv, String> {
-        let fallback_reason = if interactive {
-            match self.probe(env, base, LoginShellMode::InteractiveLogin) {
-                Ok(env) => return Ok(env),
-                Err(reason) => Some(reason),
-            }
-        } else {
-            None
+        let fallback_reason = match self.probe(env, base, LoginShellMode::InteractiveLogin) {
+            Ok(env) => return Ok(env),
+            Err(reason) => Some(reason),
         };
         match self.probe(env, base, LoginShellMode::Login) {
             Ok(mut env) => {
@@ -417,24 +329,22 @@ impl LoginShell {
             })
     }
 
-    /// Cached resolution with the configured interactive-startup policy.
+    /// Cached interactive-then-login resolution.
     /// Reused for [`LOGIN_SHELL_CACHE_TTL`] per shell, starting PATH, HOME,
-    /// timeout and interactive policy. Failures and fallback results are cached
-    /// too, costing at most two probes per window.
-    fn resolve_cached_with_interactive(
+    /// and timeout. Failures and fallback results are cached too, costing at
+    /// most two probes per window.
+    fn resolve_cached(
         &self,
         env: &orbit_common::Env,
         base: &[(String, String)],
-        interactive: bool,
     ) -> Result<LoginShellEnv, String> {
         type Cache = Mutex<HashMap<String, (Instant, Result<LoginShellEnv, String>)>>;
         static CACHE: OnceLock<Cache> = OnceLock::new();
         let key = format!(
-            "{}\0{}\0{}\0{}\0{}",
+            "{}\0{}\0{}\0{}",
             self.program.display(),
             lookup(base, env_vars::PATH).unwrap_or_default(),
             lookup(base, env_vars::HOME).unwrap_or_default(),
-            interactive,
             self.timeout.as_nanos()
         );
         let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
@@ -446,7 +356,7 @@ impl LoginShell {
         }
         // The probe runs without the lock held: a slow profile must not
         // serialize every other caller behind it.
-        let result = self.resolve_with_interactive(env, base, interactive);
+        let result = self.resolve(env, base);
         if let Ok(mut entries) = cache.lock() {
             entries.retain(|_, (at, _)| at.elapsed() < LOGIN_SHELL_CACHE_TTL);
             entries.insert(key, (Instant::now(), result.clone()));
@@ -476,18 +386,12 @@ pub struct ValidationEnvironment {
     pub login_shell_enabled: bool,
     /// Expanded `workflow.validation_env.path` entries, when configured.
     pub config_path: Vec<String>,
-    /// How [`Self::config_path`] was applied.
-    pub path_mode: ValidationPathMode,
     /// Workspace-selected variables for managed host output.
     pub build_output_env: Vec<String>,
     /// Managed output directory after the host runner binds it.
     pub build_output_dir: Option<PathBuf>,
     /// Canonical source namespace of the managed output.
     pub build_output_source: Option<PathBuf>,
-    /// Copied from [`ValidationEnvPolicy::cargo_incremental`].
-    /// Host runners read it when they bind output; resolution itself does not
-    /// set `CARGO_INCREMENTAL`.
-    pub cargo_incremental: bool,
 }
 
 impl ValidationEnvironment {
@@ -506,32 +410,29 @@ impl ValidationEnvironment {
             fallback_reason: None,
             login_shell_enabled: false,
             config_path: Vec::new(),
-            path_mode: ValidationPathMode::Prepend,
             build_output_env: Vec::new(),
             build_output_dir: None,
             build_output_source: None,
-            cargo_incremental: false,
         }
     }
 
-    /// Resolve the environment for `policy`, probing `shell` (cached) when
-    /// login-shell resolution is enabled.
+    /// Resolve the environment for `policy`, probing `shell` (cached).
     pub fn resolve(
         env: &orbit_common::Env,
         base: Vec<(String, String)>,
         policy: &ValidationEnvPolicy,
         shell: &LoginShell,
     ) -> Self {
-        let login = policy.login_shell.then(|| {
+        let login = Some(
             shell
-                .resolve_cached_with_interactive(env, &base, policy.interactive)
-                .map(|env| (shell.program(), env))
-        });
+                .resolve_cached(env, &base)
+                .map(|env| (shell.program(), env)),
+        );
         Self::compose(base, policy, login)
     }
 
-    /// Combine `base`, a login-shell probe result (`None` when disabled) and
-    /// the configured PATH entries. The environment defaults
+    /// Combine `base`, the login-shell probe result and configured PATH
+    /// entries. The environment defaults
     /// `PYTHONDONTWRITEBYTECODE` to `1` when unset or empty, and preserves a
     /// nonempty value from `base`.
     pub fn compose(
@@ -546,6 +447,7 @@ impl ValidationEnvironment {
         let mut login_shell_error = None;
         let mut probe_mode = None;
         let mut fallback_reason = None;
+        let login_shell_enabled = login.is_some();
         match login {
             Some(Ok((program, resolved))) => {
                 login_shell = Some(program.to_path_buf());
@@ -567,10 +469,8 @@ impl ValidationEnvironment {
         let config_path = policy.expanded_path(env.get(env_vars::HOME).map(String::as_str));
         if !config_path.is_empty() {
             let configured = config_path.join(":");
-            let path = match (policy.path_mode, env.get(env_vars::PATH)) {
-                (ValidationPathMode::Prepend, Some(resolved)) if !resolved.is_empty() => {
-                    format!("{configured}:{resolved}")
-                }
+            let path = match env.get(env_vars::PATH) {
+                Some(resolved) if !resolved.is_empty() => format!("{configured}:{resolved}"),
                 _ => configured,
             };
             env.insert(env_vars::PATH.to_string(), path);
@@ -587,13 +487,11 @@ impl ValidationEnvironment {
             login_shell_error,
             probe_mode,
             fallback_reason,
-            login_shell_enabled: policy.login_shell,
+            login_shell_enabled,
             config_path,
-            path_mode: policy.path_mode,
             build_output_env: policy.build_output_env.clone(),
             build_output_dir: None,
             build_output_source: None,
-            cargo_incremental: policy.cargo_incremental,
         }
     }
 
