@@ -56,7 +56,7 @@ export function initTaskCreate({ getWorkspaces }) {
   };
   $('open').addEventListener('click', () => {
     const select = $('workspace');
-    const chosen = $('title').value ? select.value : '';
+    const chosen = select.value;
     select.replaceChildren();
     const placeholder = document.createElement('option');
     placeholder.value = ''; placeholder.textContent = 'Select a workspace';
@@ -66,7 +66,8 @@ export function initTaskCreate({ getWorkspaces }) {
       option.value = workspace.id; option.textContent = workspace.name;
       select.append(option);
     }
-    // An aggregate-scope pick survives only with a dismissed, unsent draft.
+    // Escape keeps a dismissed draft's Workspace, whatever Title holds; the
+    // header esc control resets the form first, so it discards the pick.
     select.value = getWorkspace() || chosen;
     feedback('');
     fill(); paint();
