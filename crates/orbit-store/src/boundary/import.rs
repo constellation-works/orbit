@@ -6,7 +6,7 @@ use orbit_types::task::{ORB_TASK_ID_MAX, format_task_id, task_id_prefix};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use super::{local_task_number, log_rollback_failure};
+use super::{local_task_number, log_rollback_failure, rebuild_workspace_task_indexes_from_disk};
 use crate::driver::file::task_bundle::{
     TaskBundleV2, bundle_lock_target, read_bundle_at, replace_bundle_at, write_bundle_at,
     write_bundle_with_artifacts_at,
@@ -402,7 +402,7 @@ pub(crate) fn commit_import(
     };
 
     // Rebuild the whole workspace index from disk (pre-existing + imported).
-    if let Err(err) = rebuild_index_from_disk(registry, &target.workspace_id) {
+    if let Err(err) = rebuild_workspace_task_indexes_from_disk(registry, &target.workspace_id) {
         guard.rollback();
         return Err(err);
     }
@@ -590,19 +590,6 @@ fn preflight_landing_relations(
         envelopes.push(replacement.staged.bundle.envelope.clone());
     }
     registry.reject_unresolved_import_relations(workspace_id, &envelopes, &accepted_ids)
-}
-
-/// Rebuild the target workspace's index rows from the bundles currently on disk.
-fn rebuild_index_from_disk(
-    registry: &TaskRegistryStore,
-    workspace_id: &str,
-) -> Result<(), OrbitError> {
-    let bindings = registry.tasks_for_workspace(workspace_id)?;
-    let mut envelopes = Vec::with_capacity(bindings.len());
-    for binding in bindings {
-        envelopes.push(read_bundle_at(&binding.canonical_path)?.envelope);
-    }
-    registry.replace_workspace_task_indexes(workspace_id, &envelopes)
 }
 
 fn write_id_map(

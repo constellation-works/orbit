@@ -13,6 +13,8 @@ pub(crate) mod v2_bundle;
 
 use orbit_types::task::task_id_prefix;
 
+use crate::driver::file::task_bundle::read_bundle_at;
+use crate::repository::task_index::TaskRegistryStore;
 use crate::repository::task_index::parse_orb_task_number;
 
 pub use coordination::{AdmissionCall, TaskCommitBoundary, TaskCoordination, admission_refusal};
@@ -38,6 +40,19 @@ pub(super) fn local_task_number(task_id: &str, local_prefix: &str) -> Option<u32
     (task_id_prefix(task_id) == Some(local_prefix))
         .then(|| parse_orb_task_number(task_id))
         .flatten()
+}
+
+/// Rebuild every registered task index from fully validated canonical bundles.
+fn rebuild_workspace_task_indexes_from_disk(
+    registry: &TaskRegistryStore,
+    workspace_id: &str,
+) -> Result<(), orbit_common::OrbitError> {
+    let envelopes = registry
+        .tasks_for_workspace(workspace_id)?
+        .into_iter()
+        .map(|binding| read_bundle_at(&binding.canonical_path).map(|bundle| bundle.envelope))
+        .collect::<Result<Vec<_>, _>>()?;
+    registry.replace_workspace_task_indexes(workspace_id, &envelopes)
 }
 
 #[cfg(test)]

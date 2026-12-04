@@ -5,8 +5,7 @@ use orbit_types::task::TaskEnvelopeV2;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::{local_task_number, log_rollback_failure};
-use crate::driver::file::task_bundle::read_bundle_at;
+use super::{local_task_number, log_rollback_failure, rebuild_workspace_task_indexes_from_disk};
 use crate::repository::task_index::TaskRegistryStore;
 
 struct RestoreGuard<'a> {
@@ -114,7 +113,7 @@ pub(crate) fn commit_restore(
     registry.register_task_bundles(workspace_id, &bindings)?;
     guard.registered_ids.extend(restored_ids.iter().cloned());
 
-    rebuild_workspace_index(registry, workspace_id)?;
+    rebuild_workspace_task_indexes_from_disk(registry, workspace_id)?;
 
     let local_prefix = registry.local_task_prefix()?;
     let target_allocator = restored_ids
@@ -136,16 +135,4 @@ pub(crate) fn commit_restore(
 
     guard.commit();
     Ok(())
-}
-
-fn rebuild_workspace_index(
-    registry: &TaskRegistryStore,
-    workspace_id: &str,
-) -> Result<(), OrbitError> {
-    let envelopes = registry
-        .tasks_for_workspace(workspace_id)?
-        .into_iter()
-        .map(|binding| read_bundle_at(&binding.canonical_path).map(|bundle| bundle.envelope))
-        .collect::<Result<Vec<_>, _>>()?;
-    registry.replace_workspace_task_indexes(workspace_id, &envelopes)
 }
