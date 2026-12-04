@@ -80,6 +80,7 @@ impl Scratch {
                     read: vec!["/**".to_string()],
                     modify: vec![format!("{}/**", self.root.join("results").display())],
                 },
+                workspace_write_scope: None,
                 allow_fallback: false,
                 managed_worktree: false,
                 runtime_write_authority: Vec::new(),

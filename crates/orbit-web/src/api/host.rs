@@ -141,6 +141,16 @@ pub(super) async fn list_hosts(
         )?;
         let mut body = to_json(&list)?;
         if let Some(object) = body.as_object_mut() {
+            #[cfg(unix)]
+            if let Some(path) = state.write_socket()
+                && let Some(local) = object
+                    .get_mut("hosts")
+                    .and_then(Value::as_array_mut)
+                    .and_then(|hosts| hosts.iter_mut().find(|row| row["local"] == true))
+                    .and_then(Value::as_object_mut)
+            {
+                local.insert("write_socket".into(), json!(path));
+            }
             object.insert("generation".into(), json!(snapshot.generation));
             object.insert("load_error".into(), json!(pinned.load_error));
             object.insert(

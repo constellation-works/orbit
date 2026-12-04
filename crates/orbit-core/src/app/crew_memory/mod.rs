@@ -10,7 +10,7 @@
 //! inside that entry, and that call runs the flow with the caller's trusted
 //! run binding.
 //!
-//! Tier: composing. Names: task, agent, experiment.
+//! Tier: composing. Names: task, agent.
 
 mod agent;
 
@@ -61,6 +61,13 @@ pub(crate) use validate::{
     GLOBAL_MAX_BYTES, GLOBAL_MAX_FILES, MODEL_SPACE_MAX_BYTES, MODEL_SPACE_MAX_FILES,
     MemoryLintVocabulary, MemoryWriteContext, validate_memory_write,
 };
+
+/// Experiment information needed by crew memory.
+pub(crate) trait CrewMemoryExperimentPort {
+    fn running_memory_experiments(&self) -> Result<Vec<String>, OrbitError>;
+    fn crew_memory_experiment_running(&self) -> bool;
+    fn task_in_memory_arm(&self, task_id: &str) -> Result<bool, OrbitError>;
+}
 
 /// One Markdown file of a memory space.
 #[doc(hidden)]

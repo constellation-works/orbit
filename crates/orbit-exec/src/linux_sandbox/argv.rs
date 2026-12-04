@@ -36,7 +36,7 @@ pub fn compile_linux_bwrap_argv(
         cwd,
         managed_worktree,
     };
-    compile_plan(env, profile, &command, None)
+    compile_plan(env, profile, &command, None, None)
 }
 
 fn compile_plan(
@@ -44,6 +44,7 @@ fn compile_plan(
     profile: &ResolvedFsProfile,
     command: &LinuxBwrapCommand<'_>,
     mask: Option<&LinuxBwrapMask>,
+    scope: Option<&WorkspaceWriteScope>,
 ) -> Result<LinuxBwrapPlan, OrbitError> {
     compile_plan_with_credentials(
         env,
@@ -52,6 +53,7 @@ fn compile_plan(
         mask,
         &host_credential_denies(env),
         host_mounts,
+        scope,
     )
 }
 
@@ -65,6 +67,7 @@ pub(super) fn compile_plan_with_credentials(
     mask: Option<&LinuxBwrapMask>,
     credentials: &[CredentialReadDeny],
     mounts: impl FnOnce() -> Result<Vec<MountEntry>, OrbitError>,
+    scope: Option<&WorkspaceWriteScope>,
 ) -> Result<LinuxBwrapPlan, OrbitError> {
     let LinuxBwrapCommand {
         program,
@@ -73,6 +76,9 @@ pub(super) fn compile_plan_with_credentials(
         managed_worktree,
     } = *command;
     let compiled = CompiledModifyRules::compile(profile)?;
+    if let Some(scope) = scope {
+        validate_workspace_write_prefixes(profile, scope)?;
+    }
     let expanded = expand_each_rule(
         profile
             .modify
@@ -100,7 +106,7 @@ pub(super) fn compile_plan_with_credentials(
     if let Some(cwd) = &cwd {
         append_git_metadata_mounts(&mut out, cwd, &mut mount_sources)?;
     }
-    let writable_roots = positive_mount_roots(profile, &expanded)?;
+    let writable_roots = positive_mount_roots(profile, &expanded, scope)?;
     let mut anchors = BTreeSet::new();
     let mut scratch_anchors = BTreeSet::new();
     for denied in profile
@@ -108,7 +114,7 @@ pub(super) fn compile_plan_with_credentials(
         .iter()
         .filter_map(|rule| rule.strip_prefix('!'))
     {
-        for path in mount_paths_for_rule(denied, false, &expanded)? {
+        for path in mount_paths_for_rule(denied, false, &expanded, None)? {
             for ancestor in path.ancestors().skip(1) {
                 if writable_roots.iter().any(|root| ancestor.starts_with(root)) {
                     anchors.insert(ancestor.to_path_buf());
@@ -136,7 +142,7 @@ pub(super) fn compile_plan_with_credentials(
         if rule.starts_with('!') || is_narrow_reallow(&profile.modify[..index], rule) {
             continue;
         }
-        for path in mount_paths_for_rule(rule, true, &expanded)? {
+        for path in mount_paths_for_rule(rule, true, &expanded, scope)? {
             push_mount(&mut out, "--bind", &path);
         }
     }
@@ -155,7 +161,7 @@ pub(super) fn compile_plan_with_credentials(
 
     for (index, rule) in profile.modify.iter().enumerate() {
         if let Some(denied) = rule.strip_prefix('!') {
-            let paths = mount_paths_for_rule(denied, false, &expanded)?;
+            let paths = mount_paths_for_rule(denied, false, &expanded, None)?;
             // A missing exact/subtree root cannot receive a read-only mount.
             // A direct invocation has no post-run guard to catch its creation.
             if !managed_worktree
@@ -195,7 +201,7 @@ pub(super) fn compile_plan_with_credentials(
             if !compiled.grants_write(&anchor) {
                 continue;
             }
-            let paths = mount_paths_for_rule(rule, false, &expanded)?;
+            let paths = mount_paths_for_rule(rule, false, &expanded, scope)?;
             if paths.is_empty() {
                 dropped_grants.push(UnsatisfiedWriteGrant {
                     rule: rule.clone(),
@@ -210,12 +216,14 @@ pub(super) fn compile_plan_with_credentials(
         }
     }
 
-    if let Some(cwd) = &cwd
+    let _build_source = if let Some(cwd) = &cwd
         && managed_worktree
         && cwd_is_writable_root(cwd, &writable_roots)
     {
-        append_stable_toolchain_mounts(&mut out, cwd)?;
-    }
+        append_stable_toolchain_mounts(&mut out, cwd, &compiled)?
+    } else {
+        None
+    };
     // After every policy mount and alias bind, so none of them can expose a
     // masked location again.
     if let Some(mask) = mask {
@@ -224,6 +232,29 @@ pub(super) fn compile_plan_with_credentials(
     // Include the caller's sentinel binds in the alias check too: a sentinel
     // sourced inside a mandatory mask must never expose its host contents.
     append_credential_masks(&mut out, credentials, mounts)?;
+    // Mask validation inspects pathname binds. Substitute the held cache
+    // directory only after those checks have seen its source and destination.
+    #[cfg(unix)]
+    if let Some(source) = _build_source {
+        for index in 0..out.len().saturating_sub(2) {
+            if out[index + 2] == LINUX_STABLE_BUILD_MOUNT {
+                let option = match out[index].as_str() {
+                    "--bind" => "--bind-fd",
+                    "--ro-bind" => "--ro-bind-fd",
+                    _ => continue,
+                };
+                // Bubblewrap consumes each mount descriptor when it applies
+                // that operation. Overlay replays need their own copies.
+                let opened = source.try_clone().map_err(|error| {
+                    OrbitError::Execution(format!("retain build-cache mount source: {error}"))
+                })?;
+                let opened = prepare_mount_source(Arc::new(opened))?;
+                out[index] = option.to_string();
+                out[index + 1] = opened.as_raw_fd().to_string();
+                mount_sources.push(opened);
+            }
+        }
+    }
     if let Some(cwd) = cwd {
         // Keep the provider agent on the real worktree path. rustc cache-key
         // cwd normalization belongs in scripts/rustc-compiler-cache.sh, which
@@ -270,7 +301,20 @@ pub fn compile_linux_bwrap_argv_with_authority(
     authority: Vec<LinuxBwrapMountAuthority>,
     mask: Option<&LinuxBwrapMask>,
 ) -> Result<LinuxBwrapPlan, OrbitError> {
-    let mut plan = compile_plan(env, profile, command, mask)?;
+    compile_linux_bwrap_scoped_argv(env, profile, command, authority, mask, None)
+}
+
+/// Compile a Bubblewrap plan with workspace policy grants checked separately
+/// from host-owned grants.
+pub fn compile_linux_bwrap_scoped_argv(
+    env: &orbit_common::Env,
+    profile: &ResolvedFsProfile,
+    command: &LinuxBwrapCommand<'_>,
+    authority: Vec<LinuxBwrapMountAuthority>,
+    mask: Option<&LinuxBwrapMask>,
+    scope: Option<&WorkspaceWriteScope>,
+) -> Result<LinuxBwrapPlan, OrbitError> {
+    let mut plan = compile_plan(env, profile, command, mask, scope)?;
     for grant in authority {
         let source = prepare_mount_source(grant.source)?;
         #[cfg(unix)]
@@ -318,6 +362,10 @@ pub fn compile_linux_bwrap_argv_with_authority(
             });
         }
         plan.mount_sources.push(source);
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(scope) = scope {
+        super::mounts::pin_workspace_mounts(&mut plan, scope)?;
     }
     Ok(plan)
 }

@@ -1,7 +1,6 @@
 //! Task creation, updates, comments and mutation responses.
 
-use axum::extract::{Path, State};
-use axum::http::HeaderMap;
+use axum::extract::Path;
 use axum::response::{IntoResponse, Json, Response};
 use orbit_core::Core;
 use orbit_core::app::task::{self, Command, DashboardAction, DashboardWrite, Outcome};
@@ -16,10 +15,10 @@ use std::sync::Arc;
 use super::request::{
     CommentBody, CreateTaskBody, UpdateTaskBody, reject_unsupported_task_body_fields,
 };
-use crate::api::forward::web_write_caller;
 use crate::api::helpers;
+use crate::api::write_caller::WebWriteCaller;
 use crate::api::{bad_request, map_runtime_error, non_empty_string, server_error, validate_id};
-use crate::state::{DashboardState, WsCore};
+use crate::state::WsCore;
 
 /// Actor recorded for a dashboard-authored comment when the request supplies no
 /// usable human identity. The dashboard is a human-operated surface, so this is
@@ -38,8 +37,7 @@ pub(in crate::api) struct WebTaskMutationMeta {
 
 impl WebTaskMutationMeta {
     pub(in crate::api) fn new(
-        state: &DashboardState,
-        headers: &HeaderMap,
+        caller: WebWriteCaller,
         verb: &'static str,
         target_id: Option<String>,
         detail: Value,
@@ -47,7 +45,7 @@ impl WebTaskMutationMeta {
         Self {
             verb,
             target_id,
-            caller: web_write_caller(state, headers),
+            caller: caller.0,
             role: None,
             model: None,
             detail,
@@ -140,8 +138,7 @@ pub(super) async fn task_mutation_response(
 /// `workspace` body key is rejected with a 400 (see
 /// [`CreateTaskBody::workspace`], ORB-00042).
 pub(in crate::api) async fn create_task_action(
-    State(state): State<DashboardState>,
-    headers: HeaderMap,
+    caller: WebWriteCaller,
     WsCore(core): WsCore,
     Json(body): Json<CreateTaskBody>,
 ) -> Response {
@@ -214,13 +211,8 @@ pub(in crate::api) async fn create_task_action(
         creation_decision: None,
         not_before: None,
     };
-    let mut meta = WebTaskMutationMeta::new(
-        &state,
-        &headers,
-        "add",
-        None,
-        json!({ "status": params.status }),
-    );
+    let mut meta =
+        WebTaskMutationMeta::new(caller, "add", None, json!({ "status": params.status }));
     meta.model = model;
     task_mutation_response(
         core,
@@ -247,8 +239,7 @@ pub(in crate::api) async fn create_task_action(
 /// surface, so it carries the same human override the bare CLI does; the agent
 /// tool and MCP surfaces still do not declare the field.
 pub(in crate::api) async fn update_task_action(
-    State(state): State<DashboardState>,
-    headers: HeaderMap,
+    caller: WebWriteCaller,
     WsCore(core): WsCore,
     Path(id): Path<String>,
     Json(body): Json<UpdateTaskBody>,
@@ -344,8 +335,7 @@ pub(in crate::api) async fn update_task_action(
     };
     let id = id.to_string();
     let mut meta = WebTaskMutationMeta::new(
-        &state,
-        &headers,
+        caller,
         "update",
         Some(id.clone()),
         json!({
@@ -381,8 +371,7 @@ pub(in crate::api) async fn update_task_action(
 /// model would be a lie, so the author comes from the request (sanitized by
 /// [`human_comment_author`]) and never from the ambient identity.
 pub(in crate::api) async fn add_task_comment_action(
-    State(state): State<DashboardState>,
-    headers: HeaderMap,
+    caller: WebWriteCaller,
     WsCore(core): WsCore,
     Path(id): Path<String>,
     Json(body): Json<CommentBody>,
@@ -396,8 +385,7 @@ pub(in crate::api) async fn add_task_comment_action(
     };
     let author = human_comment_author(body.author.as_deref());
     let id = id.to_string();
-    let mut meta =
-        WebTaskMutationMeta::new(&state, &headers, "comment", Some(id.clone()), json!({}));
+    let mut meta = WebTaskMutationMeta::new(caller, "comment", Some(id.clone()), json!({}));
     meta.role = Some(author.clone());
     task_mutation_response(
         core,

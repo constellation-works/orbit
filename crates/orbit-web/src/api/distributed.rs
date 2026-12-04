@@ -175,7 +175,7 @@ pub(super) async fn list_claims(
 /// the digest-pinned validation evidence in its own transaction.
 pub(super) async fn approve_handoff_action(
     State(state): State<DashboardState>,
-    headers: axum::http::HeaderMap,
+    write_caller: super::write_caller::WebWriteCaller,
     Query(query): Query<OperationsQuery>,
     WsCore(core): WsCore,
     Path(handoff_id): Path<String>,
@@ -196,7 +196,7 @@ pub(super) async fn approve_handoff_action(
     };
     run_owner_action(
         state,
-        headers,
+        write_caller,
         query,
         core,
         "handoff.approve",
@@ -212,7 +212,7 @@ pub(super) async fn approve_handoff_action(
 /// `POST /api/distributed/handoffs/:id/retry` — normal owner landing only.
 pub(super) async fn retry_handoff_action(
     State(state): State<DashboardState>,
-    headers: axum::http::HeaderMap,
+    write_caller: super::write_caller::WebWriteCaller,
     Query(query): Query<OperationsQuery>,
     WsCore(core): WsCore,
     Path(handoff_id): Path<String>,
@@ -224,7 +224,7 @@ pub(super) async fn retry_handoff_action(
     };
     run_owner_action(
         state,
-        headers,
+        write_caller,
         query,
         core,
         "handoff.retry",
@@ -248,7 +248,7 @@ pub(super) async fn retry_handoff_action(
 /// the work, and it is refused while an external merge intent is unresolved.
 pub(super) async fn revoke_handoff_action(
     State(state): State<DashboardState>,
-    headers: axum::http::HeaderMap,
+    write_caller: super::write_caller::WebWriteCaller,
     Query(query): Query<OperationsQuery>,
     WsCore(core): WsCore,
     Path(handoff_id): Path<String>,
@@ -264,7 +264,7 @@ pub(super) async fn revoke_handoff_action(
     };
     run_owner_action(
         state,
-        headers,
+        write_caller,
         query,
         core,
         "handoff.revoke",
@@ -287,7 +287,7 @@ pub(super) async fn revoke_handoff_action(
 /// them.
 pub(super) async fn recover_claim_action(
     State(state): State<DashboardState>,
-    headers: axum::http::HeaderMap,
+    write_caller: super::write_caller::WebWriteCaller,
     Query(query): Query<OperationsQuery>,
     WsCore(core): WsCore,
     Path(claim_id): Path<String>,
@@ -305,7 +305,7 @@ pub(super) async fn recover_claim_action(
     };
     run_owner_action(
         state,
-        headers,
+        write_caller,
         query,
         core,
         "claim.recover",
@@ -325,7 +325,7 @@ pub(super) async fn recover_claim_action(
 /// action to `app::review::exec` off the async pool, and render its outcome.
 async fn run_owner_action(
     state: DashboardState,
-    headers: axum::http::HeaderMap,
+    write_caller: super::write_caller::WebWriteCaller,
     query: OperationsQuery,
     core: Arc<Core>,
     label: &'static str,
@@ -338,14 +338,13 @@ async fn run_owner_action(
         Err(rejection) => return rejection.into_response(),
     };
     let caller = dashboard_caller(&state, Some(workspace), "");
-    let write_caller = super::forward::web_write_caller(&state, &headers);
     let outcome = blocking(label, move || {
         review::exec(
             &core,
             review::Command::Dashboard(
                 caller,
                 DashboardAction {
-                    write_caller,
+                    write_caller: write_caller.0,
                     write,
                 },
             ),

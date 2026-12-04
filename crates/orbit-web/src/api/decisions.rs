@@ -167,7 +167,7 @@ pub(super) async fn show_decision(Ws(runtime): Ws, Path(id): Path<String>) -> Re
 /// so it takes the operator session a plugin page action does.
 pub(super) async fn answer_decision(
     State(state): State<DashboardState>,
-    headers: axum::http::HeaderMap,
+    caller: super::write_caller::WebWriteCaller,
     Ws(runtime): Ws,
     Path(id): Path<String>,
     Json(body): Json<DecisionAnswerBody>,
@@ -205,8 +205,7 @@ pub(super) async fn answer_decision(
         return authorization_denied(denial);
     }
     let mut meta = super::tasks::WebTaskMutationMeta::new(
-        &state,
-        &headers,
+        caller,
         "decision_answer",
         existing_task_id,
         json!({ "decision_id": id, "answer": answer }),

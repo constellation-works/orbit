@@ -20,6 +20,7 @@ use orbit_types::{
 };
 use serde_json::{Value, json};
 
+use crate::api::write_caller::WebWriteCaller;
 use crate::api::{bad_request, blocking};
 use crate::state::run_read;
 use crate::state::{DashboardState, WsCore, WsEntry};
@@ -66,7 +67,7 @@ fn authorize_creation(state: &DashboardState) -> Result<(), AuthorizationDenial>
 
 pub(in crate::api) async fn create_proposal(
     State(state): State<DashboardState>,
-    headers: axum::http::HeaderMap,
+    caller: WebWriteCaller,
     RawQuery(query): RawQuery,
     body: Result<Json<ProposedTaskInput>, JsonRejection>,
 ) -> Response {
@@ -90,8 +91,7 @@ pub(in crate::api) async fn create_proposal(
     };
     let workspace = workspace.clone();
     let meta = super::writes::WebTaskMutationMeta::new(
-        &state,
-        &headers,
+        caller,
         "create_proposal",
         None,
         json!({ "workspace": workspace }),

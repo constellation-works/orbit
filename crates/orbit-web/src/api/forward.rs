@@ -36,6 +36,8 @@ use tower::ServiceExt;
 use super::audit::AUDIT_NEXT_BEFORE_HEADER;
 use super::host::status_for;
 use super::routines::{action_capability, authorization_denied, authorized_caller};
+#[cfg(unix)]
+use super::write_caller::FORWARDED_SESSION_HEADER;
 use crate::host_tunnels::{ForwardError, HostTarget, Lease, RemoteIdentity};
 use crate::ssh_tunnel::TunnelOrigin;
 use crate::state::DashboardState;
@@ -44,11 +46,6 @@ use crate::state::host_error_code;
 /// Bound on one forwarded request: the response head, and for anything but
 /// an event stream, the whole body. A slow host holds only its own request.
 const UPSTREAM_TIMEOUT: Duration = Duration::from_secs(60);
-
-/// Header carrying the originating dashboard's operator session identifier across
-/// `/api/on/<host>/…` forwards so the owning host records the forwarding
-/// operator session on task history and `task.mutation` audit rows.
-pub(in crate::api) const FORWARDED_WEB_CALLER_HEADER: &str = "x-orbit-web-caller";
 
 /// Request headers passed to the remote. Host and Origin are replaced with the
 /// remote's own loopback authority; cookies and the rest stay here.
@@ -186,33 +183,6 @@ enum Addressed {
     Remote(HostTarget),
 }
 
-/// Resolve the web operator session caller for a dashboard task mutation.
-///
-/// Only an `--operator` server trusts a forwarded caller header (the tunnel
-/// forwarder strips client-supplied headers and stamps its own session id), and
-/// values are bounded to printable identifier characters.
-pub(in crate::api) fn web_write_caller(
-    state: &DashboardState,
-    headers: &axum::http::HeaderMap,
-) -> Option<String> {
-    if state.operator_session()
-        && let Some(forwarded) = headers
-            .get(FORWARDED_WEB_CALLER_HEADER)
-            .and_then(|value| value.to_str().ok())
-            .map(str::trim)
-            .filter(|value| {
-                !value.is_empty()
-                    && value.len() <= 128
-                    && value.bytes().all(|byte| {
-                        byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b':')
-                    })
-            })
-    {
-        return Some(forwarded.to_string());
-    }
-    state.operator_session_id().map(ToOwned::to_owned)
-}
-
 /// `GET|POST|PUT|PATCH|DELETE /api/on/:host/*rest`.
 pub(super) async fn forward(
     State(state): State<DashboardState>,
@@ -274,7 +244,6 @@ pub(super) async fn forward(
         }
     };
     let remote_port = state.host_tunnels().remote_port();
-    let forwarded_caller = state.operator_session_id().map(ToOwned::to_owned);
     let (request, raw_rest) = match &page {
         Some((namespace, page)) => (
             parts_request(),
@@ -282,39 +251,37 @@ pub(super) async fn forward(
         ),
         None => (request, raw_rest),
     };
-    let upstream = match upstream_request(
-        request,
-        &raw_rest,
-        &query,
-        remote_port,
-        forwarded_caller.as_deref(),
-    ) {
+    let upstream = match upstream_request(request, &raw_rest, &query, remote_port) {
         Ok(upstream) => upstream,
         Err(message) => return failure(&target.name, "invalid_input", message),
     };
     let started = tokio::time::Instant::now();
-    let response =
-        match tokio::time::timeout(UPSTREAM_TIMEOUT, send(lease.local_port, upstream)).await {
-            Ok(Ok(response)) => response,
-            Ok(Err(error)) => {
-                return failure(
-                    &target.name,
-                    "unreachable_destination",
-                    format!("the forward to host '{}' failed: {error}", target.name),
-                );
-            }
-            Err(_) => {
-                return failure(
-                    &target.name,
-                    "process_timeout",
-                    format!(
-                        "host '{}' did not answer within {}s",
-                        target.name,
-                        UPSTREAM_TIMEOUT.as_secs()
-                    ),
-                );
-            }
-        };
+    let response = match tokio::time::timeout(
+        UPSTREAM_TIMEOUT,
+        send_forwarded(&state, &target, &lease, upstream, unsafe_method),
+    )
+    .await
+    {
+        Ok(Ok(response)) => response,
+        Ok(Err(error)) => {
+            return failure(
+                &target.name,
+                "unreachable_destination",
+                format!("the forward to host '{}' failed: {error}", target.name),
+            );
+        }
+        Err(_) => {
+            return failure(
+                &target.name,
+                "process_timeout",
+                format!(
+                    "host '{}' did not answer within {}s",
+                    target.name,
+                    UPSTREAM_TIMEOUT.as_secs()
+                ),
+            );
+        }
+    };
     let deadline = started + UPSTREAM_TIMEOUT;
     let closing = state.host_tunnels().closing();
     if let Some((namespace, page)) = page
@@ -446,6 +413,8 @@ pub(super) async fn connection(
             machine_id: String::new(),
             binary_version: local.binary_version,
             protocol_fingerprint: local.protocol_fingerprint,
+            #[cfg(unix)]
+            write_socket: None,
         };
         match addressed {
             Addressed::Local { name, machine_id } => ConnectionState::reached(
@@ -649,7 +618,6 @@ fn upstream_request(
     raw_rest: &str,
     query: &str,
     remote_port: u16,
-    forwarded_caller: Option<&str>,
 ) -> Result<Request, String> {
     let (parts, body) = request.into_parts();
     let authority = format!("localhost:{remote_port}");
@@ -663,12 +631,36 @@ fn upstream_request(
             builder = builder.header(&name, value);
         }
     }
-    if let Some(caller) = forwarded_caller {
-        builder = builder.header(FORWARDED_WEB_CALLER_HEADER, caller);
-    }
     builder
         .body(body)
         .map_err(|error| format!("invalid forwarded request: {error}"))
+}
+
+async fn send_forwarded(
+    state: &DashboardState,
+    target: &HostTarget,
+    lease: &Lease,
+    request: Request,
+    unsafe_method: bool,
+) -> Result<axum::http::Response<hyper::body::Incoming>, String> {
+    #[cfg(unix)]
+    if unsafe_method
+        && let Some(caller) = state.operator_session_id()
+        && let Some((stream, tunnel)) = state.host_tunnels().private_write(target, lease).await?
+    {
+        let mut request = request;
+        request.headers_mut().insert(
+            FORWARDED_SESSION_HEADER,
+            HeaderValue::from_str(caller).map_err(|error| error.to_string())?,
+        );
+        request
+            .headers_mut()
+            .insert(header::CONNECTION, HeaderValue::from_static("close"));
+        return exchange(stream, request, tunnel).await;
+    }
+    #[cfg(not(unix))]
+    let _ = (state, target, unsafe_method);
+    send(lease.local_port, request).await
 }
 
 /// One HTTP/1.1 exchange over a fresh loopback connection to the forward.
@@ -679,10 +671,19 @@ async fn send(
     let stream = tokio::net::TcpStream::connect((Ipv4Addr::LOCALHOST, local_port))
         .await
         .map_err(|error| format!("connect to the local forward: {error}"))?;
+    exchange(stream, request, ()).await
+}
+
+async fn exchange(
+    stream: impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+    request: Request,
+    transport: impl Send + 'static,
+) -> Result<axum::http::Response<hyper::body::Incoming>, String> {
     let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
         .await
         .map_err(|error| format!("HTTP handshake: {error}"))?;
     tokio::spawn(async move {
+        let _transport = transport;
         if let Err(error) = connection.await {
             tracing::debug!(%error, "forwarded host connection closed with an error");
         }
