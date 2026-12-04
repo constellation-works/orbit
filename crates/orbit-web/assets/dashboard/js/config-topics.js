@@ -428,6 +428,7 @@ function drawerNode(payload, context) {
   if (!drawer.visit.isCurrent()) { drawer = null; return null; }
   const session = drawer;
   const row = byKey(payload).get(session.row.key) || session.row;
+  const globalThrottle = session.lockGlobal && row.key.startsWith('workflow.resource_throttle.');
   const panel = el('aside', { class: 'config-drawer dialog-surface dialog-drawer' });
   panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-label', `Edit ${row.key}`);
   panel.addEventListener('keydown', event => {
@@ -443,7 +444,7 @@ function drawerNode(payload, context) {
   const chain = el('div', { class: 'drawer-chain' });
   chain.appendChild(el('div', { text: `built-in: ${display(row.built_in?.value)}` }));
   for (const s of row.shadowed_by || []) chain.appendChild(el('div', { text: `${s.layer}: ${display(s.value)}` }));
-  chain.appendChild(el('div', { text: `effective (${row.source?.layer || row.state}): ${display(row.value)}` }));
+  chain.appendChild(el('div', { text: `${globalThrottle ? 'effective for this workspace' : 'effective'} (${row.source?.layer || row.state}): ${display(row.value)}` }));
   if (row.fallback) chain.appendChild(el('div', { text: `if removed → ${row.fallback.layer}: ${display(row.fallback.value)}` }));
   body.appendChild(chain);
   for (const scope of ['workspace', 'global']) {
@@ -451,10 +452,10 @@ function drawerNode(payload, context) {
     const input = document.createElement('input'); input.type = 'radio'; input.name = 'drawer-scope'; input.value = scope;
     input.checked = session.scope === scope; input.disabled = session.lockGlobal && scope !== 'global';
     input.addEventListener('change', () => { session.scope = scope; context.rerender?.(); });
-    label.append(input, document.createTextNode(scope === 'workspace' ? ' This workspace (.orbit/config.toml)' : ' Every workspace on this machine (~/.orbit/config.toml)'));
+    label.append(input, document.createTextNode(scope === 'workspace' ? ' This workspace (.orbit/config.toml)' : globalThrottle ? ' Global file (~/.orbit/config.toml)' : ' Every workspace on this machine (~/.orbit/config.toml)'));
     body.appendChild(label);
   }
-  if (session.lockGlobal) body.appendChild(el('div', { class: 'config-note', text: 'This key can only be written to the global file.' }));
+  if (session.lockGlobal) body.appendChild(el('div', { class: 'config-note', text: globalThrottle ? 'Machine page edits the global file. A workspace override can still take precedence for that workspace.' : 'This key can only be written to the global file.' }));
   let field;
   if ((row.options || []).length) {
     const options = row.options;
@@ -475,6 +476,10 @@ function drawerNode(payload, context) {
   } else {
     field = el('textarea', { class: 'settings-input' }); field.value = session.text; field.rows = isTableList(row) ? 8 : Array.isArray(row.value) ? 4 : 2;
     field.addEventListener('input', () => { session.text = field.value; const c = panel.querySelector('.drawer-cli'); if (c) c.textContent = cliCmd(row, session.scope, session.text); });
+  }
+  if (globalThrottle) {
+    field.id = 'drawer-global-draft';
+    body.appendChild(el('label', { for: field.id, text: 'Global value to save' }));
   }
   body.appendChild(field);
   body.appendChild(el('div', { class: 'drawer-cli mono', text: cliCmd(row, session.scope, session.text) }));
@@ -499,8 +504,8 @@ function drawerNode(payload, context) {
     save.addEventListener('click', saveWith(init));
     actions.appendChild(save);
   }
-  // A global-only drawer (lockGlobal) has no workspace value to clear, so its
-  // Remove clears the global value; the label names the scope it removes.
+  // A globally locked drawer removes the global value, even when a workspace
+  // override exists; the label names the scope it removes.
   const removeScope = session.lockGlobal ? 'global' : 'workspace';
   const remove = el('button', { class: 'settings-btn ghost', text: `Remove ${removeScope} value` }); remove.type = 'button'; remove.disabled = session.pending;
   remove.addEventListener('click', () => submitDrawerMutation(
@@ -730,7 +735,7 @@ export function renderMachine(body, payload, context, throttleNode) {
     throttleShown.add(`workflow.resource_throttle.${resource}_high_percent`);
     throttleShown.add(`workflow.resource_throttle.${resource}_resume_percent`);
   }
-  const throttleRest = flatten(eff).filter((r) => r.key.startsWith('workflow.resource_throttle.') && !throttleShown.has(r.key));
+  const throttleRest = flatten(payload).filter((r) => r.key.startsWith('workflow.resource_throttle.') && !throttleShown.has(r.key));
   if (throttleRest.length) nodes.push(keySection('Other throttle keys', throttleRest, context, { lockGlobal: true, prefix: 'workflow.resource_throttle.' }));
   nodes.push(keySection('Tasks', ['tasks.id_start'].map((k) => map.get(k)).filter(Boolean), context, { lockGlobal: true }));
   finish(body, eff, context, nodes);
