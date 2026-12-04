@@ -6,9 +6,12 @@ from dataclasses import dataclass
 from decimal import Decimal
 
 
-def compare_mcp_snapshots(before_text, after_text):
-    """Return ordered descriptions of non-additive changes between snapshots."""
-    old, new = mcp_tools(before_text), mcp_tools(after_text)
+class McpSnapshotError(ValueError):
+    """A snapshot is not a readable MCP tool catalog."""
+
+
+def compare_mcp_catalogs(old, new):
+    """Return ordered descriptions of non-additive changes between decoded catalogs."""
     found = []
     for name in sorted(old):
         if name not in new:
@@ -901,10 +904,26 @@ def schema_facts(schema, path, facts):
 
 
 def mcp_tools(text):
+    """Decode a snapshot into `{tool name: schema facts}`.
+
+    `None` is a snapshot absent from its revision and decodes to an empty
+    catalog. Text that is not a tool array, or an object with a `tools` array,
+    raises `McpSnapshotError` instead of decoding to an empty catalog.
+    """
     if text is None:
         return {}
-    data = json.loads(text)
-    tools = data.get("tools", []) if isinstance(data, dict) else data
+    try:
+        data = json.loads(text)
+    except ValueError as error:
+        raise McpSnapshotError(f"not valid JSON: {error}") from error
+    if isinstance(data, dict):
+        if "tools" not in data:
+            raise McpSnapshotError("JSON object has no `tools` member")
+        tools = data["tools"]
+    else:
+        tools = data
+    if not isinstance(tools, list):
+        raise McpSnapshotError("tool catalog is not a JSON array")
     result = {}
     for tool in tools:
         facts = {}
