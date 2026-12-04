@@ -7,16 +7,12 @@
 
 use orbit_common::OrbitError;
 use orbit_types::workflow::{CompletionHoldRule, EvidenceHostOs};
+use orbit_types::workspace::DEFAULT_WORKTREE_RECLAIM_PATTERNS;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
 use crate::context::{AGENT_STALL_MINUTES, GeneratedPath, PrConfig, UnlockedPathValidation};
-
-/// Default reclaim patterns for a host without explicit `[worktree] reclaim`
-/// configuration.
-const DEFAULT_WORKTREE_RECLAIM_PATTERNS: [&str; 3] =
-    ["target", ".orbit/tmp/*-target", ".orbit/tmp/base-wt"];
 
 /// Resolved host and workspace configuration for an engine run.
 ///
@@ -60,7 +56,8 @@ pub struct RunSettings {
     pub orbit_workspace_selector: Option<String>,
     /// Resolved repository root path for the workspace, if the host has one.
     pub repo_root: Option<String>,
-    /// Admitted rebuildable paths for worktree reclamation.
+    /// Admitted rebuildable paths for worktree reclamation; unset configuration
+    /// falls back to [`DEFAULT_WORKTREE_RECLAIM_PATTERNS`].
     pub worktree_reclaim_patterns: Vec<String>,
     /// How long a task must have been parked in `someday` before scheduled
     /// worktree GC may reclaim its run's worktree. `None` keeps parked trees.
@@ -107,7 +104,10 @@ impl Default for RunSettings {
             orbit_registry_root: None,
             orbit_workspace_selector: None,
             repo_root: None,
-            worktree_reclaim_patterns: DEFAULT_WORKTREE_RECLAIM_PATTERNS.map(String::from).to_vec(),
+            worktree_reclaim_patterns: DEFAULT_WORKTREE_RECLAIM_PATTERNS
+                .iter()
+                .map(|pattern| (*pattern).to_string())
+                .collect(),
             worktree_parked_reclaim_after_hours: None,
             data_root: PathBuf::new(),
             actor_model_identity: None,

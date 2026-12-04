@@ -7,6 +7,7 @@ use orbit_types::identity::{
 };
 use orbit_types::workflow::automation::members::MaterialField;
 use orbit_types::workflow::{ConventionTemplate, PrBodyTemplateSource, Provider, TemplateSurface};
+use orbit_types::workspace::DEFAULT_WORKTREE_RECLAIM_PATTERNS;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -127,11 +128,7 @@ fn resolve_relative_path_globs(
 pub(super) fn resolve_reclaim(raw: Option<Vec<String>>) -> Result<Vec<String>, OrbitError> {
     // Cargo output, and the build directories and base checkouts agents leave
     // under run scratch [ORB-15613].
-    resolve_relative_path_globs(
-        raw,
-        "worktree.reclaim",
-        &["target", ".orbit/tmp/*-target", ".orbit/tmp/base-wt"],
-    )
+    resolve_relative_path_globs(raw, "worktree.reclaim", DEFAULT_WORKTREE_RECLAIM_PATTERNS)
 }
 
 /// `workflow.unlocked_context_paths`: unset is Markdown anywhere in the
