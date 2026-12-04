@@ -320,6 +320,13 @@ export function returnTailUnforecastableCount(forecast) {
 export function hasUnsupportedReturnTail(forecast, coverage = {}) {
   if (returnTailUnforecastableCount(forecast) > 0) return true;
   if (num(coverage?.return_tail_unsupported) > 0) return true;
+  return hasIncludedReturnTail(forecast);
+}
+
+/// Whether a task the forecast still schedules (no `unforecastable` reason)
+/// shows an unsupported return tail. Tasks left out of a schedulable subset
+/// never count: their tail explains the exclusion, not missing subset figures.
+function hasIncludedReturnTail(forecast) {
   return num(forecast?.outcomes?.no_return) > 0
     && taskPredictions(forecast).some((row) => !row?.unforecastable && !row?.drain_hold
       && row?.return_support?.tail_unsupported === true
@@ -384,9 +391,12 @@ export function forecastSubsetReason(forecast, coverage = {}) {
   const exclusion = joinPhrases(parts) || "some tasks cannot be scheduled";
   let missing = null;
   if (figures && !subsetHasQuantile(figures.subset)) {
-    missing = hasUnsupportedReturnTail(forecast, coverage)
-      ? "a task that may be blocked outlasts every recorded return wait, so its return cannot be simulated"
-      : "the forecast did not report why";
+    // A cut arrivals simulation clears every figure it drew, so it alone
+    // explains the gap. Otherwise only the included tasks can: an excluded
+    // blocked task's tail says why it is left out, not why the rest has none.
+    if (forecast?.unavailable?.simulation_cut || forecast?.simulation_cut) missing = "the arrivals simulation was cut short";
+    else if (hasIncludedReturnTail(forecast)) missing = "a task that may be blocked outlasts every recorded return wait, so its return cannot be simulated";
+    else missing = "the forecast did not report why";
   }
   const figuresText = missing ? `No figures for the other ${tasks} of ${of} because ${missing}.` : "";
   return {
