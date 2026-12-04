@@ -60,6 +60,16 @@ pub struct ConfigShowRoots {
     pub local_root: PathBuf,
     /// Whether a separate workspace layer exists distinct from global.
     pub has_workspace_layer: bool,
+    /// Whether the global `config.toml` exists on disk.
+    pub global_exists: bool,
+    /// Whether a workspace layer is in force and its `config.toml` exists.
+    pub workspace_exists: bool,
+    /// Whether the workspace file exists and sets policy; a file holding only
+    /// `[plugin_enablement]` is not a policy layer.
+    pub workspace_sets_policy: bool,
+    /// Whether the scoped store's file exists on disk; false for the
+    /// effective view, which has no single store.
+    pub store_exists: bool,
     /// Bound workspace delivery metadata, if registered.
     pub workspace_binding: Option<ConfigShowWorkspaceBinding>,
     /// Persistence location metadata JSON.
@@ -197,11 +207,23 @@ fn open_store_for_scope(core: &Core, scope: ConfigReadScope) -> Result<ConfigSto
 
 fn show_roots(core: &Core, config_path: Option<&Path>) -> ConfigShowRoots {
     let runtime = core.runtime();
+    let global_root = runtime.global_root();
+    let shared_root = runtime.shared_root();
+    let has_workspace_layer = config_roots(core).has_workspace_layer();
+    let workspace_path = shared_root.join("config.toml");
+    let workspace_exists = has_workspace_layer && workspace_path.exists();
+    let global_exists = global_root.join("config.toml").exists();
+    let workspace_sets_policy =
+        workspace_exists && orbit_config::workspace_config_sets_policy(&workspace_path);
     ConfigShowRoots {
-        global_root: runtime.global_root(),
-        shared_root: runtime.shared_root(),
+        global_root,
+        shared_root,
         local_root: runtime.local_root(),
-        has_workspace_layer: config_roots(core).has_workspace_layer(),
+        has_workspace_layer,
+        global_exists,
+        workspace_exists,
+        workspace_sets_policy,
+        store_exists: config_path.is_some_and(Path::exists),
         workspace_binding: runtime.workspace_runtime_binding().map(|binding| {
             ConfigShowWorkspaceBinding {
                 base_branch: binding.base_branch.clone(),

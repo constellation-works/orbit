@@ -73,6 +73,7 @@ mod standing_drain;
 
 mod system;
 
+mod provider_telemetry;
 mod task;
 
 mod worker_containment;
@@ -115,6 +116,7 @@ pub use host::{
     BrowserKit, Host, KitProblem, TaskStorePartition, TaskStorePartitions,
     UnreachableTaskStorePartition,
 };
+pub use provider_telemetry::{ToolTelemetry, ToolTelemetryStatus};
 pub use report::{
     doctor_report_probes, doctor_row_json, misplaced_plugin_enablement_row, run_doctor_report,
 };
@@ -259,8 +261,8 @@ pub enum Outcome {
 /// host facts its row reports.
 pub struct Providers {
     /// The executor definitions, each with the launcher found for its
-    /// `command`.
-    pub executors: Vec<(ExecutorDef, Option<PathBuf>)>,
+    /// `command` and its tool-telemetry classification.
+    pub executors: Vec<(ExecutorDef, Option<PathBuf>, ToolTelemetry)>,
     /// A fresh Bubblewrap probe, when an executor uses `linux-bwrap`.
     pub linux_probe: Option<BwrapProbeOutcome>,
     /// The provider-limit rows, each with the provider it concerns.

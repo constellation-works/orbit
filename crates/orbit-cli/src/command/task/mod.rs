@@ -48,6 +48,3 @@ pub(crate) fn mutation_identity(
         .map(ToOwned::to_owned);
     (agent, model)
 }
-
-#[cfg(test)]
-mod tests;

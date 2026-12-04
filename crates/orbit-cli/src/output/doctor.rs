@@ -6,11 +6,11 @@ use comfy_table::{Cell, ColumnConstraint, ContentArrangement, Table as Grid, Wid
 use orbit_common::OrbitError;
 use orbit_core::app::doctor::{
     AttemptPinCleanup, OrphanTaskStoreRemoval, Outcome, Providers, Repaired,
-    RetiredConfigKeyRepair, WorkspaceDoctorResult, WorkspaceDoctorStatus, doctor_row_json,
+    RetiredConfigKeyRepair, ToolTelemetry, ToolTelemetryStatus, WorkspaceDoctorResult,
+    WorkspaceDoctorStatus, doctor_row_json,
 };
 use orbit_types::policy::DEFAULT_POLICY_NAME;
 use orbit_types::telemetry::incident::DOCTOR_FINDINGS_MESSAGE_PREFIX;
-use orbit_types::workflow::ExecutorDef;
 use serde_json::{Value, json};
 
 use crate::output::common::color::{Domain, Role};
@@ -27,60 +27,24 @@ pub(crate) enum DoctorReportFilter {
     ProblemsOnly,
 }
 
-/// Whether an executor's effective arguments yield tool-call traces.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ToolTelemetryStatus {
-    /// The configured transport carries tool frames Orbit parses.
-    Supported,
-    /// The configured transport is valid for answers and usage but carries no
-    /// tool frames, so no tool calls or first-edit samples can be recorded.
-    Unavailable,
-    /// Orbit does not recognise this configuration as supplying traces.
-    Unknown,
-    /// The executor launches no provider CLI.
-    NotApplicable,
-}
-
-impl ToolTelemetryStatus {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Supported => "supported",
-            Self::Unavailable => "unavailable",
-            Self::Unknown => "unknown",
-            Self::NotApplicable => "not_applicable",
+/// The short text-table label for one executor's tool telemetry.
+fn telemetry_label(telemetry: &ToolTelemetry) -> String {
+    match (telemetry.status, telemetry.output_format.as_deref()) {
+        (ToolTelemetryStatus::NotApplicable, _) => "-".to_string(),
+        (status, Some(format)) if status != ToolTelemetryStatus::Unknown => {
+            format!("{} ({format})", status.as_str())
         }
+        (status, _) => status.as_str().to_string(),
     }
 }
 
-/// The classification of one executor definition.
-struct ToolTelemetry {
-    status: ToolTelemetryStatus,
-    /// The `--output-format` the effective arguments select, when one does.
-    output_format: Option<String>,
-    cause: Option<String>,
-    remediation: Option<String>,
-}
-
-impl ToolTelemetry {
-    /// The short text-table label.
-    fn label(&self) -> String {
-        match (self.status, self.output_format.as_deref()) {
-            (ToolTelemetryStatus::NotApplicable, _) => "-".to_string(),
-            (status, Some(format)) if status != ToolTelemetryStatus::Unknown => {
-                format!("{} ({format})", status.as_str())
-            }
-            (status, _) => status.as_str().to_string(),
-        }
-    }
-
-    fn to_json(&self) -> Value {
-        json!({
-            "status": self.status.as_str(),
-            "output_format": self.output_format,
-            "cause": self.cause,
-            "remediation": self.remediation,
-        })
-    }
+fn telemetry_json(telemetry: &ToolTelemetry) -> Value {
+    json!({
+        "status": telemetry.status.as_str(),
+        "output_format": telemetry.output_format,
+        "cause": telemetry.cause,
+        "remediation": telemetry.remediation,
+    })
 }
 
 /// Full doctor findings block shown only after the terminal table.
@@ -308,7 +272,7 @@ pub(crate) fn providers_payload(providers: Providers) -> Payload {
         Column::new("LAUNCHER").path(),
     ])
     .empty_message("no executors defined");
-    for (def, launcher) in &executors {
+    for (def, launcher, telemetry) in &executors {
         // An executor without a `command` (e.g. `local-shell`) launches no
         // provider CLI, so availability does not apply rather than failing.
         let cli_available = def.command.as_ref().map(|_| launcher.is_some());
@@ -357,9 +321,6 @@ pub(crate) fn providers_payload(providers: Providers) -> Payload {
         ]
         .into_iter()
         .find(|status| limits.iter().any(|row| row.status == *status));
-        // Whether the effective args yield tool-call traces, independent of
-        // whether the binary or sandbox is available.
-        let telemetry = classify_tool_telemetry(def);
         // Only a row the operator can act on gets prose under the table; the
         // rest stay in the TOOLS column and the JSON `tool_telemetry` object.
         if let (Some(cause), Some(remediation)) =
@@ -368,7 +329,7 @@ pub(crate) fn providers_payload(providers: Providers) -> Payload {
             telemetry_notes.push(format!(
                 "{} tool telemetry {}: {cause} {remediation}",
                 def.name,
-                telemetry.label()
+                telemetry_label(telemetry)
             ));
         }
         values.push(json!({
@@ -386,7 +347,7 @@ pub(crate) fn providers_payload(providers: Providers) -> Payload {
             "sandbox_wrapper_path": wrapper.map(|(_, probe)| probe.trusted_path.as_str()),
             "sandbox_wrapper_version": wrapper.and_then(|(_, probe)| probe.version.as_deref()),
             "allow_fallback": def.allow_fallback,
-            "tool_telemetry": telemetry.to_json(),
+            "tool_telemetry": telemetry_json(telemetry),
             "provider_limits": limits
                 .iter()
                 .map(|row| doctor_row_json(row))
@@ -413,7 +374,7 @@ pub(crate) fn providers_payload(providers: Providers) -> Payload {
                 || "-".to_string(),
                 |status| status_label(status).to_string(),
             ),
-            telemetry.label(),
+            telemetry_label(telemetry),
             launcher
                 .as_ref()
                 .map_or_else(|| "-".to_string(), |path| path.display().to_string()),
@@ -766,103 +727,4 @@ fn human_detail(row: &WorkspaceDoctorResult) -> String {
         detail.push_str(&format!(" ({:.2} s)", row.duration_ms as f64 / 1000.0));
     }
     detail
-}
-
-/// Classify `def` by its effective `args` for tool-telemetry output.
-fn classify_tool_telemetry(def: &ExecutorDef) -> ToolTelemetry {
-    let Some(command) = def.command.as_deref() else {
-        return ToolTelemetry {
-            status: ToolTelemetryStatus::NotApplicable,
-            output_format: None,
-            cause: None,
-            remediation: None,
-        };
-    };
-    let program = std::path::Path::new(command)
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or(command);
-    if def.name != "grok" && program != "grok" {
-        return ToolTelemetry {
-            status: ToolTelemetryStatus::Unknown,
-            output_format: None,
-            cause: Some(
-                "Orbit does not classify tool-call output for this executor's arguments; \
-                 its runs are not claimed to record tool calls or first-edit samples."
-                    .to_string(),
-            ),
-            remediation: None,
-        };
-    }
-    classify_grok(output_format(&def.args))
-}
-
-fn classify_grok(format: Option<String>) -> ToolTelemetry {
-    let (status, cause, remediation) = match format.as_deref() {
-        Some("streaming-json") => (ToolTelemetryStatus::Supported, None, None),
-        Some("json") => (
-            ToolTelemetryStatus::Unavailable,
-            Some(
-                "The executor passes `--output-format json`, so grok prints one result \
-                 document with no tool-call frames. Runs still succeed and their answer \
-                 and usage are read from that document, but no tool calls are recorded: \
-                 first-edit (turns-to-edit) analytics show every such run as an empty \
-                 trace."
-                    .to_string(),
-            ),
-            Some(
-                "Change `--output-format json` to `--output-format streaming-json` in the \
-                 installed grok executor definition (resources/executors/grok.yaml in the \
-                 Orbit home), as the shipped definition does. Orbit does not edit it for \
-                 you; only runs started afterwards record tool calls."
-                    .to_string(),
-            ),
-        ),
-        Some(_) => (
-            ToolTelemetryStatus::Unknown,
-            Some(
-                "The executor selects an `--output-format` Orbit does not recognise as \
-                 carrying grok tool-call frames; it is not claimed to record tool calls."
-                    .to_string(),
-            ),
-            Some(
-                "Use `--output-format streaming-json` to record tool calls and first-edit \
-                 samples."
-                    .to_string(),
-            ),
-        ),
-        None => (
-            ToolTelemetryStatus::Unknown,
-            Some(
-                "The executor sets no `--output-format`, so the transport is grok's own \
-                 default and is not claimed to record tool calls."
-                    .to_string(),
-            ),
-            Some(
-                "Add `--output-format streaming-json` to record tool calls and first-edit \
-                 samples."
-                    .to_string(),
-            ),
-        ),
-    };
-    ToolTelemetry {
-        status,
-        output_format: format,
-        cause,
-        remediation,
-    }
-}
-
-/// The last `--output-format <value>` or `--output-format=<value>` in `args`.
-fn output_format(args: &[String]) -> Option<String> {
-    let mut found = None;
-    let mut iter = args.iter();
-    while let Some(arg) = iter.next() {
-        if arg == "--output-format" {
-            found = iter.next().cloned();
-        } else if let Some(value) = arg.strip_prefix("--output-format=") {
-            found = Some(value.to_string());
-        }
-    }
-    found
 }
