@@ -52,7 +52,7 @@ use orbit_common::OrbitError;
 use orbit_types::task::{Task, TaskHistoryEntry};
 use std::path::{Path, PathBuf};
 
-pub use backstop::{blocked_recovery_view, run_blocked_task_recovery_tick};
+pub use backstop::{blocked_recovery_view, blocked_recovery_views, run_blocked_task_recovery_tick};
 pub(crate) use backstop::{
     blocked_task_recovery_disabled_reason, create_recovery_checkout, remove_recovery_checkout,
 };

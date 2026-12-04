@@ -24,9 +24,9 @@ use crate::app::task;
 use crate::app::task::blocked_recovery::ATTRIBUTION_SLACK_MS;
 use crate::app::task::blocked_recovery::MAX_ACTIVE_BLOCKED_RECOVERIES;
 use crate::app::task::blocked_recovery::backstop::{
-    apply_blocked_task_recovery, blocked_recovery_view, blocked_task_recovery_disabled_reason,
-    create_recovery_checkout, prepare_blocked_task_recovery, remove_recovery_checkout,
-    run_blocked_task_recovery_tick_with,
+    apply_blocked_task_recovery, blocked_recovery_view, blocked_recovery_views,
+    blocked_task_recovery_disabled_reason, create_recovery_checkout, prepare_blocked_task_recovery,
+    remove_recovery_checkout, run_blocked_task_recovery_tick_with,
 };
 use crate::app::task::blocked_recovery::input::BlockedRecoveryTick;
 use crate::app::task::tests::task::{assert_isolated_child, enter_isolated_child};
@@ -400,7 +400,20 @@ fn activity_by_a_human_after_the_block_suppresses_recovery() {
     )
     .expect("human comment after the block");
 
-    let views = blocked_recovery_view(&runtime, Utc::now()).expect("view");
+    let now = Utc::now();
+    let views = blocked_recovery_view(&runtime, now).expect("view");
+    assert_eq!(
+        blocked_recovery_views(
+            &runtime
+                .stored()
+                .task()
+                .observe_blocked_rows()
+                .expect("observed rows"),
+            now
+        ),
+        views,
+        "the diagnostic view equals the coordinated one"
+    );
     let disposition = |task: &Task| {
         views
             .iter()

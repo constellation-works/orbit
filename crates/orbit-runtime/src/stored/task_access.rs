@@ -12,7 +12,9 @@ mod owner;
 
 use chrono::{DateTime, Utc};
 use orbit_common::{NotFoundKind, OrbitError};
-use orbit_store::contract::{TaskCandidates, TaskLifecycleStamp, TaskListFilter, TaskRow};
+use orbit_store::contract::{
+    TaskCandidates, TaskLifecycleStamp, TaskListFilter, TaskListHydration, TaskRow,
+};
 use orbit_store::{
     RegisteredTaskResolution, TaskCompletionByComplexity, TaskDefectFiling, TaskTerminalTransition,
 };
@@ -212,6 +214,68 @@ impl<'a> TaskAccess<'a> {
             None => Ok(BTreeMap::new()),
             Some(Chosen::Owner(owner)) => owner.projection("", "status_index"),
             Some(Chosen::Local(stores)) => stores.tasks().observe_task_status_index(),
+        }
+    }
+
+    /// [`Self::metadata_covering`] for a diagnostic. Local: an interrupted
+    /// commit is settled first, as a coordinated read would, then the
+    /// observational candidate selection runs outside the commit boundary, so
+    /// the boundary is held for the settle check alone rather than for the
+    /// index freshness scan. Owner: as [`Self::metadata_covering`]. Never an
+    /// admission decision.
+    pub fn observe_metadata_covering(
+        &self,
+        filter: &TaskListFilter,
+    ) -> Result<Vec<Task>, OrbitError> {
+        match self.visible_read() {
+            None => Ok(Vec::new()),
+            Some(Chosen::Owner(owner)) => metadata::collect_owner_metadata(&owner, None),
+            Some(Chosen::Local(stores)) => Ok(stores
+                .tasks()
+                .diagnostic_task_candidates(filter, usize::MAX)?
+                .items
+                .into_iter()
+                .map(metadata_task)
+                .collect()),
+        }
+    }
+
+    /// Every blocked task with its history, comments and artifact manifest,
+    /// for a diagnostic. Local: an interrupted commit is settled first, then
+    /// one observational page is read outside the commit boundary, in place
+    /// of a coordinated freshness scan and one coordinated read per task and
+    /// per sidecar. Owner: the `filtered`, `history`, `comments` and
+    /// `manifest` projections, as before. Never a decision to recover or
+    /// requeue.
+    pub fn observe_blocked_rows(&self) -> Result<Vec<TaskRow>, OrbitError> {
+        match self.visible_read() {
+            None => Ok(Vec::new()),
+            Some(Chosen::Owner(_)) => self
+                .list_filtered(Some(TaskStatus::Blocked), None, None, None, None, None)?
+                .into_iter()
+                .map(|task| {
+                    Ok(TaskRow {
+                        history: self.history(&task.id)?,
+                        comments: self.comments(&task.id)?,
+                        artifacts: self.artifact_manifest(&task.id)?,
+                        task,
+                    })
+                })
+                .collect(),
+            Some(Chosen::Local(stores)) => {
+                let filter = TaskListFilter {
+                    statuses: Some(vec![TaskStatus::Blocked]),
+                    ..TaskListFilter::default()
+                };
+                let page = stores
+                    .tasks()
+                    .diagnostic_task_rows(&filter, TaskListHydration::Full)?;
+                Ok(page
+                    .items
+                    .into_iter()
+                    .filter(|row| row.task.status == TaskStatus::Blocked)
+                    .collect())
+            }
         }
     }
 

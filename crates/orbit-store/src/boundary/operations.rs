@@ -318,6 +318,35 @@ impl TaskV2Store {
         self.in_boundary(op)
     }
 
+    /// [`Self::task_candidates`] for a diagnostic: an interrupted commit is
+    /// settled first, as the coordinated read would, then the selection runs
+    /// outside the boundary, so the boundary is not held for the index
+    /// freshness scan. A bundle another writer holds in flight is waited for
+    /// outside the boundary when its row is hydrated.
+    pub fn diagnostic_task_candidates(
+        &self,
+        filter: &crate::contract::TaskListFilter,
+        limit: usize,
+    ) -> Result<crate::contract::TaskCandidates, OrbitError> {
+        // The boundary is held for the settle alone: one existence check when
+        // no commit is pending.
+        self.in_boundary(|| self.ensure_recovered())?;
+        self.observe_task_candidates(filter, limit)
+    }
+
+    /// [`Self::query_task_rows`] for a diagnostic, settled and then read
+    /// outside the boundary like [`Self::diagnostic_task_candidates`].
+    pub fn diagnostic_task_rows(
+        &self,
+        filter: &crate::contract::TaskListFilter,
+        hydration: crate::contract::TaskListHydration,
+    ) -> Result<crate::contract::TaskPage, OrbitError> {
+        // The boundary is held for the settle alone: one existence check when
+        // no commit is pending.
+        self.in_boundary(|| self.ensure_recovered())?;
+        self.observe_task_rows(filter, usize::MAX, None, hydration)
+    }
+
     /// Select metadata before hydration, retaining all-envelope index validation.
     pub fn task_candidates(
         &self,
