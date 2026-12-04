@@ -68,11 +68,20 @@
           <!-- Opt-in browser notifications for a drain end or a new hold while
                this tab is in the background; shown where notifications exist. -->
           <button id="notify-btn" class="refresh-btn notify-btn" type="button" aria-label="Notify" aria-pressed="false" aria-description="Notify me when a drain ends or a task is held while this tab is in the background" hidden><svg class="refresh-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 8a5 5 0 0 1 10 0c0 4 1.5 5.5 2 6H3c.5-.5 2-2 2-6M8.5 17a1.5 1.5 0 0 0 3 0"/></svg><span class="refresh-label">Notify</span></button>
-          <select id="dashboard-theme" class="action" aria-label="Theme">
-            <option value="dark">Dark</option>
-            <option value="light">Light</option>
-            <option value="system">System</option>
-          </select>
+          <div id="dashboard-theme" role="radiogroup" aria-label="Theme">
+            <label title="Light theme">
+              <input type="radio" name="theme" value="light" aria-label="Light"/>
+              <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="3.5"/><path d="M10 1.5v2M10 16.5v2M1.5 10h2M16.5 10h2M4 4l1.5 1.5M14.5 14.5L16 16M4 16l1.5-1.5M14.5 5.5L16 4"/></svg>
+            </label>
+            <label title="Dark theme">
+              <input type="radio" name="theme" value="dark" aria-label="Dark"/>
+              <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M17.5 11.1A7.6 7.6 0 0 1 8.9 2.5a7.6 7.6 0 1 0 8.6 8.6Z"/></svg>
+            </label>
+            <label title="System theme">
+              <input type="radio" name="theme" value="system" aria-label="System"/>
+              <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2" y="3" width="16" height="11" rx="2"/><path d="M10 14v3M6.5 17h7"/></svg>
+            </label>
+          </div>
       </header>
       <!-- ORB-10972: the top-level nav is a left rail of `.tab` destinations.
            A destination's `.subtab` views are its children here, shown while
