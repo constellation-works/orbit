@@ -41,7 +41,7 @@ pub mod linux_host;
 
 pub mod log_format;
 
-pub mod mcp_clients;
+pub mod mcp_client;
 
 mod migrate;
 

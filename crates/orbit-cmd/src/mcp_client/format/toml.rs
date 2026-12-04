@@ -12,9 +12,7 @@ use toml_edit::{DocumentMut, Item, Table, TableLike};
 use super::audit::{orbit_server_args, record_config_write};
 use super::target::{is_config_symlink, resolve_config_target};
 
-pub(in crate::command::mcp::setup) fn load_toml_document(
-    path: &Path,
-) -> Result<DocumentMut, OrbitError> {
+pub(in crate::mcp_client) fn load_toml_document(path: &Path) -> Result<DocumentMut, OrbitError> {
     if !path.exists() {
         return Ok(DocumentMut::new());
     }
@@ -29,7 +27,7 @@ pub(in crate::command::mcp::setup) fn load_toml_document(
 /// intact. A config symlinked from a dotfiles repository stays a symlink: the
 /// file it resolves to is the one replaced.
 #[track_caller]
-pub(in crate::command::mcp::setup) fn write_toml_document(
+pub(in crate::mcp_client) fn write_toml_document(
     path: &Path,
     doc: &DocumentMut,
     env: &Env,
@@ -59,7 +57,7 @@ pub(in crate::command::mcp::setup) fn write_toml_document(
 /// whitespace would remain. A symlinked config is kept, and its target is
 /// emptied instead; a dangling link is left as it is.
 #[track_caller]
-pub(in crate::command::mcp::setup) fn write_or_remove_toml_document(
+pub(in crate::mcp_client) fn write_or_remove_toml_document(
     path: &Path,
     doc: &DocumentMut,
     env: &Env,
@@ -82,7 +80,7 @@ pub(in crate::command::mcp::setup) fn write_or_remove_toml_document(
 
 /// The table at top-level `key`, created (as an implicit `[key.*]` parent)
 /// when absent. An inline table is accepted as-is.
-pub(in crate::command::mcp::setup) fn ensure_toml_table<'a>(
+pub(in crate::mcp_client) fn ensure_toml_table<'a>(
     doc: &'a mut DocumentMut,
     key: &str,
 ) -> Result<&'a mut dyn TableLike, OrbitError> {

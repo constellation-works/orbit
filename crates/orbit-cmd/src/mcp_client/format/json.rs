@@ -8,7 +8,7 @@ use std::path::Path;
 use super::audit::{orbit_server_args, record_config_write};
 use super::target::{is_config_symlink, resolve_config_target};
 
-pub(in crate::command::mcp::setup) fn merge_unique_strings(
+pub(in crate::mcp_client) fn merge_unique_strings(
     existing: &mut Vec<JsonValue>,
     values: Vec<String>,
 ) {
@@ -25,7 +25,7 @@ pub(in crate::command::mcp::setup) fn merge_unique_strings(
     }
 }
 
-pub(in crate::command::mcp::setup) fn remove_known_strings(
+pub(in crate::mcp_client) fn remove_known_strings(
     existing: &mut Vec<JsonValue>,
     values: &[String],
 ) {
@@ -37,7 +37,7 @@ pub(in crate::command::mcp::setup) fn remove_known_strings(
     });
 }
 
-pub(in crate::command::mcp::setup) fn load_json_object(
+pub(in crate::mcp_client) fn load_json_object(
     path: &Path,
 ) -> Result<JsonMap<String, JsonValue>, OrbitError> {
     if !path.exists() {
@@ -62,7 +62,7 @@ pub(in crate::command::mcp::setup) fn load_json_object(
 }
 
 #[track_caller]
-pub(in crate::command::mcp::setup) fn write_json_object(
+pub(in crate::mcp_client) fn write_json_object(
     path: &Path,
     root: &JsonMap<String, JsonValue>,
     env: &Env,
@@ -96,7 +96,7 @@ pub(in crate::command::mcp::setup) fn write_json_object(
 /// entries. A symlinked config is kept, and its target is emptied instead; a
 /// dangling link is left as it is.
 #[track_caller]
-pub(in crate::command::mcp::setup) fn write_or_remove_json_object(
+pub(in crate::mcp_client) fn write_or_remove_json_object(
     path: &Path,
     root: &JsonMap<String, JsonValue>,
     env: &Env,
@@ -117,7 +117,7 @@ pub(in crate::command::mcp::setup) fn write_or_remove_json_object(
     write_json_object(path, root, env)
 }
 
-pub(in crate::command::mcp::setup) fn ensure_json_object<'a>(
+pub(in crate::mcp_client) fn ensure_json_object<'a>(
     root: &'a mut JsonMap<String, JsonValue>,
     key: &str,
 ) -> Result<&'a mut JsonMap<String, JsonValue>, OrbitError> {
@@ -129,7 +129,7 @@ pub(in crate::command::mcp::setup) fn ensure_json_object<'a>(
         .ok_or_else(|| OrbitError::InvalidInput(format!("expected '{key}' to be a JSON object")))
 }
 
-pub(in crate::command::mcp::setup) fn ensure_json_string_array<'a>(
+pub(in crate::mcp_client) fn ensure_json_string_array<'a>(
     root: &'a mut JsonMap<String, JsonValue>,
     key: &str,
 ) -> Result<&'a mut Vec<JsonValue>, OrbitError> {

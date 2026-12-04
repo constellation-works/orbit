@@ -1,14 +1,28 @@
-//! Where each supported MCP client keeps its server registrations, and
-//! whether Orbit's server is registered there for a workspace.
+//! Where each supported MCP client keeps its server registrations, whether
+//! Orbit's server is registered there for a workspace, and the reconciliation
+//! that writes or removes that registration.
 //!
-//! `orbit mcp init/remove` writes these files and `orbit doctor`'s
-//! `mcp-registration` row reads them, from the CLI and the dashboard alike, so
-//! the path table lives here once. Nothing in this module writes a file.
+//! `orbit mcp init/remove` writes these files through [`run_action`] and
+//! `orbit doctor`'s `mcp-registration` row reads them, from the CLI and the
+//! dashboard alike, so the path table lives here once. The CLI keeps only its
+//! argument parsing and output.
+
+mod dispatch;
+mod format;
+mod providers;
+mod workspace;
 
 use orbit_common::{Env, OrbitError};
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
+
+pub use self::dispatch::{
+    McpAction, McpActionContext, ProviderSelection, auto_detected_clients, init_auto_for_workspace,
+    run_action,
+};
+pub use self::providers::{ORBIT_FEDERATED_MCP_SERVER_ID, ServerLaunch};
+pub use self::workspace::{WorkspaceLayout, env_home_dir, resolve_workspace_layout};
 
 /// The server name Orbit registers under in every client's config.
 pub const ORBIT_MCP_SERVER_ID: &str = "orbit";

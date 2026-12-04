@@ -1,7 +1,7 @@
 //! Reconciliation and write evidence through the isolated, runtime-free CLI.
 
 use assert_cmd::cargo::cargo_bin_cmd;
-use orbit_cmd::mcp_clients::{McpClient, McpClientScope, client_config_paths};
+use orbit_cmd::mcp_client::{McpClient, McpClientScope, client_config_paths};
 use orbit_common::test_env;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;

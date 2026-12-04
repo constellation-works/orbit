@@ -1,9 +1,9 @@
 use orbit_common::env_vars;
 use std::path::Path;
 
-use crate::command::mcp::ORBIT_MCP_SERVER_ID;
+use crate::mcp_client::ORBIT_MCP_SERVER_ID;
 
-pub(in crate::command::mcp::setup) const ORBIT_FEDERATED_MCP_SERVER_ID: &str = "orbit-federated";
+pub const ORBIT_FEDERATED_MCP_SERVER_ID: &str = "orbit-federated";
 
 /// The launch identity a generated client config is written for.
 ///
@@ -12,7 +12,7 @@ pub(in crate::command::mcp::setup) const ORBIT_FEDERATED_MCP_SERVER_ID: &str = "
 /// registration path chooses the variant explicitly, so bare `orbit mcp init`
 /// cannot silently convert an existing v1 integration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::command::mcp::setup) enum ServerLaunch<'a> {
+pub enum ServerLaunch<'a> {
     /// The v1 server, optionally operator-authorized and workspace-bound.
     ///
     /// `orbit_root` is the catalog a client must open when that catalog is
@@ -39,10 +39,7 @@ impl Default for ServerLaunch<'_> {
 }
 
 impl<'a> ServerLaunch<'a> {
-    pub(in crate::command::mcp::setup) const fn local(
-        operator: bool,
-        workspace: Option<&'a str>,
-    ) -> Self {
+    pub const fn local(operator: bool, workspace: Option<&'a str>) -> Self {
         Self::Local {
             operator,
             workspace,
@@ -54,7 +51,7 @@ impl<'a> ServerLaunch<'a> {
     ///
     /// Federated launches ignore it. Passing `None` restores the historical
     /// default-root argv. The returned launch lives only as long as `orbit_root`.
-    pub(in crate::command::mcp::setup) fn with_orbit_root<'b>(
+    pub(in crate::mcp_client) fn with_orbit_root<'b>(
         self,
         orbit_root: Option<&'b Path>,
     ) -> ServerLaunch<'b>
@@ -130,6 +127,26 @@ pub(super) fn server_args(launch: ServerLaunch<'_>) -> Vec<String> {
     args
 }
 
+/// The JSON server entry a generated client config registers: `command` and
+/// the [`server_args`] argv.
+pub(super) fn mcp_server_json_value(launch: ServerLaunch<'_>) -> serde_json::Value {
+    serde_json::Value::Object(serde_json::Map::from_iter([
+        (
+            "command".to_string(),
+            serde_json::Value::String("orbit".to_string()),
+        ),
+        (
+            "args".to_string(),
+            serde_json::Value::Array(
+                server_args(launch)
+                    .into_iter()
+                    .map(serde_json::Value::String)
+                    .collect(),
+            ),
+        ),
+    ]))
+}
+
 /// `--root` / catalog path to insert into an existing launch that does not
 /// already select a root.
 ///
@@ -193,19 +210,14 @@ pub(super) fn supply_json_root(entry: &mut serde_json::Value, launch: ServerLaun
 /// Reconciliation must retain the operator's existing launch, including its
 /// binding and any other options. Removing the entry first is the explicit
 /// way to replace that authority with a new agent-only registration.
-pub(super) fn preserve_operator<'a>(
-    _launch: ServerLaunch<'_>,
-    args: impl IntoIterator<Item = &'a str>,
-) -> bool {
+pub(super) fn preserve_operator<'a>(args: impl IntoIterator<Item = &'a str>) -> bool {
     let args = args.into_iter().collect::<Vec<_>>();
     args.windows(2).any(|pair| pair == ["mcp", "serve"]) && args.contains(&"--operator")
 }
 
-pub(super) fn preserve_json_operator(launch: ServerLaunch<'_>, entry: &serde_json::Value) -> bool {
+pub(super) fn preserve_json_operator(entry: &serde_json::Value) -> bool {
     entry
         .get("args")
         .and_then(serde_json::Value::as_array)
-        .is_some_and(|args| {
-            preserve_operator(launch, args.iter().filter_map(serde_json::Value::as_str))
-        })
+        .is_some_and(|args| preserve_operator(args.iter().filter_map(serde_json::Value::as_str)))
 }

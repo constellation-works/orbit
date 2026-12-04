@@ -6,13 +6,13 @@ use orbit_common::security::child_env::MCP_MANAGED_BINDING_ENV_VARS;
 use orbit_common::{Env, env_vars};
 use toml_edit::{Array, Item, Table, value};
 
-use super::super::dispatch::ConfigTarget;
-use super::super::format::*;
 use super::common::{ServerLaunch, missing_root_args, preserve_operator, server_args, server_id};
+use crate::mcp_client::dispatch::ConfigTarget;
+use crate::mcp_client::format::*;
 
 const SERVERS_KEY: &str = "mcp_servers";
 
-pub(in crate::command::mcp::setup) fn apply_toml_init(
+pub(in crate::mcp_client) fn apply_toml_init(
     target: &ConfigTarget,
     launch: ServerLaunch<'_>,
     codex: bool,
@@ -24,9 +24,7 @@ pub(in crate::command::mcp::setup) fn apply_toml_init(
         .and_then(|servers| servers.get(server_id(launch)))
         .and_then(|entry| entry.get("args"))
         .and_then(Item::as_array)
-        .is_some_and(|args| {
-            preserve_operator(launch, args.iter().filter_map(toml_edit::Value::as_str))
-        });
+        .is_some_and(|args| preserve_operator(args.iter().filter_map(toml_edit::Value::as_str)));
     if preserved {
         if supply_toml_root(&mut doc, launch) {
             return write_toml_document(&target.mcp_path, &doc, env);
@@ -49,7 +47,7 @@ pub(in crate::command::mcp::setup) fn apply_toml_init(
     write_toml_document(&target.mcp_path, &doc, env)
 }
 
-pub(in crate::command::mcp::setup) fn apply_toml_remove(
+pub(in crate::mcp_client) fn apply_toml_remove(
     target: &ConfigTarget,
     server_id: &str,
     env: &Env,
