@@ -168,16 +168,25 @@ pub use repository::{
 };
 pub use store::{Snapshot, Tx};
 
-#[cfg(test)]
-#[path = "../tests/store/support/git.rs"]
-mod git_test_support;
-
 pub(crate) fn parse_timestamp(raw: &str) -> rusqlite::Result<DateTime<Utc>> {
     let parsed = DateTime::parse_from_rfc3339(raw)
         .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
     Ok(parsed.with_timezone(&Utc))
 }
 
+pub(crate) fn parse_timestamp_column(raw: &str, index: usize) -> rusqlite::Result<DateTime<Utc>> {
+    parse_timestamp(raw).map_err(|error| match error {
+        rusqlite::Error::ToSqlConversionFailure(source) => {
+            rusqlite::Error::FromSqlConversionFailure(index, rusqlite::types::Type::Text, source)
+        }
+        other => other,
+    })
+}
+
 pub(crate) fn now_string() -> String {
     Utc::now().to_rfc3339()
 }
+
+#[cfg(test)]
+#[path = "../tests/store/support/git.rs"]
+mod git_test_support;

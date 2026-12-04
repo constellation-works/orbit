@@ -66,7 +66,7 @@ impl<Access> JobRunRepository<'_, Access> {
             .map_err(sqlite_store_error)?;
         state
             .map(|raw| {
-                parse_job_run_state(&raw).map_err(|error| {
+                parse_job_run_state(&raw, 0).map_err(|error| {
                     OrbitError::Store(format!("invalid job run state for {run_id}: {error}"))
                 })
             })

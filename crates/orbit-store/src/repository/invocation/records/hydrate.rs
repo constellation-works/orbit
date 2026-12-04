@@ -1,6 +1,5 @@
 //! Invocation and accounting row mapping, and grouped task-id/tool-call hydration.
 
-use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_common::model::pricing::derive_cost_usd;
 use orbit_common::storage::sqlite::sqlite_store_error;
@@ -71,7 +70,7 @@ fn load_invocation_tool_calls(
 pub(super) fn map_invocation_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<InvocationRecord> {
     let ts_raw: String = row.get(1)?;
     let model: Option<String> = row.get(5)?;
-    let ts = parse_rfc3339_timestamp(&ts_raw)?;
+    let ts = crate::parse_timestamp_column(&ts_raw, 1)?;
     let input_tokens = row.get::<_, i64>(7)? as u64;
     let cache_read_tokens = row.get::<_, i64>(8)? as u64;
     let cache_create_tokens = row.get::<_, i64>(9)? as u64;
@@ -96,7 +95,7 @@ pub(super) fn map_invocation_record(row: &rusqlite::Row<'_>) -> rusqlite::Result
     );
 
     Ok(InvocationRecord {
-        execution: execution_identity(row.get(16)?)?,
+        execution: execution_identity(row.get(16)?, 16)?,
         id: row.get(0)?,
         ts,
         job_run_id: row.get(2)?,
@@ -125,7 +124,7 @@ pub(super) fn map_invocation_accounting_fact(
     row: &rusqlite::Row<'_>,
 ) -> rusqlite::Result<InvocationAccountingFact> {
     let ts_raw: String = row.get(1)?;
-    let ts = parse_rfc3339_timestamp(&ts_raw)?;
+    let ts = crate::parse_timestamp_column(&ts_raw, 1)?;
     let model: Option<String> = row.get(2)?;
     let input_tokens = row.get::<_, i64>(3)? as u64;
     let cache_read_tokens = row.get::<_, i64>(4)? as u64;
@@ -149,7 +148,7 @@ pub(super) fn map_invocation_accounting_fact(
     );
 
     Ok(InvocationAccountingFact {
-        execution: execution_identity(row.get(13)?)?,
+        execution: execution_identity(row.get(13)?, 13)?,
         id: row.get(0)?,
         job_run_id: row.get(11)?,
         ts,
@@ -207,18 +206,6 @@ fn long_prompt_requests(raw: Option<String>) -> Option<Vec<TokenUsage>> {
     serde_json::from_str(&raw?).ok()
 }
 
-fn parse_rfc3339_timestamp(raw: &str) -> rusqlite::Result<DateTime<Utc>> {
-    DateTime::parse_from_rfc3339(raw)
-        .map(|value| value.with_timezone(&Utc))
-        .map_err(|error| {
-            rusqlite::Error::FromSqlConversionFailure(
-                raw.len(),
-                rusqlite::types::Type::Text,
-                Box::new(error),
-            )
-        })
-}
-
 fn load_grouped_strings(
     conn: &Connection,
     invocation_ids: &[i64],
@@ -262,11 +249,12 @@ fn sql_placeholders(count: usize) -> String {
 
 fn execution_identity(
     raw: Option<String>,
+    index: usize,
 ) -> rusqlite::Result<Option<orbit_types::telemetry::AgentExecutionIdentity>> {
     raw.map(|raw| {
         serde_json::from_str(&raw).map_err(|error| {
             rusqlite::Error::FromSqlConversionFailure(
-                raw.len(),
+                index,
                 rusqlite::types::Type::Text,
                 Box::new(error),
             )
