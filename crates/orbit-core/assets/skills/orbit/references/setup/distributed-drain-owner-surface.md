@@ -85,16 +85,22 @@ flag and the leaf's recorded step code, never its reason:
   `run_evidence.root_cause.code: provider_limit`), `policy_decision_hold` (a failed
   `candidate` whose recorded `run_evidence.root_cause` has code `task_blocked_by_agent` and a
   message parsing as blocker kind `unresolved_policy_decision` with nonempty evidence),
-  `baseline_red` or `unrecorded`,
+  `baseline_red` (a `release` with `failure_class: baseline_red` and
+  `evidence: baseline_red`: the base is red and the owner holds the task), or `unrecorded`,
 - with `counts_as_failure`
-  (true for `failure`, `baseline_red` and `unrecorded`; false for
-  `provider_limit_hold` and `policy_decision_hold`) and
+  (true for `failure` and `unrecorded`; false for every other outcome, including
+  `baseline_red`) and
 - a `reason` token
   naming the deciding evidence, such as
   `provider_limit` for `provider_limit_hold`,
-  `unresolved_policy_decision` for `policy_decision_hold`, or
+  `unresolved_policy_decision` for `policy_decision_hold`,
+  `baseline_red` for `baseline_red`, or
   `review_decision_pending_without_candidate_failure` for a flag on a settlement
   that cannot be that hold.
+- Malformed baseline-red evidence stays a `failure`: evidence `baseline_red` on a
+  settlement that is not a `release` with `failure_class: baseline_red` (a failed
+  settlement, or a missing or mismatched kind or class) counts with its ordinary
+  reason, never `baseline_red`.
 
 It changes nothing about the claim or its task.
 
