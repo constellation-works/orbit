@@ -1,9 +1,10 @@
 //! Workspace doctor checks and repairs through the doctor app's exported
-//! [`DoctorCommands`] and [`doctor_report_probes`], against a runtime opened
+//! repair functions and [`doctor_report_probes`], against a runtime opened
 //! on temporary roots.
 
 use orbit_core::app::doctor::{
-    DoctorCommands, WorkspaceDoctorResult, WorkspaceDoctorStatus, doctor_report_probes,
+    WorkspaceDoctorResult, WorkspaceDoctorStatus, doctor_report_probes, remove_retired_graph_state,
+    remove_stale_lock_files,
 };
 use orbit_core::app::task;
 use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
@@ -216,8 +217,7 @@ fn retired_graph_cleanup_unlinks_boundaries_without_following_them() {
     std::os::unix::fs::symlink(&outside, &shared_graph).expect("link shared graph");
 
     assert_eq!(
-        runtime
-            .remove_retired_graph_state()
+        remove_retired_graph_state(&runtime.local_root(), &runtime.shared_root())
             .expect("remove graph links"),
         2
     );
@@ -263,9 +263,7 @@ fn cleanup_preserves_a_lock_held_by_a_live_process() {
     assert_eq!(rc, 0, "hold lock: {}", std::io::Error::last_os_error());
 
     assert_eq!(
-        runtime
-            .remove_stale_lock_files()
-            .expect("clean stale locks"),
+        remove_stale_lock_files(runtime.paths()).expect("clean stale locks"),
         0
     );
     assert!(lock_path.exists(), "a held lock file must remain");
