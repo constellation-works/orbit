@@ -674,6 +674,10 @@ fn row_input<'a>(
             min_support,
         },
     );
+    let unjudged = units == 0
+        && !denominators.values().any(|denominator| {
+            denominator.units > 0 && denominator.units >= denominator.min_support
+        });
     let mut on_tier = 0;
     let mut too_easy = 0;
     let mut too_hard = 0;
@@ -822,7 +826,7 @@ fn row_input<'a>(
         sample_units,
         exposure_units,
         reviewed_units: None,
-        unjudged: false,
+        unjudged,
     }
 }
 
