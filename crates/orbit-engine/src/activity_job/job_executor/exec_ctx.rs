@@ -21,6 +21,31 @@ pub(super) type PipelineSteps = Arc<HashMap<String, Value>>;
 pub(super) type RestoredBranches =
     std::collections::BTreeMap<String, std::collections::BTreeMap<String, Value>>;
 
+/// The diagnostic and failure code selected from failed outcomes in a join.
+#[derive(Default)]
+pub(super) struct FailedOutcomeDiagnostic {
+    pub(super) message: Option<String>,
+    pub(super) failure_code: Option<orbit_types::workflow::StepFailureCode>,
+}
+
+impl FailedOutcomeDiagnostic {
+    /// Keep the first available message, except that a provider diagnostic
+    /// supersedes an ordinary message. Once selected, a provider diagnostic
+    /// remains paired with its failure code.
+    pub(super) fn consider(&mut self, outcome: &StepOutcome) {
+        let provider_failure = |message: Option<&str>| {
+            orbit_types::workflow::ProviderFailureClass::of(None, message).is_some()
+        };
+        if self.message.is_none()
+            || (provider_failure(outcome.message.as_deref())
+                && !provider_failure(self.message.as_deref()))
+        {
+            self.message.clone_from(&outcome.message);
+            self.failure_code.clone_from(&outcome.failure_code);
+        }
+    }
+}
+
 pub(super) struct ExecCtx<'a, H: ?Sized = dyn RuntimeHost + 'a> {
     pub(super) run_id: String,
     pub(super) audit: Arc<V2AuditWriter>,
