@@ -133,7 +133,11 @@ pub(crate) fn wrap_words(
             available = rest_available;
         }
     }
-    chunks.push(current);
+    // A split whose tail is empty already emitted its last chunk; never add a
+    // blank chunk after it.
+    if !current.is_empty() || chunks.is_empty() {
+        chunks.push(current);
+    }
     chunks
 }
 
