@@ -17,6 +17,11 @@ const RERUN_MARKER: &str = "ORBIT_TEST_GITHUB_LOG_CACHE_RERUN_CHILD";
 const RERUN_TEST: &str =
     "github_log_cache::a_rerun_between_metadata_and_download_never_crosses_attempt_keys";
 
+const STALLED_LOCK_MARKER: &str = "ORBIT_TEST_GITHUB_LOG_CACHE_STALLED_LOCK_CHILD";
+
+const STALLED_LOCK_TEST: &str =
+    "github_log_cache::a_stalled_cache_lock_skips_the_store_instead_of_hanging_the_read";
+
 const GH_STUB: &str = r#"#!/bin/sh
 dir=$(dirname "$0")
 printf '%s\n' "$*" >> "$dir/calls"
@@ -300,6 +305,59 @@ fn a_rerun_between_metadata_and_download_never_crosses_attempt_keys() {
     assert_eq!(calls_124.len(), 2, "{calls_124:?}");
     assert!(calls_124[0].contains("--attempt 1"), "{calls_124:?}");
     assert!(calls_124[1].contains("--attempt 2"), "{calls_124:?}");
+}
+
+#[test]
+fn a_stalled_cache_lock_skips_the_store_instead_of_hanging_the_read() {
+    if std::env::var_os(STALLED_LOCK_MARKER).is_none() {
+        run_isolated(STALLED_LOCK_MARKER, STALLED_LOCK_TEST, GH_STUB);
+        return;
+    }
+    let home = std::path::PathBuf::from(std::env::var_os("HOME").unwrap());
+    let root = home.join("orbit-root");
+    let log: String = (1..=40)
+        .map(|line| format!("build\tTest\t2026-11-20T02:00:00.0000000Z line {line}\n"))
+        .collect();
+    std::fs::write(home.join("bin/log"), &log).unwrap();
+
+    // Another holder owns the cache's publish/remove lock and never lets go.
+    let lock = root.join("state/github-run-logs.lock");
+    let _stalled = orbit_common::fs::io::acquire_exclusive_file_lock(
+        &lock,
+        "stalled holder",
+        orbit_common::fs::io::FileLockOptions::default(),
+    )
+    .unwrap();
+
+    let mut registry = ToolRegistry::new();
+    registry.register_builtins();
+    let started = std::time::Instant::now();
+    let output = registry
+        .execute(
+            "github.run.logs",
+            &ToolContext {
+                env: orbit_common::Env::capture(),
+                ..ToolContext::default()
+            },
+            json!({"run": "123", "job": "9", "scope": "all", "repo": "acme/orbit"}),
+        )
+        .unwrap();
+
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(20),
+        "the read waited on the stalled cache lock for {:?}",
+        started.elapsed()
+    );
+    assert_eq!(
+        output["total_bytes"].as_u64().unwrap(),
+        log.len() as u64,
+        "the read still returns the log it downloaded"
+    );
+    assert_eq!(
+        cache_entry_count(&root.join(orbit_tools::GITHUB_RUN_LOG_CACHE_DIR)),
+        0,
+        "a store that could not take the lock writes no entry"
+    );
 }
 
 fn run_isolated(marker: &str, test_name: &str, gh_stub: &str) {

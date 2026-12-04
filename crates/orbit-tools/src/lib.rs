@@ -45,6 +45,7 @@ pub mod tool_suggestions;
 
 mod artifact_materialize;
 mod context;
+mod data_root;
 mod fs_audit;
 mod gh_request;
 mod github_run_log_cache;

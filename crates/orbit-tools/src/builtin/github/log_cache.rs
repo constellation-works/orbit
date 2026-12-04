@@ -38,10 +38,11 @@
 //! prepared ([`remove_legacy_github_run_log_cache`]). Any failure to read or
 //! write the cache is a miss, never a read error.
 
+use orbit_common::fs::io::{FileLockGuard, FileLockOptions, acquire_exclusive_file_lock};
 use orbit_common::security::redaction::redact_all;
 use orbit_types::identity::lower_hex;
 use sha2::{Digest, Sha256};
-use std::fs::{self, File};
+use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -55,6 +56,11 @@ pub(crate) const DEFAULT_MAX_TOTAL_BYTES: u64 = 256 * 1024 * 1024;
 /// How long a cached log may be served after it was written. Agents page one
 /// log within minutes; a day covers a long investigation and bounds disk use.
 pub(crate) const DEFAULT_MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// The longest a store or removal waits for the publish/remove lock. Cache
+/// upkeep is best effort, so a stalled holder costs one skipped write, not a
+/// hung read.
+const LOCK_TIMEOUT: Duration = Duration::from_secs(2);
 
 const ENTRY_EXTENSION: &str = "log";
 
@@ -158,11 +164,7 @@ impl LogCache {
     /// else the machine-global `~/.orbit`. `None` when neither resolves, which
     /// leaves reads uncached.
     pub(crate) fn in_data_root(env: &orbit_common::Env) -> Option<Self> {
-        let root = match env.orbit_root().and_then(std::ffi::OsStr::to_str) {
-            Some(root) if !root.trim().is_empty() => PathBuf::from(root),
-            _ => orbit_common::fs::path::global_orbit_dir(env).ok()?,
-        };
-        Some(Self::in_root(&root))
+        crate::data_root::orbit_data_root(env).map(|root| Self::in_root(&root))
     }
 
     /// The default cache under `root`, after removing the unredacted cache an
@@ -180,25 +182,24 @@ impl LogCache {
         self.directory.join(format!("{}.{ENTRY_EXTENSION}", key.0))
     }
 
-    /// Take the exclusive publish/remove lock. `None` when it cannot be taken;
-    /// the caller then leaves the entry alone (a removal is only housekeeping).
-    /// The lock is released when the returned file is dropped.
-    fn lock_mutations(&self) -> Option<File> {
+    /// Take the exclusive publish/remove lock, waiting at most
+    /// [`LOCK_TIMEOUT`]. `None` when it cannot be taken in time; the caller
+    /// then leaves the entry alone (a store or removal is only housekeeping).
+    /// The lock is released when the returned guard is dropped.
+    fn lock_mutations(&self) -> Option<FileLockGuard> {
         let mut name = self.directory.as_os_str().to_owned();
         name.push(".lock");
-        let lock_path = PathBuf::from(name);
-        if let Some(parent) = lock_path.parent() {
-            orbit_common::fs::io::create_private_dir_all(parent).ok()?;
+        let options = FileLockOptions {
+            timeout: LOCK_TIMEOUT,
+            ..FileLockOptions::default()
+        };
+        match acquire_exclusive_file_lock(Path::new(&name), "github run log cache", options) {
+            Ok(guard) => Some(guard),
+            Err(error) => {
+                tracing::debug!(%error, "github run log cache lock unavailable");
+                None
+            }
         }
-        let lock = File::options()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(lock_path)
-            .ok()?;
-        lock.lock().ok()?;
-        Some(lock)
     }
 
     /// Remove the file at `path` only while it is still the file `classified`
