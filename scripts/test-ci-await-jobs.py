@@ -207,14 +207,18 @@ globals_dict = namespace["main"].__globals__
 globals_dict["time"] = types.SimpleNamespace(
     monotonic=lambda: elapsed, sleep=sleep, time=time.time)
 delays = [float(item) for item in os.environ.get("CI_AWAIT_REQUEST_DELAYS", "").split(",") if item]
-if delays:
-    original_request = globals_dict["request_job_listing"]
-    def delayed_request(*args, **kwargs):
-        result = original_request(*args, **kwargs)
-        if delays:
-            sleep(delays.pop(0))
-        return result
-    globals_dict["request_job_listing"] = delayed_request
+original_request = globals_dict["request_job_listing"]
+
+def controlled_request(arguments, remaining, kind="job listing"):
+    # Virtual time decides whether this answered listing meets the deadline;
+    # keep real scheduling out of that result with a separate hang ceiling.
+    real_timeout = float(os.environ["CI_AWAIT_REAL_LISTING_TIMEOUT"])
+    result = original_request(arguments, real_timeout, kind=kind)
+    if delays:
+        sleep(delays.pop(0))
+    return result
+
+globals_dict["request_job_listing"] = controlled_request
 try:
     raise SystemExit(namespace["main"]())
 finally:
@@ -233,6 +237,10 @@ finally:
             arguments += ["--artifact", name]
         launcher = [str(self.clock_launcher)] if virtual else []
         self.env["CI_AWAIT_CLOCK_OUTPUT"] = str(self.root / "elapsed")
+        if virtual:
+            self.env["CI_AWAIT_REAL_LISTING_TIMEOUT"] = str(self_test_hang.HANG_CEILING_SECONDS)
+        else:
+            self.env.pop("CI_AWAIT_REAL_LISTING_TIMEOUT", None)
         return self_test_hang.run(
             [sys.executable, *launcher, str(SCRIPTS / "ci-await-jobs.py"), *arguments,
              "--poll-seconds", poll, "--timeout-seconds", timeout],
