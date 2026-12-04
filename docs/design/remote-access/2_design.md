@@ -2,7 +2,7 @@
 title: "Remote Access — Design"
 owner: codex
 created_date: 2026-07-02
-updated_date: 2026-11-17
+updated_date: 2026-12-03
 last_validated: 2026-11-30
 status: Implemented
 feature: remote-access
@@ -27,7 +27,8 @@ related_artifacts: []
 | Domain runtime and stores | orbit-core |
 | serve/connect CLI parsing and runtime-free dispatch | orbit-cli |
 | Web SSH local-forward lifecycle | orbit-web ssh_tunnel |
-| Per-host forward tunnels and `/api/on/<host>` | orbit-web host_tunnels, api/forward |
+| Per-host forward TCP tunnels and `/api/on/<host>` | orbit-web host_tunnels, api/forward |
+| Private socket transport for operator-session writes | orbit-web forward_socket |
 | Which hosts exist and their `machine_id` | orbit-registry host file |
 
 The Web tunnel is not shared with MCP. MCP remote mode is direct ssh -T stdio owned by orbit-mcp; it has no Web port, health probe, attach mode, or TCP listener.
@@ -108,9 +109,16 @@ reuses the attach port, whose proven bind exit likewise precedes any remote
 command. The [host-forward spec](./specs/host-forward.md#tunnels) records
 the diagnostic and child-reaping conditions.
 
-host_tunnels keeps one tunnel per host, keyed by `machine_id`, using ssh_tunnel's establish in unattended mode: `BatchMode=yes`, a bounded `ConnectTimeout` and a bounded wait for the forward listener, since a server has no terminal to prompt on. Establish is single-flight per host and runs on the blocking pool. Each new tunnel reads the remote's `GET /api/hosts?probe=false` and compares its local row's `machine_id` with the host file's; when the SSH child has exited by the end of that read, the exit is reported instead, since its port may have passed to another listener. A dead child is re-established by the next request, an idle tunnel closes after five minutes, and serve stops every child after its graceful-shutdown future completes, the one path that both a signal and the update handover take before exit or exec.
+host_tunnels keeps one TCP tunnel per host, keyed by `machine_id`, using ssh_tunnel's establish in unattended mode: `BatchMode=yes`, a bounded `ConnectTimeout` and a bounded wait for the forward listener, since a server has no terminal to prompt on. Establish is single-flight per host and runs on the blocking pool. Each new tunnel reads the remote's `GET /api/hosts?probe=false` and compares its local row's `machine_id` with the host file's; when the SSH child has exited by the end of that read, the exit is reported instead, since its port may have passed to another listener. A dead child is re-established by the next request, an idle tunnel closes after five minutes, and serve stops every child after its graceful-shutdown future completes, the one path that both a signal and the update handover take before exit or exec.
 
-The forwarding client speaks HTTP/1.1 to the tunnel's loopback port, one connection per request, and streams both bodies. Unsafe methods need the operator session through the governed dashboard operation `host.forward`, and a spawned remote gets `--operator` only when that session has it. The router's origin guard, the authorization check, path refusals and host resolution all run before any SSH process starts.
+The forwarding client speaks HTTP/1.1, one connection per request, and streams both bodies, over the transport the list below selects. Unsafe methods need the operator session through the governed dashboard operation `host.forward`, and a spawned remote gets `--operator` only when that session has it. The router's origin guard, the authorization check, path refusals and host resolution all run before any SSH process starts.
+
+Each forwarded request uses one of two transports:
+
+- **TCP tunnel.** Reads, and every write when the remote advertises no private socket. That covers an older build, a non-Unix host, or a dashboard without operator capability. A write sent this way is attributed to the receiving dashboard's own session.
+- **Private socket.** A write from the serving dashboard's operator session, when the remote advertises one. The sender first re-reads the remote identity over the TCP tunnel, to refresh the advertisement and check `machine_id`. It then starts a new `ssh` child with the unattended options and `-L <local socket>:<remote socket>`, for that write alone. The request carries the caller's session in `x-orbit-forwarded-session`, and the child lives only as long as that HTTP exchange. The receiving dashboard honors the header only on its owner-only listener, where the peer's Unix user must match its own.
+
+A failure on the private path is reported and never retried over TCP, so a healthy TCP tunnel does not rule that path out. The socket transport's contract is in [host-forward spec, Authority](./specs/host-forward.md#authority).
 
 `GET /api/hosts/<host>/connection` reports the tunnel's state from that identity read, plus whether this session may forward writes. The dashboard's host picker reads it to show a host-level failure, version skew or a read-only host ([user-interface 2_design.md §6](../user-interface/2_design.md#6-top-level-navigation)).
 
