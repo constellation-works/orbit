@@ -23,7 +23,7 @@ mod crud;
 pub(crate) mod desktop;
 mod envelope_cache;
 mod index;
-mod listing;
+pub(crate) mod listing;
 
 mod observation;
 mod query;
