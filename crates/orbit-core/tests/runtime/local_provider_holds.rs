@@ -18,9 +18,8 @@ use orbit_types::resource::ExecutorResource;
 use orbit_types::task::{TaskComplexity, TaskStatus, TaskType};
 use orbit_types::workflow::activity_job::Provider;
 use orbit_types::workflow::{
-    ExecutorDef, ExecutorSandboxKind, IMPLEMENT_ONE_STEP_ID, JobRunState,
-    MUSE_MODEL_ACCESS_OUTPUT_KEY, MuseModelAccess, PipelineState, ProviderFailureClass,
-    TASK_LOCAL_PIPELINE_JOB,
+    ExecutorSandboxKind, IMPLEMENT_ONE_STEP_ID, JobRunState, MUSE_MODEL_ACCESS_OUTPUT_KEY,
+    MuseModelAccess, PipelineState, ProviderFailureClass, TASK_LOCAL_PIPELINE_JOB,
 };
 use serde_json::json;
 
@@ -89,12 +88,7 @@ model = "muse-spark-1.3"
     executor.spec.command = Some(cli.path.display().to_string());
     executor.spec.sandbox = Some(ExecutorSandboxKind::Off);
     fx.runtime
-        .upsert_executor_def(&ExecutorDef::from_resource_spec(
-            executor.metadata.name,
-            executor.spec,
-            None,
-            None,
-        ))
+        .upsert_executor_def(&executor.spec.into_executor_def(executor.metadata.name))
         .unwrap();
 
     let jobs = fx.runtime.global_root().join("resources/jobs");
@@ -392,12 +386,7 @@ model = "muse-spark-1.3"
     executor.spec.command = Some(cli.path.display().to_string());
     executor.spec.sandbox = Some(ExecutorSandboxKind::Off);
     fx.runtime
-        .upsert_executor_def(&ExecutorDef::from_resource_spec(
-            executor.metadata.name,
-            executor.spec,
-            None,
-            None,
-        ))
+        .upsert_executor_def(&executor.spec.into_executor_def(executor.metadata.name))
         .unwrap();
 
     let jobs = fx.runtime.global_root().join("resources/jobs");
@@ -741,12 +730,7 @@ fn local_provider_outcome(detail: &str, class: Option<ProviderFailureClass>) {
     // This fixture exercises finalization; OS confinement is covered separately.
     executor.spec.sandbox = Some(ExecutorSandboxKind::Off);
     fx.runtime
-        .upsert_executor_def(&ExecutorDef::from_resource_spec(
-            executor.metadata.name,
-            executor.spec,
-            None,
-            None,
-        ))
+        .upsert_executor_def(&executor.spec.into_executor_def(executor.metadata.name))
         .unwrap();
 
     let jobs_dir = fx.runtime.global_root().join("resources/jobs");
@@ -991,12 +975,7 @@ fn declared_blocker_holds_the_local_run_and_passes_parent_guard() {
     executor.spec.command = Some(cli.path.display().to_string());
     executor.spec.sandbox = Some(ExecutorSandboxKind::Off);
     fx.runtime
-        .upsert_executor_def(&ExecutorDef::from_resource_spec(
-            executor.metadata.name,
-            executor.spec,
-            None,
-            None,
-        ))
+        .upsert_executor_def(&executor.spec.into_executor_def(executor.metadata.name))
         .unwrap();
     let jobs = fx.runtime.global_root().join("resources/jobs");
     std::fs::create_dir_all(&jobs).unwrap();
@@ -1163,12 +1142,7 @@ fn unresolved_policy_decision_holds_the_run_and_keeps_the_candidate() {
     executor.spec.command = Some(cli.path.display().to_string());
     executor.spec.sandbox = Some(ExecutorSandboxKind::Off);
     fx.runtime
-        .upsert_executor_def(&ExecutorDef::from_resource_spec(
-            executor.metadata.name,
-            executor.spec,
-            None,
-            None,
-        ))
+        .upsert_executor_def(&executor.spec.into_executor_def(executor.metadata.name))
         .unwrap();
 
     let resources = fx.runtime.global_root().join("resources");

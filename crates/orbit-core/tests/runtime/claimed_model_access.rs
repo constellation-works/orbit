@@ -14,8 +14,8 @@ use orbit_engine::RunLifecycle;
 use orbit_types::resource::ExecutorResource;
 use orbit_types::workflow::activity_job::Provider;
 use orbit_types::workflow::{
-    ExecutorDef, ExecutorSandboxKind, IMPLEMENT_ONE_STEP_ID, JobRunState,
-    MUSE_MODEL_ACCESS_OUTPUT_KEY, MuseModelAccess, PipelineState, TASK_CLAIMED_LOCAL_PIPELINE_JOB,
+    ExecutorSandboxKind, IMPLEMENT_ONE_STEP_ID, JobRunState, MUSE_MODEL_ACCESS_OUTPUT_KEY,
+    MuseModelAccess, PipelineState, TASK_CLAIMED_LOCAL_PIPELINE_JOB,
 };
 use serde_json::{Value, json};
 
@@ -162,12 +162,7 @@ fn a_follower_routes_a_reclaimed_leaf_around_the_model_its_account_refused() {
     executor.spec.command = Some(cli.path.display().to_string());
     executor.spec.sandbox = Some(ExecutorSandboxKind::Off);
     fx.runtime
-        .upsert_executor_def(&ExecutorDef::from_resource_spec(
-            executor.metadata.name,
-            executor.spec,
-            None,
-            None,
-        ))
+        .upsert_executor_def(&executor.spec.into_executor_def(executor.metadata.name))
         .unwrap();
     let jobs = fx.runtime.global_root().join("resources/jobs");
     std::fs::create_dir_all(&jobs).unwrap();

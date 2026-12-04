@@ -12,7 +12,7 @@ use orbit_types::resource::{EXECUTOR_RESOURCE_SCHEMA_VERSION, ExecutorResource};
 use orbit_types::workflow::activity_job::{
     ActivityV2Spec, AgentLoopSpec, Provider, ResponseCorrectionPolicy,
 };
-use orbit_types::workflow::{ClaimFailureClass, ExecutorDef, is_provider_unavailable};
+use orbit_types::workflow::{ClaimFailureClass, is_provider_unavailable};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -104,12 +104,10 @@ fn seed_antigravity_executor(runtime: &OrbitRuntime, program: &Path, keep_sandbo
     let resource = antigravity_resource();
     assert_eq!(resource.schema_version, EXECUTOR_RESOURCE_SCHEMA_VERSION);
     assert_eq!(resource.metadata.name, "antigravity");
-    let mut def = ExecutorDef::from_resource_spec(
-        resource.metadata.name.clone(),
-        resource.spec.clone(),
-        resource.spec.created_at,
-        resource.spec.updated_at,
-    );
+    let mut def = resource
+        .spec
+        .clone()
+        .into_executor_def(resource.metadata.name.clone());
     def.command = Some(program.to_string_lossy().into_owned());
     if !keep_sandbox {
         def.sandbox = None;

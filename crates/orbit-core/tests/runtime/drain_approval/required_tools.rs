@@ -9,9 +9,7 @@ use orbit_engine::{
 };
 use orbit_types::resource::ExecutorResource;
 use orbit_types::workflow::activity_job::{ActivityV2Spec, V2AuditEventKind};
-use orbit_types::workflow::{
-    ExecutorDef, ExecutorSandboxKind, tool_allowed, tools_allowed_by_disallow_list,
-};
+use orbit_types::workflow::{ExecutorSandboxKind, tool_allowed, tools_allowed_by_disallow_list};
 use std::os::unix::fs::PermissionsExt;
 
 use super::*;
@@ -117,12 +115,7 @@ fn approval_drain_runs_a_pilot_with_a_disallowed_implementer_requirement() {
     executor.spec.sandbox = Some(ExecutorSandboxKind::Off);
     workspace
         .runtime
-        .upsert_executor_def(&ExecutorDef::from_resource_spec(
-            executor.metadata.name,
-            executor.spec,
-            None,
-            None,
-        ))
+        .upsert_executor_def(&executor.spec.into_executor_def(executor.metadata.name))
         .unwrap();
 
     let mut catalog = workspace.runtime.v2_activity_catalog().unwrap();

@@ -22,7 +22,7 @@ use orbit_engine::dispatch_v2_activity;
 use orbit_types::identity::ReasoningEffort;
 use orbit_types::resource::{EXECUTOR_RESOURCE_SCHEMA_VERSION, ExecutorResource};
 use orbit_types::workflow::activity_job::{ActivityV2Spec, AgentLoopSpec, Provider};
-use orbit_types::workflow::{ExecutorDef, ExecutorSandboxKind, is_provider_unavailable};
+use orbit_types::workflow::{ExecutorSandboxKind, is_provider_unavailable};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -155,12 +155,10 @@ fn seed_muse_executor(
     let resource = muse_resource();
     assert_eq!(resource.schema_version, EXECUTOR_RESOURCE_SCHEMA_VERSION);
     assert_eq!(resource.metadata.name, "muse");
-    let mut def = ExecutorDef::from_resource_spec(
-        resource.metadata.name.clone(),
-        resource.spec.clone(),
-        resource.spec.created_at,
-        resource.spec.updated_at,
-    );
+    let mut def = resource
+        .spec
+        .clone()
+        .into_executor_def(resource.metadata.name.clone());
     def.command = Some(program.to_string_lossy().into_owned());
     // Sandbox compilation has deterministic focused coverage. Keeping the
     // wrapper here would make transport cases depend on host bwrap/SBPL.

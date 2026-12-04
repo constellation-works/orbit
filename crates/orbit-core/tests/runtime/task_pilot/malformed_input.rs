@@ -364,7 +364,7 @@ fn malformed_partition_result_fails_only_its_partition() {
 fn non_assessable_explicit_status_is_skipped_before_assessment() {
     use orbit_core::app::task::TaskUpdateParams;
     use orbit_types::resource::ExecutorResource;
-    use orbit_types::workflow::{ExecutorDef, ExecutorSandboxKind};
+    use orbit_types::workflow::ExecutorSandboxKind;
     use std::os::unix::fs::PermissionsExt;
 
     let workspace = Workspace::new();
@@ -392,12 +392,7 @@ fn non_assessable_explicit_status_is_skipped_before_assessment() {
     executor.spec.sandbox = Some(ExecutorSandboxKind::Off);
     workspace
         .runtime
-        .upsert_executor_def(&ExecutorDef::from_resource_spec(
-            executor.metadata.name,
-            executor.spec,
-            None,
-            None,
-        ))
+        .upsert_executor_def(&executor.spec.into_executor_def(executor.metadata.name))
         .unwrap();
     let target = proposed(&workspace, "unsupported target");
     let reservations = workspace

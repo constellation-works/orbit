@@ -6,7 +6,6 @@
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::{V2AuditWriter, V2DispatchInput, dispatch_v2_activity};
 use orbit_types::resource::{EXECUTOR_RESOURCE_SCHEMA_VERSION, ExecutorResource};
-use orbit_types::workflow::ExecutorDef;
 use orbit_types::workflow::activity_job::{ActivityV2Spec, AgentLoopSpec, Provider};
 
 fn seed_grok_executor(runtime: &OrbitRuntime) {
@@ -14,12 +13,10 @@ fn seed_grok_executor(runtime: &OrbitRuntime) {
         serde_yaml::from_str(include_str!("../../assets/executors/grok.yaml"))
             .expect("parse embedded grok executor");
     assert_eq!(resource.schema_version, EXECUTOR_RESOURCE_SCHEMA_VERSION);
-    let mut def = ExecutorDef::from_resource_spec(
-        resource.metadata.name,
-        resource.spec.clone(),
-        resource.spec.created_at,
-        resource.spec.updated_at,
-    );
+    let mut def = resource
+        .spec
+        .clone()
+        .into_executor_def(resource.metadata.name);
     if !matches!(
         orbit_exec::probe_sandbox_exec_apply(),
         orbit_exec::SandboxExecApplyProbe::Applied
