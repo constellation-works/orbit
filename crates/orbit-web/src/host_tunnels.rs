@@ -121,6 +121,8 @@ pub(crate) struct RemoteIdentity {
     pub(crate) machine_id: String,
     pub(crate) binary_version: Option<String>,
     pub(crate) protocol_fingerprint: Option<String>,
+    #[cfg(unix)]
+    pub(crate) write_socket: Option<String>,
 }
 
 /// A typed forward failure in the host registry's vocabulary.
@@ -240,6 +242,44 @@ impl HostTunnels {
 
     pub(crate) fn remote_port(&self) -> u16 {
         self.config.remote_port
+    }
+
+    /// Refresh the socket advertisement before using it: an attached TCP
+    /// tunnel can outlive a remote dashboard restart. Do this before sending
+    /// the mutation so it is never retried across transports.
+    #[cfg(unix)]
+    pub(crate) async fn private_write(
+        &self,
+        target: &HostTarget,
+        lease: &Lease,
+    ) -> Result<Option<(tokio::net::UnixStream, crate::forward_socket::WriteTunnel)>, String> {
+        if lease.identity.write_socket.is_none() {
+            return Ok(None);
+        }
+        let identity_target = target.clone();
+        let local_port = lease.local_port;
+        let timeout = self.config.identity_timeout;
+        let cancel = Arc::clone(&self.closing);
+        let identity = tokio::task::spawn_blocking(move || {
+            read_identity(&identity_target, local_port, timeout, Some(&cancel))
+        })
+        .await
+        .map_err(|error| format!("read remote dashboard identity: {error}"))?
+        .map_err(|error| error.message)?;
+        if identity.machine_id != target.machine_id {
+            return Err("the remote dashboard's identity changed".into());
+        }
+        let Some(path) = identity.write_socket else {
+            return Ok(None);
+        };
+        crate::forward_socket::connect(
+            &self.config.ssh_program,
+            &target.ssh,
+            &unattended_ssh_options(),
+            &path,
+        )
+        .await
+        .map(Some)
     }
 
     /// Resolves once shutdown begins. Forwarded streams select on it.
@@ -593,6 +633,9 @@ fn read_identity(
                 machine_id,
                 binary_version: text(row, "binary_version"),
                 protocol_fingerprint: text(row, "protocol_fingerprint"),
+                #[cfg(unix)]
+                write_socket: text(row, "write_socket")
+                    .filter(|path| crate::forward_socket::valid_path(path)),
             })
         }
         None => Err(ForwardError::registry(

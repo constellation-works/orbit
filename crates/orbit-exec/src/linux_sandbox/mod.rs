@@ -27,7 +27,7 @@ mod wrapper;
 mod write_grants;
 
 use orbit_common::OrbitError;
-use orbit_types::policy::{ResolvedFsProfile, compile_glob_regex};
+use orbit_types::policy::{ResolvedFsProfile, WorkspaceWriteScope, compile_glob_regex};
 use regex::Regex;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{File, OpenOptions};
@@ -51,7 +51,7 @@ use mounts::{
 use rules::{
     GlobMatches, canonical_existing, exact_or_subtree_root, expand_each_rule, expand_rules,
     is_exact_or_subtree, is_narrow_reallow, mount_paths_for_rule, overlaps_writable_root,
-    positive_mount_roots, post_run_deny_rules,
+    positive_mount_roots, post_run_deny_rules, validate_workspace_write_prefixes,
 };
 #[cfg(all(test, target_os = "linux"))]
 use spawn::inherit_mount_sources;
@@ -59,7 +59,10 @@ use spawn::prepare_mount_source;
 use wrapper::verified_bwrap_path;
 use write_grants::{CompiledModifyRules, compile_rule_regex, render_glob_path};
 
-pub use argv::{compile_linux_bwrap_argv, compile_linux_bwrap_argv_with_authority};
+pub use argv::{
+    compile_linux_bwrap_argv, compile_linux_bwrap_argv_with_authority,
+    compile_linux_bwrap_scoped_argv,
+};
 #[cfg(target_os = "linux")]
 pub use probe::probe_bwrap_fresh_for_user;
 pub use probe::{

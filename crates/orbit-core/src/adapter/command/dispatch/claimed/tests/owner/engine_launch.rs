@@ -203,6 +203,7 @@ pub(super) fn engine_provider_env(
                 read: vec!["/**".into()],
                 modify: vec![format!("{}/**", results.display())],
             },
+            workspace_write_scope: None,
             allow_fallback: false,
             managed_worktree: false,
             runtime_write_authority: Vec::new(),

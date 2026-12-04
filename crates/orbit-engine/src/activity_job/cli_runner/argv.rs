@@ -1,6 +1,6 @@
 use orbit_exec::{
     LinuxBwrapCommand, bwrap_program_for_audit, claude_state_dir_from_env,
-    compile_linux_bwrap_argv_with_authority, sandbox_exec_program_for_audit,
+    compile_linux_bwrap_scoped_argv, sandbox_exec_program_for_audit,
 };
 use orbit_types::workflow::ExecutorSandboxKind;
 use std::collections::HashMap;
@@ -76,7 +76,7 @@ pub(super) fn try_audit_argv_for_dispatch(
     match sandbox {
         Some(sb) if sb.kind == ExecutorSandboxKind::LinuxBwrap => {
             // The audited plan carries the same mask the launcher mounts.
-            let plan = compile_linux_bwrap_argv_with_authority(
+            let plan = compile_linux_bwrap_scoped_argv(
                 process_env,
                 &sb.fs_profile,
                 &LinuxBwrapCommand {
@@ -87,10 +87,20 @@ pub(super) fn try_audit_argv_for_dispatch(
                 },
                 Vec::new(),
                 linux_bwrap_mask(sb).as_ref(),
+                sb.workspace_write_scope.as_ref(),
             )?;
             let mut out = Vec::with_capacity(plan.args.len() + 1);
             out.push(plan.wrapper);
-            out.extend(plan.args);
+            let mut wrapper_options = true;
+            let mut descriptor = false;
+            for arg in plan.args {
+                wrapper_options &= arg != "--";
+                let next_descriptor =
+                    wrapper_options && matches!(arg.as_str(), "--bind-fd" | "--ro-bind-fd");
+                // The audit plan and the spawn each open their own descriptors.
+                out.push(if descriptor { "<fd>".to_string() } else { arg });
+                descriptor = next_descriptor;
+            }
             Ok(out)
         }
         _ => Ok(audit_argv_for_dispatch(process_env, program, args, sandbox)),

@@ -2,8 +2,8 @@
 title: Task Risk — Overview
 owner: codex
 created_date: 2026-10-29
-updated_date: 2026-11-28
-last_validated: 2026-11-28
+updated_date: 2026-12-03
+last_validated: 2026-12-03
 status: Draft
 stage: designing
 next: "Review estimands and evidence prerequisites before authorizing implementation."
@@ -138,7 +138,7 @@ The estimands, protocol, evidence and open questions are in [2_design.md](./2_de
 | Dated evidence report | [references/2026-10-29-risk-backtest.md](./references/2026-10-29-risk-backtest.md) | [ORB-20094] |
 | Uncertainty and unsupported cases | [2_design.md](./2_design.md#uncertainty-and-unsupported-cases) | [ORB-20095] |
 | Temporal and shadow protocol | [2_design.md](./2_design.md#reproducible-temporal-and-shadow-protocol) | [ORB-20095] |
-| Current size-only estimator | [risk.rs](../../../crates/orbit-core/src/app/codebase/risk.rs) | [ORB-19361] |
+| Current size-only estimator | [risk.rs](../../../crates/orbit-core/src/app/codebase/risk.rs) | [ORB-19361], [ORB-28423] |
 | Display-only size curves | [2_design.md](./2_design.md#surfaces-compatibility-and-performance) | [ORB-20380] |
 | Symbol-risk backtests it cites | [symbol-risk-index](../symbol-risk-index/1_overview.md) | [ORB-19358] |
 | Standing rules | [4_decisions.md](./4_decisions.md) | — |
@@ -150,6 +150,7 @@ The estimands, protocol, evidence and open questions are in [2_design.md](./2_de
 - [ORB-20095] — requests this model-relative task-risk Draft and generated index.
 - [ORB-20094] — authorized the authoring-session backtest and records its analysis; its receipts are attached to [ORB-20095].
 - [ORB-19361] — introduced the size-only riskiness estimator and recorded prior evidence.
+- [ORB-28423] — moved codebase operations, including the riskiness model, into `app::codebase`.
 - [ORB-19358] — scoped the symbol-risk index and summarized the historical backtests.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

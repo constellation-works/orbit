@@ -10,9 +10,11 @@ use serde_json::{Value, json};
 #[cfg(feature = "test-support")]
 use std::collections::BTreeSet;
 
+#[cfg(feature = "test-support")]
+use super::CrewMemoryExperimentPort;
 use crate::OrbitRuntime;
 #[cfg(feature = "test-support")]
-use crate::app::experiment;
+use crate::app::port::CrewMemoryExperiment;
 
 /// How many closed proposals the read returns after merging
 /// virtual expiries and decisions by effective close time.
@@ -42,7 +44,7 @@ struct ClosedBoardEntry {
 /// running experiment has a memory arm both lists are empty.
 #[cfg(feature = "test-support")]
 pub fn crew_memory_proposal_board(rt: &OrbitRuntime) -> Result<Value, OrbitError> {
-    if !experiment::crew_memory_experiment_running(rt) {
+    if !CrewMemoryExperiment(rt).crew_memory_experiment_running() {
         return Ok(json!({
             "enabled": false,
             "open": [],

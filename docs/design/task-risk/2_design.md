@@ -2,8 +2,8 @@
 title: Task Risk — Design
 owner: codex
 created_date: 2026-10-29
-updated_date: 2026-11-28
-last_validated: 2026-11-28
+updated_date: 2026-12-03
+last_validated: 2026-12-03
 status: Draft
 feature: task-risk
 doc_role: design

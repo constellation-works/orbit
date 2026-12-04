@@ -343,6 +343,22 @@ export function hasHorizonCensoringEvidence(forecast, coverage = {}) {
     || (unfinished != null && unfinished > 0);
 }
 
+/// Explain why the selected scenario's p90 drain time is unknown, using only
+/// evidence in that scenario. `scenario` is `{ source, coverage }`.
+export function forecastDrainReason(scenario, quantiles) {
+  if (quantiles?.p90 != null) return null;
+  const { source, coverage } = scenario;
+  const unsupportedTail = hasUnsupportedReturnTail(source, coverage);
+  if (source?.schedulable_subset) return unsupportedTail ? UNSUPPORTED_RETURN_TAIL_SUBSET_REASON : SUBSET_REASON;
+  if (quantiles?.p50 != null) {
+    if (unsupportedTail) return "p90 unknown: a blocked task has an unsupported return tail.";
+    return hasHorizonCensoringEvidence(source, coverage) ? "p90 beyond the 90-day horizon." : `${UNREPORTED_FORECAST_REASON}.`;
+  }
+  if (coverage.no_history) return "Some tasks have no history.";
+  if (unsupportedTail) return "Unsupported return tail: recorded return waits run out before 90 days.";
+  return hasHorizonCensoringEvidence(source, coverage) ? "Beyond the 90-day horizon." : `${UNREPORTED_FORECAST_REASON}.`;
+}
+
 /// Formatted pre-regression baseline figures; each missing percentile stays
 /// unknown and no metric is invented. Null when the baseline has no figures.
 export function forecastBaselineFigures(baseline) {
@@ -413,8 +429,11 @@ export function backlogForecastSummary(payload) {
   const hours = forecast.time_to_drain_hours;
   if (quantilePair(hours)) {
     const costed = quantilePair(forecast.usd);
+    const drain = num(hours.p50) != null && num(hours.p90) == null
+      ? `${formatForecastHours(hours.p50)} – unknown`
+      : formatForecastQuantileRange(hours, formatForecastHours);
     return {
-      drain: formatForecastQuantileRange(hours, formatForecastHours),
+      drain,
       cost: costed ? formatForecastQuantileRange(forecast.usd, wholeUsd) : null,
       exactCost: costed ? formatForecastQuantileRange(forecast.usd, formatForecastUsd) : null,
       tokens: quantilePair(forecast.tokens) ? formatForecastQuantileRange(forecast.tokens, formatForecastTokens) : null,
@@ -463,7 +482,13 @@ function unknownMetricReasons(payload, forecast) {
   const scenario = { key: "current", source: forecast, coverage: payload.coverage || {} };
   const reasons = {};
   for (const [key, , field] of BACKLOG_BAR_METRICS) {
-    if (key !== "drain" && !quantilePair(forecast[field])) reasons[key] = forecastMetricReason(scenario, forecast[field], field, payload.arrivals);
+    if (key === "drain") {
+      if (num(forecast[field]?.p50) != null && num(forecast[field]?.p90) == null) {
+        reasons.drain = forecastDrainReason(scenario, forecast[field]);
+      }
+    } else if (!quantilePair(forecast[field])) {
+      reasons[key] = forecastMetricReason(scenario, forecast[field], field, payload.arrivals);
+    }
   }
   return Object.keys(reasons).length ? reasons : null;
 }
@@ -579,10 +604,9 @@ function wholeUsd(value) {
 /// rows (p50 marked on a flat line, shading out to p90, figures beside), with a
 /// freshness label for all the snapshot's figures. Counts and exact cost are
 /// in its tooltip and accessible text. When the adjusted forecast is
-/// unavailable the pre-regression baseline rows are muted without a visible
-/// label, or there are no rows; the reason, the snapshot's freshness (stored
-/// age or live, absent for a transport failure) and the baseline's caveat stay
-/// in the tooltip and accessible text [ORB-20453].
+/// unavailable the link shows that state and labels any muted rows as a
+/// pre-regression baseline. The reason, freshness and baseline caveat remain
+/// in the tooltip and accessible text.
 export function drainBacklogForecastLink(summary) {
   const unavailable = !summary || Boolean(summary.unavailable);
   const link = el("a", { class: unavailable ? "drain-backlog-forecast unavailable" : "drain-backlog-forecast" });
@@ -593,12 +617,12 @@ export function drainBacklogForecastLink(summary) {
     const detail = [reason, summary?.detail, freshness, summary?.baselineText, summary?.counts, ...(summary?.scope?.lines || [])].filter(Boolean).join(" ");
     link.title = `${detail}\nAnalytics › Forecast`;
     if (summary) link.dataset.forecastReason = summary.reasonKind || "unknown";
-    // No visible label or arrow here: with no drawable baseline the row is
-    // blank, and the reason and freshness stay in the tooltip and accessible
-    // text [ORB-20453].
     const bars = backlogBarList(summary?.baselineBars, null, "pre-regression baseline");
+    link.append(el("span", { class: "drain-section-label", text: "Backlog forecast unavailable" }));
+    link.append(el("span", { class: "drain-backlog-forecast-go", text: "›", "aria-hidden": "true" }));
     if (bars) {
       bars.classList.add("baseline");
+      link.append(el("span", { class: "drain-backlog-forecast-baseline-label", text: "Pre-regression baseline" }));
       link.append(bars);
     }
     link.append(el("span", { class: "visually-hidden", text: ` ${detail}` }));
@@ -610,9 +634,10 @@ export function drainBacklogForecastLink(summary) {
     summary.boundedGap?.detail,
     summary.drain && `Time to drain ${summary.drain}`, summary.cost && `Cost ${summary.cost}`,
     summary.tokens && `Tokens ${summary.tokens}`, summary.exactCost && `Exact cost ${summary.exactCost}`,
+    summary.unknown?.drain && `Time to drain p90 unknown: ${summary.unknown.drain}`,
     summary.unknown?.cost && `Cost unknown: ${summary.unknown.cost}`, summary.unknown?.tokens && `Tokens unknown: ${summary.unknown.tokens}`,
   ].filter(Boolean).join(" · ");
-  const accessibleDetail = [summary.counts, summary.boundedGap?.summary, summary.exactCost && `Exact cost ${summary.exactCost}`].filter(Boolean).join(" · ");
+  const accessibleDetail = [summary.counts, summary.boundedGap?.summary, summary.exactCost && `Exact cost ${summary.exactCost}`, summary.unknown?.drain && `Time to drain p90 unknown: ${summary.unknown.drain}`].filter(Boolean).join(" · ");
   link.title = `p50 – p90 · ${detail}\nAnalytics › Forecast`;
   if (summary.boundedGap) link.dataset.boundedGap = "true";
   const bars = backlogBarList(summary.bars, summary.references, "", summary.unknown);

@@ -259,6 +259,7 @@ governed row requires operator capability on ordinary routes. The activity
 broker admits this action only for an authenticated live resident cycle with
 the `recover` right in scope. The operation starts a review-only leaf and
 records the cycle's action key. See the [resident authority spec](../resident-orchestrator/specs/mandate-and-authority.md#rights--tools).
+That task-repair toolset entry came from [ORB-26835].
 
 Current surface addition (2026-10-25): `orbit.decision.submit` is advertised
 and governed by the operator capability. It is advertised because its real

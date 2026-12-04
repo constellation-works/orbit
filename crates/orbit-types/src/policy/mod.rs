@@ -13,7 +13,7 @@ pub use glob::{
 };
 pub use policy_def::{
     DEFAULT_POLICY_NAME, FsCheckResult, FsOperation, FsProfile, PolicyDef, ResolvedFsProfile,
-    UNRESTRICTED_FS_PROFILE,
+    UNRESTRICTED_FS_PROFILE, WorkspaceWriteScope,
 };
 pub use role::Role;
 pub use timestamp::PolicyTimestamp;

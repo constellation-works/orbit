@@ -1,5 +1,5 @@
 use orbit_common::{OrbitError, tracing};
-use orbit_types::policy::ResolvedFsProfile;
+use orbit_types::policy::{ResolvedFsProfile, WorkspaceWriteScope};
 use orbit_types::workflow::Provider;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -121,9 +121,21 @@ pub fn compile_macos_sandbox_profile(
     rules: &ResolvedFsProfile,
     provider: &str,
 ) -> Result<String, OrbitError> {
+    compile_macos_scoped_sandbox_profile(env, rules, provider, None)
+}
+
+/// Compile a Seatbelt profile with workspace policy grants checked separately
+/// from host-owned grants.
+pub fn compile_macos_scoped_sandbox_profile(
+    env: &orbit_common::Env,
+    rules: &ResolvedFsProfile,
+    provider: &str,
+    scope: Option<&WorkspaceWriteScope>,
+) -> Result<String, OrbitError> {
     compile_macos_sandbox_profile_with_env(
         rules,
         provider,
+        scope,
         SandboxCompileEnv {
             home: env.home(),
             codex_home: env.codex_home(),
@@ -141,6 +153,7 @@ pub fn compile_macos_sandbox_profile(
 fn compile_macos_sandbox_profile_with_env(
     rules: &ResolvedFsProfile,
     provider: &str,
+    scope: Option<&WorkspaceWriteScope>,
     env: SandboxCompileEnv<'_>,
 ) -> Result<String, OrbitError> {
     let SandboxCompileEnv {
@@ -278,7 +291,7 @@ fn compile_macos_sandbox_profile_with_env(
         }
         out.push_str(&format!(
             "(allow file-write* {})\n",
-            super::sbpl_filter::sbpl_filter_for_allow_rule(rule)
+            super::sbpl_filter::sbpl_filter_for_allow_rule(rule, scope)?
         ));
     }
     emit_denied_ancestor_pins(rules, &mut out)?;

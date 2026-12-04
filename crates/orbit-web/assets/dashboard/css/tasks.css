@@ -1083,8 +1083,10 @@ main.tasks-layout.task-pane-open #tasks-notices > * { pointer-events: auto; box-
 /* The task pane: the list, a resizer, then the selected task's detail at the
    operator's remembered share of the width (`--task-pane-width`, set from
    task-pane.js), kept at or above the measured list and pane minimums.
-   Important because shell.css stacks every `main` grid below 1000px. */
-main.tasks-layout.task-pane-open:not(.task-pane-covered) {
+   Important because shell.css stacks every `main` grid below 1000px. The task
+   page (`task-page-mode`) is not a side pane: it keeps its one-track grid
+   below, so this rule stands aside there. */
+main.tasks-layout.task-pane-open:not(.task-pane-covered):not(.task-page-mode) {
   grid-template-columns:
     minmax(var(--task-list-min), 1fr) var(--task-pane-gap)
     clamp(var(--task-pane-min), var(--task-pane-width, 42%), max(var(--task-pane-min), calc(100% - var(--task-list-min) - var(--task-pane-gap)))) !important;

@@ -530,6 +530,7 @@ impl Fixture {
         .expect("compile Bubblewrap plan");
         let mut lines: Vec<String> = vec![format!("wrapper: {}", plan.wrapper)];
         let mut after_separator = false;
+        let mut previous = "";
         // The real /run/user/<uid> exists only on hosts with a login session.
         // The pinned XDG runtime above exercises the same mandatory mask;
         // omit the host-dependent duplicate from these portable goldens.
@@ -551,13 +552,19 @@ impl Fixture {
             if arg == "--" {
                 after_separator = true;
             }
+            let rendered = if matches!(previous, "--bind-fd" | "--ro-bind-fd") {
+                "<fd>"
+            } else {
+                arg.as_str()
+            };
             match lines.last_mut() {
                 Some(line) if !starts_option && !after_separator => {
                     line.push(' ');
-                    line.push_str(arg);
+                    line.push_str(rendered);
                 }
-                _ => lines.push(arg.clone()),
+                _ => lines.push(rendered.to_string()),
             }
+            previous = arg;
         }
         for dropped in &plan.dropped_grants {
             lines.push(format!(

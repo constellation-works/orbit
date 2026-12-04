@@ -10,6 +10,7 @@ use orbit_core::adapter::command::{PluginAddOptions, PluginEnableOptions};
 use orbit_core::app::plugin;
 use orbit_core::app::task;
 use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::test_support::fixture_store::{AuditEventFilter, Store};
 use orbit_types::plugin::{MAX_PAGE_FILES, MAX_PAGE_NAME_BYTES};
 use orbit_types::task::TaskArtifact;
 use orbit_types::task::TaskStatus;
@@ -756,6 +757,182 @@ fn forwarded_writes_need_the_operator_session() {
             assert_eq!(allowed["forward_writes"]["authorized"], true, "{allowed}");
             json_ok(operator.send("POST", &comment, body));
             assert_eq!(comments(&b_server, &task), 1, "the comment lands on B");
+        },
+    );
+}
+
+#[test]
+fn forwarded_task_audit_follows_the_private_transport() {
+    isolated(
+        "host_forward::forwarded_task_audit_follows_the_private_transport",
+        || {
+            let a = Fixture::new();
+            let b = Fixture::host("hostb", "HB");
+            let mut b_server = b.server(true);
+            write_hosts(&a, &[("hostb", &b.machine_id(), "hostb-ssh", "HB")]);
+            let stub = StubSsh::new(json!({"hostb-ssh": {"attach": port(&b_server)}}));
+            let mut a_server = a.server_with_path(true, stub.bin());
+            let a_task = seed_task(&a);
+            let b_task = seed_task(&b);
+            let body = json!({"message": "Attribution check"});
+
+            let write = |server: &Server, path: &str| {
+                json_ok(
+                    server
+                        .request("POST", path)
+                        .header("origin", &server.origin)
+                        .header("x-orbit-forwarded-session", "web-operator-1-2-3")
+                        .header("x-orbit-web-caller", "legacy-test-metadata")
+                        .json(&body)
+                        .send()
+                        .unwrap(),
+                );
+            };
+            let callers = |fixture: &Fixture, task: &str| {
+                orbit_core::app::audit::list_audit_events(
+                    &fixture.runtime,
+                    None,
+                    Some("task.mutation".into()),
+                    None,
+                    None,
+                    20,
+                )
+                .unwrap()
+                .into_iter()
+                .filter(|row| {
+                    row.target_id.as_deref() == Some(task)
+                        && row.subcommand.as_deref() == Some("comment")
+                })
+                .map(|row| {
+                    let caller = row.origin_session_id.expect("operator session in audit");
+                    let args: Value = serde_json::from_str(&row.arguments_json.unwrap()).unwrap();
+                    assert_eq!(args["caller"], caller);
+                    caller
+                })
+                .collect::<Vec<_>>()
+            };
+
+            json_ok(a_server.send(
+                "POST",
+                &format!("/api/tasks/{a_task}/comments{WS}"),
+                body.clone(),
+            ));
+            let a_session = callers(&a, &a_task).pop().unwrap();
+            write(
+                &a_server,
+                &format!("/api/on-id/{}/tasks/{a_task}/comments{WS}", a.machine_id()),
+            );
+            assert_eq!(callers(&a, &a_task), vec![a_session.clone(); 2]);
+
+            json_ok(b_server.send(
+                "POST",
+                &format!("/api/tasks/{b_task}/comments{WS}"),
+                body.clone(),
+            ));
+            let b_session = callers(&b, &b_task).pop().unwrap();
+            write(&b_server, &format!("/api/tasks/{b_task}/comments{WS}"));
+            assert_eq!(callers(&b, &b_task), vec![b_session.clone(); 2]);
+
+            let hosts = json_ok(b_server.get("/api/hosts?probe=false"));
+            let socket = hosts["hosts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["local"] == true)
+                .unwrap()["write_socket"]
+                .as_str()
+                .unwrap();
+            let private_client = reqwest::blocking::Client::builder()
+                .unix_socket(Path::new(socket))
+                .timeout(SLOW_REQUEST)
+                .build()
+                .unwrap();
+            for metadata in [None, Some("web-operator-")] {
+                let mut request = private_client
+                    .post(format!(
+                        "{}/api/tasks/{b_task}/comments{WS}",
+                        b_server.origin
+                    ))
+                    .header("origin", &b_server.origin)
+                    .json(&body);
+                if let Some(metadata) = metadata {
+                    request = request.header("x-orbit-forwarded-session", metadata);
+                }
+                json_ok(request.send().unwrap());
+            }
+            assert_eq!(callers(&b, &b_task), vec![b_session.clone(); 4]);
+
+            let forwarded = format!("/api/on/hostb/tasks/{b_task}/comments{WS}");
+            write(&a_server, &forwarded);
+            let mut recorded = callers(&b, &b_task);
+            recorded.sort();
+            let mut expected = vec![b_session.clone(); 4];
+            expected.push(a_session.clone());
+            expected.sort();
+            assert_eq!(recorded, expected);
+            assert!(
+                stub.calls()
+                    .iter()
+                    .any(|call| call["argv"].as_array().unwrap().iter().any(|arg| {
+                        arg.as_str().is_some_and(|arg| {
+                            arg.starts_with("/tmp/orbit-web-forward-")
+                                && arg.contains(":/tmp/orbit-web-forward-")
+                        })
+                    }))
+            );
+
+            // Keep the workspace registry untouched by auditing only a refused
+            // registration against a path that does not exist in the fixture.
+            let registration = json!({
+                "root": b.work.join("missing-replica"),
+                "owner": a.machine_id(),
+                "workspace": {
+                    "id": "ws_preview",
+                    "name": "preview",
+                    "base_branch": "main",
+                    "ship_mode": "pr",
+                    "git_remote": "https://example.invalid/preview.git"
+                },
+                "dry_run": true,
+            });
+            for (server, path) in [
+                (&b_server, "/api/workspaces"),
+                (&a_server, "/api/on/hostb/workspaces"),
+            ] {
+                error_code(
+                    server.send("POST", path, registration.clone()),
+                    422,
+                    "root_missing",
+                );
+            }
+            let audit_path = orbit_config::resolved_audit_db_path(
+                &orbit_common::Env::capture(),
+                &orbit_config::ConfigRoots::global_only(&b.global),
+            )
+            .unwrap();
+            let audit = Store::open_read_only(&audit_path).unwrap();
+            let mut registration_callers: Vec<_> = audit
+                .read()
+                .unwrap()
+                .audit_event()
+                .list(&AuditEventFilter {
+                    target_type: Some("workspace.register".into()),
+                    ..Default::default()
+                })
+                .unwrap()
+                .into_iter()
+                .map(|row| {
+                    let args: Value = serde_json::from_str(&row.arguments_json.unwrap()).unwrap();
+                    args["caller"].as_str().unwrap().to_owned()
+                })
+                .collect();
+            registration_callers.sort();
+            let mut expected = vec![a_session, b_session];
+            expected.sort();
+            assert_eq!(registration_callers, expected);
+
+            assert!(a_server.terminate().success());
+            assert!(b_server.terminate().success());
         },
     );
 }
