@@ -20,7 +20,7 @@
 .plugin-name { color: var(--fg); font-size: var(--text-md); font-weight: 600; }
 .plugin-version { color: var(--fg-mute); font: var(--text-xs)/1.4 var(--font-mono); }
 .plugin-status { text-transform: uppercase; font-size: var(--text-2xs); letter-spacing: 0.06em; color: var(--fg-dim); }
-.plugin-status.status-active { color: var(--state-succeeded, var(--accent)); }
+.plugin-status.status-active { color: var(--state-success); }
 .plugin-status.status-inactive, .plugin-status.status-missing { color: var(--status-open); }
 .plugin-description { margin: 0; color: var(--fg-dim); font-size: var(--text-sm); }
 .plugin-diagnostic { margin: 0; color: var(--status-open); font-size: var(--text-sm); overflow-wrap: anywhere; }
