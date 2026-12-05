@@ -16,7 +16,7 @@ use super::query::{DecisionInputs, local_task_decision_requests};
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::EXTERNAL_MERGE_SETTLED_EVENT;
-use crate::app::task::{PullRequestMergeAttribution, audited_forge_merge};
+use crate::app::task::{HandoffLandingReview, PullRequestMergeAttribution, audited_forge_merge};
 use crate::app::task::{TaskPublicationPort, TaskRecordUpdateParams, TaskRecords, TaskReviewPort};
 use crate::runtime::task_pr_forge::PullRequestMergeOutcome;
 
@@ -129,12 +129,16 @@ impl AdmittedHandoffLanding<'_> {
         );
         #[cfg(feature = "test-support")]
         super::answer_checkpoint::notify_landing_merge();
-        // The pre-merge fence: admit the answer again on a fresh local read
-        // under the task lock — the request still open, the local inputs
-        // the landing answer was derived from unchanged, every local refusal
-        // still clear and the receipt still binding the exact candidate
-        // judged above. No remote read runs under the lock, nothing is
-        // written, and the lock is released before the forge call.
+        // Refreshed-head review may fetch the base branch. Run it before the
+        // lock. The fence then re-reads local records only: the request still
+        // open, the inputs the landing answer was derived from unchanged, and
+        // the receipt head, certificate identity and digest still the ones
+        // just judged. Nothing is written, and the lock is released before
+        // the forge call.
+        let reviewed = task::get_task(rt, &request.task_id)?;
+        let reviewed_head = task::handoff_receipt(rt, &reviewed)?.map(|receipt| receipt.head_sha);
+        let review = crate::app::port::TaskReview(rt)
+            .prepare_handoff_landing_review(&reviewed, reviewed_head.as_deref())?;
         rt.stores()
             .tasks()
             .with_task_write_lock(&request.task_id, &mut || {
@@ -158,7 +162,8 @@ impl AdmittedHandoffLanding<'_> {
                     handoff_answer_refused("the decision request was withdrawn before the merge")
                 })?;
                 super::answering::ensure_request_answerable(&current, &answer_id)?;
-                let admitted = admit_handoff_landing(rt, &current, &answer_id, current_inputs)?;
+                let admitted =
+                    admit_handoff_landing(rt, &current, &answer_id, current_inputs, &review)?;
                 if (
                     admitted.number,
                     &admitted.head_sha,
@@ -407,13 +412,21 @@ pub(in crate::app::task) fn add_handoff_landing_answers_with(
 
 /// Phase 1 of a landing answer. The caller holds the task's write lock; every
 /// local refusal is judged here on that fresh read, and nothing is written.
-/// `inputs` is that read's digest.
+/// `inputs` is that read's digest. `review` was judged before the lock; a
+/// refreshed head is accepted only while the receipt head, certificate
+/// identity and digest still match it. This performs no git fetch and no
+/// other remote read.
 pub(super) fn admit_handoff_landing<'rt>(
     rt: &'rt OrbitRuntime,
     request: &DecisionRequest,
     answer_id: &str,
     inputs: DecisionInputs,
+    review: &HandoffLandingReview,
 ) -> Result<AdmittedHandoffLanding<'rt>, OrbitError> {
+    // Present for the whole admission when a test installed the probe.
+    // The probe module exists only in a test-support build.
+    #[cfg(feature = "test-support")]
+    let _landing_lock_probe = super::answer_checkpoint::enter_handoff_landing_lock_probe();
     if rt.actor().kind != crate::runtime::context::ActorKind::Human || rt.role().is_worker() {
         return Err(OrbitError::decision_refused(
             DecisionRefusalCode::CallerNotAllowed,
@@ -442,10 +455,10 @@ pub(super) fn admit_handoff_landing<'rt>(
     }) {
         return Err(handoff_answer_refused("the candidate was discarded"));
     }
-    if !crate::app::port::TaskReview(rt).handoff_landing_review_ready(
+    if !crate::app::port::TaskReview(rt).confirm_handoff_landing_review(
         &task,
         Some(&receipt.head_sha),
-        None,
+        review,
     )? {
         return Err(handoff_answer_refused(
             "required pre-landing review has not settled for this candidate; requeue it",
@@ -490,7 +503,7 @@ fn landing_answers<'a>(
     Ok((answer, approval))
 }
 
-fn handoff_answer_refused(reason: impl std::fmt::Display) -> OrbitError {
+pub(super) fn handoff_answer_refused(reason: impl std::fmt::Display) -> OrbitError {
     OrbitError::decision_refused(
         DecisionRefusalCode::AnswerNotApplicable,
         format!(

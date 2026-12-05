@@ -415,7 +415,7 @@ pub(crate) use resolve::{append_system_history, record_resolves_side_effects};
 pub(crate) use resolve::{pending_resolves_history, pull_request_delivery};
 pub(crate) use retained_candidate::RetainedCandidate;
 pub(crate) use retained_candidate::{retained_candidate, retained_patch};
-pub(crate) use review_port::{OwnerQuestionEvidence, TaskReviewPort};
+pub(crate) use review_port::{HandoffLandingReview, OwnerQuestionEvidence, TaskReviewPort};
 pub(crate) use riskiness_port::TASK_RISKINESS_ESTIMATOR_VERSION;
 pub(crate) use row::task_bundle_scan_result;
 #[cfg(not(feature = "test-support"))]
@@ -542,7 +542,8 @@ pub use blocked_recovery::{
 pub use candidate_checkpoint::install_candidate_selection_checkpoint;
 #[cfg(feature = "test-support")]
 pub use decision::answer_checkpoint::{
-    with_decision_answer_checkpoint, with_handoff_landing_merge_checkpoint,
+    with_decision_answer_checkpoint, with_handoff_landing_lock_probe,
+    with_handoff_landing_merge_checkpoint,
 };
 #[cfg(feature = "test-support")]
 pub use decision::raise::AgentDecisionRaise;
