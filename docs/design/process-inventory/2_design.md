@@ -192,8 +192,12 @@ It is written when a listener opens or closes and checked on every read.
    and stops its tunnel children before it execs the new image. The new image records
    its own binds, which replace by address. A row the old image failed to retire is
    keyed to the old registration and is removed once that registration is gone.
-6. **Reap on read.** A reader deletes a row when its owner's registration is gone and no
-   recorded holder is still verified (§6). A row the reader cannot judge is kept.
+6. **Reap on read.** A reader deletes a row only when a complete registry lookup shows
+   that its exact owner registration is gone and either `holder_pid` was not recorded or
+   the recorded holder is observed as `gone` (§6). An unreadable owner, an incomplete
+   registry lookup, or a holder observed as `matched`, `unresolved` or `inconclusive`
+   keeps the row. No `holder_pid` is different from a recorded holder whose identity
+   cannot be checked.
 7. **Recording never affects the service.** The write is best-effort with a bounded
    wait. A process that has bound its listener keeps serving when the host store is
    busy, read-only or absent, logs a warning and stays unlisted.
@@ -228,7 +232,7 @@ an observation. The read surfaces keep the two apart, in text and in JSON.
 | Subject | Claimed | Observed |
 |---|---|---|
 | Participant | pid, role, image start, digest | `live`: the record's lock is held |
-| Endpoint | address, purpose, owner, run | owner `live`, `gone`, or `unreadable` when the reader cannot open that authority root |
+| Endpoint | address, purpose, owner, run | owner `live`, `gone`, or `unreadable` when the authority root or a registry lookup cannot be read completely |
 | Child holder, `job_runs` owner | pid, identity token | `matched`, `unresolved`, `inconclusive` or `gone` |
 
 The identity statuses are stricter than `probe_process_liveness`:
@@ -241,6 +245,21 @@ The identity statuses are stricter than `probe_process_liveness`:
 - **`inconclusive`** when the token was written in another PID namespace or the host
   cannot probe. The row is kept (STD-03 §R14: unknown is never proof of death).
 - **`gone`** when the pid is absent, or a start identity was read and differs.
+
+Reaping uses the single predicate in §4. These cases show how the observations feed it:
+
+| Case | Observation | Result when the owner's registration is completely observed gone |
+|---|---|---|
+| No child holder was recorded (`holder_pid` is absent) | There is no recorded child PID to probe | Reap the row. |
+| A child holder was recorded, but `holder_start` is absent | The PID is visible, but there is no saved token to compare | `unresolved`; keep the row. |
+| A child holder was recorded in another PID namespace | The reader cannot observe the recorded process from its namespace | `inconclusive`; keep the row. |
+| A liveness check confirms the PID is absent, or a successful identity probe reads a different start token | The recorded process is confirmed gone, including when the PID has been reused | `gone`; reap the row. |
+| An identity probe is unavailable, or says no process after a separate check saw the PID | The probe failed or raced; it did not confirm exit | `unresolved` or `inconclusive`; keep the row. |
+
+If the owner's registration lookup cannot establish a complete result, report the owner
+as `unreadable` and keep the row, even when no holder is recorded or a holder appears
+gone. The same applies to a partial registry scan; an incomplete list is not evidence
+that the registration is absent.
 
 A read needs the probe's parts (`probe_process_start_identity` and the token
 comparison), or a new four-way function beside the existing one.
@@ -263,8 +282,9 @@ What an observation does not prove:
   shows its identity status. An endpoint whose owner is gone while its holder is still
   `matched` is shown as an orphaned holder and kept.
 - **Degraded output is explicit.** The result carries `complete: false` and the reasons
-  when an authority root or the endpoint table cannot be read, or when the reader is in
-  a sandbox. A partial list is never presented as the whole.
+  when an authority root, a participant-registry lookup, or the endpoint table cannot be
+  read completely, or when the reader is in a sandbox. A partial list is never
+  presented as the whole and cannot establish that a registration is gone.
 - **`--json`** returns the same rows, with `claimed` and `observed` as separate objects.
 - **`orbit doctor` check `processes`.** It reports the present state only: `warning`
   when a long-lived participant runs another image than the one answering, when an
@@ -320,6 +340,12 @@ settle.
 - **The registry was built for upgrade admission.** Under A the inventory depends on
   state another feature owns. A change to how participants register changes the
   inventory's coverage.
+- **The current registry read cannot prove absence by itself.** `live_participants`
+  returns an empty or partial list when root validation or `read_dir` fails, and skips
+  entries it cannot enumerate, open or decode. The inventory reader must expose lookup
+  completeness separately from the records; it cannot interpret a missing row in that
+  list as a gone registration. An incomplete lookup leaves the endpoint row in place
+  and makes the view incomplete.
 - **Coverage is conditional.** A process that cannot write under its authority root is
   not a participant, so it and its listeners are unlisted. Which processes that is in
   practice was not traced.
