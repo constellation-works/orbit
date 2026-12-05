@@ -81,12 +81,19 @@ record of these frictions; they are the operator's account.
 - **Endpoint** — one listener: a TCP address and port or a Unix socket path, with the
   purpose it serves and the registration that owns it.
 - **Holder** — the process that holds a listener when it is not the owner itself, such
-  as an `ssh` tunnel child. It is recorded by pid and identity token.
+  as an `ssh` tunnel child. Its PID is recorded separately, with an optional PID
+  namespace claim and an optional process-start token.
 - **Identity token** — the existing process-start token (`ps-lstart-utc-v2:…`), which
-  names a process by pid, start time and PID namespace.
+  carries the writer's PID namespace and the process start time. For a child holder,
+  the token is stored separately from the holder PID.
 - **Claim and observation** — a claim is what a process wrote about itself. An
   observation is what the reader's host confirmed: a held lock, or a start identity
   that matches. Only an explicit match is shown as verified.
+
+For a child holder, the namespace claim is independent of the optional start token.
+The draft read rules use that claim to establish observation scope before checking the
+token ([2_design.md §6](./2_design.md#6-status-claims-and-observations)); a missing token
+does not erase a recorded namespace claim.
 
 ## 3. At a Glance
 
