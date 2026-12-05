@@ -19,30 +19,28 @@ This doc proposes how a workspace keeps a resident at all times and how that res
 
 ## 1. Seats
 
-A seat is configuration. It names what a mandate names today, minus the parts that belong to one night.
+A seat is configuration: one workspace and the crew its residents run on. Each workspace names its own crew, so the group can mix models.
 
 ```toml
 [resident]
+seats          = { orbit = "opus", formation = "sol@high", scribe = "sonnet" }
+shift_start    = "07:00"
 default_rights = ["dispatch", "promote", "merge", "refresh", "recover", "promote_held", "answer_triage", "plugin_upgrade"]
-
-[resident.seats.orbit]
-workspaces  = ["orbit"]
-crew        = "<crew>"
-shift_start = "07:00"
 ```
 
-| Field | Rule |
+| Key | Rule |
 |---|---|
-| Seat name | Unique on the owner host. It is the seat's identity in every record |
-| `workspaces` | The workspaces every shift covers. Each must be owned by this host, as for a mandate |
-| `crew` | The crew every shift runs on |
-| `shift_start` | Local time of day. A shift's deadline is the next `shift_start` |
-| `goal` | Optional. Default: keep the seat's workspaces delivering, and hand off what is open |
+| `seats` | One entry per seat: the workspace, then the crew for that workspace's shifts. The workspace must be owned by this host. The crew is any crew reference Orbit accepts, an effort included (`sol@high`) |
+| `shift_start` | Local time of day the first seat's shift starts. Each following seat, in workspace-name order, starts one hour later, so the group loses at most one seat at a time |
+| `default_rights` | §4 |
 
+- **The seat's name is its workspace.** It is the seat's identity in every record.
+- **Why a table and not `crew@workspace` strings.** `@` already joins a crew to its effort in every crew reference (`opus@high`), so `opus@orbit` would read as an effort. Keying by workspace also makes two seats on one workspace impossible to write.
+- **One workspace per seat.** A mandate can cover several workspaces, and a seat does not. Nothing in the plan needs it, and a hand-opened mandate still can.
 - **One live mandate per seat.** A second is refused.
-- **A seat is not a mandate.** Rights, the action ledger, checkpoints and the wake baseline stay on the mandate, as today. The seat adds one field to the mandate artifact, `seat`, and a keeper-opened mandate carries it.
+- **A seat is not a mandate.** Rights, the action ledger, checkpoints and the wake baseline stay on the mandate, as today. The seat adds one field to the mandate artifact, `seat`, and a keeper-opened mandate carries it. Its goal is fixed: keep the workspace delivering, and hand off what is open.
 - **A hand-opened mandate is unchanged.** A mandate with no `seat` behaves exactly as it does now, and may run beside the seats.
-- **Shift starts are staggered** by the operator's choice of times, so the group of seats loses at most one at a time.
+- **Cadence is not per seat.** Every seat takes the defaults of §7. A seat that needs its own is a reason to add a longer form later, not now.
 
 ## 2. The keeper
 
@@ -142,7 +140,7 @@ Today one number, the heartbeat, is both the liveness check and the poll, and th
 | Sweep | The just-in-case look | Always | 6 h |
 
 - **None of the values is measured.** They are starting points for the would-wake log (§8) to correct.
-- **`sweep_minutes` is a third field of the mandate's `cadence`,** beside `floor_minutes` and `heartbeat_minutes`. A seat inherits the defaults and may override them.
+- **`sweep_minutes` is a third field of the mandate's `cadence`,** beside `floor_minutes` and `heartbeat_minutes`. A seat's shifts take the defaults. A hand-opened mandate may set its own.
 - **A busy seat is bounded by the floor,** as today: one model cycle per floor interval, which sees everything that accumulated.
 - **An idle seat costs four sweeps a day** and 24 unchanged heartbeat records, which start no model.
 
@@ -176,7 +174,7 @@ B keeps one advantage: a probe can read anything a shell can, so a signal Orbit 
 
 | Surface | Change |
 |---|---|
-| Configuration | `resident.default_rights`, `resident.keeper.enabled`, `resident.seats.<name>` |
+| Configuration | `resident.seats`, `resident.shift_start`, `resident.default_rights`, `resident.keeper.enabled` |
 | `orbit resident list` and `show` | The seat, and for a seat with no live mandate, why (between shifts, paused, stopped) |
 | `orbit resident control pause` and `resume` | Accept a seat as well as a mandate. Pausing a seat stops the keeper opening its next shift |
 | `orbit resident digest` | One line per shift handoff |
@@ -220,7 +218,7 @@ The standing-drain keeper is built and off by default, and enabling it is the op
 - **A daily handoff that nobody reads can hide drift.** The digest line is the only routine view of a shift. If shifts degrade slowly, nothing in this design notices. [Resident metrics](../resident-orchestrator/2_design.md#9-metrics-that-gate-widening) are the existing answer.
 - **A seat can be empty.** Between shifts, or when a mandate stalls, the workspace has no resident. `resident_stalled` reports it.
 - **Default rights remove a daily confirmation.** Today each mandate's rights pass in front of the human once. With the key, a mistake in it applies to every shift until someone reads the configuration.
-- **One owner host.** A seat covers workspaces its host owns. Seats on two hosts are two groups.
+- **One owner host.** A seat is a workspace its host owns. Seats on two hosts are two groups.
 
 ## Task References
 

@@ -41,7 +41,7 @@ The hour did two jobs under one number. As the cadence floor it capped reaction:
 
 | Term | Meaning |
 |---|---|
-| Seat | A workspace's standing place for a resident: the workspaces it covers, its crew and when its shift starts. One live mandate at most |
+| Seat | A workspace's standing place for a resident, with the crew that workspace's shifts run on. One live mandate at most |
 | Shift | The mandate that fills a seat, for 24 hours by default |
 | Keeper | The clock-tick check that opens the next shift when a seat has none. It grants nothing |
 | Default rights | A configuration key, set by the operator, naming the rights a keeper-opened shift starts with |
