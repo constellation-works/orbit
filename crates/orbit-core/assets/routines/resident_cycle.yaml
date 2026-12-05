@@ -8,10 +8,11 @@
 # `resident/mandate.json`) is one member. A mandate is due when its wake
 # digest (watched tasks, decision requests, notices in scope and operator
 # comments on the assignment) differs from its last checkpoint's, its
-# heartbeat elapsed, its deadline passed or its last cycle died. It is
+# heartbeat elapsed, its sweep elapsed (`sweep_minutes` with no model cycle
+# started for that long), its deadline passed or its last cycle died. It is
 # admitted once its cadence floor since the last cycle start allows it and
 # no cycle is live, one mandate per `resident_cycle_pipeline` run. A mandate
-# with no change and an unexpired heartbeat starts nothing.
+# with no change, an unexpired heartbeat and no elapsed sweep starts nothing.
 #
 # Only this host evaluates the trigger (`owner_machine`). See
 # docs/design/resident-orchestrator/2_design.md.
@@ -19,8 +20,8 @@ schemaVersion: 1
 name: __ORBIT_ROUTINE_NAME__
 description: >
   Run one bounded resident orchestrator cycle for each mandate that is due:
-  something it watches changed or its heartbeat elapsed, its cadence floor
-  allows a cycle and no cycle is live. Disabled by default; set enabled to
+  something it watches changed, its heartbeat elapsed or its sweep elapsed,
+  its cadence floor allows a cycle and no cycle is live. Disabled by default; set enabled to
   true in this versioned definition to opt this workspace in.
 enabled: false
 trigger:

@@ -209,17 +209,27 @@ workspace and marks it due when:
 
 - an item its **wake digest** covers changed in a way the mandate acts on since its last
   checkpoint's observation ([§5.1](#51-slice-3-as-implemented)); or
-- its last checkpoint's **planned next wake** came, clamped between the floor and the heartbeat; or
+- its last checkpoint's **planned next wake** came, clamped between the floor and the heartbeat,
+  unless that cycle ended `incomplete` (its planned wake is then ignored, and the heartbeat stands
+  in for it); or
 - its **heartbeat** has elapsed since the last cycle started; or
+- its **sweep** has elapsed: `cadence.sweep_minutes` is set and no model cycle has started for that
+  long (from task creation before the first). An unchanged heartbeat check starts no model cycle,
+  so it does not reset this clock; or
 - a control action asks for a cycle (`wake`, `resume`, `release`);
 
 and in every case only when the **cadence floor** has elapsed since the last cycle started (default:
-the heartbeat; minimum 5 min) and no cycle is live.
+the heartbeat; minimum 5 min) and no cycle is live. The sweep is an independent reason, not a second
+heartbeat: `sweep_minutes` is at least the floor, and a sweep due with no change starts a model cycle.
 
 A heartbeat makes a mandate due for a scheduling check; it does not promise to start a model
 cycle. When heartbeat is the only due reason and the watched baseline is unchanged, the cycle
-entry point can record an `unchanged` checkpoint and return without starting a model cycle.
-The configured heartbeat is not a maximum interval between model cycles.
+entry point can record an `unchanged` checkpoint and return without starting a model cycle. Any
+other reason, a sweep included, runs the model cycle, so a heartbeat due in the same check as a sweep
+still starts one. The configured heartbeat is not a maximum interval between model cycles. With
+`sweep_minutes` set, the sweep bounds the gap between model cycles, floor and a live cycle
+permitting; a sweep shorter than the heartbeat runs first, so an idle mandate gets model cycles at
+the sweep interval rather than unchanged checks.
 
 The wake digest is a hash over the facts that can change what a cycle should do:
 
@@ -253,7 +263,9 @@ changed. A heartbeat-only check with an unchanged watched baseline can record an
 checkpoint without starting a model cycle. A manager sets a lower floor only when the operator asks
 for faster reaction. The floor cannot go below the clock cadence or 5 min. A busy mandate whose
 qualifying changes arrive on every tick starts one model cycle per floor interval and sees all
-accumulated changes together.
+accumulated changes together. An idle mandate with `sweep_minutes` set starts one model cycle per
+sweep interval; unchanged heartbeat checks fill the time between sweeps only when the sweep is longer
+than the heartbeat.
 
 Heartbeat-only due checks per hour at steady state (STD-08 R1): with a 20-minute heartbeat and an
 unchanged watched baseline, a mandate may record 3 unchanged checkpoints an hour (60 / heartbeat),
