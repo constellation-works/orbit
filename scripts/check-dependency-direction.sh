@@ -1415,6 +1415,15 @@ for module in alias.rs operation; do
     fail=1
   fi
 done
+# Layering builds ResolvedConfig through its admission constructors, so the
+# resolved view stays below it: `ResolvedConfig::load` is defined beside the
+# layered loader, and no production resolved module names layering, directly,
+# in a grouped `use`, under an alias, or through a crate-root re-export.
+config_layering_names='layering|ConfigFallback|ConfigValueSource|ConfigValueSourceKind|ConfigValueState|EffectiveConfig|EffectiveConfigValue|ShadowReason|ShadowedConfigValue|load_effective_config|load_layered_resolved|LoadedResolvedConfig'
+if ! super_chains_into "$config_src" resolved "$config_layering_names" crate-root; then
+  echo "orbit-config resolved must not name layering; define layered entry points in layering"
+  fail=1
+fi
 # [ORB-22707] The leaf also owns the typed path read, so it may use serde and
 # orbit-common's error and redaction, but never a sibling module.
 if dependency_matches -n '\b(crate|super|self)::|^[[:space:]]*extern crate[[:space:]]' "$config_src/document/paths.rs"; then

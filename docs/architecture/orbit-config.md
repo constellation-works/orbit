@@ -22,6 +22,8 @@ Owner of `config.toml`: key registry, global-over-workspace layering, provenance
 
 Enforced by `scripts/check-dependency-direction.sh`; table in `ARCHITECTURE.md`.
 
+Within the crate, layering depends on resolved-config admission in one direction: `layering` builds `ResolvedConfig` through its admission constructors, and production `resolved` code never names `layering`. The public `ResolvedConfig::load` is defined beside the layered loader in `crates/orbit-config/src/layering/load.rs`.
+
 ## Entry points
 
 Start reading at `crates/orbit-config/src/lib.rs`.
@@ -38,7 +40,7 @@ Design intent: [docs/design/orbit-core/](../../docs/design/orbit-core/) — this
 - `document`: Admitted `config.toml` document paths, no-follow I/O, and TOML parsing below layering; imports `orbit-common` only.
 - `experiment_keys`: Workflow keys explicitly admitted for task-local experiment overrides; imports `orbit-common` and `serde_json` only.
 - `human_crew_seed`: Global `config.toml` seeding of the operator's human crew during `orbit init`; imports `crew_defaults`, `raw`, `resolved`, `store`, `orbit-common`, and `orbit-types`.
-- `layering`: Global-over-workspace configuration merging and source provenance; imports lower config modules, `orbit-common`, and `orbit-types`.
+- `layering`: Global-over-workspace configuration merging and source provenance; also defines the public `ResolvedConfig::load` convenience method in `crates/orbit-config/src/layering/load.rs`; imports lower config modules, `resolved`, `orbit-common`, and `orbit-types`.
 - `lock_modes`: Ordered per-path footprint lock modes (`workflow.lock_modes`); imports `orbit-common` and `serde` only.
 - `memory_limit`: Grammar and parser for worker memory limits (`machine.worker_memory_*`); imports `std` and `serde` only.
 - `operation`: Typed review timing and operation preferences; imports `document`, `orbit-common`, and `orbit-types`.
@@ -50,7 +52,7 @@ Design intent: [docs/design/orbit-core/](../../docs/design/orbit-core/) — this
 - `raw`: Private serde schema for dynamic crew tables and retired keys; imports `serde` and `std` only.
 - `registry`: Admission registry (`define_config_settings!`) and snapshots for fixed `config.toml` keys; imports leaf config modules, `orbit-common`, and `orbit-types`.
 - `regression_layers`: Ordered path classifier (`workflow.regression_layers`) for regression analytics; imports `orbit-common` and `serde` only.
-- `resolved`: Consumer-facing `ResolvedConfig` view over admitted settings and policies; imports `layering`, `registry`, `store`, `unknown`, `orbit-common`, and `orbit-types`.
+- `resolved`: Consumer-facing `ResolvedConfig` view over admitted settings and policies; imports `registry`, `store`, `unknown`, `orbit-common`, and `orbit-types`, and never `layering`.
 - `review_skip_tags`: Workspace `[workflow.review_skip_tags.<tag>]` admission; imports `document`, `tag_instructions`, `orbit-common`, and `orbit-types`.
 - `roots`: Explicit global and workspace configuration directory roots (`ConfigRoots`); imports `std` only.
 - `seed`: Rendering and writing a fresh default `config.toml`; imports `crew_defaults`, `layering`, `plugin_enablement`, `resolved`, `roots`, `store`, `orbit-common`, and `orbit-types`.

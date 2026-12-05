@@ -14,10 +14,8 @@ use super::crew::{
     reject_human_crew_name_collisions,
 };
 use super::execution_env::{CodexExecutionPolicy, ExecutionEnvPolicy};
-use crate::ConfigRoots;
 use crate::config_document;
 use crate::crew_defaults::builtin_default_crews;
-use crate::layering::load_layered_resolved;
 use crate::operation::{OperationLayer, OperationLayerSource, OperationPolicy};
 use crate::persistence::PersistenceConfig;
 use crate::raw::RawRuntimeConfig;
@@ -214,20 +212,6 @@ impl ResolvedConfig {
             review_skip_tags: crate::ReviewSkipSettings::default(),
             consensus: crate::ConsensusSettings::default(),
         }
-    }
-
-    /// Load config with per-key workspace-over-global layering.
-    ///
-    /// Persistence paths are always derived from the two roots (not configurable).
-    /// Config leaves must be regular files, never symlinks; missing files or
-    /// parent directories contribute no layer. Symlinked parents are supported.
-    ///
-    /// Ordinary keys inherit from global when absent from the workspace file.
-    /// Sandbox mode, approval policy, and the environment allowlist are the
-    /// exception: whenever a distinct workspace file exists, omissions for
-    /// those keys resolve to built-in defaults rather than global values.
-    pub fn load(env: &orbit_common::Env, roots: &ConfigRoots) -> Result<Self, OrbitError> {
-        load_layered_resolved(env, roots).map(|loaded| loaded.resolved)
     }
 
     /// Parse and validate a raw `config.toml` document string into a fully
