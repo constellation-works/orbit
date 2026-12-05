@@ -53,6 +53,13 @@ while IFS=$'\t' read -r wt_path branch; do
         continue
     fi
 
+    # The inventory was captured before `git worktree prune`; skip entries
+    # the prune step already removed (their directory is gone). Branch
+    # deletion still runs from the branch inventory below.
+    if [[ ! -e "$wt_path" ]]; then
+        continue
+    fi
+
     echo "Removing worktree: $wt_path (branch: ${branch:-detached})"
     if ! git worktree remove --force "$wt_path"; then
         echo "cleanup-branches: failed to remove worktree: $wt_path" >&2
