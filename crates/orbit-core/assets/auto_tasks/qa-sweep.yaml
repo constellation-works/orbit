@@ -19,6 +19,17 @@ template:
     or the product's live data root. A writable temporary location may be too
     small for build output; choose the build cache location for capacity.
 
+    Setting `HOME` alone does not isolate an `orbit` binary's state, because
+    Orbit does not read `ORBIT_HOME`. A managed child inherits
+    `ORBIT_REGISTRY_ROOT`, `ORBIT_MANAGED_RUN_CONTEXT` and `ORBIT_WORKSPACE`,
+    which select the live registry whatever `HOME` says. For every built `orbit`
+    run on scratch data, pass the scratch data root with `--root <scratch>/.orbit`
+    (or `ORBIT_ROOT=<scratch>/.orbit`), and unset `ORBIT_REGISTRY_ROOT`,
+    `ORBIT_MANAGED_RUN_CONTEXT` and `ORBIT_WORKSPACE`, along with `ORBIT_RUN_ID`,
+    `ORBIT_TASK_ID`, `ORBIT_ACTIVE_TASK_ID` and `ORBIT_SESSION_ID`. Running it
+    under `env -i PATH=... HOME=<scratch>/home ORBIT_ROOT=<scratch>/.orbit`
+    achieves the same. Never point a scratch run at the real task store.
+
     In agent-executor sandboxes and linked job-run worktrees, the repository's
     managed `.git` mount is read-only by design and must not be worked around by
     chmod or host-side gitdir writes. Because `.git` is read-only, commands that
