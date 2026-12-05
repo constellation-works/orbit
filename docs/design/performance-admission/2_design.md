@@ -14,18 +14,18 @@ related_artifacts: [ORB-32041]
 
 # Performance admission — Design
 
-This design covers admission of optimization work and the measurement of a finished candidate. Orbit supplies generic approval and budget checks. The Orbit workspace defines which work they govern and uses its existing performance protocol to evaluate results.
+Orbit would implement the [proposed STD-15@1 performance baseline][baseline] through workspace admission policy, task evidence and the RB-13 measurement lane. The rule references below refer to the pinned proposal under [wording review][review]. If the baseline is adopted, verify the mapping against the published version when updating the workspace policy.
 
 ## 1. From observation to implementation
 
-1. **Discuss.** The performance sweep files a proposed finding with the user-visible cost, source revision, load, sample count and suspected mechanism. Compare plausible fixes and the cost of doing nothing. A cheap diagnostic or an existing profile can inform the discussion. Any study requiring a worker and a full fixture needs its own approved plan.
-2. **Certify.** The feature lead records the chosen scope, correctness invariants, deterministic checks, baseline, fixture identity or selection rule, and the intended measurement. Mark timing as a hard acceptance criterion or informational. Record the comparison, sampling plan, budget and stopping conditions. A small change can use a decision or section within an existing design. The operator approves that exact scope and evidence plan, recorded privately through the decision channel. The accepted document resides on the integration branch per [STD-06](../../standards/STD-06-design-docs-and-feature-tracking/STD-06.md).
-3. **Implement.** A linked implementation task carries the feature slug and the appropriate existing task type. Use a bug for a regression, a feature for an optimization and a chore for harness engineering. Run correctness and deterministic cost checks, including output parity where appropriate. Preserve a reproducible candidate SHA for the next step.
-4. **Measure.** A separate measurement activity accepts the candidate and baseline SHAs, approved fixture identity and control. Keep the candidate available while a required measurement is pending. A hard target needs a passing paired verdict to complete. Informational timing may end inconclusive with the deterministic criteria evaluated separately.
+1. **Discuss (R1).** The sweep files a proposed finding with the operation, metric, workload and deployed revision. The reviewer classifies it as a regression, an optimization or harness work. An unknown cause stays visible while the owner compares possible solutions and the cost of doing nothing.
+2. **Certify (R2).** For an optimization or a change to the measurement method, the owner binds the selected approach and evidence plan to an accepted [STD-06 design](../../standards/STD-06-design-docs-and-feature-tracking/STD-06.md) and a private operator decision. A repair restoring a previously certified mechanism and target can reuse that binding with [STD-04 regression evidence](../../standards/STD-04-testing-and-verification/STD-04.md). A change to either returns to design review.
+3. **Implement (R3).** A linked bug, feature or harness chore carries the feature slug. Its task record identifies the boundary test, deterministic proxy result or documented reason a proxy is unsuitable, and the candidate SHA. The measurement activity consumes this evidence.
+4. **Measure (R4).** Orbit joins the task evidence to the RB-13 comparison receipt. If timing is a hard criterion, completion requires the certified target to pass. If timing is informational, record its verdict separately from the deterministic criteria.
 
 ## 2. Admission contract
 
-The workspace policy selects product optimization and performance-harness work by purpose. Persist the governed purpose when the sweep files the finding or a reviewer classifies existing work. Implementation and measurement descendants inherit it. Keep the current performance and perf-review tags for discovery. Editing a display tag or changing task type cannot clear the recorded requirement. Ordinary functional regression checks continue through their existing workflow.
+[Baseline R1–R2][scope] define the governed work and its approval evidence. Orbit persists the task purpose at classification and passes it to implementation and measurement descendants. Existing performance and perf-review tags aid discovery. Editing a tag or task type cannot clear the binding. An incidental effect on speed leaves ordinary correctness work in its existing workflow; a quantitative performance claim in its report still needs R4 evidence.
 
 The task binds a repository, design path and section, accepted Git revision, operator decision ID and reviewed scope. The decision identifies the artifact content and authorized work. For a draft PR, the decision pins the reviewed head and covered paths. When it lands, compare their blobs at the integration revision, allowing only the certification metadata change from Draft to Accepted and its date. Record both revisions. Any change to the reviewed design text requires another review. Scope covers the intended behavior, comparator, measurement plan and allowed budget. Changes to any of these require a new decision. Unrelated commits elsewhere in the repository do not invalidate the binding.
 
@@ -43,11 +43,11 @@ For measurement, atomically reserve the host's existing performance lane before 
 
 ## 3. Bounded measurement
 
-The proposed normal allowance is **30 minutes of wall time for the whole measurement**, including subprocesses, retries and cleanup. The caps below are initial workspace policy values.
+Orbit proposes **30 minutes total** as its workspace setting for [baseline R5–R6][cost]. The owner records the fixture’s digest, representative population, expected restore and reset costs, peak scratch requirement, available disk and cleanup owner in the measurement plan. RB-13 supplies the comparator and unchanged-build control for [R3–R4][evidence]. Its receipt binds the host and build configuration, metric, sample plan and raw observations to the base and candidate SHAs.
 
 | Phase | Maximum | Required evidence |
 | --- | ---: | --- |
-| Preflight | 2 min | Verify candidate, comparator, fixture digest, host capabilities, available space and timings from comparable prior setups. Reject a known over-budget restore before starting a worker. |
+| Preflight | 2 min | Match pinned inputs to the approved plan. Use prior setup receipts and available disk to refuse a known over-budget restore or scratch allocation before starting a worker. |
 | Build or reuse | 8 min | Record release build identities for base, candidate and byte-identical control. Reuse matching artifacts when provenance is verifiable. |
 | Fixture and parity | 10 min | Record restore, pristine copy, resets, prepare and parity. A failed or missing observation stops sampling. |
 | Sampling | 10 min | Run the certified sample count and arm order, charging all resets and cleanup to the allowance. Retain the raw observations, control spread and verdict. |
@@ -77,7 +77,7 @@ The operator archived the four product optimizations below. Reopening any one re
 | Bind governed task scope to an accepted design and operator decision | First slice. Persist purpose and approval identity; demonstrate approved, stale, revoked and unresolved cases. Older tasks retain their recorded holds and enter explicit classification before their next governed execution. |
 | Enforce certification at promotion, claim, ship and resume | Depends on the binding. Exercise every entry in §2, including concurrent edits and follower retries. Publish an actionable reason through existing readiness projections. |
 | Run post-implementation measurement with a durable time budget | Depends on admission. Verify pinned inputs, serial reservation, timeout, cancellation, restart accounting, subprocess cleanup and separate treatment of hard and informational results. |
-| Adopt the policy in the performance sweep and RB-13 | Depends on both enforcement slices. Exercise finding → certified implementation → pinned measurement and a known-slow preflight. Activate workspace policy through a separate operator change. Verify that adoption leaves the four archived optimizations outside admission. Review the three fixture, harness and diagnostics records individually against their prerequisites in §4. |
+| Adopt the policy in the performance sweep and RB-13 | Depends on both enforcement slices. Verify the rule mapping against the reviewed baseline revision. Exercise a new optimization, a reproduced regression that reuses its certified contract, and preflight refusal for either time or scratch space. Activate workspace policy through a separate operator change. Verify that adoption leaves the four archived optimizations outside admission. Review the three fixture, harness and diagnostics records individually against their prerequisites in §4. |
 
 ## 6. Concerns & Honest Limitations
 
@@ -91,3 +91,9 @@ A 30-minute bound controls shift occupancy; it cannot make a 69-minute restore r
 - ORB-31442, ORB-31603 and ORB-31402 — fixture, reset cost and preparation diagnostics.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
+
+[baseline]: https://github.com/constellation-works/constellation/blob/4512a52cfc6c0c54dbac07d51f42bb27331a0269/operations/reports/2026-12-04-performance-standard-proposal.md
+[review]: https://github.com/constellation-works/constellation/pull/67
+[scope]: https://github.com/constellation-works/constellation/blob/4512a52cfc6c0c54dbac07d51f42bb27331a0269/operations/reports/2026-12-04-performance-standard-proposal.md#decide-what-work-is-warranted
+[evidence]: https://github.com/constellation-works/constellation/blob/4512a52cfc6c0c54dbac07d51f42bb27331a0269/operations/reports/2026-12-04-performance-standard-proposal.md#establish-what-the-change-achieved
+[cost]: https://github.com/constellation-works/constellation/blob/4512a52cfc6c0c54dbac07d51f42bb27331a0269/operations/reports/2026-12-04-performance-standard-proposal.md#bound-the-cost-of-obtaining-evidence
