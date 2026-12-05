@@ -135,6 +135,7 @@ CREATE TABLE process_endpoints (
     purpose         TEXT NOT NULL,   -- dashboard | forward | lease-intake | mcp | broker | tunnel
     registration    TEXT NOT NULL,   -- the owner's participant record name, "<pid>-<nonce>"
     authority_root  TEXT NOT NULL,   -- where that record lives
+    bind_id         TEXT NOT NULL,   -- fresh unique token for this listener bind
     run_id          TEXT,            -- the run a broker socket serves
     holder_pid      INTEGER,         -- set only when a child process holds the listener
     holder_start    TEXT,            -- that child's identity token; NULL when none was readable
@@ -157,6 +158,10 @@ CREATE TABLE process_endpoints (
   §R14 requires. When no token can be read at spawn, `holder_start` stays NULL and the
   holder is shown as unresolved for its whole life (§6).
 - **One row per address.** `(kind, address)` holds the latest claim.
+- **A bind has its own identity.** Generate a fresh collision-resistant `bind_id` for
+  each successful listener bind, even when the same registration reuses an address.
+  Keep it with that listener for retirement; retries of its record write use the same
+  token. `bound_at` is descriptive, not an identity or a delete guard.
 - **No command line and no secret.**
 
 ## 4. Lifecycle
@@ -175,9 +180,14 @@ It is written when a listener opens or closes and checked on every read.
 3. **Retire on close.** The owner deletes the row when it closes the listener: when a
    run's broker is dropped, when a tunnel is shut down, before a dashboard handover.
    This is independent of the process exiting.
-4. **Every delete is conditional on the registration that wrote the row.** A late
-   cleanup from an old owner, or a reader acting on a stale view, cannot remove a
-   replacement's row.
+4. **Every delete compares the particular row observed or owned.** Retire using the
+   listener's `(kind, address, registration, authority_root, bind_id)`; reap using
+   those values from the row whose liveness was checked. Match all of them in the
+   delete itself, atomically. A zero-row delete means the claim has already gone or
+   changed; do not retry against the replacement. For example, registration R records
+   bind A, then records bind B at the same address with a fresh token. If A's cleanup
+   arrives after B's write, A's token no longer matches, so B remains. The same guard
+   protects B from a reader that decided to reap A before B was written.
 5. **Re-exec.** The dashboard's handover closes its listener, removes the lease socket
    and stops its tunnel children before it execs the new image. The new image records
    its own binds, which replace by address. A row the old image failed to retire is
