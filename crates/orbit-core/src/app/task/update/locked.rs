@@ -143,8 +143,11 @@ pub(super) fn update_task_applied(
 
 /// Whether `params` may reach the seat check in [`update_task_locked`]: a
 /// mandate artifact upsert, or a tag or status write on a task that is or
-/// becomes `resident`. A superset by design; the locked check itself refuses
-/// a write this misjudged rather than waiting on the boundary.
+/// becomes `resident`. A move to `review` or a terminal status never reaches
+/// the seat check, so it takes no admission (a handoff settles under the
+/// assignment's lock, which the keeper's scan waits on). A superset by design;
+/// the locked check itself refuses a write this misjudged rather than waiting
+/// on the boundary.
 fn may_publish_live_mandate(
     params: &TaskUpdateParams,
     stored_task_is_resident: impl FnOnce() -> bool,
@@ -153,6 +156,12 @@ fn may_publish_live_mandate(
         canonical_artifact_path(&artifact.path).ok().as_deref() == Some(RESIDENT_MANDATE_ARTIFACT)
     });
     if !mandate_upsert && params.tags.is_none() && params.status.is_none() {
+        return false;
+    }
+    if params
+        .status
+        .is_some_and(|status| status == TaskStatus::Review || status.is_terminal())
+    {
         return false;
     }
     match params.tags.as_ref() {

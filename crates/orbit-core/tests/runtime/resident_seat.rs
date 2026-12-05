@@ -15,7 +15,8 @@ use orbit_core::app::config::{self, ConfigScope, ConfigWriteInit};
 use orbit_core::app::resident::{
     self, ResidentShiftKeeperDecision, create_resident_mandate_for_test,
     run_resident_shift_keeper_tick_in_tz_for_test, with_next_keeper_rights_grant_failure,
-    with_next_seat_mandate_control_failure, with_seat_admission_for_test,
+    with_next_seat_mandate_control_failure, with_resident_activation_signal_for_test,
+    with_seat_admission_for_test,
 };
 use orbit_core::app::task::{self, TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::OrbitRuntime;
@@ -1021,6 +1022,98 @@ fn seat_pause_and_resume_keep_the_live_mandate_consistent() {
     assert!(!assert_seat_and_mandate_agree(&runtime, &task_id));
 }
 
+fn stop_handoff(runtime: &OrbitRuntime, task_id: &str) -> Result<Value, String> {
+    call(
+        runtime,
+        "orbit.resident.control",
+        json!({"task_id": task_id, "action": "stop", "reason": "testing"}),
+    )
+}
+
+fn assignment_status(runtime: &OrbitRuntime, task_id: &str) -> String {
+    task::get_task(runtime, task_id)
+        .unwrap()
+        .status
+        .cli_name()
+        .to_string()
+}
+
+/// A resident stop settles the assignment while a keeper tick holds the seat
+/// admission boundary and scans the bundle: an in-progress assignment moves to
+/// review without needing admission, and a proposed one is walked to
+/// in-progress before the bundle lock, so the scan's read is never held up by
+/// a settlement that waits on admission.
+fn resident_handoff_does_not_invert_with_the_keeper_scan() {
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let temp = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let runtime = runtime_at(temp.path(), "alpha");
+    let core = orbit_core::composition::core_for_command(runtime.clone());
+    let bound = Duration::from_secs(60);
+
+    // In progress: the review write completes while admission is held.
+    let live = attach_mandate(&runtime, None, &["alpha"], "2030-01-02T07:30:00Z").unwrap();
+    task::update_task_as_human(
+        &runtime,
+        &live,
+        TaskUpdateParams {
+            plan: Some("Keep the workspace delivering.".into()),
+            status: Some(orbit_types::task::TaskStatus::InProgress),
+            ..Default::default()
+        },
+        "human:daniel".into(),
+    )
+    .unwrap();
+    assert_eq!(assignment_status(&runtime, &live), "in-progress");
+    let (done_tx, done_rx) = mpsc::channel();
+    std::thread::scope(|scope| {
+        with_seat_admission_for_test(&core, || {
+            let runtime = &runtime;
+            let live = &live;
+            scope.spawn(move || done_tx.send(stop_handoff(runtime, live)).unwrap());
+            let stopped = done_rx
+                .recv_timeout(bound)
+                .expect("the handoff must not wait on seat admission")
+                .expect("stop settles");
+            assert_eq!(stopped["handoff"], "review");
+            Ok(())
+        })
+        .unwrap();
+    });
+    assert_eq!(assignment_status(&runtime, &live), "review");
+
+    // Proposed: the walk to in-progress waits on admission, not under the
+    // assignment's lock, so the keeper's read of that bundle completes.
+    let parked = attach_mandate(&runtime, None, &["alpha"], "2030-01-03T07:30:00Z").unwrap();
+    assert_eq!(assignment_status(&runtime, &parked), "proposed");
+    let (reached_tx, reached_rx) = mpsc::channel();
+    let (done_tx, done_rx) = mpsc::channel();
+    std::thread::scope(|scope| {
+        with_resident_activation_signal_for_test(reached_tx, || {
+            with_seat_admission_for_test(&core, || {
+                let runtime = &runtime;
+                let parked = &parked;
+                scope.spawn(move || done_tx.send(stop_handoff(runtime, parked)).unwrap());
+                reached_rx
+                    .recv_timeout(bound)
+                    .expect("the settlement reaches its walk to in-progress");
+                let shown = call(runtime, "orbit.resident.show", json!({"task_id": parked}))
+                    .expect("the keeper's bundle read must not wait on the handoff");
+                assert_eq!(shown["task_id"], json!(parked));
+                Ok(())
+            })
+            .unwrap();
+        });
+    });
+    let stopped = done_rx
+        .recv_timeout(bound)
+        .unwrap()
+        .expect("stop settles once admission is free");
+    assert_eq!(stopped["handoff"], "review");
+    assert_eq!(assignment_status(&runtime, &parked), "review");
+}
+
 crate::scenario_table!(
     resident_seat,
     one_mandate_per_seat_and_hand_opened_mandate_unchanged,
@@ -1029,4 +1122,5 @@ crate::scenario_table!(
     interrupted_opening_is_finished_on_the_next_tick,
     interrupted_opening_waits_when_the_witness_is_gone,
     seat_pause_and_resume_keep_the_live_mandate_consistent,
+    resident_handoff_does_not_invert_with_the_keeper_scan,
 );
