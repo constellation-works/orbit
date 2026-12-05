@@ -122,6 +122,8 @@ operator_only = ["authority"]
 | `consensus.tools.<list>` | `[]` | Selectors whose calls land in `<list>`. A selector is an operation id, then optional `name=value` pairs matched against the call's named input; `*` matches any value the call sets. The operation must be a write in the catalogue `orbit consensus show` prints, and each name one of its inputs; anything else fails load naming the entry. A selector sits in one list. |
 | `consensus.decisions.<list>` | `[]` | Decision tags whose requests need `<list>`. A tag sits in one list. Recorded only until decision requests are routed. |
 
+Across the global and workspace files, these lists layer by entry rather than replacing whole arrays. Duplicate selectors or decision tags within either file are refused. When the same selector or tag appears in both files, the later workspace layer's list assignment wins. All other entries from both files remain in their assigned lists.
+
 Every operation ships a default list, and the table holds only overrides. Every operation a resident can perform today defaults to `no_approval`. A call takes the most specific selector that matches it: more pairs beat fewer, an exact value beats `*`, a tie goes to the stricter list, and order in the file does not matter. An operation outside the catalogue, such as a plugin tool, needs leader approval. Reads are never classified.
 
 **The floor** is `operator_only` whatever the lists say: granting or widening resident rights, a configuration write to a `consensus` key, changing application credentials, and answering a `resident_authority` decision request. A selector that lists one of these under a weaker list loads with a warning, and `orbit consensus show` repeats it.
