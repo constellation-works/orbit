@@ -50,7 +50,9 @@
 //! with that code. Both count as failures. An unknown or unreadable sender or
 //! a signal from another command also remains a failure. Reconciliation only
 //! applies the host-manager hold when the exit row is recorded before it
-//! finalizes; later sender evidence does not rewrite an interruption.
+//! finalizes or, with no exit row at all, when the worker's own stop evidence
+//! (bound to its run, pid and start identity) passes every check; later
+//! sender evidence does not rewrite an interruption.
 //!
 //! Because six of the eight outcomes sit outside the denominator, and a
 //! wrapper that failed only because its child failed is rolled out of

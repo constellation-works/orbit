@@ -309,10 +309,10 @@
   },
   {
     "path": "crates/orbit-core/tests/runtime/worker_exit_diagnostic.rs",
-    "function": "reconciliation_keeps_worker_provenance_without_a_supervisor_exit_row",
+    "function": "spawn_unobserved_worker",
     "call": ".spawn()",
     "ordinal": 0,
-    "reason": "Signalled worker in its own process group via OwnedChild. The parent reads the running pid, so the child must stay alive."
+    "reason": "Signalled worker in its own process group via OwnedChild, with the run's worker log as stderr. The parent reads the running pid and signals it, so the child must stay alive."
   },
   {
     "path": "crates/orbit-core/tests/sandbox_profile_goldens.rs",

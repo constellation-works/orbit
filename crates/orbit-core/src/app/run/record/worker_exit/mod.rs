@@ -19,6 +19,12 @@
 //! memory or task-limit breach, is a hold (`operator_stopped`) rather than
 //! `worker_terminated`.
 //!
+//! With no exit row, `stop_evidence` reads what the worker itself bound to
+//! its run, pid and start identity in a private file its signal handler
+//! appends to. Only fully validated evidence of a `systemd`-sent signal,
+//! with no observed breach, gives the same hold; anything else, including a
+//! record from before that file existed, is an explicit unknown disposition.
+//!
 //! `lifecycle` also preserves entry, application return and reaping in the
 //! worker log independently of the store. Reconciliation quotes matching log
 //! receipts when the observer or its audit is lost, without treating those
@@ -26,9 +32,13 @@
 
 pub(crate) mod lifecycle;
 mod record;
+mod stop_evidence;
 
 pub(crate) use record::NO_EXIT_OBSERVED;
 pub(crate) use record::{
-    ScopeEvidence, SignalSender, WORKER_CLAIM_AUDIT, WORKER_EXIT_AUDIT, WorkerExit,
-    reconciled_worker_exit_clause, recorded_host_manager_stop, recorded_worker_exit,
+    SIGNAL_SENDER_MARKER, ScopeEvidence, SignalSender, WORKER_CLAIM_AUDIT, WORKER_EXIT_AUDIT,
+    WorkerExit, reconciled_worker_exit_clause, recorded_host_manager_stop, recorded_worker_exit,
 };
+pub(crate) use stop_evidence::{STOP_EVIDENCE_HEADER, StopEvidenceHeader, stop_evidence_path};
+#[cfg(test)]
+pub(crate) use stop_evidence::{StopDisposition, judge_stop_evidence};

@@ -413,8 +413,9 @@ where
 /// `orbit job resume <run_id>`. [ORB-12969] Their coupled `in-progress`
 /// tasks are blocked with a `workflow_run_interrupted` note naming the run
 /// and error code; the resume re-admits them. A running worker whose
-/// recorded exit shows the host manager sent the terminating signal is
-/// `held` under `operator_stopped` instead, and is not a failure.
+/// recorded exit, or with no exit row its validated stop evidence, shows the
+/// host manager sent the terminating signal is `held` under
+/// `operator_stopped` instead, and is not a failure.
 fn finalize_orphaned_job_run_with_provider_probe<P>(
     rt: &OrbitRuntime,
     run_id: &str,
@@ -467,11 +468,18 @@ where
     // remove that worktree, and the ref is what survives it.
     let rescue_clause = super::rescue_candidate::keep_rescue_candidate(rt, &current);
     // A host-manager stop is classified only from an exit row already
-    // recorded. Reconciliation that wins before that row exists still
-    // writes `interrupted` / `worker_terminated`. The supervisor can name
-    // the sender afterwards and cannot change the terminal state.
-    let (state, error_code, message) =
-        orphan_settlement(rt.stores().host_store(), &current, error_code, message);
+    // recorded or, with no row, from the worker's validated stop evidence.
+    // Reconciliation that wins before either exists still writes
+    // `interrupted` / `worker_terminated`. The supervisor can name the
+    // sender afterwards and cannot change the terminal state; a settled run
+    // is never reclassified.
+    let (state, error_code, message) = orphan_settlement(
+        rt.stores().host_store(),
+        &current,
+        &rt.paths().logs_dir,
+        error_code,
+        message,
+    );
     // [ORB-12969] The diagnostic is handed to finalization so the coupled
     // tasks' interruption block names the error code; the step itself is
     // recorded below, only once the terminal write has won.
@@ -725,11 +733,12 @@ fn append_run_clauses(
 fn orphan_settlement(
     store: &Store,
     run: &JobRun,
+    logs_dir: &std::path::Path,
     error_code: String,
     message: String,
 ) -> (JobRunState, String, String) {
-    let host_stop =
-        error_code == WORKER_TERMINATED_ERROR_CODE && recorded_host_manager_stop(store, run);
+    let host_stop = error_code == WORKER_TERMINATED_ERROR_CODE
+        && recorded_host_manager_stop(store, run, logs_dir);
     if host_stop {
         (
             JobRunState::Held,

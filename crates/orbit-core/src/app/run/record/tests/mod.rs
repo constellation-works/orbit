@@ -7,5 +7,7 @@ mod drain_cancel;
 mod owner;
 #[cfg(unix)]
 mod reconcile;
+#[cfg(unix)]
+mod stop_evidence;
 
 pub(crate) mod run;
