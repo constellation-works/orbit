@@ -287,14 +287,32 @@ function widenFrictionFiltersTo(record) {
   paintScopeFilters();
 }
 
+// Forget the address's friction, its refusal and its pinned record, so no later
+// poll or write reads that id again.
+function clearAddressedFriction() {
+  addressedFrictionId = null;
+  addressedFriction = null;
+  frictionAddressNote = "";
+}
+
 // What a change of filter drops: the address no longer describes the list.
 function releaseFrictionAddress() {
   activeFrictionId = null;
   pendingFrictionId = null;
-  addressedFrictionId = null;
-  addressedFriction = null;
-  frictionAddressNote = "";
   frictionNoDefault = false;
+  clearAddressedFriction();
+}
+
+// Whether the status, Filed in and Applies to filters still list `record`. A
+// record pinned past them would sit under a filter that excludes it.
+function frictionShownByFilters(record) {
+  const status = record.status;
+  if (frictionStatusFilter === "active" ? status === "resolved" : frictionStatusFilter !== "all" && frictionStatusFilter !== status) {
+    return false;
+  }
+  if (frictionOrigin && record.workspace_id && frictionOrigin !== record.workspace_id) return false;
+  const applies = Array.isArray(record.applicable_workspace_ids) ? record.applicable_workspace_ids : [];
+  return !frictionAppliesTo || applies.includes(frictionAppliesTo);
 }
 
 // The workspace filters as query parameters, on the shared view.
@@ -374,10 +392,18 @@ function renderFrictions(payload) {
   if (visible.length === 0) activeFrictionId = null;
   syncFrictionAddress();
 
+  // The detail pane is hidden in the accordion, so the address's refusal
+  // shows at the top of the list instead.
+  const addressNote = accordion && frictionAddressNote
+    ? el("div", { class: "empty-state friction-address-note", role: "status", "data-key": "friction-address-note", "data-hash": frictionAddressNote }, [
+      el("div", { class: "text", text: frictionAddressNote }),
+    ])
+    : null;
+
   if (visible.length === 0) {
     const narrowed = frictionSearchQuery || frictionOrigin || frictionAppliesTo;
     const suffix = narrowed ? " match the current search and filters." : ".";
-    syncNodes(body, [el("div", { class: "empty-state" }, [
+    syncNodes(body, [...(addressNote ? [addressNote] : []), el("div", { class: "empty-state" }, [
       el("div", { class: "icon", text: "✧" }),
       el("div", { class: "text", text: `No ${frictionFilterLabel()} frictions${suffix}` }),
     ])]);
@@ -389,7 +415,7 @@ function renderFrictions(payload) {
   for (const node of body.children) {
     if (node.dataset && node.dataset.key) existing.set(node.dataset.key, node);
   }
-  const nodes = [];
+  const nodes = addressNote ? [addressNote] : [];
 
   for (const friction of visible) {
     const key = frictionKey(friction);
@@ -449,6 +475,9 @@ function renderFrictions(payload) {
       activeFrictionId = accordion && expanded ? null : key;
       pendingFrictionId = null;
       frictionNoDefault = false;
+      // Another card ends the address: the bar now names that card, so the
+      // old id is neither read again nor pinned, nor its refusal shown.
+      if (!frictionIsAddressed(friction)) clearAddressedFriction();
       renderFrictions(lastFrictionPayload);
     };
     makeRowDisclosure(row, openButton, accordion
@@ -673,6 +702,8 @@ export async function fetchAndRenderFrictions() {
   // aggregate mode (the per-workspace route then answers 400).
   if (getWorkspaceRevision() !== revision || isAggregateView()) return;
   if (pendingFrictionId && addressedFriction) widenFrictionFiltersTo(addressedFriction);
+  // A record resolved or edited out of the filters is no longer pinned.
+  if (addressedFriction && !pendingFrictionId && !frictionShownByFilters(addressedFriction)) clearAddressedFriction();
   const statuses = frictionStatusFilter === "active" ? ["open", "triaged"] : [frictionStatusFilter];
   const listRequests = statuses.map((status) => {
     const sp = frictionScopeParams(new URLSearchParams());
