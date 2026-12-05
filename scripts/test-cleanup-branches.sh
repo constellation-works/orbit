@@ -175,4 +175,54 @@ registered_tab="$("$REAL_GIT" -C "$TABREPO" worktree list --porcelain)"
 "$REAL_GIT" -C "$TABREPO" show-ref --verify --quiet refs/heads/tabbed ||
   fail "tab-named invoking branch was deleted"
 
+# Newlines in protected and removable paths, including a trailing newline,
+# must survive both Git enumeration and shell command substitution.
+nl=$'\n'
+NLREPO="$TMP/primary${nl}"
+NLCALL="$TMP/invoking${nl}checkout${nl}"
+NLDOOM="$TMP/doomed${nl}checkout"
+NLLOCK="$TMP/locked${nl}checkout"
+NLPRUNE="$TMP/pruned${nl}checkout"
+"$REAL_GIT" init -q -b main "$NLREPO"
+(
+  cd "$NLREPO"
+  "$REAL_GIT" commit -q --allow-empty -m init
+  "$REAL_GIT" worktree add -q -b nl-invoking "$NLCALL"
+  "$REAL_GIT" worktree add -q --detach "$NLDOOM" HEAD
+  "$REAL_GIT" worktree add -q --detach "$NLLOCK" HEAD
+  "$REAL_GIT" worktree lock --reason offline "$NLLOCK"
+  mv "$NLLOCK" "$NLLOCK.aside"
+  "$REAL_GIT" worktree add -q --detach "$NLPRUNE" HEAD
+  mv "$NLPRUNE" "$NLPRUNE.aside"
+)
+registered_nl() {
+  local field
+  while IFS= read -r -d '' field; do
+    [[ "$field" == "worktree $1" ]] && return 0
+  done < <("$REAL_GIT" -C "$NLREPO" worktree list --porcelain -z)
+  return 1
+}
+status=0
+out="$(cd "$NLCALL" && PATH="$TMP/bin:$PATH" "$SCRIPT" 2>&1)" || status=$?
+[[ "$status" -ne 0 ]] || fail "missing newline-named locked checkout was accepted"
+[[ "$out" == *"$NLLOCK"* ]] || fail "newline-named locked checkout not reported: $out"
+[[ "$out" != *"$NLPRUNE"* ]] || fail "pruned newline-named checkout reported: $out"
+[[ -d "$NLREPO/.git" && -d "$NLCALL" ]] || fail "newline-named protected checkout removed"
+[[ ! -e "$NLDOOM" ]] || fail "newline-named detached checkout not removed"
+registered_nl "$NLDOOM" && fail "newline-named detached checkout remains registered"
+registered_nl "$NLLOCK" || fail "newline-named locked checkout lost registration"
+registered_nl "$NLPRUNE" && fail "newline-named pruned checkout remains registered"
+"$REAL_GIT" -C "$NLREPO" show-ref --verify --quiet refs/heads/nl-invoking ||
+  fail "newline-named invoking branch was deleted"
+
+# Invoke from the newline-named primary as well, after removing the lock.
+"$REAL_GIT" -C "$NLREPO" worktree unlock "$NLLOCK"
+"$REAL_GIT" -C "$NLREPO" worktree add -q --detach "$NLDOOM" HEAD
+status=0
+out="$(cd "$NLREPO" && PATH="$TMP/bin:$PATH" "$SCRIPT" 2>&1)" || status=$?
+[[ "$status" -eq 0 ]] || fail "newline-named primary invocation failed: $out"
+[[ -d "$NLREPO/.git" ]] || fail "newline-named primary removed on invocation"
+[[ ! -e "$NLDOOM" ]] || fail "primary invocation left newline-named checkout"
+registered_nl "$NLDOOM" && fail "primary invocation left newline-named registration"
+
 printf 'test-cleanup-branches: ok\n'
