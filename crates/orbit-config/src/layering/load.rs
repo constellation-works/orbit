@@ -40,9 +40,11 @@ impl ResolvedConfig {
     /// parent directories contribute no layer. Symlinked parents are supported.
     ///
     /// Ordinary keys inherit from global when absent from the workspace file.
-    /// Sandbox mode, approval policy, and the environment allowlist are the
-    /// exception: whenever a distinct workspace file exists, omissions for
-    /// those keys resolve to built-in defaults rather than global values.
+    /// The replace-only keys `execution.codex.sandbox`,
+    /// `execution.codex.approval_policy`, and `execution.env.pass` resolve
+    /// omissions to built-in defaults when a workspace policy layer exists.
+    /// A workspace file counts as a policy layer unless its only setting is
+    /// `[plugin_enablement]`. Empty and comment-only files also count.
     pub fn load(env: &orbit_common::Env, roots: &ConfigRoots) -> Result<Self, OrbitError> {
         load_layered_resolved(env, roots).map(|loaded| loaded.resolved)
     }
