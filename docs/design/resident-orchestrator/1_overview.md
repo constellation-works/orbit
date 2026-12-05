@@ -84,7 +84,7 @@ resident that quietly works around a gap hides it. The evolution loop
 - **Resident** — the mandate's loop, run by Orbit as cycles. It has state (`active`, `paused`,
   `taken_over`, `ended`) but no process between cycles.
 - **Fire** — the clock tick at which a mandate is due: something it acts on changed, its planned
-  next wake came or its heartbeat elapsed, never faster than its cadence floor.
+  next wake came, its heartbeat elapsed or its sweep elapsed, never faster than its cadence floor.
 - **Cycle** — one bounded run of the `resident_cycle_pipeline` job: observe, one agent loop,
   finalize ([2_design.md §5](./2_design.md#5-the-cycle)).
 - **Checkpoint** — the structured `resident.checkpoint` comment a cycle leaves on the assignment

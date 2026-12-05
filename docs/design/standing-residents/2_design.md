@@ -82,7 +82,7 @@ This keeps the recorded decision "Narrowing is free, widening needs the human" (
 
 ## 5. What wakes a resident today
 
-A mandate is due when its wake digest changed, its planned `next_wake` came, the heartbeat elapsed or a control action asked, always subject to the cadence floor ([resident-orchestrator/2_design.md §4.2 and §4.3](../resident-orchestrator/2_design.md#42-fires)).
+A mandate is due when its wake digest changed, its planned `next_wake` came, the heartbeat elapsed, its sweep elapsed or a control action asked, always subject to the cadence floor ([resident-orchestrator/2_design.md §4.2 and §4.3](../resident-orchestrator/2_design.md#42-fires)).
 
 | In the digest | Not in the digest |
 |---|---|

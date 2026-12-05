@@ -4,7 +4,7 @@ Contents:
 
 - [Operator CLI forms](#operator-cli-forms)
 - [File a mandate](#file-a-mandate)
-- [Cadence: floor and heartbeat](#cadence-floor-and-heartbeat)
+- [Cadence: floor, heartbeat and sweep](#cadence-floor-heartbeat-and-sweep)
 - [Relay grants verbatim](#relay-grants-verbatim)
 - [Relay directions verbatim](#relay-directions-verbatim)
 - [Boundaries](#boundaries)
@@ -62,8 +62,9 @@ session cannot write, or hand the filing to a session with that surface.
    optional `deadline` (RFC 3339), `workspaces` the mandate is about,
    `watch` (`tasks` and `tags` whose changes wake the resident), `crew` (any
    registered crew), `cadence` (`heartbeat_minutes` at least 5, optional
-   `floor_minutes` at least 5 and at most the heartbeat) and `continuity`
-   (`prefer` or `off`). See "Cadence: floor and heartbeat" below.
+   `floor_minutes` at least 5 and at most the heartbeat, optional
+   `sweep_minutes` at least the floor) and `continuity` (`prefer` or `off`).
+   See "Cadence: floor, heartbeat and sweep" below.
 3. Submit the authority grant with the human's words verbatim (next section).
 4. The mandate becomes active when it has a valid mandate artifact and its
    assignment is open (tagged `resident`, control active). Attachment updates
@@ -90,24 +91,42 @@ widen authority — the effective scope is the workspaces both the
 mandate and the authority record cover. `orbit.resident.show` reports both
 records beside the effective authority.
 
-## Cadence: floor and heartbeat
+## Cadence: floor, heartbeat and sweep
 
-The **heartbeat** is the longest a resident goes without a check. An unchanged heartbeat-only check writes an `unchanged` checkpoint without a model cycle; changed wake items, open requests, deadlines, a mandate reopened after a handoff and other wake reasons still run a cycle. The
-**floor** is the shortest gap between two cycles, however much changes; it
-bounds cost when the resident has something to react to. Between them, each
-checkpoint's `next_wake.not_before` picks the next cycle time when nothing
-wakes it sooner.
+The **heartbeat** is the longest a resident goes without a check. An unchanged
+heartbeat-only check writes an `unchanged` checkpoint without a model cycle;
+changed wake items, open requests, deadlines, a mandate reopened after a
+handoff, a sweep and other wake reasons still run a cycle. The **floor** is the
+shortest gap between two cycles, however much changes; it bounds cost when the
+resident has something to react to. Between them, each checkpoint's
+`next_wake.not_before` picks the next cycle time when nothing wakes it sooner.
 
-A resident wakes early only on a change it acts on: any change to a task in
-`watch`, or a state change (blocked, review, review decision, done,
-rejected, a settled decision request) of a task its cycles acted on; a
-warn, incident or maintenance notice opening or clearing (every `resident:`-keyed
-notice, any resident's status line or warn, and notices authored by the assignment
-excluded); an answer, comment or
-mandate or authority change on the assignment.
+A resident wakes early only on a change it acts on (or on a sweep, below): any
+change to a task in `watch`, or a state change (blocked, review, review
+decision, done, rejected, a settled decision request) of a task its cycles
+acted on; a warn, incident or maintenance notice opening or clearing (every
+`resident:`-keyed notice, any resident's status line or warn, and notices
+authored by the assignment excluded); an answer, comment or mandate or
+authority change on the assignment.
 
-Edits, run retries and moves
-between active states do not wake it.
+Edits, run retries and moves between active states do not wake it.
+
+The **sweep** (`cadence.sweep_minutes`) is an optional look that needs no
+change. When no model cycle has started for that many minutes, the resident is
+due with reason `sweep` and a model cycle starts even if nothing changed. It is
+an independent wake reason, not a second heartbeat: it is at least
+`floor_minutes`, it waits for the floor and for no live cycle like any other
+wake, and it can fall due before the heartbeat. Its clock runs from the start of
+the last cycle that started a model (from task creation before the first), so an
+unchanged heartbeat check does not reset it. A heartbeat that falls due in the
+same check as a sweep still runs a model cycle, because only a heartbeat-only
+check can skip. Set it only when the resident must look at work its `watch` list
+does not cover, for example `sweep_minutes: 360`; leave it out otherwise.
+
+A cycle that ended `incomplete` has its planned next wake ignored, so the
+heartbeat is its planned check. Ignoring that planned wake does not suppress the
+other wake reasons: a change, a sweep, a deadline or a control action still
+wakes the resident, subject to the floor and no live cycle.
 
 Leave `floor_minutes` out: it defaults to the heartbeat. Set a lower floor
 only when the operator asks for faster reaction ("react within 5 minutes");
