@@ -102,8 +102,8 @@ rerun validation before attaching the evidence.
 ## Invalid review finding
 
 A review-filed bug (type `bug` tagged `code-review`, `delivery-code-review`,
-`security-review` or `qa-sweep`) can be wrong. Confirm the defect at your
-base before editing.
+`qa-full-sweep`, `qa-sweep` or `security-review`) can be wrong. Confirm the
+defect at your base before editing.
 
 When it does not exist there (the code does not do what
 the finding claims, or the claimed consequence cannot happen), change

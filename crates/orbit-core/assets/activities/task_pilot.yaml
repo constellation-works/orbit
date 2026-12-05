@@ -1232,7 +1232,8 @@ spec:
       re-pilot clear a condition only when authoritative rescope or evidence
       establishes it is satisfied.
     - `finding_invalid`: only for a review-filed bug (type `bug` tagged
-      `code-review`, `delivery-code-review`, `qa-sweep` or `security-review`).
+      `code-review`, `delivery-code-review`, `qa-full-sweep`, `qa-sweep` or
+      `security-review`).
       Read the cited code at `source_revision` and decide
       whether the defect exists there. Return `{"evidence":"..."}` with
       `path:line` citations at `source_revision` only when it does not: the
