@@ -70,14 +70,35 @@ pub struct SourceRepairBinding {
     /// operator asked inspection to bind them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retained_patch: Option<SourceRepairRetainedPatch>,
+    /// Authenticated operator base-only merge observed on the remote PR branch:
+    /// proves that `head_sha` is a two-parent merge of `published_head_sha`
+    /// (also bound as `candidate_head_sha`) and `merged_base_sha` on
+    /// `base_branch` with the exact clean merge tree `tree_sha`. Absent unless
+    /// the remote PR tip advanced via a verified base-only merge.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_only_merge: Option<SourceRepairBaseOnlyMerge>,
 }
 
 impl SourceRepairBinding {
-    /// The commit the successor adopts and continues: the certified local tip
-    /// when one is bound, otherwise the published head.
+    /// The commit the successor adopts and continues: the bound candidate head
+    /// (a certified local tip, preserved review tip, or original published head
+    /// before a verified base-only merge) when set, otherwise `head_sha`.
     pub fn candidate_head(&self) -> &str {
         self.candidate_head_sha.as_deref().unwrap_or(&self.head_sha)
     }
+}
+
+/// Authenticated base-only merge observed on the remote pull request branch.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SourceRepairBaseOnlyMerge {
+    /// Original authenticated published candidate head (`head_sha^1`).
+    pub published_head_sha: String,
+    /// Merged base commit on `base_branch` (`head_sha^2`).
+    pub merged_base_sha: String,
+    /// Exact tree OID of the merge commit, equal to the clean merge tree of
+    /// `published_head_sha` and `merged_base_sha`.
+    pub tree_sha: String,
 }
 
 /// Retained final-recovery edits, read from the source's own checkout.

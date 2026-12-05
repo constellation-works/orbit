@@ -9,6 +9,10 @@ pub(super) struct PublicationIdentity<'a> {
     pub(super) base_branch: &'a str,
     pub(super) number: &'a str,
     pub(super) allow_missing_branch: bool,
+    /// Explicit operator source repair may adopt a remote PR head that is
+    /// provably only a clean merge of `head` and an advancing commit on
+    /// `origin/<base_branch>`. Non-explicit paths keep exact-head equality.
+    pub(super) allow_base_only_merge: bool,
     /// The unpublished tip the source's certified chases carried `head` to:
     /// the only other local branch tip binding accepts.
     pub(super) certified_tip: Option<&'a super::certified_rebase::CertifiedRebaseTip>,
@@ -32,6 +36,7 @@ pub(super) fn bind_source_publication_with(
         base_branch,
         number,
         allow_missing_branch,
+        allow_base_only_merge,
         certified_tip,
         preserved_review_tip,
     } = identity;
@@ -42,18 +47,37 @@ pub(super) fn bind_source_publication_with(
         }
     }
     let local_ref = format!("refs/heads/{branch}");
-    let raw_tip = git2::Repository::open(repo)
-        .and_then(|r| r.find_reference(&local_ref).map(|r| r.target()))
+    let local_lookup =
+        git2::Repository::open(repo).and_then(|r| r.find_reference(&local_ref).map(|r| r.target()));
+    let raw_tip = local_lookup
+        .as_ref()
         .ok()
+        .copied()
         .flatten()
         .map(|oid| oid.to_string());
     let held_same_tree_tip = raw_tip
-        .filter(|tip| tip != head)
+        .as_deref()
+        .filter(|tip| *tip != head)
         .filter(|tip| same_tree(repo, tip, head))
         .is_some_and(|tip| {
-            held_commit_explains_tip_with(rt, &task.id, &source.run_id, &tip, observational)
+            held_commit_explains_tip_with(rt, &task.id, &source.run_id, tip, observational)
                 .unwrap_or(false)
         });
+    let read_remote_head = || -> Result<Option<String>, OrbitError> {
+        Ok(observation::read_git_observation(
+            repo,
+            &[
+                "ls-remote",
+                "--exit-code",
+                "origin",
+                &format!("refs/heads/{branch}"),
+            ],
+            false,
+        )?
+        .split_whitespace()
+        .next()
+        .map(str::to_string))
+    };
     // [ORB-24993] A footprint-held resume recommits the published patch on
     // its adopted branch: the retained tip may be a different commit with
     // the identical tree (same content, different timestamp) created by
@@ -61,27 +85,53 @@ pub(super) fn bind_source_publication_with(
     // source proves the tip with its own `commit` checkpoint; the remote
     // and PR stay bound to P below. Anything else keeps the refusal, so an
     // empty or divergent commit still refuses.
-    let (candidate_head, preserved_review) = if held_same_tree_tip {
-        (None, None)
+    let (candidate_head, preserved_review, pre_authenticated_merge) = if held_same_tree_tip {
+        (None, None, None)
     } else {
-        match git2::Repository::open(repo)
-            .and_then(|r| r.find_reference(&local_ref).map(|r| r.target()))
-        {
-            Ok(Some(oid)) if oid.to_string() == head => (None, preserved_review_tip),
+        match &local_lookup {
+            Ok(Some(oid)) if oid.to_string() == head => (None, preserved_review_tip, None),
             // The published head P stays the remote and PR identity below;
             // the local tip T is adopted only as the end of the source's
             // certified chase chain from P, and only while it still contains
             // the base the last chase landed it on.
             Ok(Some(oid)) if certified_tip.is_some_and(|tip| oid.to_string() == tip.head) => {
-                (certified_tip, None)
+                (certified_tip, None, None)
             }
             Ok(Some(oid))
                 if preserved_review_tip.is_some_and(|tip| oid.to_string() == tip.head) =>
             {
-                (None, preserved_review_tip)
+                (None, preserved_review_tip, None)
             }
             Err(error) if allow_missing_branch && error.code() == git2::ErrorCode::NotFound => {
-                (None, preserved_review_tip)
+                (None, preserved_review_tip, None)
+            }
+            Ok(Some(oid))
+                if allow_base_only_merge
+                    && certified_tip.is_none()
+                    && preserved_review_tip.is_none() =>
+            {
+                let local_sha = oid.to_string();
+                let remote_head = read_remote_head().ok().flatten();
+                if remote_head.as_deref() == Some(local_sha.as_str()) {
+                    let history = crate::app::task::get_task_history(rt, &task.id)?;
+                    let proof = base_only_merge::authenticate_base_only_merge(
+                        repo,
+                        &source,
+                        &task,
+                        &state,
+                        &history,
+                        &base_only_merge::BaseOnlyMergeCandidate {
+                            branch,
+                            published_head: head,
+                            base_sha,
+                            base_branch,
+                            remote_head: &local_sha,
+                        },
+                    )?;
+                    (None, None, Some((local_sha, proof)))
+                } else {
+                    return Err(refuse_operator_decision("retained local branch moved"));
+                }
             }
             _ => return Err(refuse_operator_decision("retained local branch moved")),
         }
@@ -98,22 +148,38 @@ pub(super) fn bind_source_publication_with(
     {
         return Err(refuse_operator_decision("retained local branch moved"));
     }
-    if observation::read_git_observation(
-        repo,
-        &[
-            "ls-remote",
-            "--exit-code",
-            "origin",
-            &format!("refs/heads/{branch}"),
-        ],
-        false,
-    )?
-    .split_whitespace()
-    .next()
-        != Some(head)
-    {
-        return Err(refuse("published branch lease drifted or disappeared"));
-    }
+    let (effective_head, base_only_merge) = match pre_authenticated_merge {
+        Some((merge_head, proof)) => (merge_head, Some(proof)),
+        None => {
+            let remote_head = read_remote_head()?;
+            if remote_head.as_deref() == Some(head) {
+                (head.to_string(), None)
+            } else if allow_base_only_merge
+                && candidate_head.is_none()
+                && preserved_review.is_none()
+                && let Some(remote_head) = remote_head
+            {
+                let history = crate::app::task::get_task_history(rt, &task.id)?;
+                let proof = base_only_merge::authenticate_base_only_merge(
+                    repo,
+                    &source,
+                    &task,
+                    &state,
+                    &history,
+                    &base_only_merge::BaseOnlyMergeCandidate {
+                        branch,
+                        published_head: head,
+                        base_sha,
+                        base_branch,
+                        remote_head: &remote_head,
+                    },
+                )?;
+                (remote_head, Some(proof))
+            } else {
+                return Err(refuse("published branch lease drifted or disappeared"));
+            }
+        }
+    };
     let remote_url = git2::Repository::open(repo)
         .and_then(|repo| repo.config()?.get_string("remote.origin.url"))
         .map_err(|e| refuse(format!("origin configuration unreadable: {e}")))?;
@@ -130,7 +196,7 @@ pub(super) fn bind_source_publication_with(
         || status.number.map(|n| n.to_string()).as_deref() != Some(number)
         || status.state.as_deref() != Some("OPEN")
         || status.head_branch.as_deref() != Some(branch)
-        || status.head_sha.as_deref() != Some(head)
+        || status.head_sha.as_deref() != Some(effective_head.as_str())
         || status.base_branch.as_deref() != Some(base_branch)
         || !status.merge_absence_confirmed()
         || status.merge_commit.is_some()
@@ -141,6 +207,13 @@ pub(super) fn bind_source_publication_with(
             "provider PR identity changed, closed/merged, or automatic merge intent is uncertain; inspect it explicitly",
         ));
     }
+    let candidate_head_sha = if base_only_merge.is_some() {
+        Some(head.to_string())
+    } else {
+        candidate_head
+            .map(|tip| tip.head.clone())
+            .or_else(|| preserved_review.map(|tip| tip.head.clone()))
+    };
     let binding = SourceRepairBinding {
         schema_version: 1,
         workspace_id: rt.workspace_id()?,
@@ -157,16 +230,15 @@ pub(super) fn bind_source_publication_with(
         branch: branch.into(),
         pull_request: number.into(),
         pull_request_url: url,
-        head_sha: head.into(),
+        head_sha: effective_head,
         base_sha: base_sha.into(),
         base_branch: base_branch.into(),
         superseded: None,
         checkpoint_owner: None,
-        candidate_head_sha: candidate_head
-            .map(|tip| tip.head.clone())
-            .or_else(|| preserved_review.map(|tip| tip.head.clone())),
+        candidate_head_sha,
         candidate_ref: preserved_review.map(|tip| tip.durable_ref.clone()),
         retained_patch: None,
+        base_only_merge,
     };
     Ok((source, task, binding))
 }

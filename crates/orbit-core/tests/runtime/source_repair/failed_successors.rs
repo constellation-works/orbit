@@ -234,7 +234,7 @@ pub(super) fn failed_successor_chain_keeps_every_neighboring_refusal() {
     let second_state = orbit_core::app::run::read_run_state(&f.runtime, &second.run_id)
         .unwrap()
         .unwrap();
-    let stopped = "conclusively stopped cancelled or failed owner-local replacement";
+    let stopped = "conclusively stopped cancelled, failed or held owner-local replacement";
     let evidence = "candidate/publication evidence";
     let passed = "passed candidate adoption";
     type Case = (

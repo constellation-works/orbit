@@ -326,7 +326,8 @@ fn resolve_owner_published_candidate(
         return observe_handoff_publication(rt, source, task, state, definition)
             .map(|(_, _, binding)| Some(binding));
     }
-    observe_published_source(rt, source, task, false).map(|(_, _, binding)| Some(binding))
+    observe_published_source(rt, source, task, PublicationMode::Automatic)
+        .map(|(_, _, binding)| Some(binding))
 }
 
 /// [ORB-20956] Whether an operator's discard of a publication still

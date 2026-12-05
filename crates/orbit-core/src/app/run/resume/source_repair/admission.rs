@@ -19,12 +19,14 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
-    check_resident_delivery_recovery, held_completion_retry_lineage, observe_held_retry_source,
-    observe_inline_repair_lineage, observe_published_source, observe_retained_patch,
-    observe_source_successor, repairable_published_source, require_current_requeue_source,
-    require_resident_review_conflict, resumed_recovery, retained_patch_unchanged,
-    source_owner_unchanged, source_repair_linked_run, source_repair_reservation_digests,
-    source_successor_unchanged, submit_resident_quota_completion,
+    PublicationMode, check_resident_delivery_recovery, held_completion_retry_lineage,
+    observe_held_retry_source, observe_inline_repair_lineage, observe_published_source,
+    observe_retained_patch, observe_source_successor, refuse_active_task_deliveries,
+    refuse_unacknowledged_newer_deliveries, repairable_published_source,
+    require_current_requeue_source, require_resident_review_conflict, resumed_recovery,
+    retained_patch_unchanged, source_owner_unchanged, source_repair_linked_run,
+    source_repair_reservation_digests, source_successor_unchanged,
+    submit_resident_quota_completion,
 };
 use crate::OrbitRuntime;
 use crate::app::run::PipelineSubmission;
@@ -82,6 +84,7 @@ struct NormalizedSubmitRequest<'a> {
     reservation_digest: Option<&'a str>,
     actor: &'a str,
     provenance: &'a str,
+    allow_base_only_merge: bool,
 }
 
 enum ReservationDecision {
@@ -273,6 +276,7 @@ impl SourceRepairSubmission<'_> {
             self.request.task_id,
             reserved,
             self.request.binding.retained_patch.is_some(),
+            self.request.allow_base_only_merge,
         )?;
         if observed != *self.request.binding {
             return Err(refuse(
@@ -555,7 +559,7 @@ pub(crate) fn submit_delivery_recovery(
                 }
                 check_resident_delivery_recovery(rt, task_id, action_key)?;
                 let (source, task, binding) =
-                    observe_source_repair(rt, source_id, task_id, false, false)?;
+                    observe_source_repair(rt, source_id, task_id, false, false, false)?;
                 if !matches!(source.state, JobRunState::Failed | JobRunState::Held) {
                     return Err(refuse(
                         "resident recovery requires a failed or held delivery run",
@@ -590,7 +594,7 @@ pub(crate) fn submit_delivery_recovery(
                                 "operator delivery recovery requires a blocked task or a task in review",
                             ));
                         }
-                        observe_source_repair(rt, source_id, task_id, false, false)?.2
+                        observe_source_repair(rt, source_id, task_id, false, false, false)?.2
                     }
                 };
                 (key, actor, provenance, binding)
@@ -610,7 +614,7 @@ pub(crate) fn submit_delivery_recovery(
             adopt_retained_edits: None,
         };
         response = Some(submit_source_repair(
-            rt, source_id, &request, actor, provenance,
+            rt, source_id, &request, actor, provenance, false,
         )?);
         Ok(())
     })?;
@@ -644,9 +648,9 @@ pub(crate) fn pipeline_conflict_source_repair_route(
     let inline = source.state == JobRunState::Failed
         && super::inline_publication::kept_inline_publication(&state);
     let adopt_retained_edits = if inline {
-        if observe_source_repair(rt, source_id, &task.id, false, false).is_ok() {
+        if observe_source_repair(rt, source_id, &task.id, false, false, false).is_ok() {
             false
-        } else if observe_source_repair(rt, source_id, &task.id, false, true).is_ok() {
+        } else if observe_source_repair(rt, source_id, &task.id, false, true, false).is_ok() {
             true
         } else {
             return Ok(ConflictSourceRepairRoute::Unavailable { source_state });
@@ -765,11 +769,13 @@ pub(crate) fn validate_source_repair_admission(
         ));
     }
     retained_patch_unchanged(rt, binding)?;
+    super::base_only_merge::verify_bound_base_only_merge(&rt.paths().repo_root, binding)?;
     if !source_successor_unchanged(rt, binding, run_id)? {
         return Err(refuse_authority(
             SourceRepairAuthorityRefusal::SuccessorChanged,
         ));
     }
+    refuse_active_task_deliveries(rt.stores().jobs(), &task.id, Some(run_id))?;
     if !source_owner_unchanged(rt, &source, binding)? {
         return Err(refuse_authority(
             SourceRepairAuthorityRefusal::CheckpointOwnerChanged,
@@ -849,7 +855,7 @@ pub(crate) fn source_repair_request(
         "inspect" => {
             let adopt = request.adopt_retained_edits == Some(true);
             let (source, _, binding) =
-                observe_source_repair(rt, &source_id, &request.task_id, false, adopt)?;
+                observe_source_repair(rt, &source_id, &request.task_id, false, adopt, true)?;
             let retained = if adopt {
                 retained_patch_unchanged(rt, &binding)?
             } else {
@@ -913,6 +919,7 @@ pub(crate) fn source_repair_request(
                         &request,
                         &actor,
                         &authority.provenance.to_string(),
+                        true,
                     )?);
                     Ok(())
                 })?;
@@ -930,8 +937,10 @@ fn submit_source_repair(
     request: &Request,
     actor: &str,
     provenance: &str,
+    allow_base_only_merge: bool,
 ) -> Result<Value, OrbitError> {
-    let normalized = validate_submit_request(source_id, request, actor, provenance)?;
+    let normalized =
+        validate_submit_request(source_id, request, actor, provenance, allow_base_only_merge)?;
     let submission = SourceRepairSubmission {
         rt,
         request: normalized,
@@ -949,6 +958,7 @@ fn validate_submit_request<'a>(
     request: &'a Request,
     actor: &'a str,
     provenance: &'a str,
+    allow_base_only_merge: bool,
 ) -> Result<NormalizedSubmitRequest<'a>, OrbitError> {
     let request_key = request
         .request_key
@@ -1012,6 +1022,7 @@ fn validate_submit_request<'a>(
         reservation_digest: request.reservation_digest.as_deref(),
         actor,
         provenance,
+        allow_base_only_merge,
     })
 }
 
@@ -1059,6 +1070,7 @@ fn observe_source_repair(
     task_id: &str,
     reserved: bool,
     adopt_retained: bool,
+    allow_base_only_merge: bool,
 ) -> Result<(JobRun, Task, SourceRepairBinding), OrbitError> {
     let source = crate::app::run::get_job_run_backend(rt, source_id)?
         .ok_or_else(|| refuse("source run missing"))?;
@@ -1140,10 +1152,11 @@ fn observe_source_repair(
         && held_retry_lineage.is_none()
         && task.job_run_id.as_deref() != Some(source_id)
     {
-        Some(observe_source_successor(rt, &source, &task)?)
+        Some(observe_source_successor(rt, &source, &task, None)?)
     } else {
         None
     };
+    refuse_active_task_deliveries(rt.stores().jobs(), task_id, Some(source_id))?;
     if task.status != TaskStatus::Review
         && !(reserved && task.status == TaskStatus::InProgress)
         && !(superseded.is_some()
@@ -1164,9 +1177,25 @@ fn observe_source_repair(
         ));
     }
     let (source, task, mut binding) = match held_retry_lineage.as_deref() {
-        Some(lineage) => observe_held_retry_source(rt, source, task, lineage)?,
-        None => observe_published_source(rt, source, task, true)?,
+        Some(lineage) => {
+            observe_held_retry_source(rt, source, task, lineage, allow_base_only_merge)?
+        }
+        None => observe_published_source(
+            rt,
+            source,
+            task,
+            PublicationMode::Explicit {
+                allow_base_only_merge,
+            },
+        )?,
     };
+    if binding.base_only_merge.is_some()
+        && superseded.is_none()
+        && held_retry_lineage.is_none()
+        && !inline
+    {
+        refuse_unacknowledged_newer_deliveries(rt.stores().jobs(), &source, task_id, None)?;
+    }
     binding.superseded = superseded;
     if adopt_retained {
         binding.retained_patch = Some(observe_retained_patch(rt, &source, &binding)?.0);
