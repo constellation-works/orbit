@@ -172,24 +172,17 @@ impl ResidentSeats<'_> {
 
         match self.open_seat_shift(seat, tomorrow_start, now, tz) {
             Ok((task_id, rights, authority_revision)) => {
-                // A success audit is durable recovery evidence even if the
-                // following seat-state publication fails. If the audit fails,
-                // preserve the grant in seat state before reporting failure.
-                if let Err(error) = self.record_opening_success(
+                if let Some(error) = self.witness_completed_grant(
+                    &mut doc,
                     seat,
                     &seat.crew,
-                    &task_id,
                     tomorrow_start,
-                    &rights,
-                    authority_revision,
-                ) {
-                    self.remember_completed_grant(
-                        &mut doc,
-                        seat,
-                        &task_id,
-                        &rights,
+                    &SeatCompletedGrant {
+                        task_id: task_id.clone(),
+                        rights: rights.clone(),
                         authority_revision,
-                    )?;
+                    },
+                )? {
                     return self.record_open_failure(seat, &mut doc, now, tomorrow_start, error);
                 }
                 self.mark_opening_finished(&mut doc, seat, &task_id)?;
@@ -268,15 +261,17 @@ impl ResidentSeats<'_> {
                 }
             }
         };
-        if let Err(error) = self.record_opening_success(
+        if let Some(error) = self.witness_completed_grant(
+            doc,
             seat,
             &live.mandate.crew,
-            &task_id,
             deadline,
-            &rights,
-            authority_revision,
-        ) {
-            self.remember_completed_grant(doc, seat, &task_id, &rights, authority_revision)?;
+            &SeatCompletedGrant {
+                task_id: task_id.clone(),
+                rights: rights.clone(),
+                authority_revision,
+            },
+        )? {
             return self.record_open_failure(seat, doc, now, deadline, error);
         }
         self.mark_opening_finished(doc, seat, &task_id)?;
@@ -348,6 +343,8 @@ impl ResidentSeats<'_> {
         rights: &[ResidentRight],
         authority_revision: u64,
     ) -> Result<(), OrbitError> {
+        #[cfg(feature = "test-support")]
+        take_injected_keeper_audit_interrupt();
         let right_names: Vec<&str> = rights.iter().map(|right| right.as_str()).collect();
         self.record_keeper_open_audit(
             Some(task_id),
@@ -367,7 +364,29 @@ impl ResidentSeats<'_> {
         })
     }
 
-    /// Preserve a finished grant when its success audit could not be written.
+    /// Record that a finished grant must not run again, with two witnesses:
+    /// the seat-state receipt and the success audit. The receipt goes first so
+    /// a keeper that exits during the audit still leaves the grant decision
+    /// behind. The audit is attempted even when the receipt write fails.
+    ///
+    /// Returns the audit error when the audit failed but the receipt is saved.
+    /// A failed receipt write is returned as an error after the audit attempt.
+    fn witness_completed_grant(
+        &self,
+        doc: &mut SeatStateDocument,
+        seat: &ConfiguredSeat,
+        crew: &str,
+        deadline: DateTime<Utc>,
+        grant: &SeatCompletedGrant,
+    ) -> Result<Option<OrbitError>, OrbitError> {
+        let (task_id, rights, revision) = (&grant.task_id, &grant.rights, grant.authority_revision);
+        let receipt = self.remember_completed_grant(doc, seat, task_id, rights, revision);
+        let audit = self.record_opening_success(seat, crew, task_id, deadline, rights, revision);
+        receipt?;
+        Ok(audit.err())
+    }
+
+    /// Preserve a finished grant in seat state before its success audit.
     fn remember_completed_grant(
         &self,
         doc: &mut SeatStateDocument,
@@ -618,6 +637,37 @@ pub fn with_next_keeper_rights_grant_failure<T>(operation: impl FnOnce() -> T) -
     }
     let _clear = Clear;
     operation()
+}
+
+#[cfg(feature = "test-support")]
+thread_local! {
+    static INTERRUPT_NEXT_KEEPER_OPENING_AUDIT: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}
+
+/// Run `operation` with the next keeper opening success audit interrupted
+/// before it commits, as if the keeper process exited there. The interruption
+/// unwinds out of `operation` without a panic message, releasing the
+/// seat lock the way process exit does; the flag is cleared on return.
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub fn with_next_keeper_opening_audit_interrupt<T>(operation: impl FnOnce() -> T) -> T {
+    INTERRUPT_NEXT_KEEPER_OPENING_AUDIT.with(|flag| flag.set(true));
+    struct Clear;
+    impl Drop for Clear {
+        fn drop(&mut self) {
+            INTERRUPT_NEXT_KEEPER_OPENING_AUDIT.with(|flag| flag.set(false));
+        }
+    }
+    let _clear = Clear;
+    operation()
+}
+
+#[cfg(feature = "test-support")]
+fn take_injected_keeper_audit_interrupt() {
+    if INTERRUPT_NEXT_KEEPER_OPENING_AUDIT.with(|flag| flag.replace(false)) {
+        std::panic::resume_unwind(Box::new("keeper opening audit interrupted"));
+    }
 }
 
 #[cfg(feature = "test-support")]
