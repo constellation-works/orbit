@@ -24,6 +24,7 @@ mod promote_held;
 mod recover;
 mod refresh;
 mod wake_scope;
+mod would_wake;
 
 use chrono::{DateTime, Duration, Utc};
 use orbit_core::adapter::command::ToolEntryPoint;

@@ -27,7 +27,7 @@ mod notice_source;
 
 mod provider_source;
 
-mod query;
+pub(super) mod query;
 
 mod routine_source;
 
@@ -46,7 +46,6 @@ use serde_json::{Map, Value};
 
 use super::exec::{self, App, Operation};
 use super::tool_call;
-pub use super::tool_call::Input;
 use crate::Core;
 use crate::app::resident;
 use query::{
@@ -54,7 +53,12 @@ use query::{
     ATTENTION_RUN_WINDOW_HOURS, ATTENTION_SOURCE_TIMEOUT_SECONDS,
 };
 
+pub use super::tool_call::Input;
 pub use wait::{AttentionWaitOutcome, AttentionWaitStatus, wait_with_grant};
+
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use query::ResidentDueAttention;
 
 /// What the attention app can be asked to do.
 pub enum Command {

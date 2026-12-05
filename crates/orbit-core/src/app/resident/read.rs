@@ -194,7 +194,7 @@ pub fn show_resident_mandate(rt: &OrbitRuntime, task_id: &str) -> Result<Value, 
         cycle_routine_disabled.as_deref(),
     );
     let status_line = resident_status_line_json(rt, &view.task.id);
-    resident_show_json(
+    let mut shown = resident_show_json(
         &view,
         &row.comments,
         &row.history,
@@ -202,7 +202,19 @@ pub fn show_resident_mandate(rt: &OrbitRuntime, task_id: &str) -> Result<Value, 
         cycle_routine_disabled,
         status_line,
         now,
-    )
+    )?;
+    shown["would_wake"] = match super::would_wake::ResidentWouldWake(rt).summary(&view.task.id) {
+        Ok(summary) => summary,
+        Err(error) => {
+            tracing::warn!(
+                task = %view.task.id,
+                %error,
+                "failed to read resident would-wake summary"
+            );
+            json!({ "count": 0, "recent": [] })
+        }
+    };
+    Ok(shown)
 }
 
 /// Every valid mandate as [`show_resident_mandate`] reports it,

@@ -94,6 +94,11 @@ impl<Access> AuditEventRepository<'_, Access> {
         queries::list(self.conn, filter)
     }
 
+    /// Number of audit rows matching `filter`.
+    pub fn count_filtered(&self, filter: &AuditEventFilter) -> Result<i64, OrbitError> {
+        queries::count_filtered(self.conn, filter)
+    }
+
     /// One audit row by its database id.
     pub fn get(&self, id: i64) -> Result<Option<AuditEvent>, OrbitError> {
         queries::get(self.conn, id)

@@ -195,7 +195,7 @@ fn resident_cycle_home_target(rt: &OrbitRuntime, run_id: &str) -> Option<Federat
 /// Canonical workspace IDs for this runtime (its partition ID plus, when
 /// bound to a registered checkout, its logical catalog ID and partition
 /// ID). Never includes checkout basenames or registered names.
-fn canonical_workspace_ids(rt: &OrbitRuntime) -> Result<BTreeSet<String>, OrbitError> {
+pub(super) fn canonical_workspace_ids(rt: &OrbitRuntime) -> Result<BTreeSet<String>, OrbitError> {
     let mut ids = BTreeSet::from([rt.workspace_id()?]);
     if let Some(binding) = rt.workspace_runtime_binding() {
         ids.insert(binding.logical_workspace_id.clone());
@@ -215,7 +215,7 @@ pub(crate) fn resident_workspace_is_local(rt: &OrbitRuntime, selector: &str) -> 
 /// canonical workspace ID resolved by the catalog. Checkout directory
 /// labels and registered names are never included as IDs, and unknown or
 /// ambiguous selectors return an empty set.
-fn resident_workspace_ids(rt: &OrbitRuntime, selector: &str) -> BTreeSet<String> {
+pub(super) fn resident_workspace_ids(rt: &OrbitRuntime, selector: &str) -> BTreeSet<String> {
     let selector = selector.trim();
     if selector.is_empty() {
         return BTreeSet::new();
