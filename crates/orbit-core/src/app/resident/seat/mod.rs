@@ -743,9 +743,13 @@ impl ResidentSeats<'_> {
             notify_admission_arrival(&self.state_path());
         }
         self.lock_seat_state(|| {
+            // A newer direct control can overtake the recovered decision.
+            // Only reuse its response if recovery left the requested state;
+            // otherwise admit this request as a fresh control below.
             if let Some(done) = self.finish_pending_while_locked()?
                 && done.action == ResidentControlAction::Pause
                 && done.seat == seat.seat
+                && self.load_state_doc()?.seats.get(&seat.seat).is_some_and(|record| record.paused)
             {
                 return Ok(done.response_value());
             }
@@ -818,9 +822,12 @@ impl ResidentSeats<'_> {
             notify_admission_arrival(&self.state_path());
         }
         self.lock_seat_state(|| {
+            // As with pause, an overtaken decision is not a successful retry
+            // unless the recovered seat actually has the requested state.
             if let Some(done) = self.finish_pending_while_locked()?
                 && done.action == ResidentControlAction::Resume
                 && done.seat == seat.seat
+                && self.load_state_doc()?.seats.get(&seat.seat).is_some_and(|record| !record.paused)
             {
                 return Ok(done.response_value());
             }
