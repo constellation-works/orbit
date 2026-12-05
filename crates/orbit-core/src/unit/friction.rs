@@ -71,6 +71,13 @@ impl ReadOptions {
                     origins.insert(own.clone(), Some(target));
                     continue;
                 }
+                if self
+                    .origin
+                    .as_deref()
+                    .is_some_and(|selector| !target_matches_origin(&target, selector))
+                {
+                    continue;
+                }
                 let owner = catalog.open_observational(&target)?;
                 if !owner.role().is_replica() && !owner.role().is_worker() {
                     let id = owner.workspace_id()?;
@@ -89,9 +96,9 @@ impl ReadOptions {
                     || (id == &own
                         && (is_current(runtime, &own, selector)
                             || runtime.workspace_label() == *selector))
-                    || target.as_ref().is_some_and(|target| {
-                        target.workspace_id == *selector || target.name == *selector
-                    })
+                    || target
+                        .as_ref()
+                        .is_some_and(|target| target_matches_origin(target, selector))
             });
         }
         let applies_to = self
@@ -157,6 +164,10 @@ fn is_current(runtime: &RuntimeKernel, own: &str, selector: &str) -> bool {
         || runtime
             .workspace_runtime_binding()
             .is_some_and(|binding| binding.logical_workspace_id == selector)
+}
+
+fn target_matches_origin(target: &FederatedWorkspaceTarget, selector: &str) -> bool {
+    target.workspace_id == selector || target.name == selector
 }
 
 /// Resolve an applicability tag to a logical registry ID. Persisting a tag
