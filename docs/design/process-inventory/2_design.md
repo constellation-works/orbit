@@ -123,7 +123,7 @@ returned no earlier task, friction or design for a process or port inventory.
 | Reused pid | Cannot mislead: the lock belongs to an open file, not to a pid | Caught on an identity match. Linux start times have one-second resolution |
 | Host that cannot probe | Works wherever the file lock works | Every row is unresolved (§10) |
 | Sandboxed child | Registers nothing, so it is unlisted | Its spawner would write the row |
-| Stale rows | The registry removes them at each registration | Readers must reap |
+| Stale rows | The registry removes them at each registration | Readers or a later bind writer must reap |
 | New writes | Endpoint rows and ordering metadata | Process rows and endpoint rows |
 | Cost | A read-only dependency on upgrade-admission state | A second truth about which processes are alive |
 
@@ -224,7 +224,8 @@ CREATE TABLE process_endpoint_seq (  -- one row; never reset, never deleted
 
 The tables are a cache of operating-system state. No background writer keeps them
 current. They are written when a listener reserves and publishes on open or is retired
-on close, and they are checked on every read.
+on close, and they are checked on every read and by a bind writer whose own write is
+rejected (step 2).
 
 1. **Reserve before bind; record only after success.** Before attempting the OS bind,
    the owner draws the next `bind_seq` and reads its `store_id` in a committed write
@@ -260,9 +261,10 @@ on close, and they are checked on every read.
    retirement or reap may have removed it; drop the write, not an unconditional insert
    or a retry that forgets the fence. If it has the same `bind_id` and sequence, the
    claim is already stored. Otherwise the writer may conditionally reap only a row
-   that step 6 would reap, using step 4's guard. If the conditional delete finds
-   a changed row, read it afresh; if it is missing, drop the write. Reaping never removes the
-   fence or authorizes the rejected claim to publish. The writer drops the rejected
+   that step 6 would reap, using step 4's guard. The registry lookup behind that test is
+   read-only; the only write is the guarded delete in the endpoint store. If the conditional
+   delete finds a changed row, read it afresh; if it is missing, drop the write. Reaping never
+   removes the fence or authorizes the rejected claim to publish. The writer drops the rejected
    claim after this bounded cleanup; it keeps serving unlisted. The fence comparison
    and publication must be atomic even if read-back and liveness checks happen later.
 
@@ -283,7 +285,8 @@ on close, and they are checked on every read.
    changed; do not retry against the replacement. The delete guard protects a newer row
    from a stale delete; step 2's durable fence protects it from a stale write even
    after the row is deleted. Neither uses `bind_id` for order, and neither alone is
-   enough. The same guard protects B from a reader that decided to reap A before B was written.
+   enough. The same guard protects B from a reader or bind writer that decided to reap A
+   before B was written.
 
    **Worked Unix sequence.** A Unix socket path `P` is held by listener A, which drew
    `bind_seq = 7` and `bind_id = a1`. A's first record write timed out on a busy store
@@ -294,7 +297,7 @@ on close, and they are checked on every read.
    |---|---|---|
    | 1 | A binds; its write is delayed | none |
    | 2 | B draws 8, rebinds `P`, writes | `b2`, seq 8 |
-   | 3 | A's retry arrives with `(a1, 7)`. `7 > 8` is false, so zero rows change. Read-back finds `b2`; a complete lookup still finds B's registration, so A cannot reap it and drops the write | `b2`, seq 8 |
+   | 3 | A's retry arrives with `(a1, 7)`. `7 > 8` is false, so zero rows change. Read-back finds `b2`; a read-only complete lookup still finds B's registration, so the row is not eligible and A drops the write | `b2`, seq 8 |
    | 4 | A retires. Its state is `retired`, so nothing is pending. The delete matches `a1`, finds `b2`, and removes zero rows | `b2`, seq 8 |
    | 5 | B accepts a connection and is listed until B retires or its registration is gone | `b2`, seq 8 |
 
@@ -320,8 +323,10 @@ on close, and they are checked on every read.
 
    **Earlier reservation, later TCP bind.** A draws 7 and pauses before binding; B
    draws 8, binds and publishes, then crashes. A subsequently binds the freed TCP
-   address. Its write is rejected by B's fence. If B's row is proven reapable it may
-   be removed, but the fence remains and A stays unlisted. A later bind with a fresh
+   address. Its write is rejected by B's fence. If a read-only complete registry lookup
+   shows B's registration gone and the §6 holder check allows it, A's guarded delete in
+   the endpoint store may remove B's row. That happens during A's rejected write, before
+   any inventory read. The fence remains and A stays unlisted. A later bind with a fresh
    sequence can publish. This conservative loss of coverage avoids confusing a late
    legitimate bind with an old Unix listener on an unlinked inode.
 
@@ -331,23 +336,25 @@ on close, and they are checked on every read.
    retirement marks A retired but waits for that existing write. While it waits, B draws
    11 with `bind_id = b11`, binds the now-free address, publishes its row and remains
    active. When A's in-flight write reaches the fence, `10 > 11` is false. Read-back
-   finds B's row, but the complete lookup sees B's live registration, so A cannot reap it
-   and drops the write. A's retirement delete still matches only A's `a10` row identity,
-   so it leaves B's active `b11` row intact. Thus stale lower-order work cannot displace
+   finds B's row. A read-only complete registry lookup sees B's live registration, so the
+   row is not eligible: A issues no conditional delete and drops the write. A's retirement
+   delete still matches only A's `a10` row identity, so it leaves B's active `b11` row intact. Thus stale lower-order work cannot displace
    a newer active TCP claim.
 5. **Re-exec.** The dashboard's handover closes its listener, removes the lease intake
    socket if one is bound (none is at baseline) and stops its tunnel children before it
    execs the new image. The new image records its own binds, which draw a later `bind_seq` and so replace by address. A
    row the old image failed to retire is keyed to the old registration and is removed once
    that registration is gone.
-6. **Reap on read.** A reader deletes a row only when a complete registry lookup shows
-   that its exact owner registration is gone, and the holder check in §6 allows it: no
-   `holder_pid` was recorded, or the recorded holder is observed as `gone`. The registry
-   lookup settles the owner only. It says nothing about the holder, so a holder whose
-   namespace is not `same` keeps the row even when its owner is gone. An unreadable
-   owner, an incomplete registry lookup, or a holder observed as `matched`, `unresolved`
-   or `inconclusive` keeps the row. No `holder_pid` is different from a recorded holder
-   whose identity cannot be checked.
+6. **Reap on read or bind.** A reader, or a bind writer after its rejected write (step 2),
+   deletes a row only when a complete registry lookup shows that its exact owner
+   registration is gone, and the holder check in §6 allows it: no `holder_pid` was
+   recorded, or the recorded holder is observed as `gone`. The registry lookup is read-only
+   and settles the owner only. A bind writer can therefore remove an eligible row before any
+   inventory read, through the guarded delete in the endpoint store. The lookup says nothing
+   about the holder, so a holder whose namespace is not `same` keeps the row even when its
+   owner is gone. An unreadable owner, an incomplete registry lookup, or a holder observed as
+   `matched`, `unresolved` or `inconclusive` keeps the row. No `holder_pid` is different from
+   a recorded holder whose identity cannot be checked.
 7. **Recording never affects the service.** The write is best-effort with a bounded
    wait. A process that has bound its listener keeps serving when the host store is
    busy, read-only or absent, logs a warning and stays unlisted.
@@ -584,8 +591,10 @@ Each slice is usable alone and is one task to file. Slice 1 is built; the others
   see liveness correctly. The pids it prints still mean nothing inside its namespace.
   Such a reader sees every holder row whose scope is not `same` (§6), so it keeps those
   rows and cannot reap any row with a holder recorded.
-- **Stale between reads.** An endpoint row whose owner died stays until the next read.
-  Nothing is wrong in the meantime only because nothing trusts a row unchecked.
+- **Stale between reads and binds.** An endpoint row whose owner died stays until a later
+  read, or until a bind to the same address is rejected and its writer reaps the row (§4
+  steps 2 and 6). Nothing is wrong in the meantime only because nothing trusts a row
+  unchecked.
 - **Missing rows.** An owner that crashes takes its own sockets with it, so that case
   leaves a row with no listener, which is reaped. A listener with no row comes from a
   failed registration, a failed endpoint write, or a child that survives its spawner
