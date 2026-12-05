@@ -270,7 +270,13 @@ impl OrbitRuntime {
                     // refusal. Otherwise let its broker check the live grant.
                     run_id
                         .as_deref()
-                        .and_then(|run_id| resident::live_resident_cycle_has_jobs(self, run_id))
+                        .and_then(|run_id| resident::live_cycle_home_grant(self, run_id))
+                        .map(|(_, grant)| {
+                            !grant.observe_only
+                                && grant
+                                    .rights
+                                    .contains(&orbit_types::workflow::ResidentRight::Jobs)
+                        })
                         .unwrap_or_else(|| self.env_names_resident_cycle(env))
                 } else {
                     self.env_names_resident_cycle(env)
