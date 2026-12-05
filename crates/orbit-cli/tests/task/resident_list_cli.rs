@@ -1,9 +1,10 @@
 //! `orbit resident list` plain text for a seat's shift in each state the keeper can leave it:
 //! opened, attached but unfinished, and never created.
 
-use chrono::{Duration, Local, Timelike, Utc};
+use chrono::{DateTime, Duration, TimeZone, Timelike, Utc};
 use orbit_core::app::resident::{
-    run_resident_shift_keeper_tick_in_tz_for_test, with_next_keeper_rights_grant_failure,
+    ResidentShiftKeeperDecision, run_resident_shift_keeper_tick_in_tz_for_test,
+    with_next_keeper_rights_grant_failure,
 };
 use orbit_core::runtime::OrbitRuntime;
 
@@ -19,14 +20,20 @@ enum Tick {
 }
 
 /// A fixture after one keeper tick, with the seat's cycle routine on so that no mandate is
-/// stalled on that account.
+/// stalled on that account. The tick's instant is read from the clock once.
 fn fixture_after(tick: Tick) -> Fixture {
+    fixture_after_at(tick, Utc::now())
+}
+
+/// A fixture after one keeper tick at `now`, in UTC so that neither the host's timezone nor a
+/// date rollover while the fixture is built can move the seat's shift window. The seat's start
+/// is due two minutes before `now`, kept within `now`'s UTC day so that the window is the one
+/// `now` falls in.
+fn fixture_after_at(tick: Tick, now: DateTime<Utc>) -> Fixture {
     let fixture = Fixture::new();
     let runtime = OrbitRuntime::from_roots(&fixture.root, &fixture.root).unwrap();
     let seat = runtime.workspace_id().unwrap();
 
-    // A start due two minutes ago, kept within today so the readers project it as today's.
-    let now = Local::now();
     let day_start = now.with_hour(0).unwrap().with_minute(0).unwrap();
     let start = (now - Duration::minutes(2))
         .max(day_start)
@@ -88,19 +95,31 @@ fn fixture_after(tick: Tick) -> Fixture {
     let core = orbit_core::composition::core_for_command(runtime);
     let ticked = match tick {
         Tick::GrantFails => with_next_keeper_rights_grant_failure(|| {
-            run_resident_shift_keeper_tick_in_tz_for_test(&core, Utc::now(), &Local)
+            run_resident_shift_keeper_tick_in_tz_for_test(&core, now, &Utc)
         }),
         Tick::Opens | Tick::RightsUnreadable => {
-            run_resident_shift_keeper_tick_in_tz_for_test(&core, Utc::now(), &Local)
+            run_resident_shift_keeper_tick_in_tz_for_test(&core, now, &Utc)
         }
     };
-    ticked.unwrap();
+    // The scenario's own transition, never a skip: a tick that did not reach the opening would
+    // leave the output below describing some other state.
+    let decision = ticked.unwrap().expect("keeper decision");
+    match (tick, &decision) {
+        (Tick::Opens, ResidentShiftKeeperDecision::Opened { .. })
+        | (Tick::GrantFails | Tick::RightsUnreadable, ResidentShiftKeeperDecision::Failed { .. }) =>
+            {}
+        _ => panic!("unexpected keeper decision: {decision:?}"),
+    }
     fixture
 }
 
 /// The plain `orbit resident list` output after one keeper tick.
 fn list_after(tick: Tick) -> String {
-    let fixture = fixture_after(tick);
+    list_of(&fixture_after(tick))
+}
+
+/// The plain `orbit resident list` output for `fixture`.
+fn list_of(fixture: &Fixture) -> String {
     let stdout = fixture
         .command(&["resident", "list"])
         .assert()
@@ -229,6 +248,25 @@ fn resident_list_text_keeps_an_empty_failed_seat_row() {
         ["-", "ws_audit-qa", "fill failed (stalled)"],
         "{text}"
     );
+}
+
+/// The keeper opens the seat at the instants on both sides of a UTC date rollover, where a
+/// start label read off one clock and a tick read off another used to land on different days.
+#[test]
+fn resident_list_text_opens_the_seat_across_a_date_rollover() {
+    if crate::isolated_test::run_in_child(
+        "resident_list_cli::resident_list_text_opens_the_seat_across_a_date_rollover",
+    ) {
+        return;
+    }
+
+    for now in [
+        Utc.with_ymd_and_hms(2026, 12, 5, 23, 59, 59).unwrap(),
+        Utc.with_ymd_and_hms(2026, 12, 6, 0, 0, 1).unwrap(),
+    ] {
+        let text = list_of(&fixture_after_at(Tick::Opens, now));
+        assert_eq!(only_row(&text)[2], "active", "{now}: {text}");
+    }
 }
 
 #[cfg(unix)]
