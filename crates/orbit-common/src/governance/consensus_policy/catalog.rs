@@ -11,7 +11,9 @@ use orbit_types::workflow::ConsensusList;
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
-use crate::governance::authorization::{GOVERNED_OPERATIONS, OperationSurface};
+use crate::governance::authorization::{
+    GOVERNED_OPERATIONS, OperationSurface, PLUGIN_TOOL_READ_ONLY,
+};
 use crate::governance::operation::{Effect, OperationSpec};
 use crate::governance::{
     agents, attention, auto_task, automation, codebase, decision, drain, evolution, experiment,
@@ -139,7 +141,8 @@ fn build() -> Vec<ConsensusOperation> {
             ConsensusOperation {
                 id: governed.id,
                 default_list: governed.consensus,
-                reads: spec.is_some_and(|spec| spec.reads),
+                reads: governed.id == PLUGIN_TOOL_READ_ONLY.id
+                    || spec.is_some_and(|spec| spec.reads),
                 inputs,
             },
         );
