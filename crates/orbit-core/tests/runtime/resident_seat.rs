@@ -1098,7 +1098,7 @@ fn resident_handoff_does_not_invert_with_the_keeper_scan() {
                 reached_rx
                     .recv_timeout(bound)
                     .expect("the settlement reaches its walk to in-progress");
-                let shown = call(&runtime, "orbit.resident.show", json!({"task_id": parked}))
+                let shown = call(runtime, "orbit.resident.show", json!({"task_id": parked}))
                     .expect("the keeper's bundle read must not wait on the handoff");
                 assert_eq!(shown["task_id"], json!(parked));
                 Ok(())
