@@ -364,6 +364,27 @@
       "path": null,
       "shadowed_by": []
     },
+    "resident.keeper.enabled": {
+      "scope": "built-in",
+      "state": "default",
+      "tier": "standard",
+      "path": null,
+      "shadowed_by": []
+    },
+    "resident.seats": {
+      "scope": "built-in",
+      "state": "default",
+      "tier": "standard",
+      "path": null,
+      "shadowed_by": []
+    },
+    "resident.shift_start": {
+      "scope": "built-in",
+      "state": "default",
+      "tier": "standard",
+      "path": null,
+      "shadowed_by": []
+    },
     "retention.audit_days": {
       "scope": "built-in",
       "state": "default",

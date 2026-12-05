@@ -663,6 +663,45 @@ fn run_post_scheduling_maintenance(
                 Ok(())
             },
         );
+
+        // Standing resident shift keeper: modelled on the standing-drain
+        // keeper. Off until `resident.keeper.enabled` is set; opens a seat's
+        // next shift on the owner at or after its staggered local start time.
+        workspaces::each_workspace_in_tick(
+            discovered.entries.iter(),
+            deadline,
+            skipped,
+            Some("sweep.resident_shift_keeper_failed"),
+            |workspace, runtime| {
+                match resident::ResidentSeats(runtime).run_keeper_tick(now_utc)? {
+                    Some(resident::ResidentKeeperDecision::Opened {
+                        seat,
+                        task_id,
+                        rights,
+                    }) => {
+                        tracing::info!(
+                            target: "orbit.core.sweep",
+                            workspace = %workspace.name,
+                            seat = %seat,
+                            task_id = %task_id,
+                            rights = rights.len(),
+                            "sweep.resident_shift_keeper_opened"
+                        );
+                    }
+                    Some(resident::ResidentKeeperDecision::Failed { seat, error }) => {
+                        tracing::warn!(
+                            target: "orbit.core.sweep",
+                            workspace = %workspace.name,
+                            seat = %seat,
+                            error = %error,
+                            "sweep.resident_shift_keeper_fill_failed"
+                        );
+                    }
+                    Some(resident::ResidentKeeperDecision::Skipped { .. }) | None => {}
+                }
+                Ok(())
+            },
+        );
     }
 
     // [ORB-14617] A delivery run held because the forge refused its push is

@@ -64,6 +64,18 @@ impl TaskResidentPort for TaskPort<'_> {
             .map(|mandate| mandate.crew)
     }
 
+    fn ensure_seat_mandate_bytes_allowed(
+        &self,
+        task_id: &str,
+        content: &[u8],
+    ) -> Result<(), OrbitError> {
+        super::seat::ResidentSeats(self.0).ensure_seat_mandate_bytes_allowed(task_id, content)
+    }
+
+    fn ensure_stored_seat_mandate_allowed(&self, task_id: &str) -> Result<(), OrbitError> {
+        super::seat::ResidentSeats(self.0).ensure_stored_seat_mandate_allowed(task_id)
+    }
+
     fn apply_task_mandate_attachment(
         &self,
         task_id: &str,

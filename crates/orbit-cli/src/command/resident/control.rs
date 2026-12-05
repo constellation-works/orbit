@@ -9,6 +9,18 @@ pub(super) fn block(value: &Value) -> Block {
 }
 
 fn control_text(value: &Value) -> String {
+    if let Some(seat) = value["seat"].as_str() {
+        let mut out = format!(
+            "Resident seat {seat} is {} after {} by {}.",
+            text(&value["state"]),
+            text(&value["action"]),
+            text(&value["by"]),
+        );
+        if let Some(task_id) = value["task_id"].as_str() {
+            let _ = write!(out, " Live mandate {task_id} updated.");
+        }
+        return out;
+    }
     let mut out = format!(
         "Resident {} is {} after {} by {}.",
         text(&value["task_id"]),

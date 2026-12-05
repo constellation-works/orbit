@@ -8,7 +8,9 @@ use orbit_types::task::{
     GRANTED_TOOLS_CHANGED_EVENT, RecordedCrewAssignment, RecordedFinalRecovery, Task, TaskDecision,
     TaskHistoryEntry, TaskStatus, canonical_artifact_path, granted_tools_change_note,
 };
-use orbit_types::workflow::{SOURCE_REPAIR_KEY, SOURCE_REPAIR_LINKED};
+use orbit_types::workflow::{
+    RESIDENT_MANDATE_ARTIFACT, RESIDENT_TAG, SOURCE_REPAIR_KEY, SOURCE_REPAIR_LINKED,
+};
 use serde_json::Value;
 
 use super::artifacts::admit_task_artifact;
@@ -147,6 +149,27 @@ pub(super) fn update_task_locked(
             && canonical_model.is_none()
             && !agent_context_declared(&orbit_common::Env::capture()),
     )?;
+    let resident_after_write = match params.tags.as_ref() {
+        Some(tags) => orbit_types::task::normalize_task_tags(tags.clone())
+            .iter()
+            .any(|tag| tag == RESIDENT_TAG),
+        None => task.tags.iter().any(|tag| tag == RESIDENT_TAG),
+    };
+    let status_after_write = params.status.unwrap_or(task.status);
+    if resident_after_write
+        && !status_after_write.is_terminal()
+        && status_after_write != TaskStatus::Review
+    {
+        if let Some(artifact) = params.upsert_artifacts.iter().rev().find(|artifact| {
+            canonical_artifact_path(&artifact.path).ok().as_deref()
+                == Some(RESIDENT_MANDATE_ARTIFACT)
+        }) {
+            crate::app::port::TaskResident(rt)
+                .ensure_seat_mandate_bytes_allowed(id, &artifact.content)?;
+        } else if params.tags.is_some() || params.status.is_some() {
+            crate::app::port::TaskResident(rt).ensure_stored_seat_mandate_allowed(id)?;
+        }
+    }
     let comment_only = params.is_comment_only();
     if params.review_settlement.is_some() && (!system_writer || params.comment.is_none()) {
         return Err(OrbitError::PolicyDenied(

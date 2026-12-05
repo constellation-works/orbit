@@ -112,6 +112,17 @@ pub(crate) trait TaskResidentPort {
     /// The crew of a valid supplied mandate, if the contents pass resident validation.
     fn resident_crew_from_mandate(&self, content: &[u8]) -> Option<String>;
 
+    /// Refuse attaching mandate artifact bytes whose `seat` already has another live mandate.
+    fn ensure_seat_mandate_bytes_allowed(
+        &self,
+        task_id: &str,
+        content: &[u8],
+    ) -> Result<(), OrbitError>;
+
+    /// Refuse tagging a task `resident` when its stored mandate's `seat`
+    /// already has another live mandate.
+    fn ensure_stored_seat_mandate_allowed(&self, task_id: &str) -> Result<(), OrbitError>;
+
     /// Activate an eligible assignment after storage and report the cycle-routine status.
     fn apply_task_mandate_attachment(
         &self,

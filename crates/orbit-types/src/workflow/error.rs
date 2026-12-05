@@ -231,6 +231,9 @@ pub enum ResidentMandateError {
     /// The cadence floor or heartbeat is out of range.
     #[error("{0}")]
     Cadence(String),
+    /// The seat field does not match the mandate's workspace scope.
+    #[error("{0}")]
+    InvalidSeat(String),
 }
 
 /// Why a structured resident comment is refused; core judges cycle freshness.

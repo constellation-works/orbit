@@ -31,7 +31,8 @@ pub use settings::{
     AUTO_CONCURRENCY_HEAD_STUCK_PASSES, AUTO_CONCURRENCY_HORIZON_CAP_MINUTES,
     AUTO_CONCURRENCY_PROFILE_WINDOW, AutoConcurrencySettings, CONFIG_KEY_REGISTRY, ConfigSnapshot,
     ExperimentSettings, MachineSettings, MachineWebSettings, MidRunSteeringSettings,
-    ResourceThrottleSettings, StandingDrainSettings, WorkerContainmentSettings,
+    ResidentSeatSettings, ResourceThrottleSettings, StandingDrainSettings,
+    WorkerContainmentSettings, parse_resident_shift_start,
 };
 pub(crate) use settings::{
     AdmissionOptions, AdmissionScope, AutoConcurrencyMemoryThreshold, resolve_bounded_range,

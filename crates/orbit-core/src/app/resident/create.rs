@@ -46,6 +46,9 @@ pub fn create_resident_mandate(
         .map_err(|error| OrbitError::InvalidInput(format!("mandate: {error}")))?;
     let mandate =
         super::read::check_resident_mandate(rt, &bytes).map_err(OrbitError::InvalidInput)?;
+    if let Some(seat) = mandate.seat.as_deref() {
+        super::seat::ResidentSeats(rt).ensure_seat_available(seat, None)?;
+    }
     params.complexity.require_assessed()?;
     let content = serde_json::to_vec_pretty(&mandate)
         .map_err(|error| OrbitError::Execution(format!("serialize mandate: {error}")))?;

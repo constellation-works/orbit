@@ -136,6 +136,8 @@ Severity starts at medium and follows the age-bump ladder; `detail` carries `sta
 
 When the workspace's resident cycle routine is disabled, the stall reason names that routine as the cause, `detail` carries `cycle_routine_disabled` and `cycle_routine_name`, and `next` instead suggests `orbit.routine.control` toggling that routine to enabled (no `reason` needed), since a `wake` cannot fire a cycle while the routine is off.
 
+`resident_stalled` also covers a configured standing seat that the shift keeper could not fill (`detail.kind: "seat_unfilled"`, `refs.seat`, `detail.stall`, `detail.crew`, `detail.last_attempt_at`), suggesting `orbit.resident.show` on the seat and `orbit.resident.control` `pause` as the follow-up.
+
 ## Tripped routines
 
 `routine_tripped` reports a routine whose circuit breaker is open on this host: its last three fires failed with the same error class, so the sweep stopped firing it. It is default-selected, high severity, and each checkout reports the routines its workspace defines. `detail` carries `error_class`, `last_run_id`, `trips` and `next_trial_at`; `since` is the trip time.
