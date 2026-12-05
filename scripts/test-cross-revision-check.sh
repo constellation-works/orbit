@@ -488,6 +488,76 @@ for temp_root in "$managed/.orbit/state" "$SRC/.orbit/tmp"; do
   diff -u "$before" "$after" || fail "refused automatic workdirs must not mutate their TMPDIR"
 done
 
+# A workdir that is an ancestor of the source is fine until an arm's extract or
+# target would equal or contain it: those are cleared before each rebuild. Every
+# case uses its own disposable clone with uncommitted and untracked data, so a
+# regression deletes the clone, not the shared fixture, and is still detected.
+make_overlap_clone() {
+  local dest="$1"
+  mkdir -p "$(dirname "$dest")"
+  fixture_git clone -q "$SRC" "$dest"
+  printf 'uncommitted\n' >"$dest/untracked.txt"
+  printf 'dirty\n' >>"$dest/marker.txt"
+}
+
+assert_overlap_refused() {
+  local label="$1" work="$2" clone="$3" out="$TMP/overlap.out" snap_before snap_after status
+  snap_before="$TMP/overlap-before"
+  snap_after="$TMP/overlap-after"
+  snapshot "$clone" >"$snap_before"
+  status=0
+  "$HELPER" --repo "$clone" --baseline "$BASELINE_SHA" --candidate "$CANDIDATE_SHA" \
+    --workdir "$work" -- sh -c 'touch "$0"' "$TMP/producer-ran" >"$out" 2>&1 || status=$?
+  assert_eq "$status" "1" "$label: an arm path overlapping the source must be refused"
+  assert_contains "$out" "would clear the source checkout" "$label: the refusal should explain itself"
+  assert_absent "$out" "==> " "$label: no arm may run"
+  [[ -f "$clone/untracked.txt" && -d "$clone/.git" ]] || fail "$label: the source checkout was damaged"
+  snapshot "$clone" >"$snap_after"
+  diff -u "$snap_before" "$snap_after" || fail "$label: the source checkout changed"
+  [[ ! -e "$work/baseline.log" && ! -e "$work/candidate.log" && ! -e "$TMP/producer-ran" ]] || fail "$label: a refused run must not run or log an arm"
+}
+
+for arm in baseline candidate baseline-target candidate-target; do
+  # The source is exactly an arm path.
+  work="$TMP/overlap-equal-$arm"
+  make_overlap_clone "$work/$arm"
+  assert_overlap_refused "source equals $arm" "$work" "$work/$arm"
+
+  # The source lives inside an arm path.
+  work="$TMP/overlap-inside-$arm"
+  make_overlap_clone "$work/$arm/nested/src"
+  assert_overlap_refused "source inside $arm" "$work" "$work/$arm/nested/src"
+done
+
+# An existing symlink standing in for an arm path is judged by its target.
+work="$TMP/overlap-link"
+make_overlap_clone "$TMP/overlap-link-source"
+mkdir -p "$work"
+ln -s "$TMP/overlap-link-source" "$work/candidate-target"
+assert_overlap_refused "arm path symlinked to the source" "$work" "$TMP/overlap-link-source"
+
+# The automatic scratch path shares the guard: a TMPDIR that is the source's
+# ancestor is fine, because its fresh child never contains the source.
+auto_tmp="$TMP/overlap-auto-tmp"
+make_overlap_clone "$auto_tmp/src"
+out="$TMP/overlap-auto.out"
+status=0
+TMPDIR="$auto_tmp" "$HELPER" --repo "$auto_tmp/src" --baseline "$BASELINE_SHA" \
+  --candidate "$CANDIDATE_SHA" -- ./probe.sh >"$out" 2>&1 || status=$?
+assert_eq "$status" "0" "an automatic workdir beneath the source's ancestor must succeed"
+[[ -f "$auto_tmp/src/untracked.txt" ]] || fail "the automatic run must leave the source intact"
+
+# An explicit workdir that merely contains the source beside its arm paths is
+# allowed, and the source survives the run.
+work="$TMP/overlap-ancestor"
+make_overlap_clone "$work/src"
+out="$TMP/overlap-ancestor.out"
+status=0
+"$HELPER" --repo "$work/src" --baseline "$BASELINE_SHA" --candidate "$CANDIDATE_SHA" \
+  --workdir "$work" -- ./probe.sh >"$out" 2>&1 || status=$?
+assert_eq "$status" "0" "a workdir that is an ancestor of the source must still be usable"
+[[ -f "$work/src/untracked.txt" && -d "$work/src/.git" ]] || fail "the ancestor run must leave the source intact"
+
 # A failed run with an auto-created workdir must retain its logs for diagnosis.
 auto_tmp="$TMP/auto-tmp"
 mkdir -p "$auto_tmp"
