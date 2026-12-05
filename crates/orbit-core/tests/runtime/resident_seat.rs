@@ -926,6 +926,71 @@ fn interrupted_opening_waits_when_the_witness_is_gone() {
     assert_eq!(audits[0]["rights"], json!(["dispatch", "recover"]));
 }
 
+/// A failed success-audit insert leaves both fresh and recovered openings
+/// stalled until the same mandate's audit can be written.
+fn opening_audit_failure_is_retried_without_another_grant() {
+    for interrupted in [false, true] {
+        let (temp, runtime) = keeper_shift_fixture();
+        if interrupted {
+            assert!(matches!(
+                with_next_keeper_rights_grant_failure(|| shift_tick(&runtime)),
+                ResidentShiftKeeperDecision::Failed { .. }
+            ));
+        }
+        let database = orbit_config::resolved_audit_db_path(
+            &orbit_common::Env::capture(),
+            &orbit_config::ConfigRoots::new(
+                temp.path().join("home/.orbit"),
+                temp.path().join("alpha/.orbit"),
+            ),
+        )
+        .unwrap();
+        let connection = rusqlite::Connection::open(database).unwrap();
+        connection
+            .execute_batch(
+                "CREATE TRIGGER fail_keeper_open_audit BEFORE INSERT ON audit_events
+             WHEN NEW.tool_name = 'resident.keeper.open' AND NEW.status = 'success'
+             BEGIN SELECT RAISE(ABORT, 'injected opening audit failure'); END;",
+            )
+            .unwrap();
+
+        let ResidentShiftKeeperDecision::Failed { error, .. } = shift_tick(&runtime) else {
+            panic!("the opening audit failure must leave the opening incomplete");
+        };
+        assert!(error.contains("opening audit"), "{error}");
+        let ids = resident_ids(&runtime);
+        assert_eq!(ids.len(), 1);
+        let task_id = &ids[0];
+        assert_granted_default_rights(&runtime, task_id);
+        assert_eq!(seat_list_row(&runtime)["status"], "fill_failed");
+        assert!(
+            unfilled_stalls(&runtime)[0]["detail"]["stall"]
+                .as_str()
+                .unwrap()
+                .contains("opening audit")
+        );
+        assert!(successful_open_audits(&runtime, task_id).is_empty());
+
+        connection
+            .execute_batch("DROP TRIGGER fail_keeper_open_audit;")
+            .unwrap();
+        std::fs::remove_file(runtime.shared_root().join("resident-default-rights.json")).unwrap();
+        let ResidentShiftKeeperDecision::Opened { task_id: id, .. } = shift_tick(&runtime) else {
+            panic!("the same opening must finish after audit recovery");
+        };
+        assert_eq!(&id, task_id);
+        assert_eq!(resident_ids(&runtime), ids);
+        assert_granted_default_rights(&runtime, task_id);
+        assert_eq!(successful_open_audits(&runtime, task_id).len(), 1);
+        assert!(matches!(
+            shift_tick(&runtime),
+            ResidentShiftKeeperDecision::Skipped { .. }
+        ));
+        assert_eq!(successful_open_audits(&runtime, task_id).len(), 1);
+        assert!(unfilled_stalls(&runtime).is_empty());
+    }
+}
+
 fn seat_control(runtime: &OrbitRuntime, action: &str) -> Result<Value, String> {
     call(
         runtime,
@@ -1271,6 +1336,7 @@ crate::scenario_table!(
     stopped_seat_stays_stopped_and_keeper_shift_lifecycle,
     interrupted_opening_is_finished_on_the_next_tick,
     interrupted_opening_waits_when_the_witness_is_gone,
+    opening_audit_failure_is_retried_without_another_grant,
     seat_pause_and_resume_keep_the_live_mandate_consistent,
     resident_handoff_does_not_invert_with_the_keeper_scan,
     guarded_start_checks_the_seat_before_publishing_a_mandate,

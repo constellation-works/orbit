@@ -49,12 +49,12 @@ The keeper is modelled on the [standing-drain](../standing-drain/1_overview.md) 
 On each tick, for each seat, it opens a shift when all of these hold:
 
 - `resident.keeper.enabled` is set, and the seat is not paused;
-- the seat has no live mandate, or its live mandate is a keeper opening whose grant has not finished;
+- the seat has no live mandate, or its live mandate is a keeper opening whose grant or opening audit has not finished;
 - the seat's last mandate did not end by a human stop. A stopped seat stays empty until the operator resumes it.
 
 Opening a shift is the three writes of today's dashboard start flow ([resident-orchestrator/2_design.md §4.1](../resident-orchestrator/2_design.md#41-creation)): the tagged assignment, `resident/mandate.json` built from the seat, and the grant. Each opening is recorded as `resident.keeper.open` with the seat, the mandate and the rights applied.
 
-A tick can attach the mandate and then fail or stop before the grant. The next tick finishes that same opening: it applies the current authorized rights, records `resident.keeper.open`, and does not publish another mandate. Rights are granted only when the current authorization witness is valid; a grant that already landed is not written again. When the grant still cannot be made, the seat stays incomplete and `resident_stalled` names it until a later tick finishes the grant or the operator pauses the seat.
+A tick can attach the mandate and then fail or stop before the grant or opening audit. The next tick finishes that same opening: it applies the current authorized rights if needed, records `resident.keeper.open`, and does not publish another mandate. Rights are granted only when the current authorization witness is valid; a grant that already landed is not written again. When the grant or audit cannot be written, the seat stays incomplete and `resident_stalled` names the failure until a later tick finishes the opening or the operator pauses the seat.
 
 **The keeper grants nothing of its own.** The rights come from `resident.default_rights` (§4). When that key is empty the shift opens observe-only, which Orbit already allows.
 
@@ -183,7 +183,7 @@ B keeps one advantage: a probe can read anything a shell can, so a signal Orbit 
 | `orbit resident control pause` and `resume` | Accept a seat as well as a mandate. Pausing a seat stops the keeper opening its next shift |
 | `orbit resident digest` | One line per shift handoff |
 | Dashboard Residents view | Seats as the top level. Each row names the workspace and shows the live shift's status and next wake, or why the seat is empty. Opening a seat shows that shift's existing controls and recent handoff checkpoints. A mandate with no seat stays in the list as before ([ORB-32071], built) |
-| `orbit attention` | `resident_stalled` also covers a seat the keeper could not fill, including a shift left attached without its grant |
+| `orbit attention` | `resident_stalled` also covers a seat the keeper could not fill, including an opening awaiting its grant or audit |
 
 ## 11. The drain side
 
@@ -209,7 +209,7 @@ The standing-drain keeper is built and off by default, and enabling it is the op
 | The keeper grants only the key | With `resident.default_rights` empty, a keeper-opened shift is observe-only |
 | Only the human widens the key | Adding a right to `resident.default_rights` from any caller other than the human at a terminal raises a `resident_authority` request and changes nothing (Orbit has no `orbit.config.set` MCP tool) |
 | One mandate per seat | Opening a second mandate on a filled seat is refused |
-| An interrupted opening is finished or reported | A tick that attaches the mandate and fails before the grant does not publish a second mandate. The next tick grants the current authorized rights and records the opening, or `resident_stalled` names the incomplete shift |
+| An interrupted opening is finished or reported | A tick that attaches the mandate and fails before the grant or audit does not publish a second mandate. A later tick finishes the same opening without repeating a landed grant, or `resident_stalled` names the incomplete shift |
 | A stopped seat stays stopped | After `orbit resident control stop`, the keeper opens no shift until the seat is resumed |
 | A routine handoff does not wait | A shift that ends at its deadline with no blocking request closes, and its notes are in the next shift's brief |
 
