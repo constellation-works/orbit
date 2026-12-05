@@ -107,7 +107,17 @@ Notes that bind implementations:
   `source_unavailable`. On the workspace owner, a workspace with no recognisable remote
   contributes no `ci_red` and no degradation. When the 100-run branch listing is full
   and a workflow pending on the current head has no completed result in that listing,
-  the workflow degrades with `source_unavailable`: its history may extend beyond the listing.
+  the source issues one filtered follow-up per such workflow — completed runs for
+  that workflow's numeric provider id on the base branch — within the same 10-second
+  source deadline, then recomputes candidates over the combined runs. A usable
+  recovered completion (matching workflow id and base branch, `completed` with a
+  conclusion, run id and timestamp) clears the per-workflow degradation: a newer
+  green completion clears the item, a `failure` or `timed_out` reports the recovered
+  run. The workflow degrades with per-workflow `source_unavailable` (`subject`
+  `id:<workflow_id>`) only when no usable completion is recovered: the workflow has
+  no numeric id to query, the deadline expires first, or the filtered read fails or
+  returns no qualifying run. Recovered runs join the cached listing, so a cached
+  read reuses them without a provider call.
   A direct read on a replica checkout degrades
   with `source_unavailable` before the remote is checked, so it degrades whether or not the
   checkout has a remote. A candidate read (Orbit's own fan-out) on a replica contributes
