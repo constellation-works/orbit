@@ -17,8 +17,11 @@
 //!
 //! * `GET /api/residents` — every mandate as `orbit.resident.show` reports
 //!   it, the configured crews for the form, the workspace's resident cycle
-//!   routine and what this session may do. Each mandate also carries
-//!   `cycle_authority` and `open_decisions` for the card.
+//!   routine, this workspace's configured seat (when it has one) and what
+//!   this session may do. Each mandate also carries `cycle_authority` and
+//!   `open_decisions` for the card. `seats` is the same status object
+//!   `orbit resident list` reports: workspace, crew, live shift or the
+//!   reason the seat is empty.
 //! * `GET /api/residents/<id>` — one mandate, with the same two card reads.
 //! * `POST /api/residents` — create a mandate.
 //! * `POST /api/residents/<id>/grant` — narrow, or widen, through the core
@@ -225,6 +228,7 @@ pub(super) async fn list_residents(
             "crews": crew_names,
             "default_crew": crews["default_crew"],
             "routine": resident_cycle_routine(&state, cards.cycle_routine.as_ref()),
+            "seats": cards.seats,
             "capabilities": {
                 "resident_write": action_capability(&DASHBOARD_RESIDENT_WRITE, operator),
                 "routine_toggle": action_capability(&DASHBOARD_ROUTINE_TOGGLE, operator),

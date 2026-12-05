@@ -227,6 +227,9 @@ pub struct Cards {
     /// Where the workspace's resident cycle routine is defined, when the
     /// workspace has an identity.
     pub cycle_routine: Option<CycleRoutineScope>,
+    /// This workspace's configured seat, when one is configured. The same
+    /// `SeatStatus` object `orbit resident list` reports.
+    pub seats: Vec<Value>,
 }
 
 /// The workspace whose routine definitions hold its resident cycle routine.
