@@ -120,6 +120,29 @@ class RelativeImportTests(unittest.TestCase):
             self.assertEqual(result.returncode, 1, result.stdout)
             self.assertIn("must not glob re-export builder", result.stdout)
 
+    def test_runtime_mixed_builder_reexports(self):
+        runtime = self.root / "crates/orbit-runtime/src"
+        for tree, name in (
+            ("{base::Partition, builder::Composed}", "Composed"),
+            ("crate::{base::Partition, builder::{inner::{Thing as Renamed}}}", "Renamed"),
+            ("{base::Partition, builder::{inner::self as Inner}}", "Inner"),
+        ):
+            with self.subTest(tree=tree):
+                self.check_files({
+                    "lib.rs": f"pub use {tree};\n",
+                    "stored/probe.rs": f"use crate::{name};\n",
+                }, rejected=True, base=runtime)
+        for tree in ("{base::Partition, builder::*}",
+                     "crate::{base::Partition, builder::{inner::*}}"):
+            with self.subTest(tree=tree), self.fixture_files(runtime, {"lib.rs": f"pub use {tree};\n"}):
+                result = self.run_guard()
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("must not glob re-export builder", result.stdout)
+        self.check_files({
+            "lib.rs": "pub use crate::{base::{Partition, binding::Thing as BaseThing}, builder::Composed};\n",
+            "stored/probe.rs": "use crate::{Partition, BaseThing};\n",
+        }, rejected=False, base=runtime)
+
     def test_engine_context_dispatch_contract_direction(self):
         # RuntimeHost owns the contracts below dispatch, including its null
         # host and test fixtures. Shared orbit-types paths remain legal.
