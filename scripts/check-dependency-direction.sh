@@ -1846,16 +1846,23 @@ done
 # them; `planning` calls the mechanical planners and the leaves; `apply` calls
 # `planning`. A `super::` chain, path or grouped tree that names a module above
 # or beside a unit is a reintroduced edge.
+# Bash 3.2 (macOS /bin/bash) has no associative arrays, so each unit's forbidden
+# peers come from a case table, as `allowed_internal_deps` does. An unknown unit
+# returns nonzero, which `set -e` turns into a failed guard.
 final_recovery_path='crate::app::task::final_recovery'
-declare -A final_recovery_forbidden=(
-  [requeue_count]="apply|planning|mechanical|publication"
-  [publication]="apply|planning|mechanical|requeue_count"
-  [mechanical]="apply|planning"
-  [planning]="apply"
-)
+final_recovery_forbidden_peers() {
+  case "$1" in
+    requeue_count) echo "apply|planning|mechanical|publication" ;;
+    publication) echo "apply|planning|mechanical|requeue_count" ;;
+    mechanical) echo "apply|planning" ;;
+    planning) echo "apply" ;;
+    *) return 1 ;;
+  esac
+}
 for unit in requeue_count publication mechanical planning; do
   forbidden=""
-  for peer in ${final_recovery_forbidden[$unit]//|/ }; do
+  peers="$(final_recovery_forbidden_peers "$unit")"
+  for peer in ${peers//|/ }; do
     forbidden+="|${final_recovery_path}::${peer}"
   done
   if ! super_chains_into "$core_src" "app/task/final_recovery/${unit}.rs" "${forbidden#|}" named-path; then
