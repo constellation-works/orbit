@@ -8,11 +8,13 @@ pub(super) fn block(value: &Value) -> Block {
     Block::table(list_table(value))
 }
 
+/// TASK, SEAT and STATE are identifiers and statuses, so a narrow terminal drops GOAL and the
+/// other prose columns before it cuts the seat or its `fill failed` flag.
 fn list_table(value: &Value) -> Table {
     let mut table = Table::new(vec![
         Column::new("TASK").fixed(),
-        Column::new("SEAT"),
-        Column::new("STATE"),
+        Column::new("SEAT").fixed(),
+        Column::new("STATE").fixed(),
         Column::new("RIGHTS"),
         Column::new("WORKSPACES"),
         Column::new("REQUESTS"),
