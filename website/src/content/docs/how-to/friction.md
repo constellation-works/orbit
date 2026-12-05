@@ -262,6 +262,9 @@ A rate is frictions per 10 done tasks. Shared rates sum reports and
 completions over the same origin workspaces. Use `--month` for a calendar
 month or `--from` and `--to` for timestamp bounds. An applicability filter
 shows raw counts because it has no matching task denominator.
+When a date-filtered report has pending task completion history in any
+selected origin, it still includes friction counts but omits task totals and
+rates. It reports this as `incomplete period coverage`.
 
 ## Rehome a record filed in the wrong workspace
 
