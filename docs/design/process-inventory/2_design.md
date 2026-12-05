@@ -230,17 +230,19 @@ CREATE TABLE process_endpoint_seq (  -- one row; never reset, never deleted
 ## 4. Lifecycle
 
 The tables are a cache of operating-system state. No background writer keeps them
-current. They are written when a listener reserves and publishes on open or is retired
-on close, and they are checked on every read and by a bind writer whose own write is
-rejected (step 2).
+current. A listener writes them when it reserves before its bind, when a successful bind
+is published (step 2), and when it is retired on close. They are checked on every read
+and by a bind writer whose own write is rejected (step 2).
 
 1. **Reserve before bind; record only after success.** Before attempting the OS bind,
    the owner draws the next `bind_seq` and reads its `store_id` in a committed write
    transaction on `process_endpoint_seq` (§3). It keeps them with the listener beside
    `bind_id`. If the reservation fails, the listener may still bind but stays unlisted
    (§10). If reservation succeeds and the OS bind fails, that sequence is consumed but
-   no endpoint row or fence is published. A successful OS bind is published in the
-   separate transaction in step 2.
+   no endpoint row or fence is published. A successful OS bind is only offered to the
+   separate publication transaction in step 2. It is listed once that transaction
+   commits. A declined or rolled-back publication leaves the bind serving unlisted,
+   unless the TCP exception in step 2 publishes it.
 2. **Publish through a durable address fence.** Each attempt, including a retry on a
    freshly opened connection, starts a SQLite write transaction after the OS bind
    succeeds and checks that its reserved `store_id` equals the singleton counter row's
@@ -720,14 +722,17 @@ Each slice is usable alone and is one task to file. Slice 1 is built; the others
 - **A forged row is possible.** A local process that can write `orbit.db` can insert a
   row for any address. §8 keeps that harmless by granting nothing from the table, and
   that rule has to survive every later consumer.
-- **One more writer on the host store.** A bind that is successfully tracked uses two
-  short write transactions: reserve the host-wide sequence before the OS bind, then
-  publish the endpoint and advance its per-address fence after bind success. A failed
-  OS bind after a successful reservation uses only that reservation transaction; it
-  consumes the sequence without publishing an endpoint row or fence. If reservation
-  fails, a listener may still bind but stays unlisted. Retirement uses one separate
-  guarded delete transaction and retains the fence and sequence counter. Contention
-  beside the run and audit writers is not measured.
+- **One more writer on the host store.** A bind whose first publication attempt commits
+  uses two short write transactions: reserve the host-wide sequence before the OS bind,
+  then publish the endpoint and advance its per-address fence after bind success. Every
+  publication attempt starts its own write transaction, whether it commits, is declined
+  or rolls back, so each retry adds one. A first attempt that rolls back and a retry that
+  commits take three in all. The guarded reap and the TCP exception's publish in step 2
+  are write transactions too. A failed OS bind after a successful reservation uses only
+  that reservation transaction; it consumes the sequence without publishing an endpoint
+  row or fence. A failed reservation commits nothing, and the listener may still bind but
+  stays unlisted. Retirement uses one separate guarded delete transaction and retains the
+  fence and sequence counter. Contention beside the run and audit writers is not measured.
 
 ## Task References
 
