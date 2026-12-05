@@ -69,4 +69,15 @@ out="$(cd "$TMP/invoking" && PATH="$TMP/bin:$PATH" "$SCRIPT" 2>&1)" || status=$?
 branches="$("$REAL_GIT" -C "$REPO" for-each-ref --format '%(refname:short)' refs/heads/ | sort | tr '\n' ' ')"
 [[ "$branches" == "agent-main invoking main " ]] || fail "unexpected surviving branches: $branches"
 
+# Both kept trees may be detached. Bash 3.2 treats an empty array as unset
+# under set -u, so exercise the script with the system shell on macOS too.
+"$REAL_GIT" -C "$REPO" checkout -q --detach
+"$REAL_GIT" -C "$TMP/invoking" checkout -q --detach
+"$REAL_GIT" -C "$REPO" branch disposable
+status=0
+out="$(cd "$TMP/invoking" && PATH="$TMP/bin:$PATH" /bin/bash "$SCRIPT" 2>&1)" || status=$?
+[[ "$status" -eq 0 ]] || fail "detached kept trees: script exited $status: $out"
+[[ "$out" == *"Cleanup complete."* ]] || fail "detached cleanup did not finish: $out"
+"$REAL_GIT" -C "$REPO" show-ref --verify --quiet refs/heads/disposable && fail "detached cleanup kept disposable branch"
+
 printf 'test-cleanup-branches: ok\n'

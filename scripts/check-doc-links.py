@@ -27,7 +27,7 @@ EXCLUSIONS = (
     "docs/standards/*",
 )
 SOURCE_PATH = re.compile(
-    r"^(?:crates|scripts|docs|plugin|npm|website|\.github)/"
+    r"^(?:crates|scripts|docs|plugin|npm|website|desktop|\.github)/"
     r"[^\s<>*{}|]+\.(?:rs|md|sh|py|js|mjs|cjs|ts|tsx|jsx|html|css|json|"
     r"yaml|yml|toml|txt|svg|png|jpg|jpeg|gif|webp|sql|lock)"
     r"(?:::\w+|:\d+(?::\d+)?|#L\d+(?:-L\d+)?)?$"

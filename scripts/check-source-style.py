@@ -124,6 +124,9 @@ FN_HEAD = re.compile(
 IMPL_HEAD = re.compile(r"^((unsafe|default)\s+)*impl\b")
 MOD_HEAD = re.compile(r"^(pub(\([^)]*\))?\s+)?mod\s+(r#)?([A-Za-z_][A-Za-z0-9_]*)\s*([;{])")
 USE_HEAD = re.compile(r"^(pub(\([^)]*\))?\s+)?use\b")
+RAW_STRING = re.compile(r'(?:b|c)?r(#*)"')
+PLAIN_STRING = re.compile(r'(?:b|c)?"')
+CHAR_LITERAL = re.compile(r"'(\\(x[0-9a-fA-F]{2}|u\{[0-9a-fA-F]+\}|.)|[^\\'\n])'")
 
 
 class Line:
@@ -232,7 +235,7 @@ def lex(text):
             pos = scan
             continue
         boundary = pos == 0 or not (text[pos - 1].isalnum() or text[pos - 1] == "_")
-        raw = re.match(r'(?:b|c)?r(#*)"', text[pos:]) if boundary else None
+        raw = RAW_STRING.match(text, pos) if boundary else None
         if raw:
             hashes = raw.group(1)
             close = text.find('"' + hashes, pos + len(raw.group(0)))
@@ -243,7 +246,7 @@ def lex(text):
                     emit('"' if at in (pos, end - 1) else " ", at)
             pos = end
             continue
-        plain = re.match(r'(?:b|c)?"', text[pos:]) if boundary or char == '"' else None
+        plain = PLAIN_STRING.match(text, pos) if boundary or char == '"' else None
         if plain:
             scan = pos + len(plain.group(0))
             while scan < length and text[scan] != '"':
@@ -257,7 +260,7 @@ def lex(text):
             continue
         if char == "'" or (char == "b" and nxt == "'" and boundary):
             start = pos + (1 if char == "b" else 0)
-            char_lit = re.match(r"'(\\(x[0-9a-fA-F]{2}|u\{[0-9a-fA-F]+\}|.)|[^\\'\n])'", text[start:])
+            char_lit = CHAR_LITERAL.match(text, start)
             if char_lit:
                 end = start + len(char_lit.group(0))
                 for at in range(pos, end):

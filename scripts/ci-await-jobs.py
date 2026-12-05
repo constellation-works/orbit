@@ -584,7 +584,7 @@ def await_workflow_jobs(args, poller):
                       f"retry/reset after {poller.job_rate_wait:g} s exceeds "
                       f"remaining {remaining_now:g} s", file=sys.stderr)
                 return 1
-        if jobs is not None and time.monotonic() < deadline:
+        if jobs is not None:
             pending = []
             absent = []
             for name in args.jobs:

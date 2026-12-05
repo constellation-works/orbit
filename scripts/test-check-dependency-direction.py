@@ -67,6 +67,20 @@ class RelativeImportTests(unittest.TestCase):
         # The mandatory scan roots are shared with test-ci-fast-guards.py.
         dependency_guard_fixture.create_scan_layout(self.root)
 
+    def test_renamed_rusqlite_is_not_allowed_in_production_dependencies(self):
+        manifest = self.root / "crates/orbit-core/Cargo.toml"
+        (self.root / "Cargo.toml").write_text('[workspace.dependencies]\nalias = { package = "rusqlite", version = "1" }\n')
+        manifest.write_text('[package]\nname = "orbit-core"\n'
+                            '[dependencies]\ndb = { package = "rusqlite", version = "1" }\nalias = { workspace = true }\n'
+                            '[build-dependencies]\ndb = { package = "rusqlite", version = "1" }\n'
+                            "[target.'cfg(unix)'.dependencies]\n"
+                            'db = { package = "rusqlite", version = "1" }\n')
+        result = self.run_guard()
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        for section in ("dependencies", "build-dependencies", "target.cfg(unix).dependencies"):
+            self.assertIn(f"{section}.rusqlite is forbidden outside", result.stdout + result.stderr)
+        self.assertEqual(result.stdout.count("Cargo.toml: dependencies.rusqlite is forbidden outside"), 1)
+
     def test_runtime_layer_accessors_and_builder_are_directional(self):
         runtime = self.root / "crates/orbit-runtime/src"
         self.check_rejected_exact_rows(runtime, [

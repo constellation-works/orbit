@@ -552,6 +552,14 @@ finally:
                 self.assertIn("successful only after the deadline", result.stderr)
                 self.assertNotIn("awaited jobs succeeded", result.stdout)
 
+    def test_late_listing_reports_the_latest_pending_job(self):
+        self.env["CI_AWAIT_REQUEST_DELAYS"] = "2"
+        result = self.wait([job("Test build", "in_progress")], timeout="1", virtual=True,
+                           jobs=["Test build"])
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("Test build (in_progress)", result.stderr)
+        self.assertNotIn("reported all", result.stderr)
+
     def test_the_poll_sleep_does_not_outlast_the_deadline(self):
         started = time.monotonic()
         result = self.wait([job("Test build", "in_progress")], timeout="3", poll="60",

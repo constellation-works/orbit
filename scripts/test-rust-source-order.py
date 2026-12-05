@@ -137,6 +137,14 @@ class RustSourceOrderTests(unittest.TestCase):
                          ["-c", "user.name=Probe", "-c", "user.email=probe@example.com",
                           "commit", "-qm", "baseline"]):
                 subprocess.run(["git", *args], cwd=repo, check=True)
+            subprocess.run(["git", "branch", "agent-main"], cwd=repo, check=True)
+            baseline.write_text(row + "3\n")
+            env = dict(os.environ)
+            env.pop("CI_TEST_BASE", None)
+            result = subprocess.run([checker, "--check-baseline"], cwd=repo,
+                                    env=env, capture_output=True, text=True, check=False)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn("added literal debt", result.stderr)
             for count, status in ((1, 0), (2, 0), (3, 1)):
                 with self.subTest(count=count):
                     baseline.write_text(row + f"{count}\n")

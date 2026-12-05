@@ -80,12 +80,17 @@ def read_baseline(source):
 
 def check_baseline(limits):
     base = os.environ.get("CI_TEST_BASE")
-    if not base:
-        return 0
 
     def git(*args):
         return subprocess.check_output(["git", "-C", ROOT, *args], text=True)
 
+    if not base:
+        for ref in ("refs/remotes/origin/agent-main", "refs/heads/agent-main"):
+            if subprocess.run(["git", "-C", ROOT, "show-ref", "--verify", "--quiet", ref], check=False).returncode == 0:
+                base = ref
+                break
+        if not base:
+            raise ValueError("cannot resolve agent-main; set CI_TEST_BASE to the delivery base")
     fork = git("merge-base", "--", "HEAD", base).strip()
     path = BASELINE.relative_to(ROOT).as_posix()
     if not git("ls-tree", fork, "--", path):

@@ -415,7 +415,8 @@ def check_grid_stacks(root):
         cache.setdefault(stylesheet, list(rules(path)))
         has_start_alignment = False
         for selector_group, props in cache[stylesheet]:
-            if container.removeprefix(".") not in class_names(selector_group):
+            if not any(container.removeprefix(".") in class_names(last_compound(selector.strip()))
+                       for selector in selector_group.split(",")):
                 continue
             if props.get("display") == "grid" or "align-content" in props:
                 if props.get("align-content") in {"start", "flex-start"}:
