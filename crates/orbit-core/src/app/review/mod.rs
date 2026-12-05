@@ -102,6 +102,9 @@ pub(crate) use distributed_port::ReviewDistributedPort;
 pub(crate) use fulfilment::test_support as fulfilment_test_support;
 pub(crate) use fulfilment::{fulfil_review_evidence, fulfilment_artifact_paths};
 pub(crate) use handoff::accept_task_handoff_outcome;
+pub(crate) use handoff::{
+    ClaimInspectionProfile, OwnerClaimRead, inspect_owner_claims, raw_claim_json,
+};
 pub(crate) use landing::record_review_landing;
 pub(crate) use landing_dispatch_port::ReviewLandingDispatchPort;
 pub(crate) use projection::task_review_projection;
