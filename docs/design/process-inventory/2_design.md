@@ -322,13 +322,18 @@ rejected (step 2).
    The same result holds if B's removal races between rejection and read-back.
 
    **Earlier reservation, later TCP bind.** A draws 7 and pauses before binding; B
-   draws 8, binds and publishes, then crashes. A subsequently binds the freed TCP
-   address. Its write is rejected by B's fence. If a read-only complete registry lookup
-   shows B's registration gone and the §6 holder check allows it, A's guarded delete in
-   the endpoint store may remove B's row. That happens during A's rejected write, before
-   any inventory read. The fence remains and A stays unlisted. A later bind with a fresh
-   sequence can publish. This conservative loss of coverage avoids confusing a late
-   legitimate bind with an old Unix listener on an unlinked inode.
+   draws 8, binds and publishes at `127.0.0.1:7878`, then crashes. A subsequently binds
+   the freed address.
+
+   | Step | Event | Row for `(tcp, 127.0.0.1:7878)` |
+   |---|---|---|
+   | 1 | A draws 7 and pauses before binding | none |
+   | 2 | B draws 8, binds and publishes, then crashes | `b2`, seq 8 |
+   | 3 | A binds with `(a1, 7)`; the fence rejects its write, and owner and §6 holder checks permit B's guarded delete | none |
+   | 4 | The fence stays `(b2, 8)`, so A stays unlisted; a later fresh claim can publish | none; fence `(b2, 8)` |
+
+   This conservative loss of coverage avoids confusing a late legitimate bind with an
+   old Unix listener on an unlinked inode.
 
    **Delayed TCP write against an active rebind.** On the same fixed address in a
    separate sequence, A draws 10 with `bind_id = a10`, binds, and has a record write
