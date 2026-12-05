@@ -2696,10 +2696,12 @@ fi
 
 # The builder is composition-only: a lower layer must not name it, nor an item
 # it owns that `lib.rs` re-exports at the crate root (`crate::Name` resolves to
-# `builder::Name`). The names are derived from `lib.rs`, so a new builder export
-# is covered without being listed. A re-export of an item another layer owns,
-# such as `base::binding`, is not builder-owned and stays legal. A glob
-# re-export of the builder cannot be enumerated and fails the guard.
+# `builder::Name`). An alias of the builder module itself (`pub use
+# crate::builder as Name;`) is one of those names too [ORB-32629]. The names
+# are derived from `lib.rs`, so a new builder export is covered without being
+# listed. A re-export of an item another layer owns, such as `base::binding`,
+# is not builder-owned and stays legal. A glob re-export of the builder cannot
+# be enumerated and fails the guard.
 if [[ -f "$runtime_src/lib.rs" ]]; then
   runtime_builder_names="$(python3 - "$runtime_src/lib.rs" <<'PY'
 import pathlib, re, sys
@@ -2755,8 +2757,13 @@ def use_tree(index, prefix=()):
     if index + 1 < len(tokens) and tokens[index] == "as":
         bound = tokens[index + 1].removeprefix("r#")
         index += 2
-    relative = path[1:] if path[:1] == ("crate",) else path
-    if relative[:1] == ("builder",) and len(relative) > 1:
+    # In `lib.rs`, `crate::`, `self::` and a bare path all name the crate root.
+    relative = path
+    while relative[:1] in (("crate",), ("self",)) and len(relative) > 1:
+        relative = relative[1:]
+    # A one-segment `builder` path binds the module itself, so its alias
+    # (`pub use crate::builder as Name;`) names the builder as well.
+    if relative[:1] == ("builder",):
         if relative[-1] == "*":
             print("builder glob re-export", file=sys.stderr)
             sys.exit(1)
