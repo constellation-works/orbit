@@ -155,8 +155,9 @@ pub struct ResidentActionRow {
     /// What the call produced (a run id, a task id), when known.
     #[serde(default, rename = "ref", skip_serializing_if = "Option::is_none")]
     pub reference: Option<String>,
-    /// The consensus list the call was classified into. Logged only: no
-    /// call is held because of it. Absent on rows written before the lists.
+    /// The consensus list the call was classified into, and the authorizing
+    /// `consensus_call` request id when it ran under an approval. Absent on
+    /// rows written before consensus lists.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub consensus: Option<super::ResidentActionConsensus>,
 }

@@ -26,8 +26,8 @@ use orbit_common::protocol::tool_input::optional_csv_or_string_list_alias;
 use orbit_common::{NotFoundKind, OrbitError};
 use orbit_types::task::{NO_AUTO_APPROVE_TAG, NO_DRAIN_TAG, Task, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::{
-    RESIDENT_ACTION_EVENT, RESIDENT_CYCLE_JOB, ResidentActionConsensus, ResidentActionPhase,
-    ResidentActionRow, ResidentCycleGrant, ResidentRight,
+    ConsensusList, RESIDENT_ACTION_EVENT, RESIDENT_CYCLE_JOB, ResidentActionConsensus,
+    ResidentActionPhase, ResidentActionRow, ResidentCycleGrant, ResidentRight,
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -99,11 +99,12 @@ pub(crate) enum ResidentCallAdmission {
     AlreadyDone(Value),
 }
 
-/// The tool and input of one admitted call.
+/// The tool, operational input, and optional consensus envelope of one call.
 #[derive(Clone, Copy)]
-struct ResidentCall<'a> {
-    tool: &'a str,
-    input: &'a Value,
+pub(super) struct ResidentCall<'a> {
+    pub(super) tool: &'a str,
+    pub(super) input: &'a Value,
+    pub(super) consensus_input: Option<&'a Value>,
 }
 
 /// One admitted write's ledger entry.
@@ -115,6 +116,20 @@ pub(crate) struct ResidentActionTicket {
 }
 
 impl ResidentActionTicket {
+    pub(super) fn new(
+        ledger_runtime: Option<Box<OrbitRuntime>>,
+        task_id: String,
+        row: ResidentActionRow,
+        update_grant: Option<Box<ResidentCycleGrant>>,
+    ) -> Self {
+        Self {
+            ledger_runtime,
+            task_id,
+            row,
+            update_grant,
+        }
+    }
+
     pub(crate) fn resident_action_key(&self) -> &str {
         &self.row.key
     }
@@ -371,6 +386,7 @@ pub(crate) fn admit_resident_cycle_call(
     tool: &str,
     class: ResidentCallClass,
     input: &Value,
+    consensus_input: Option<&Value>,
 ) -> Result<ResidentCallAdmission, OrbitError> {
     let right_gated = crate::runtime::authorization::is_resident_cycle_right_gated_operation(tool);
     if right_gated && run_id.is_some() && !brokered_resident {
@@ -378,7 +394,7 @@ pub(crate) fn admit_resident_cycle_call(
             "a managed run may call '{tool}' only through its resident cycle's broker"
         )));
     }
-    let admission = check_resident_cycle_grant(rt, run_id, tool, class, input)?;
+    let admission = check_resident_cycle_grant(rt, run_id, tool, class, input, consensus_input)?;
     if right_gated && brokered_resident && matches!(admission, ResidentCallAdmission::Proceed) {
         return Err(OrbitError::CapabilityDenied(format!(
             "the resident cycle did not admit '{tool}'"
@@ -393,6 +409,7 @@ fn check_resident_cycle_grant(
     tool: &str,
     class: ResidentCallClass,
     input: &Value,
+    consensus_input: Option<&Value>,
 ) -> Result<ResidentCallAdmission, OrbitError> {
     let Some(run_id) = run_id.map(str::trim).filter(|id| !id.is_empty()) else {
         return Ok(ResidentCallAdmission::Proceed);
@@ -445,7 +462,18 @@ fn check_resident_cycle_grant(
                 {
                     home = home.with_workspace_catalog(catalog.clone());
                 }
-                return check_resident_cycle_grant_for(&home, rt, run_id, tool, class, input, true);
+                return check_resident_cycle_grant_for(
+                    &home,
+                    rt,
+                    run_id,
+                    class,
+                    ResidentCall {
+                        tool,
+                        input,
+                        consensus_input,
+                    },
+                    true,
+                );
             }
             if class == ResidentCallClass::Read {
                 return Ok(ResidentCallAdmission::Proceed);
@@ -459,18 +487,29 @@ fn check_resident_cycle_grant(
     if run.job_id != RESIDENT_CYCLE_JOB || class == ResidentCallClass::Read {
         return Ok(ResidentCallAdmission::Proceed);
     }
-    check_resident_cycle_grant_for(rt, rt, run_id, tool, class, input, false)
+    check_resident_cycle_grant_for(
+        rt,
+        rt,
+        run_id,
+        class,
+        ResidentCall {
+            tool,
+            input,
+            consensus_input,
+        },
+        false,
+    )
 }
 
 fn check_resident_cycle_grant_for(
     rt: &OrbitRuntime,
     target: &OrbitRuntime,
     run_id: &str,
-    tool: &str,
     class: ResidentCallClass,
-    input: &Value,
+    call: ResidentCall<'_>,
     cross_workspace: bool,
 ) -> Result<ResidentCallAdmission, OrbitError> {
+    let ResidentCall { tool, input, .. } = call;
     let task_id = crate::app::notice::resident_cycle_mandate_of_run(rt, run_id)?;
     let history = task::get_task_history(rt, &task_id)?;
     let grant = live_cycle_from_history(&history)?
@@ -526,8 +565,21 @@ fn check_resident_cycle_grant_for(
         }
         ResidentCallClass::Gated(right) => require_right(&grant, tool, right)?,
         ResidentCallClass::PromoteTask => {
-            if !grant.rights.contains(&ResidentRight::PromoteHeld) {
+            let has_promote = grant.rights.contains(&ResidentRight::Promote);
+            let has_promote_held = grant.rights.contains(&ResidentRight::PromoteHeld);
+            if !has_promote && !has_promote_held {
                 require_right(&grant, tool, ResidentRight::Promote)?;
+            } else if !(has_promote && has_promote_held)
+                && let Some(id) = subject_of(input)
+                && let Ok(target) = task::get_task(rt, &id)
+            {
+                let held =
+                    target.status == TaskStatus::Proposed && auto_approval_opted_out(&target.tags);
+                if held {
+                    require_right(&grant, tool, ResidentRight::PromoteHeld)?;
+                } else {
+                    require_right(&grant, tool, ResidentRight::Promote)?;
+                }
             }
         }
         ResidentCallClass::CompleteTask => {
@@ -541,9 +593,9 @@ fn check_resident_cycle_grant_for(
             ));
         }
     }
-    // Logged with the list it lands in; nothing is held or refused for it.
-    // A decision answer is classified with its request's gate, which the
-    // floor reads.
+    // Classify after rights checks: a call the mandate's rights do not cover
+    // gets the rights refusal, never a hold. A decision answer is classified
+    // with its request's gate, which the floor reads.
     let mut derived = Vec::new();
     if tool == DecisionVerb::Answer.tool_name()
         && let Some(id) = input.get("id").and_then(Value::as_str)
@@ -557,11 +609,23 @@ fn check_resident_cycle_grant_for(
         input,
         &derived,
     );
+    if tool != RESIDENT_CHECKPOINT_TOOL
+        && let Some(ref classified) = consensus
+        && classified.list != ConsensusList::NoApproval
+    {
+        return super::consensus_hold::ConsensusHold(rt).admit_held_call(
+            &task_id,
+            &grant,
+            call,
+            cross_workspace,
+            classified.clone(),
+        );
+    }
     open_resident_action(
         rt,
         &task_id,
         &grant,
-        ResidentCall { tool, input },
+        call,
         &history,
         cross_workspace,
         consensus,
@@ -671,7 +735,7 @@ fn open_resident_action(
     cross_workspace: bool,
     consensus: Option<ResidentActionConsensus>,
 ) -> Result<ResidentCallAdmission, OrbitError> {
-    let ResidentCall { tool, input } = call;
+    let ResidentCall { tool, input, .. } = call;
     let digest = input_digest(tool, input);
     if let Some(dead) = grant.recovery_of.as_deref() {
         let legacy_digest = legacy_input_digest(tool, input);
@@ -764,7 +828,7 @@ fn open_resident_action(
     }))
 }
 
-fn append_resident_action_row(
+pub(super) fn append_resident_action_row(
     rt: &OrbitRuntime,
     task_id: &str,
     row: &ResidentActionRow,
@@ -907,7 +971,7 @@ fn digest_of(bytes: &[u8]) -> String {
 
 /// `sha256:v2:` over the call's canonical input (object keys sorted
 /// recursively, array order preserved).
-fn input_digest(tool: &str, input: &Value) -> String {
+pub(super) fn input_digest(tool: &str, input: &Value) -> String {
     let canonical = serde_json::to_vec(&json!([
         tool,
         orbit_common::protocol::sorted_keys_json_value(input)
@@ -931,7 +995,7 @@ fn is_legacy_digest(digest: &str) -> bool {
 /// has no object to carry the `resident_action_key` a cycle cites. Refuse it
 /// before the ledger opens, so the write never runs unrecorded. A `fields`
 /// list, or a `field` naming several fields, answers an object and keeps it.
-fn refuse_scalar_field_projection(tool: &str, input: &Value) -> Result<(), OrbitError> {
+pub(super) fn refuse_scalar_field_projection(tool: &str, input: &Value) -> Result<(), OrbitError> {
     if input.get("fields").is_some() {
         return Ok(());
     }
@@ -948,7 +1012,7 @@ fn refuse_scalar_field_projection(tool: &str, input: &Value) -> Result<(), Orbit
     Ok(())
 }
 
-fn subject_of(input: &Value) -> Option<String> {
+pub(super) fn subject_of(input: &Value) -> Option<String> {
     ["id", "task_id"]
         .into_iter()
         .find_map(|key| input.get(key).and_then(Value::as_str))
@@ -977,7 +1041,7 @@ fn named_workspaces(input: &Value) -> Vec<String> {
     named
 }
 
-fn refused(code: &str, detail: impl std::fmt::Display) -> OrbitError {
+pub(super) fn refused(code: &str, detail: impl std::fmt::Display) -> OrbitError {
     OrbitError::PolicyDenied(format!("{code}: {detail}"))
 }
 

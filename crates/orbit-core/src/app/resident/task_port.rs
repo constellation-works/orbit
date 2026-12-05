@@ -5,6 +5,7 @@ use orbit_types::task::{DecisionRequest, Task, TaskStatus};
 
 use super::assignment::finish_resident_mandate_attachment;
 use super::comment::{ensure_resident_comment_redaction_safe, validate_resident_comment_write};
+use super::consensus_hold::ConsensusHold;
 use super::grant::apply_resident_grant_answer;
 use super::guard::{ResidentActionTicket, resident_task_update_audit};
 use super::read::check_resident_mandate;
@@ -22,6 +23,22 @@ impl TaskResidentPort for TaskPort<'_> {
         actor_label: &str,
     ) -> Result<(), OrbitError> {
         apply_resident_grant_answer(self.0, request, answer_id, actor_label)
+    }
+
+    fn apply_consensus_call_decision_answer(
+        &self,
+        request: &DecisionRequest,
+        answer_id: &str,
+        actor_label: &str,
+    ) -> Result<(), OrbitError> {
+        ConsensusHold(self.0).apply_answer(request, answer_id, actor_label)
+    }
+
+    fn refresh_consensus_call_states(
+        &self,
+        requests: &mut [DecisionRequest],
+    ) -> Result<(), OrbitError> {
+        ConsensusHold(self.0).refresh_setting_bindings(requests)
     }
 
     fn admit_locked_resident_comment(

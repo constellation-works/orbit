@@ -3,12 +3,23 @@ use serde_json::Value;
 
 use crate::{OrbitError, text};
 
+/// Top-level key carrying consensus justification (`reason`, `evidence`,
+/// `undo`) on a resident write call. Stripped before operational input
+/// digesting and tool execution.
+pub const TOOL_INPUT_CONSENSUS_KEY: &str = "consensus";
+
 /// Top-level keys that are transport/session wrappers, not tool arguments.
 ///
-/// MCP `_meta` and the workspace routing selector may appear beside the
-/// advertised parameters. They stay allowed even when the tool's JSON Schema
-/// sets `additionalProperties: false` on the argument object.
-pub const TOOL_INPUT_TRANSPORT_WRAPPER_KEYS: &[&str] = &["_meta", "workspace", "task_list_compact"];
+/// MCP `_meta`, the workspace routing selector and the resident `consensus`
+/// envelope may appear beside the advertised parameters. They stay allowed
+/// even when the tool's JSON Schema sets `additionalProperties: false` on the
+/// argument object.
+pub const TOOL_INPUT_TRANSPORT_WRAPPER_KEYS: &[&str] = &[
+    "_meta",
+    "workspace",
+    "task_list_compact",
+    TOOL_INPUT_CONSENSUS_KEY,
+];
 
 /// Top-level attribution keys the tool boundary reads for every Orbit builtin.
 ///

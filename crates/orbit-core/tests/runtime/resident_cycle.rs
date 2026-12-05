@@ -12,6 +12,7 @@ mod assignment_lifecycle;
 mod attention_read;
 mod checkpoint_history;
 mod claim_recovery;
+mod consensus_hold;
 mod control_admission;
 mod cycle_tools;
 mod deadline_expiry;

@@ -188,8 +188,9 @@ pub(super) fn execute(
     input: Value,
 ) -> Result<Value, OrbitError> {
     let runtime = core.runtime();
-    let (input, mut redaction_report) =
+    let (mut input, mut redaction_report) =
         super::artifact_redaction::sanitize_tool_input(action, input)?;
+    let consensus_input = resident::take_consensus_input(&mut input);
     let ticket = match resident::admit_resident_cycle_call(
         runtime,
         task_scope.run_id.as_deref(),
@@ -197,6 +198,7 @@ pub(super) fn execute(
         action.tool_name(),
         super::resident_guard::resident_guard_class(action, &input),
         &input,
+        consensus_input.as_ref(),
     )? {
         ResidentCallAdmission::Proceed => None,
         ResidentCallAdmission::Ledgered(ticket) => Some(ticket),

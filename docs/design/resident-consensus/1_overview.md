@@ -5,19 +5,19 @@ created_date: 2026-12-05
 updated_date: 2026-12-05
 status: Accepted
 stage: building
-next: "Slice 2, holds to the operator (ORB-32073); the leader slices wait for seats (ORB-32069)"
+next: "Slice 3, new rights — jobs (ORB-32074), auto_task (ORB-32075) and config (ORB-32076); the leader slices wait for seats (ORB-32069)"
 feature: resident-consensus
 doc_role: overview
 type: design
 summary: "Lists that say which resident acts and decisions need a second reader, a leader seat or a quorum of seats that answers the held request, and seats that know each other by seat and never by model"
 tags: [resident-consensus, resident-orchestrator, standing-residents, human-decision-channel]
 related_features: [resident-orchestrator, standing-residents, human-decision-channel, operations-as-data, operator-attention]
-related_artifacts: [ORB-32037, ORB-32072]
+related_artifacts: [ORB-32037, ORB-32072, ORB-32073]
 ---
 
 # Resident Consensus — Overview
 
-Resident consensus lets the residents of one owner host check each other. The operator lists which Orbit operations and which kinds of decision need a second reader. A resident that makes a listed call is held, and the held call becomes a decision request that the **leader** seat, or a **quorum** of seats, answers. What only the operator may settle stays with the operator. This is the design deliverable of [ORB-32037]. Its decisions are settled ([§4](#4-decisions)) and the build is filed as tasks. Slice 1, which classifies and logs every resident write without holding any, is built ([ORB-32072]).
+Resident consensus lets the residents of one owner host check each other. The operator lists which Orbit operations and which kinds of decision need a second reader. A resident that makes a listed call is held, and the held call becomes a decision request that the **leader** seat, or a **quorum** of seats, answers. What only the operator may settle stays with the operator. This is the design deliverable of [ORB-32037]. Its decisions are settled ([§4](#4-decisions)) and the build is filed as tasks. Slice 1 (classify and log, [ORB-32072]) and slice 2 (hold listed calls to the operator as `consensus_call` decision requests, [ORB-32073]) are built.
 
 ## 1. Motivation
 
@@ -57,7 +57,7 @@ An earlier draft of this idea placed the gate outside Orbit, as a wrapper around
 
 ## 3. At a Glance
 
-Only the lists and their classification are built. The table maps each concern to where it is designed.
+Slices 1 and 2 (lists, classification, and held calls to the operator) are built. The table maps each concern to where it is designed.
 
 | Concern | Designed in | Task |
 |---|---|---|
@@ -91,7 +91,7 @@ Settled 2026-12-05 [ORB-32037]. The operator delegated these decisions to the de
 
 - [ORB-32037] — wrote this design and the standing-residents design, and settled the decisions in §4
 - [ORB-32072] — built slice 1: the lists, `orbit consensus show` and `explain`, and the logged classification
-- [ORB-32073] — builds the hold as a decision request
+- [ORB-32073] — built slice 2: holds listed calls as `consensus_call` decision requests to the operator, with undo, bindings, run-once, lapse and `in_doubt`
 - [ORB-32074] — builds the `jobs` right
 - [ORB-32075] — builds the `auto_task` right
 - [ORB-32076] — builds the `config` right

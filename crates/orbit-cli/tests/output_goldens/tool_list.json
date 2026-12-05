@@ -875,6 +875,7 @@
         "enum": [
           "agent_request",
           "block_triage",
+          "consensus_call",
           "model_answer_review",
           "pilot_admission",
           "plugin_request",

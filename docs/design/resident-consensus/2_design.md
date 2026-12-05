@@ -7,15 +7,15 @@ status: Accepted
 feature: resident-consensus
 doc_role: design
 type: design
-summary: "Consensus lists (slice 1, classify and log, built) over Orbit operations and decision tags, held calls as decision requests, the reader, the quorum panel, the leader lease with terms, dispute and election, blind seats, the code floor, new rights and the build order"
+summary: "Consensus lists (slice 1, built), held calls to the operator (slice 2, built), the reader, the quorum panel, the leader lease with terms, dispute and election, blind seats, the code floor, new rights and the build order"
 tags: [resident-consensus, resident-orchestrator, standing-residents, human-decision-channel]
 related_features: [resident-orchestrator, standing-residents, human-decision-channel, operations-as-data, operator-attention]
-related_artifacts: [ORB-32037]
+related_artifacts: [ORB-32037, ORB-32072, ORB-32073]
 ---
 
 # Resident Consensus — Design
 
-This doc proposes how residents check each other: which calls are held, who releases them, and what stays the operator's. It builds on seats ([standing-residents](../standing-residents/2_design.md)) and on decision requests ([human-decision-channel](../human-decision-channel/2_design.md)). Slice 1 of §15, classify and log, is built ([ORB-32072]); nothing else here is. The evidence behind hiding models, and the questions left open, are in [3_vision.md](./3_vision.md).
+This doc proposes how residents check each other: which calls are held, who releases them, and what stays the operator's. It builds on seats ([standing-residents](../standing-residents/2_design.md)) and on decision requests ([human-decision-channel](../human-decision-channel/2_design.md)). Slice 1 of §15, classify and log ([ORB-32072]), and slice 2, holds to the operator ([ORB-32073]), are built; nothing else here is. The evidence behind hiding models, and the questions left open, are in [3_vision.md](./3_vision.md).
 
 ## 1. Three layers
 
@@ -116,6 +116,8 @@ The request is a decision request on a new gate, `consensus_call`. It carries:
 - **Once.** The run is keyed on the action ledger, which already answers a retried, completed action with its recorded result.
 - **A peer answer is never a human answer.** It is recorded with the answering seat and the gate, as `answer_triage` answers are today. The funnel through which an answer counts as the human's ([human-decision-channel/2_design.md §3](../human-decision-channel/2_design.md#3-delegated-human-authority)) is untouched. `orbit decision reverse` re-opens a peer settlement.
 - **Appeal goes up, never sideways.** A declined request may go to the operator. It cannot be reopened for a different reader.
+
+**As built (slice 2).** A resident write classified into `leader_approval`, `quorum_approval` or `operator_only` (other than `orbit.resident.checkpoint`, which writes no action row) is held after rights checks (`crates/orbit-core/src/app/resident/consensus_hold.rs`). The caller passes `reason`, `evidence` (or `evidence_ids`) and required non-empty `undo` in a top-level `consensus` wrapper object (`TOOL_INPUT_TRANSPORT_WRAPPER_KEYS`), which is stripped before canonical digesting (`sha256:v2:` over `(operation, input)`) and handler dispatch; omitting or blanking `consensus.undo` when raising refuses with `consensus_undo_required`. Every held request opens a `DecisionGate::ConsensusCall` decision request on the requesting mandate task with `approve` / `decline` answers and `route.to_operator = true` (`leader_term = None`), so it enters the operator's decision queue (`orbit decision list`) and `orbit attention` (`decision_open`), and returns `consensus_held` with its request id. The universal `DecisionRequestState` keeps its four queue states (`open`, `answered`, `superseded`, `expired`) while `ConsensusCallRequest.state` derives the seven consensus lifecycle states (`open`, `to_operator`, `approved`, `declined`, `executed`, `lapsed`, `in_doubt`) from task history, linked `resident_action` rows (`ResidentActionConsensus.request_id`), mandate status/control, authority revision, optional `config.set` setting binding, and the 6-hour approval window (`CONSENSUS_CALL_APPROVAL_TTL_HOURS`). Repeating an identical call after an approval executes once under the mandate task's write lock; a second identical call returns `already_done` with the recorded ledger key, reference, subject and request id without re-running; a lapsed approval refuses with `consensus_lapsed` (pass `consensus.re_request: true` with `consensus.undo` to open a fresh request); and an unclosed `started` action row leaves the request `in_doubt` and refuses retries with `consensus_in_doubt` without raising a new request.
 
 ## 5. The reader
 
@@ -275,7 +277,7 @@ The subject, the guard, the store, the wake, the queue and the log are all Orbit
 | # | Slice | Shows |
 |---|---|---|
 | 1 | **Classify and log** ([ORB-32072], built). Default labels in the catalogue, `[consensus]`, `orbit consensus show` and `explain`. Every resident write is logged with its list. Nothing is held | How many calls a day each list would hold |
-| 2 | **Hold, to the operator** ([ORB-32073]). Held calls become requests in the operator's queue. The record, bindings, run-once, `in_doubt` | The lifecycle, with the reader the operator trusts |
+| 2 | **Hold, to the operator** ([ORB-32073], built). Held calls become requests in the operator's queue. The record, bindings, run-once, `in_doubt` | The lifecycle, with the reader the operator trusts |
 | 3 | **Rights.** `jobs` ([ORB-32074]), `auto_task` ([ORB-32075]), `config` ([ORB-32076]) | Residents reach the delegated acts |
 | 4 | **Blind seats** ([ORB-32077]). Seat names on consensus surfaces, redaction by caller, the text check | No model name in anything a reader sees |
 | 5 | **Leader, in shadow** ([ORB-32078]). The lease, terms, the addressed wake, `checked` | Agreement between leader and operator, split by `same_family` |
@@ -319,7 +321,7 @@ The subject, the guard, the store, the wake, the queue and the log are all Orbit
 
 - [ORB-32037] — wrote this design
 - [ORB-32072] — built slice 1: the lists, `orbit consensus show` and `explain`, and the logged classification
-- [ORB-32073] — builds held requests
+- [ORB-32073] — built slice 2: holds listed resident calls as `consensus_call` decision requests to the operator
 - [ORB-32074] — builds the jobs right
 - [ORB-32075] — builds the auto-task right
 - [ORB-32076] — builds the config right
