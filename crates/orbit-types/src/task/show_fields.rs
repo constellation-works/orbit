@@ -172,6 +172,15 @@ pub fn unknown_task_show_field_message(name: &str) -> String {
         "pilot" => format!(
             "{message}. Read the `pilot` object from a task-pilot receipt comment and its assessment from that comment's artifact path; `pilot` is not an `orbit.task.show` field."
         ),
+        "pilot_assessment" => format!(
+            "{message}. `pilot_assessment` is not a projection field; read `pilot_warnings`, `pilot_notes` or `readiness` for the pilot's findings, or the `pilot` object and `assessment_artifact` on a task-pilot receipt comment."
+        ),
+        "snapshot" => format!(
+            "{message}. `snapshot` is a boolean request parameter, not a task-record projection field; pass `snapshot: true` with `workspace` to `orbit.task.show` for the bounded versioned snapshot."
+        ),
+        "workspace_id" => format!(
+            "{message}. `workspace_id` is not a projection field; select the `workspace` projection for `{{id, name}}` or pass the `workspace` filter argument."
+        ),
         "review" => format!(
             "{message}. `review` is not a task projection field; read review material from the task context, description, comments or artifacts."
         ),

@@ -15,21 +15,23 @@ use orbit_common::protocol::tool_input::{
 };
 use orbit_common::{NotFoundKind, OrbitError};
 use orbit_types::task::{
-    ExternalRef, Task, TaskHoldInput, TaskHoldText, TaskPriority, TaskStatus,
+    ExternalRef, NOT_BEFORE_FIELD, Task, TaskHoldInput, TaskHoldText, TaskStatus,
     is_task_show_projection_field, unknown_task_show_field_message,
 };
 use serde_json::{Map, Value};
 
 use super::input::{
     parse_artifacts, parse_assessed_task_complexity, parse_optional_not_before,
-    parse_optional_task_origin, parse_relations, parse_task_type,
+    parse_optional_task_origin, parse_relations, parse_task_complexity, parse_task_type,
 };
 use super::pilot::{TaskPilotRefusal, TaskPilotSubmitError};
 use super::{TaskDispatchPort, TaskResidentTicket, ToolCaller};
 use crate::OrbitRuntime;
 use crate::app::port::TaskJob;
-use crate::app::task::{self, parse_task_status};
-use crate::app::task::{ContextCreationAuthorization, TaskAddParams, TaskUpdateParams};
+use crate::app::task::{self, parse_task_create_status, parse_task_status};
+use crate::app::task::{
+    ContextCreationAuthorization, TaskCreateCaller, TaskCreateInput, TaskUpdateParams,
+};
 use crate::app::task::{
     ScreenedTaskWrite, TaskFieldProjection, TaskUpdateAuthority, TaskUpdateIdentity,
     TaskWriteResponsePolicy, TaskWriteScreen, is_operator_rescue_close,
@@ -150,103 +152,65 @@ pub(super) fn add(
         // Creation was never bound to a reservation owner.
         None,
     );
-    let filed_by = caller.session_context.worker_invocation.as_ref();
     let empty = Value::Object(Map::new());
     let options = cli.unwrap_or(&empty);
-    let tags = optional_csv_or_string_list_alias(input, &["tags"])?;
-    let (tags, hold) = match parse_hold(input)? {
-        Some(TaskHoldInput::Set(text)) => {
-            let tags = TaskHoldInput::Set(text.clone()).resolve_tags(tags, &[])?;
-            (tags, Some(text))
-        }
-        Some(TaskHoldInput::Release) => {
-            return Err(OrbitError::InvalidInput(
-                "hold must supply reason and until when creating a task".into(),
-            ));
-        }
-        None => (tags, None),
+    let create_input = TaskCreateInput {
+        parent_id: optional_string(options, "parent_id")?,
+        title,
+        description,
+        acceptance_criteria: optional_string_list_alias(input, &["acceptance_criteria"])?
+            .unwrap_or_default(),
+        dependencies: optional_csv_or_string_list_alias(input, &["dependencies"])?
+            .unwrap_or_default(),
+        relations: parse_relations(input)?.unwrap_or_default(),
+        tags: optional_csv_or_string_list_alias(input, &["tags"])?.unwrap_or_default(),
+        hold: parse_hold(input)?,
+        required_tools: optional_csv_or_string_list_alias(input, &["required_tools"])?
+            .unwrap_or_default(),
+        not_before: optional_raw_string(input, NOT_BEFORE_FIELD)?,
+        plan: optional_raw_string(options, "plan")?.unwrap_or_default(),
+        context_files: optional_csv_or_string_list_alias(input, &["context_files"])?
+            .unwrap_or_default(),
+        priority: optional_string(input, "priority")?
+            .map(|value| parse_task_priority("priority", &value))
+            .transpose()?,
+        complexity: parse_task_complexity(
+            "complexity",
+            &required_string(input, &["complexity"], "complexity")?,
+        )?,
+        task_type: optional_string(input, "type")?
+            .map(|value| parse_task_type("type", &value))
+            .transpose()?,
+        status: optional_string(options, "status")?
+            .map(|value| parse_task_create_status(&value))
+            .transpose()?,
+        external_refs: optional_string_list_alias(options, &["external_refs"])?
+            .unwrap_or_default()
+            .iter()
+            .map(|raw| ExternalRef::parse_key(raw))
+            .collect::<Result<Vec<_>, _>>()?,
+        // The operator command sends `--source-task` through the CLI
+        // options; the tool surface sends `source_task_id` directly.
+        // Only one path ever carries it, so the first present wins.
+        source_task_id: optional_string(options, "source_task_id")?
+            .or(optional_string(input, "source_task_id")?),
+        crew: optional_string(input, "crew")?,
+        orchestrator: optional_string(input, "orchestrator")?,
+        orchestrator_model: optional_string(input, "orchestrator_model")?,
+        origin: parse_optional_task_origin(input, "origin")?,
     };
-    let written = task::add_task_screened(
-        runtime,
-        TaskAddParams {
-            parent_id: optional_string(options, "parent_id")?,
-            title,
-            description,
-            acceptance_criteria: optional_string_list_alias(input, &["acceptance_criteria"])?
-                .unwrap_or_default(),
-            dependencies: optional_csv_or_string_list_alias(input, &["dependencies"])?
-                .unwrap_or_default(),
-            relations: parse_relations(input)?.unwrap_or_default(),
-            tags: tags.unwrap_or_default(),
-            hold,
-            required_tools: optional_csv_or_string_list_alias(input, &["required_tools"])?
-                .unwrap_or_default(),
-            // Reaching here with a grant means the tool chokepoint admitted
-            // this caller as an operator.
-            granted_tools: optional_csv_or_string_list_alias(input, &["granted_tools"])?
-                .unwrap_or_default(),
-            requires_labels: optional_csv_or_string_list_alias(input, &["requires_labels"])?
-                .unwrap_or_default(),
-            not_before: parse_optional_not_before(input)?.flatten(),
-            plan: optional_raw_string(options, "plan")?.unwrap_or_default(),
-            comment: filed_by.map(|binding| {
-                format!(
-                    "Filed by a claimed worker: claim {}, run {} on machine {}.",
-                    binding.claim_id, binding.bound_run_id, binding.execution.machine_id
-                )
-            }),
-            context_files: optional_csv_or_string_list_alias(input, &["context_files"])?
-                .unwrap_or_default(),
-            priority: optional_string(input, "priority")?
-                .map(|value| parse_task_priority("priority", &value))
-                .transpose()?
-                .unwrap_or(TaskPriority::Medium),
-            complexity: parse_assessed_task_complexity(
-                "complexity",
-                &required_string(input, &["complexity"], "complexity")?,
-            )?,
-            task_type: optional_string(input, "type")?
-                .map(|value| parse_task_type("type", &value))
-                .transpose()?,
-            status: optional_string(options, "status")?
-                .map(|value| creation_status(&value))
-                .transpose()?,
-            system_created: false,
-            external_refs: optional_string_list_alias(options, &["external_refs"])?
-                .unwrap_or_default()
-                .iter()
-                .map(|raw| ExternalRef::parse_key(raw))
-                .collect::<Result<Vec<_>, _>>()?,
-            // The operator command sends `--source-task` through the CLI
-            // options; the tool surface sends `source_task_id` directly.
-            // Only one path ever carries it, so the first present wins.
-            source_task_id: optional_string(options, "source_task_id")?
-                .or(optional_string(input, "source_task_id")?),
-            crew: optional_string(input, "crew")?,
-            crew_source: None,
-            orchestrator: optional_string(input, "orchestrator")?,
-            orchestrator_model: optional_string(input, "orchestrator_model")?,
-            origin: parse_optional_task_origin(input, "origin")?,
-            rule_fingerprint: None,
-            context_creation: ContextCreationAuthorization::default(),
-            creation_decision: None,
-        },
-        &screen,
-        caller.agent,
-        caller.model,
-    )?;
+    let caller_inputs = TaskCreateCaller::Tool {
+        // Reaching here with a grant means the tool chokepoint admitted
+        // this caller as an operator.
+        granted_tools: optional_csv_or_string_list_alias(input, &["granted_tools"])?
+            .unwrap_or_default(),
+        requires_labels: optional_csv_or_string_list_alias(input, &["requires_labels"])?
+            .unwrap_or_default(),
+        worker_invocation: caller.session_context.worker_invocation.as_ref(),
+    };
+    let params = task::assemble_task_add_params(create_input, caller_inputs)?;
+    let written = task::add_task_screened(runtime, params, &screen, caller.agent, caller.model)?;
     screened_write_response(runtime, &written, response_fields.as_ref())
-}
-
-/// A status a task may be created in.
-fn creation_status(value: &str) -> Result<TaskStatus, OrbitError> {
-    let status = parse_task_status("status", value)?;
-    match status {
-        TaskStatus::Proposed | TaskStatus::Backlog | TaskStatus::Someday => Ok(status),
-        _ => Err(OrbitError::InvalidInput(format!(
-            "a task cannot be created in status '{status}'; use proposed, backlog or someday"
-        ))),
-    }
 }
 
 pub(super) fn update(

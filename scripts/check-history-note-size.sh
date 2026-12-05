@@ -61,7 +61,7 @@ fi
 # must fail closed rather than read as "no producers".
 set +e
 producer_hits="$(rg -U --no-heading --line-number --glob '*.rs' --glob '!**/tests/**' \
-  'status_event:\s*Some\(\s*WORKFLOW_RUN_FAILED_EVENT' crates 2>&1)"
+  'status_event:\s*Some\(\s*(?:[A-Za-z_][A-Za-z_0-9]*::)*(?:WORKFLOW_RUN_FAILED_EVENT|"workflow_run_failed")' crates 2>&1)"
 producer_status=$?
 set -e
 if [[ "$producer_status" -gt 1 ]]; then

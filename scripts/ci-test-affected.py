@@ -108,6 +108,9 @@ FILE_READERS = (
     (Path(".github/workflows/website-check.yml"), ("orbit-engine",)),
     (Path(".github/workflows/codeql.yml"), ("orbit-engine",)),
     (Path("docs/design/auto-tasks/1_overview.md"), ("orbit-core",)),
+    (Path("docs/config/01-environment.md"), ("orbit-cli",)),
+    (Path("website/src/content/docs/reference/resident-mandates.md"), ("orbit-core",)),
+    (Path("crates/orbit-core/assets/skills"), ("orbit-types",)),
     # The scripted-QA recipe regression extracts and runs this recipe.
     (Path("docs/development/qa.md"), ("orbit-cli",)),
     (Path("crates/orbit-engine/tests/engine/pr_landing/fixtures/base-refresh-forge.sh"), ("orbit-core",)),
@@ -123,7 +126,7 @@ FILE_READERS = (
     (Path("server.json"), ("orbit-cli",)),
     (Path("website/src/content/docs/reference/config.md"), ("orbit-cli",)),
     # default_catalog reads the generated setup references as well as their source.
-    (Path("plugin/skills"), ("orbit-core",)),
+    (Path("plugin/skills"), ("orbit-core", "orbit-types")),
     # Read only by scripts/test-qa-full-sweep.py, which the guardrails run.
     (Path("scripts/qa-full-sweep-inventory.json"), ()),
     # review_baseline_hold executes the sweep and its imported npm validator.
@@ -256,9 +259,9 @@ def pull_request_scope(metadata, paths):
     Stricter than the local gate. A path outside crates/ runs everything
     (workspace manifests, toolchain, .cargo/, .github/, scripts/, plugin/ and
     any other repository file a test may read) unless FILE_READERS declares
-    which crates read it, or it is Markdown outside crates/ and plugin/: no
-    Cargo test reads undeclared Markdown; pages read by tests have
-    FILE_READERS entries that select their readers. The CI guardrails job still
+    which crates read it, or it is Markdown outside crates/ and plugin/.
+    Markdown read by Cargo tests must have FILE_READERS entries selecting their
+    readers. The CI guardrails job still
     runs the scripts/test-* self-tests whose inputs changed, such as
     test-release-promotion.py for RELEASING.md. A member manifest can change
     the features of the whole workspace build, so it runs everything too.

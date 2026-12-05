@@ -124,6 +124,7 @@ fn snapshot_durable(f: &Fixture, source_id: &str) -> Value {
         "source_run": orbit_core::app::run::show_job_run_observed(&f.runtime, source_id).unwrap(),
         "source_state": orbit_core::app::run::read_run_state(&f.runtime, source_id).unwrap(),
         "refs": git(&f.repo, &["ls-remote", "origin"]),
+        "local_refs": git(&f.repo, &["for-each-ref", "--format=%(refname) %(objectname)"]),
     })
 }
 
@@ -181,9 +182,20 @@ fn hold_source_run(f: &mut Fixture) {
 pub(super) fn verified_base_only_merge_admits_review_only_repair_under_exact_remote_lease() {
     let mut f = Fixture::with_policy("before-landing");
     hold_source_run(&mut f);
+    git(&f.repo, &["fetch", "-q", "origin"]);
     let published_head = f.head.clone();
     let (merged_base, merge_head, merge_tree) =
         remote_clean_base_merge(&f, "upstream-base.txt", "base update from agent-main\n");
+    let refs_before = git(
+        &f.repo,
+        &["for-each-ref", "--format=%(refname) %(objectname)"],
+    );
+    assert!(
+        git2::Repository::open(&f.repo)
+            .unwrap()
+            .find_commit(git2::Oid::from_str(&merge_head).unwrap())
+            .is_err()
+    );
 
     // Local branch in f.repo stays at P and has not fetched M yet.
     assert_eq!(
@@ -215,6 +227,19 @@ pub(super) fn verified_base_only_merge_admits_review_only_repair_under_exact_rem
         .run_tool_as_human("orbit.workflow.run.resume", f.request("inspect"))
         .unwrap();
     let binding = &inspection["binding"];
+    assert_eq!(
+        git(
+            &f.repo,
+            &["for-each-ref", "--format=%(refname) %(objectname)"]
+        ),
+        refs_before
+    );
+    assert!(
+        git2::Repository::open(&f.repo)
+            .unwrap()
+            .find_commit(git2::Oid::from_str(&merge_head).unwrap())
+            .is_ok()
+    );
     assert_eq!(binding["head_sha"], merge_head);
     assert_eq!(binding["candidate_head_sha"], published_head);
     assert_eq!(
@@ -425,6 +450,7 @@ pub(super) fn base_only_merge_refusals_block_altered_heads_parents_trees_spec_wr
     // 1. Additional source commit after a clean base-only merge.
     {
         let f = Fixture::new();
+        git(&f.repo, &["fetch", "-q", "origin"]);
         remote_clean_base_merge(&f, "base-1.txt", "base\n");
         let (_tmp, clone) = clone_origin(&f);
         git(
@@ -442,6 +468,12 @@ pub(super) fn base_only_merge_refusals_block_altered_heads_parents_trees_spec_wr
         let head = git(&clone, &["rev-parse", "HEAD"]);
         git(&clone, &["push", "-q", "origin", &f.branch]);
         set_pr_head(&f, &head);
+        assert!(
+            git2::Repository::open(&f.repo)
+                .unwrap()
+                .find_commit(git2::Oid::from_str(&head).unwrap())
+                .is_err()
+        );
         assert_inspect_refused_without_writes(
             &f,
             "extra commit after merge",

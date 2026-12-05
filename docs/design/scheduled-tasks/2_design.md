@@ -24,8 +24,9 @@ This doc holds the mechanisms behind [1_overview.md](./1_overview.md), which sta
 
 - **Absent** means today's behaviour. The field is additive and serialised
   only when set, so existing records and readers are unchanged.
-- **Set** through `orbit.task.add`, `orbit.task.update` and
-  `orbit task add|update --not-before <time>`, and the dashboard Scheduled editor.
+- **Set** through `orbit.task.add`, `orbit.task.update`,
+  `orbit task add|update --not-before <time>`, `POST /api/tasks`, and the
+  dashboard Scheduled editor (`PATCH /api/tasks/:id`).
   On the tool, an empty string clears it; on the CLI, `--clear-not-before`
   does. An explicit `null` leaves it unchanged: the operation wire reads
   `null` as an omitted field for every parameter, and MCP clients send

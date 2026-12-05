@@ -48,8 +48,8 @@ pub use status::{ClockHealth, ClockStatus, clock_status, doctor_clock_not_runnin
 
 /// Cooperative budget for a host scheduler tick. The native manager supplies
 /// an independent hard ceiling for an operation that never returns. The clock's
-/// health reads it to judge an overdue tick; `orbit-automation` re-exports it
-/// for the sweep pass that spends it.
+/// health reads it to judge an overdue tick, and `orbit-core` reads it
+/// directly for the sweep pass that spends it.
 pub const TICK_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 
 // A bare `cargo test` from a managed-run shell must match one from a clean shell.

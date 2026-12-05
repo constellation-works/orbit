@@ -52,6 +52,9 @@ pub(in crate::api) struct CreateTaskBody {
     pub(super) hold: Option<Value>,
     #[serde(default)]
     pub(super) required_tools: Vec<String>,
+    /// RFC 3339 schedule; absent or null means unscheduled.
+    #[serde(default)]
+    pub(super) not_before: Option<String>,
     #[serde(default)]
     pub(super) plan: String,
     #[serde(default)]
@@ -74,8 +77,8 @@ pub(in crate::api) struct CreateTaskBody {
     /// tolerant caller that sends extra keys.
     #[serde(default)]
     pub(super) workspace: Option<String>,
-    #[serde(default = "default_priority")]
-    pub(super) priority: TaskPriority,
+    #[serde(default)]
+    pub(super) priority: Option<TaskPriority>,
     pub(super) complexity: TaskComplexity,
     #[serde(default)]
     pub(super) task_type: Option<TaskType>,
@@ -248,10 +251,6 @@ pub(in crate::api) struct PostDeployBody {
     pub(super) evidence: Option<String>,
     #[serde(default)]
     pub(super) reason: Option<String>,
-}
-
-fn default_priority() -> TaskPriority {
-    TaskPriority::Medium
 }
 
 /// Reject a task body carrying keys the endpoint would otherwise discard.

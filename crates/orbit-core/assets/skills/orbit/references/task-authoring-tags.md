@@ -12,8 +12,10 @@ Contents:
 When you file a task for your own session to implement, pass
 `hold: {"reason":"My session is implementing this","until":"My session closes"}`
 to `orbit.task.add` or `orbit.task.update`. Each field takes 1 to 240 characters
-of single-line text. Orbit adds `no-drain` and records the writer and time. If
-you also pass `tags`, include `no-drain` in that list. Tag-only writes still work.
+of single-line text. Orbit adds `no-drain` and records the writer and time. On
+`orbit.task.add`, any explicit `tags` are kept and `no-drain` is appended
+automatically; on `orbit.task.update`, if you also pass `tags`, include
+`no-drain` in that list. Tag-only writes still work.
 
 No `orbit run auto` drain, pull-drain
 follower or automatic admission pass admits it (readiness reports

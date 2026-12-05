@@ -76,8 +76,7 @@ allowed_internal_deps() {
       echo "orbit-agent orbit-common orbit-engine orbit-exec orbit-store orbit-tools orbit-types"
       ;;
     orbit-automation)
-      # The sweep pass re-exports the clock's tick budget [ORB-22688].
-      echo "orbit-clock orbit-common orbit-store orbit-types"
+      echo "orbit-common orbit-store orbit-types"
       ;;
     orbit-runtime)
       # The runtime kernel sits below Core's use cases. It reaches them only
@@ -275,6 +274,15 @@ def check_group(manifest, section, dependencies):
             failed = True
 
 
+def is_rusqlite(name, declaration):
+    package = declaration.get("package", name) if isinstance(declaration, dict) else name
+    if isinstance(declaration, dict) and declaration.get("workspace") is True:
+        inherited = workspace_deps.get(name)
+        if isinstance(inherited, dict):
+            package = inherited.get("package", package)
+    return package == "rusqlite"
+
+
 for raw_path in sys.argv[2:]:
     path = pathlib.Path(raw_path)
     manifest = path.relative_to(workspace_manifest.parent)
@@ -289,7 +297,7 @@ for raw_path in sys.argv[2:]:
     # (`[dependencies]` / `[build-dependencies]`).
     if crate_name not in ("orbit-store", "orbit-search", "orbit-auth", "orbit-common"):
         for section in ("dependencies", "build-dependencies"):
-            if "rusqlite" in data.get(section, {}):
+            if any(is_rusqlite(name, value) for name, value in data.get(section, {}).items()):
                 print(
                     f"{manifest}: {section}.rusqlite is forbidden outside "
                     "orbit-store, orbit-search, orbit-auth and orbit-common"
@@ -297,7 +305,7 @@ for raw_path in sys.argv[2:]:
                 failed = True
         for target, groups in data.get("target", {}).items():
             for section in ("dependencies", "build-dependencies"):
-                if "rusqlite" in groups.get(section, {}):
+                if any(is_rusqlite(name, value) for name, value in groups.get(section, {}).items()):
                     print(
                         f"{manifest}: target.{target}.{section}.rusqlite is forbidden outside "
                         "orbit-store, orbit-search, orbit-auth and orbit-common"

@@ -149,3 +149,45 @@ pub fn recent_fires(
     let store = crate::app::routine::store::open_existing_routine_store(opener, global_root)?;
     store.read()?.routine().recent_fires(name, limit)
 }
+
+/// Combine cron fire attempts (preserving retries) with the status's merged
+/// cron and automation fires, ordered newest-first up to `limit`.
+pub fn merge_recent_fires(
+    cron_attempts: Vec<RoutineFireRecord>,
+    status_fires: &[RoutineFireRecord],
+    limit: usize,
+) -> Vec<RoutineFireRecord> {
+    let mut seen_runs = HashSet::new();
+    let mut seen_slot_attempts = HashSet::new();
+    let mut merged = Vec::with_capacity(cron_attempts.len() + status_fires.len());
+
+    for fire in cron_attempts
+        .into_iter()
+        .chain(status_fires.iter().cloned())
+    {
+        let is_new = match &fire.run_id {
+            Some(run_id) => {
+                seen_slot_attempts.insert((fire.slot.clone(), fire.attempt));
+                seen_runs.insert(run_id.clone())
+            }
+            None => seen_slot_attempts.insert((fire.slot.clone(), fire.attempt)),
+        };
+        if is_new {
+            merged.push(fire);
+        }
+    }
+
+    merged.sort_by(|left, right| {
+        fire_sort_timestamp(right)
+            .cmp(&fire_sort_timestamp(left))
+            .then_with(|| right.attempt.cmp(&left.attempt))
+            .then_with(|| right.slot.cmp(&left.slot))
+            .then_with(|| right.run_id.cmp(&left.run_id))
+    });
+    merged.truncate(limit);
+    merged
+}
+
+fn fire_sort_timestamp(fire: &RoutineFireRecord) -> Option<DateTime<chrono::FixedOffset>> {
+    fire_at(fire).or_else(|| DateTime::parse_from_rfc3339(&fire.created_at).ok())
+}

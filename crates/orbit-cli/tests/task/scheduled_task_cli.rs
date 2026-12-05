@@ -145,3 +145,164 @@ fn a_local_schedule_is_converted_echoed_cleared_and_overridden_by_ship() {
         "a record without a schedule round-trips byte-identical"
     );
 }
+
+#[test]
+fn task_add_shares_hold_tags_schedule_defaults_and_refusals() {
+    let fixture = Fixture::new();
+    let initial_count = json(&fixture, &["task", "list", "--json"])
+        .as_array()
+        .expect("task list")
+        .len();
+
+    // Valid hold plus an unrelated explicit tag appends `no-drain` while keeping the tag.
+    let held = json(
+        &fixture,
+        &[
+            "task",
+            "add",
+            "--title",
+            "Held CLI task",
+            "--complexity",
+            "low",
+            "--tag",
+            "docs",
+            "--hold-reason",
+            "Waiting for upstream",
+            "--hold-until",
+            "Upstream merges",
+            "--json",
+        ],
+    );
+    let held_id = held["id"].as_str().expect("held task id").to_string();
+    let shown = json(&fixture, &["task", "show", &held_id, "--json"]);
+    let tags: Vec<&str> = shown["tags"]
+        .as_array()
+        .expect("tags array")
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert!(tags.contains(&"docs"), "{shown}");
+    assert!(tags.contains(&"no-drain"), "{shown}");
+    assert_eq!(shown["hold"]["reason"], "Waiting for upstream", "{shown}");
+    assert_eq!(shown["hold"]["until"], "Upstream merges", "{shown}");
+    assert_eq!(shown["priority"], "medium", "{shown}");
+    assert_eq!(shown["status"], "proposed", "{shown}");
+    assert_eq!(shown["description"], "", "{shown}");
+
+    // Local convenience and explicit RFC 3339 offset persist the same UTC instant.
+    let local_scheduled = json(
+        &fixture,
+        &[
+            "task",
+            "add",
+            "--title",
+            "Local CLI schedule",
+            "--complexity",
+            "low",
+            "--not-before",
+            "2099-01-01T18:00",
+            "--status",
+            "backlog",
+            "--json",
+        ],
+    );
+    let offset_scheduled = json(
+        &fixture,
+        &[
+            "task",
+            "add",
+            "--title",
+            "Offset CLI schedule",
+            "--complexity",
+            "low",
+            "--not-before",
+            "2099-01-01T11:00:00+02:00",
+            "--status",
+            "someday",
+            "--json",
+        ],
+    );
+    assert_eq!(
+        local_scheduled["not_before"], "2099-01-01T09:00:00Z",
+        "{local_scheduled}"
+    );
+    assert_eq!(
+        offset_scheduled["not_before"], local_scheduled["not_before"],
+        "{offset_scheduled}"
+    );
+    assert_eq!(local_scheduled["status"], "backlog", "{local_scheduled}");
+    assert_eq!(offset_scheduled["status"], "someday", "{offset_scheduled}");
+
+    let count_before_refusals = json(&fixture, &["task", "list", "--json"])
+        .as_array()
+        .expect("task list")
+        .len();
+    assert_eq!(count_before_refusals, initial_count + 3);
+
+    // Invalid holds and malformed schedules refuse without writing a task.
+    for args in [
+        &[
+            "task",
+            "add",
+            "--title",
+            "Blank hold",
+            "--complexity",
+            "low",
+            "--hold-reason",
+            " ",
+            "--hold-until",
+            "tomorrow",
+        ][..],
+        &[
+            "task",
+            "add",
+            "--title",
+            "Half hold",
+            "--complexity",
+            "low",
+            "--hold-reason",
+            "waiting",
+        ][..],
+        &[
+            "task",
+            "add",
+            "--title",
+            "Bad schedule",
+            "--complexity",
+            "low",
+            "--not-before",
+            "next tuesday",
+        ][..],
+    ] {
+        let error = refusal(&fixture, args);
+        assert!(!error.is_empty(), "{args:?}");
+    }
+
+    // An unauthorized agent caller cannot pass `--granted-tools`.
+    let denied = fixture
+        .command(&[
+            "task",
+            "add",
+            "--title",
+            "Unauthorized CLI grant",
+            "--complexity",
+            "low",
+            "--granted-tools",
+            "orbit.decision:list",
+        ])
+        .env("TZ", ZONE)
+        .env("ORBIT_AGENT_MODEL", "codex")
+        .env("ORBIT_MANAGED_RUN_ID", "jrun-cli-unauth-grant")
+        .output()
+        .expect("spawn unauthorized grant");
+    assert!(!denied.status.success(), "{denied:?}");
+
+    let count_after_refusals = json(&fixture, &["task", "list", "--json"])
+        .as_array()
+        .expect("task list")
+        .len();
+    assert_eq!(
+        count_after_refusals, count_before_refusals,
+        "refused creates must not write tasks"
+    );
+}

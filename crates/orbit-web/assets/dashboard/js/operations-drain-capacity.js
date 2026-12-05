@@ -118,7 +118,8 @@ export function autoDrainPhase(payload) {
   const phase = capacity.drain_phase || (live.runId && !live.admissionsStopped ? "draining" : "idle");
   const running = Number(capacity.running_admitted_workers) || 0;
   const label = phase === "draining" ? "Draining"
-    : phase === "winding_down" ? "Winding down" : "idle";
+    : phase === "winding_down" ? "Winding down"
+    : phase === "unreachable" ? "Unreachable" : "idle";
   // A replica's pull drain has its own indicator; the owner's phase stays
   // "idle" here, so the header and the announcement below keep their wording.
   const pulling = phase === "idle" && Boolean(live.pullRunId) && (isAggregateView() || !workspaceSelectionReason());

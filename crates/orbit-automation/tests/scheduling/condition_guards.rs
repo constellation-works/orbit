@@ -21,7 +21,7 @@ use orbit_types::workflow::{AutoTaskDefinition, JobRunState};
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 
-use super::{at, isolated};
+use super::{at, isolated, sweep_deadline};
 
 struct GuardedAutoHost {
     root: PathBuf,
@@ -196,11 +196,18 @@ fn a_closed_routine_guard_holds_the_slot_under_wait_and_consumes_it_under_skip()
         let store = Store::open(&root.join("routine.db")).unwrap();
         let host = GuardedRoutineHost::default();
         let tick = |now: &str| {
-            run_sweep_core(&store, &collection, &host, SweepOptions::default(), at(now))
-                .unwrap()
-                .into_iter()
-                .next()
-                .unwrap()
+            run_sweep_core(
+                &store,
+                &collection,
+                &host,
+                SweepOptions::default(),
+                at(now),
+                sweep_deadline(),
+            )
+            .unwrap()
+            .into_iter()
+            .next()
+            .unwrap()
         };
         assert_eq!(tick("2026-10-30T00:00:30Z").action, "baselined");
         let held = tick("2026-10-30T01:00:20Z");

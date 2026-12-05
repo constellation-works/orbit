@@ -76,7 +76,7 @@ The human CLI carries the same three as `--hold-reason` with `--hold-until`, and
 **Validation errors.** Each is one line that names the `hold` input and changes nothing:
 
 - A `hold` with a missing, empty, multi-line or over-long `reason` or `until`.
-- A write that sets a `hold` and sends `tags` without `no-drain`.
+- An update that sets a `hold` and sends `tags` without `no-drain` (on creation, a valid `hold` appends `no-drain` without discarding explicit `tags`).
 - A write that releases a `hold` and sends `tags` with `no-drain`.
 
 **Recorded.** Task history gains `hold_set`, carrying the reason and the release condition

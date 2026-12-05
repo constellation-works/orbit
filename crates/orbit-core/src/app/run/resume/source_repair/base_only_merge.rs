@@ -17,7 +17,7 @@
 //!   discarded since the source run started.
 
 use orbit_common::SourceRepairAuthorityRefusal;
-use orbit_common::fs::git::{GIT_LOCAL_TIMEOUT, run_git_within};
+use orbit_common::fs::git::{GIT_LOCAL_TIMEOUT, run_git_within, with_git_fetch_lock};
 use orbit_types::task::{
     ACCEPTANCE_CRITERIA_DOCUMENT, CANDIDATE_DISCARDED_EVENT, DESCRIPTION_DOCUMENT,
     TASK_FIELDS_UPDATED_EVENT, task_fields_updated_documents,
@@ -232,17 +232,20 @@ fn ensure_remote_commit_present(
         })
         .is_ok();
     if !locally_present {
-        observation::read_git_observation(
-            repo,
-            &[
-                "fetch",
-                "--no-tags",
-                "--no-write-fetch-head",
-                "origin",
-                remote_ref,
-            ],
-            false,
-        )
+        with_git_fetch_lock(&orbit_common::Env::capture(), repo, || {
+            observation::read_git_observation(
+                repo,
+                &[
+                    "fetch",
+                    "--no-tags",
+                    "--no-write-fetch-head",
+                    "--refmap=",
+                    "origin",
+                    remote_ref,
+                ],
+                false,
+            )
+        })
         .map_err(|_| drift(format!("unable to read remote object for {remote_ref}")))?;
     }
     if !observation::resolves_to_commit(repo, sha)? {

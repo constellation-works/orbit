@@ -109,7 +109,7 @@ flowchart BT
   tools[orbit-tools] --> common & exec & policy & types
   agent[orbit-agent] --> common & types
   clock[orbit-clock] --> common
-  automation[orbit-automation] --> clock & common & store & types
+  automation[orbit-automation] --> common & store & types
   engine[orbit-engine] --> agent & common & exec & store & tools & types
   runtime[orbit-runtime] --> common & config & engine & exec & policy & search & store & tools & types
   mcp[orbit-mcp] --> common & registry & tools & types

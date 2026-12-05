@@ -80,15 +80,26 @@ fn apply(
     let outcome = |outcome: Outcome| Applied::Outcome(outcome);
     match action {
         DashboardAction::Add {
-            params,
+            input,
+            ignored_legacy_comment,
             allow_missing_context,
-        } => screened(task::add_task_screened(
-            runtime,
-            *params,
-            &TaskWriteScreen::unbound(allow_missing_context),
-            None,
-            model,
-        )),
+        } => screened(
+            task::assemble_task_add_params(
+                *input,
+                task::TaskCreateCaller::Web {
+                    ignored_legacy_comment,
+                },
+            )
+            .and_then(|params| {
+                task::add_task_screened(
+                    runtime,
+                    params,
+                    &TaskWriteScreen::unbound(allow_missing_context),
+                    None,
+                    model,
+                )
+            }),
+        ),
         DashboardAction::Update {
             id,
             params,

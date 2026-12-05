@@ -4,8 +4,8 @@ type: design
 title: "User Interface — Overview"
 owner: gemini
 created_date: 2026-04-26
-updated_date: 2026-11-27
-last_validated: 2026-11-11
+updated_date: 2026-12-05
+last_validated: 2026-12-05
 status: Draft
 stage: shipped
 next: "Build compact viewports phase 1, the small shell [ORB-29233]"
@@ -77,7 +77,8 @@ grouped by workspace for the selected host's owned workspaces in alphabetical or
 defaulting to the owner of the first with a live drain on any host, or of the
 first when none is live. Within each group the owner host comes first, labelled
 `(owner)`, followed by follower hosts holding a replica of the workspace, labelled
-`(pull)`; failed hosts stay labelled `(unknown)`. The owner's concrete
+`(pull)`; a host known unreachable is labelled `(unreachable)`, and other failed
+hosts stay labelled `(unknown)`. The owner's concrete
 board shows the same drain-target select, holding only that workspace's pairs, and the owner
 stays the default there. Followers are readable
 through the host forward. The chosen workspace's drain on the chosen host is
@@ -108,17 +109,23 @@ validation-environment diagnostics a row does not report.
 
 The browser combines this endpoint across the serving host's registered hosts
 through `/api/on/<host>/fleet/drains`, with at most three requests in flight.
-Completed hosts are shown as partial results while outstanding hosts are
-marked `loading` (distinct from idle and unavailable); when a pending host
-succeeds or fails, only its rows update and ready rows and the selected
-workspace are preserved. Partial results are not cached as a fresh snapshot.
-A snapshot is kept for 60 seconds, longer than the dashboard's 30-second panel
-poll, and that poll paints the indicator from the snapshot instead of asking
-again. The snapshot is warmed once hosts are known and refreshed on its own
-60-second timer, which does not run inside the panel poll and pauses while the
-tab is hidden. The fleet card refetches only when its snapshot is older than
-that cadence. Unreachable hosts remain error rows and the indicator marks
-partial coverage. No recursive federation or workspace writes are performed.
+A remote whose last fleet read failed as unreachable (`unreachable_destination`
+or `process_timeout`), or whose identity probe reported it unreachable, stays
+in the registry and is shown as unreachable rather than as a failed request.
+The 60-second fleet poll does not request it again until ten minutes have
+passed. A successful read, or a later probe that reports the host reachable,
+resumes the normal cadence without a restart. The serving host is never held
+this way. Completed hosts are shown as partial results while outstanding hosts
+are marked `loading` (distinct from idle, unavailable and unreachable); when a
+pending host succeeds or fails, only its rows update and ready rows and the
+selected workspace are preserved. Partial results are not cached as a fresh
+snapshot. A snapshot is kept for 60 seconds, longer than the dashboard's
+30-second panel poll, and that poll paints the indicator from the snapshot
+instead of asking again. The snapshot is warmed once hosts are known and
+refreshed on its own 60-second timer, which does not run inside the panel poll
+and pauses while the tab is hidden. The fleet card refetches only when its
+snapshot is older than that cadence. No recursive federation or workspace
+writes are performed.
 
 ## 3. At a Glance
 

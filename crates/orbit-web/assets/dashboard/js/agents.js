@@ -1056,8 +1056,8 @@ function rankingNode(ranking) {
   return node;
 }
 
-// The tag beside an unjudged row's name: none of its units is judged yet,
-// so it has no score or rank.
+// The tag beside an unjudged row's name: the role has no supported outcome
+// to score, so the row has no score or rank.
 function unjudgedTag() {
   const tag = el("span", {
     class: "badge", "data-tone": "muted",
@@ -1070,7 +1070,16 @@ function unjudgedTag() {
 // How the row's score came from its raw score: smoothing only pulls a row
 // above the fleet average down.
 function rawText(row) {
-  if (row.unjudged) return "Not judged yet: no unit of this row has an outcome, so it has no score or rank and stays out of the fleet average.";
+  if (row.unjudged) {
+    if (role === "pilots") {
+      const settled = row.stats?.find((stat) => stat.key === "settled_assessments")?.value || 0;
+      const support = scorecard.warning_min_support ?? scorecard.min_support;
+      return settled > 0
+        ? `No assessed tasks. ${plural(settled, "settled assessment")} remain visible below, including warning evidence; warning terms need ${support} settled assessments to score.`
+        : `No assessed tasks and no supported term; warning terms need ${support} settled assessments to score.`;
+    }
+    return "Not judged yet: no unit of this row has an outcome, so it has no score or rank and stays out of the fleet average.";
+  }
   const average = scorecard.fleet_average;
   return typeof average === "number" && row.raw > average
     ? `raw ${number(row.raw)}, pulled down toward the fleet average ${number(average)} over ${plural(row.units, "unit")}`
@@ -1145,7 +1154,7 @@ function radarNode(row) {
     return (under + equal / 2) / list.length;
   };
   const gap = (axis, each) => {
-    if (each.unjudged) return "not judged yet";
+    if (each.unjudged) return role === "pilots" ? "no assessed tasks or supported term" : "not judged yet";
     if (below(each)) return "too little evidence to compare";
     if (noReviewedDeliveries(axis, each)) return "no reviewed deliveries";
     if (provisionalTerm(axis, each) || (axis.key === "missed_regressions" && each.provisional > 0)) return "provisional";
@@ -1335,7 +1344,9 @@ function radarNode(row) {
   const profile = el("div", { class: "visually-hidden" }, [table]);
   return el("section", { class: `agents-radar${below(row) ? " is-muted" : ""}`, "aria-label": "Agent profile" }, [
     el("h4", {}, ["Agent profile", common.pinnedInfoHint(hintText)]),
-    ...(below(row) ? [el("p", { class: "agents-radar-note", text: row.unjudged ? "Nothing to compare: no unit of this row is judged yet." : "Too little evidence to compare: below minimum support." })] : []),
+    ...(below(row) ? [el("p", { class: "agents-radar-note", text: row.unjudged
+      ? role === "pilots" ? "No assessed tasks or supported term to compare." : "Nothing to compare: no unit of this row is judged yet."
+      : "Too little evidence to compare: below minimum support." })] : []),
     plot,
     el("p", { class: "agents-radar-legend" }, [
       el("span", { class: "agents-radar-own-key", text: "Selected agent" }),
@@ -1418,7 +1429,9 @@ function detailNode(rankedRow) {
     ]),
     el("div", { class: "agents-detail-score" }, [
       el("strong", { text: number(rankedRow.score) }),
-      el("span", { text: rankedRow.unjudged ? "no score until a unit is judged" : tierView ? `${activeTier()} tier crew score` : "score" }),
+      el("span", { text: rankedRow.unjudged
+        ? role === "pilots" ? "no score: no assessed tasks or supported term" : "no score until a unit is judged"
+        : tierView ? `${activeTier()} tier crew score` : "score" }),
     ]),
     ...(tierView ? [el("p", { class: "agents-detail-note" }, [
       `${rankedRow.units} tasks in this tier · all tiers score ${number(row.score)}`,
