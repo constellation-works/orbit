@@ -407,7 +407,7 @@ fn competing_seat_writes_wait_for_admission_and_admit_one_live_mandate() {
     let (created_tx, created_rx) = mpsc::channel();
     let (attached_tx, attached_rx) = mpsc::channel();
     let holder_id = std::thread::scope(|scope| {
-        let holder_id = with_seat_admission_for_test(&core, || {
+        with_seat_admission_for_test(&core, || {
             let runtime = &runtime;
             let core = &core;
             let draft = draft.clone();
@@ -439,8 +439,7 @@ fn competing_seat_writes_wait_for_admission_and_admit_one_live_mandate() {
                     .expect("holder publishes the seat's mandate"),
             )
         })
-        .unwrap();
-        holder_id
+        .unwrap()
     });
 
     for outcome in [
