@@ -493,7 +493,11 @@ fn linked_worktree_root_from_gitfile(
     for ancestor in canonical_cwd.ancestors() {
         // Like Git, never examine a ceiling directory or anything above it.
         // The starting directory is always examined.
-        if ancestor != canonical_cwd && ceilings.iter().any(|ceiling| ceiling == ancestor) {
+        if ancestor != canonical_cwd
+            && ceilings
+                .iter()
+                .any(|ceiling| ceiling_names(ceiling, ancestor))
+        {
             break;
         }
         let git_path = ancestor.join(".git");
@@ -528,6 +532,21 @@ fn linked_worktree_root_from_gitfile(
         }
     }
     GitfileResolution::NoGitAncestor
+}
+
+/// Whether `ceiling` names `ancestor` the way Git matches it: as a string, so a
+/// verbatim entry holding a `.`, `..` or doubled-separator component never
+/// matches, while trailing separators are ignored. `Path` equality would treat
+/// those spellings as the same directory.
+fn ceiling_names(ceiling: &Path, ancestor: &Path) -> bool {
+    fn trimmed(path: &Path) -> String {
+        let text = path.to_string_lossy();
+        match text.trim_end_matches('/') {
+            "" => "/".to_string(),
+            trimmed => trimmed.to_string(),
+        }
+    }
+    trimmed(ceiling) == trimmed(ancestor)
 }
 
 /// The absolute entries of `GIT_CEILING_DIRECTORIES`, resolved as Git does:
