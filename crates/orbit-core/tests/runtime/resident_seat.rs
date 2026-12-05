@@ -15,7 +15,7 @@ use orbit_core::app::config::{self, ConfigScope, ConfigWriteInit};
 use orbit_core::app::resident::{
     self, ResidentShiftKeeperDecision, create_resident_mandate_for_test,
     run_resident_shift_keeper_tick_in_tz_for_test, with_next_keeper_rights_grant_failure,
-    with_seat_admission_for_test,
+    with_next_seat_mandate_control_failure, with_seat_admission_for_test,
 };
 use orbit_core::app::task::{self, TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::OrbitRuntime;
@@ -925,6 +925,102 @@ fn interrupted_opening_waits_when_the_witness_is_gone() {
     assert_eq!(audits[0]["rights"], json!(["dispatch", "recover"]));
 }
 
+fn seat_control(runtime: &OrbitRuntime, action: &str) -> Result<Value, String> {
+    call(
+        runtime,
+        "orbit.resident.control",
+        json!({"task_id": "alpha", "action": action, "reason": "testing"}),
+    )
+}
+
+/// The seat row and the live mandate's state, which a seat control must keep
+/// agreeing: a paused seat pairs with a paused mandate, an unpaused one with
+/// an active mandate.
+fn seat_and_mandate_state(runtime: &OrbitRuntime, task_id: &str) -> (bool, String) {
+    let row = seat_list_row(runtime);
+    let shown = call(runtime, "orbit.resident.show", json!({"task_id": task_id})).unwrap();
+    let mandate = shown["state"].as_str().unwrap_or_default().to_string();
+    (row["paused"] == json!(true), mandate)
+}
+
+fn assert_seat_and_mandate_agree(runtime: &OrbitRuntime, task_id: &str) -> bool {
+    let (seat_paused, mandate) = seat_and_mandate_state(runtime, task_id);
+    assert_eq!(
+        seat_paused,
+        mandate == "paused",
+        "seat paused={seat_paused} but mandate is {mandate}"
+    );
+    seat_paused
+}
+
+/// With a live mandate, pausing and resuming the seat moves the seat record
+/// and the mandate together, concurrent controls never leave them split, and
+/// a mandate write that fails leaves the seat unchanged so a retry completes.
+fn seat_pause_and_resume_keep_the_live_mandate_consistent() {
+    use std::sync::Barrier;
+
+    let (_temp, runtime) = keeper_shift_fixture();
+    let ResidentShiftKeeperDecision::Opened { task_id, .. } = shift_tick(&runtime) else {
+        panic!("expected an opened shift");
+    };
+    assert!(!assert_seat_and_mandate_agree(&runtime, &task_id));
+
+    // Pause then resume, in order.
+    seat_control(&runtime, "pause").unwrap();
+    assert!(assert_seat_and_mandate_agree(&runtime, &task_id));
+    seat_control(&runtime, "resume").unwrap();
+    assert!(!assert_seat_and_mandate_agree(&runtime, &task_id));
+
+    // Concurrent pause and resume: whichever order wins, the records agree and
+    // match one serial ordering of the successful operations.
+    for _ in 0..8 {
+        let paused_before = assert_seat_and_mandate_agree(&runtime, &task_id);
+        let barrier = Barrier::new(2);
+        let (pause, resume) = std::thread::scope(|scope| {
+            let pause = scope.spawn(|| {
+                barrier.wait();
+                seat_control(&runtime, "pause")
+            });
+            let resume = scope.spawn(|| {
+                barrier.wait();
+                seat_control(&runtime, "resume")
+            });
+            (pause.join().unwrap(), resume.join().unwrap())
+        });
+        let paused_after = assert_seat_and_mandate_agree(&runtime, &task_id);
+        match (paused_before, pause.is_ok(), resume.is_ok()) {
+            // Unpaused: resume alone is refused; pause then resume succeeds
+            // twice and ends unpaused, resume then pause is refused first.
+            (false, true, true) => assert!(!paused_after),
+            (false, true, false) => assert!(paused_after),
+            // Paused: pause alone is refused when it runs first on a paused
+            // seat; resume then pause succeeds twice and ends paused.
+            (true, true, true) => assert!(paused_after),
+            (true, false, true) => assert!(!paused_after),
+            other => panic!("not a serial ordering: {other:?}, pause={pause:?} resume={resume:?}"),
+        }
+        if paused_after {
+            seat_control(&runtime, "resume").unwrap();
+        }
+    }
+    assert!(!assert_seat_and_mandate_agree(&runtime, &task_id));
+
+    // A mandate write that fails during pause leaves the seat unpaused; the
+    // retry pauses both.
+    let refused = with_next_seat_mandate_control_failure(|| seat_control(&runtime, "pause"));
+    assert!(refused.unwrap_err().contains("injected failure"));
+    assert!(!assert_seat_and_mandate_agree(&runtime, &task_id));
+    seat_control(&runtime, "pause").unwrap();
+    assert!(assert_seat_and_mandate_agree(&runtime, &task_id));
+
+    // The same for resume: a failed mandate write keeps the seat paused.
+    let refused = with_next_seat_mandate_control_failure(|| seat_control(&runtime, "resume"));
+    assert!(refused.unwrap_err().contains("injected failure"));
+    assert!(assert_seat_and_mandate_agree(&runtime, &task_id));
+    seat_control(&runtime, "resume").unwrap();
+    assert!(!assert_seat_and_mandate_agree(&runtime, &task_id));
+}
+
 crate::scenario_table!(
     resident_seat,
     one_mandate_per_seat_and_hand_opened_mandate_unchanged,
@@ -932,4 +1028,5 @@ crate::scenario_table!(
     stopped_seat_stays_stopped_and_keeper_shift_lifecycle,
     interrupted_opening_is_finished_on_the_next_tick,
     interrupted_opening_waits_when_the_witness_is_gone,
+    seat_pause_and_resume_keep_the_live_mandate_consistent,
 );
