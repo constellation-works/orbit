@@ -348,8 +348,12 @@ measure() {
   start="$(date +%s.%N)"
   PENDING_CANCEL="" ARM_SPAWNING=1
   local fifo="$WORKDIR/locks/$arm.control" peak_file="$WORKDIR/$arm.peak"
+  local ready="$WORKDIR/locks/$arm.ready" attempt
   mkfifo "$fifo"
-  python3 "$ROOT/scripts/bench-arm-supervisor.py" "$fifo" "$peak_file" \
+  # Open both ends without waiting for the supervisor. The supervisor cannot
+  # start an arm until it receives the byte sent after its readiness marker.
+  exec 9<>"$fifo"
+  python3 "$ROOT/scripts/bench-arm-supervisor.py" "$fifo" "$peak_file" "$ready" \
     /usr/bin/time -f '%U\t%S' -o "$timing" \
     env ORBIT_BUILD_BUDGET_BENCH_PACKAGE="$PACKAGE" \
     ORBIT_BUILD_BUDGET_BENCH_PROCESSES="$PROCESSES" \
@@ -358,9 +362,25 @@ measure() {
     ORBIT_BUILD_BUDGET_BENCH_DIR="$WORKDIR" \
     ORBIT_BUILD_BUDGET_BENCH_RESULT="$RESULT" \
     ORBIT_BUILD_BUDGET_BENCH_OWNER="$OWNER_TOKEN" \
-    "$SELF" __arm "$arm" >"$output" 2>&1 &
+    "$SELF" __arm "$arm" >"$output" 2>&1 9>&- &
   ARM_SUPERVISOR=$!
-  exec 9>"$fifo"
+  for ((attempt = 0; attempt < 200; attempt++)); do
+    [[ -n "$PENDING_CANCEL" || -e "$ready" ]] && break
+    kill -0 "$ARM_SUPERVISOR" 2>/dev/null || break
+    sleep 0.05
+  done
+  if [[ -n "$PENDING_CANCEL" || ! -e "$ready" ]]; then
+    # No start byte was sent, so the supervisor cannot own an arm yet.
+    kill -KILL "$ARM_SUPERVISOR" 2>/dev/null || true
+    wait "$ARM_SUPERVISOR" 2>/dev/null || true
+    ARM_SUPERVISOR=""
+    exec 9>&-
+    ARM_SPAWNING=0
+    [[ -z "$PENDING_CANCEL" ]] || cancel "$PENDING_CANCEL"
+    printf 'bench-build-budget: %s arm supervisor failed to start; see %s\n' "$arm" "$output" >&2
+    return 1
+  fi
+  printf 's' >&9
   ARM_SPAWNING=0
   if [[ -n "$PENDING_CANCEL" ]]; then
     cancel "$PENDING_CANCEL"

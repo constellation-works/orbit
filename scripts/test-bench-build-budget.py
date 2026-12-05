@@ -184,6 +184,60 @@ def run(script, env, *args):
     )
 
 
+def scenario_supervisor_startup(root, script):
+    errors = []
+    for mode in ("exit", "cancel"):
+        case, work, events, env = make_fixture(root, script, "startup-" + mode, allow_rm=True)
+        marker = case / "supervisor-entered"
+        python = case / "bin" / "python3"
+        python.write_text(
+            "#!" + sys.executable + "\n"
+            "import os, sys, time\n"
+            "from pathlib import Path\n"
+            "if len(sys.argv) > 1 and sys.argv[1].endswith('bench-arm-supervisor.py'):\n"
+            "    Path(os.environ['STARTUP_MARKER']).touch()\n"
+            "    if os.environ['STARTUP_MODE'] == 'exit': sys.exit(42)\n"
+            "    time.sleep(60)\n"
+            "    sys.exit(43)\n"
+            "os.execv(sys.executable, [sys.executable, *sys.argv[1:]])\n",
+            encoding="utf-8",
+        )
+        python.chmod(0o755)
+        env.update(STARTUP_MARKER=str(marker), STARTUP_MODE=mode)
+        process = subprocess.Popen(["bash", str(script)], env=env, text=True,
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        try:
+            if mode == "cancel":
+                deadline = time.monotonic() + 15
+                while not marker.exists() and process.poll() is None and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                if not marker.exists():
+                    errors.append("supervisor did not enter startup")
+                else:
+                    process.send_signal(signal.SIGTERM)
+            try:
+                _, stderr = process.communicate(timeout=15)
+            except subprocess.TimeoutExpired:
+                errors.append(mode + ": parent did not settle promptly")
+                process.kill()
+                process.communicate()
+                continue
+            if mode == "exit" and (process.returncode == 0 or "supervisor failed to start" not in stderr):
+                errors.append(f"exit: missing startup failure diagnostic: {process.returncode} {stderr!r}")
+            if mode == "cancel" and process.returncode != 143:
+                errors.append(f"cancel: expected 143, got {process.returncode}: {stderr!r}")
+            if any((work / name).exists() for name in ("trees", "targets", "locks")):
+                errors.append(mode + ": owned directories survived")
+            if any(event["tool"] == "cargo" and event["args"][:1] == ["check"]
+                   for event in read_events(events)):
+                errors.append(mode + ": arm unexpectedly started")
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.communicate()
+    return errors
+
+
 def scenario_existing_root(root, script):
     case, work, events, env = make_fixture(root, script, "existing-root", archive_fail=True)
     for relative in ("trees/1", "targets", "locks"):
@@ -736,7 +790,7 @@ def scenario_cancellation_flag_clear(root, script):
     hook.write_text("\n".join([
         "set -T",
         "flag_hold() {",
-        "  if [[ \"${ARM_SPAWNING:-0}\" == 1 && \"$BASHPID\" == \"$$\" ]]; then",
+        "  if [[ \"$BASH_COMMAND\" == printf* && \"${ARM_SPAWNING:-0}\" == 1 && -e \"${ready:-/nonexistent}\" && \"$BASHPID\" == \"$$\" ]]; then",
         "    trap - DEBUG",
         "    printf '%s\\n' held > \"$RACE_ROOT/flag-held\"",
         "    exec 8<> \"$RACE_ROOT/parent-release\"",
@@ -1269,7 +1323,7 @@ def scenario_supervisor_identities(root, script):
         child.wait.side_effect = lambda: events.append("wait") or 0
         control = mock.MagicMock()
         control.__enter__.return_value = control
-        control.read.return_value = b""
+        control.read.side_effect = [b"s", b""]
         def send(pid, sig):
             events.append((pid, sig))
             if mode == "group_absent":
@@ -1278,7 +1332,7 @@ def scenario_supervisor_identities(root, script):
         real_open = open
         def opened(path, *args, **kwargs):
             return control if path == "control" else real_open(path, *args, **kwargs)
-        with mock.patch("builtins.open", opened), mock.patch.object(module.sys, "argv", ["bench", "control", str(peak), "cmd"]), \
+        with mock.patch("builtins.open", opened), mock.patch.object(module.sys, "argv", ["bench", "control", str(peak), str(root / "ready"), "cmd"]), \
                 mock.patch.object(module.subprocess, "Popen", return_value=child), \
                 mock.patch.object(module.os, "waitid", return_value=object() if mode == "exited" else None), \
                 mock.patch.object(module.os, "killpg", side_effect=send), \
@@ -1299,6 +1353,7 @@ def main():
     scratch.mkdir(parents=True, exist_ok=True)
     scenarios = (
         ("supervisor-identities", scenario_supervisor_identities),
+        ("supervisor-startup", scenario_supervisor_startup),
         ("existing-root", scenario_existing_root),
         ("invalid-process-count", scenario_invalid_process_count),
         ("root-symlink", scenario_root_symlink),
