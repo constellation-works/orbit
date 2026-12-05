@@ -35,13 +35,21 @@ For the resident's side of the channel, read
 
 ## Operator CLI forms
 
-Use these shell forms with the mandate's assignment task as `<TASK_ID>`:
+Use these shell forms with the mandate's assignment task as `<TASK_ID>`.
+`show`, and `pause` or `resume`, also accept a configured standing seat name
+as `<SEAT>` in that position. Grant, relay, checkpoint, `stop`, `wake`,
+`takeover` and `release` stay on `<TASK_ID>`.
 
 - **Grant authority:** `orbit resident grant --add <RIGHT> --quote '<VERBATIM_AUTHORIZATION>' <TASK_ID>`; add `--add-workspace <WORKSPACE>` when widening workspace scope. For narrowing, use `--remove <RIGHT>`, `--drop-workspace <WORKSPACE>` or `--deadline <RFC3339>` instead. This widens or narrows authority according to the caller's authority. Verify with `orbit resident show <TASK_ID>`, checking effective authority and any open grant requests separately.
 - **Relay a direction:** `orbit resident relay --quote '<VERBATIM_WORDS>' --source '{"human":"<HUMAN>","via":"<CHANNEL>","said_at":"<RFC3339>"}' [--request-id <REQUEST_ID>] [--reverses <DECISION_ID>] <TASK_ID>`. This records the human's words unchanged and wakes the resident. Verify with `orbit resident show <TASK_ID>` after the next cycle, checking its checkpoint for the relayed direction; see [Resident cycle](resident-cycle-act.md).
-- **Control firing:** `orbit resident control --reason '<REASON>' <TASK_ID> <ACTION> [--status-request] [--by-session <SESSION>]`, where `<ACTION>` is `pause`, `resume`, `stop`, `wake`, `takeover` or `release`, and `--status-request` applies only to `wake`. This pauses, resumes, stops, wakes, takes over or releases a mandate. Verify the resulting state with `orbit resident show <TASK_ID>`; see [Resident cycle](resident-cycle-act.md) for cycle behavior.
+- **Control firing:** `orbit resident control --reason '<REASON>' <TASK_ID> <ACTION> [--status-request] [--by-session <SESSION>]`, where `<ACTION>` is `pause`, `resume`, `stop`, `wake`, `takeover` or `release`, and `--status-request` applies only to `wake`. This pauses, resumes, stops, wakes, takes over or releases a mandate. To pause or resume the seat itself, use `<SEAT>` in place of `<TASK_ID>`: `orbit resident control --reason '<REASON>' <SEAT> pause` and `orbit resident control --reason '<REASON>' <SEAT> resume`. Pausing the seat stops the next shift and pauses an active live mandate on it. After `stop` on the seat's mandate, the seat stays empty until `resume` names `<SEAT>`. Verify with `orbit resident show <TASK_ID>` or `orbit resident show <SEAT>`; see [Resident cycle](resident-cycle-act.md) for cycle behavior.
 - **Append a checkpoint:** `orbit resident checkpoint --record '<CHECKPOINT_JSON>' <TASK_ID>`. This appends the live cycle's structured outcome and action record. Verify the latest checkpoint with `orbit resident show <TASK_ID>`; see [Resident cycle](resident-cycle-act.md) for the required record and outcomes.
-- **List mandates:** `orbit resident list [--all]`. This lists mandates in the workspace; `--all` includes ended mandates. Verify a selected mandate's details with `orbit resident show <TASK_ID>`.
+- **List mandates:** `orbit resident list [--all]`. This lists mandates and the configured standing seats. An empty seat is `between_shifts`, `paused`, `stopped` or `fill_failed`. `--all` includes ended mandates. Verify a selected mandate or seat with `orbit resident show <TASK_ID>` or `orbit resident show <SEAT>`.
+
+An unfilled seat (`resident_stalled`, `detail.kind` `seat_unfilled`) is not a
+stalled mandate. Its actions are `orbit resident show <SEAT>` and, to hold it,
+`orbit resident control <SEAT> pause --reason '<REASON>'`. A stalled mandate
+is still `orbit resident control <TASK_ID> wake --status-request --reason '<REASON>'`.
 
 ## File a mandate
 
