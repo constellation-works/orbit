@@ -875,6 +875,35 @@ spec:
     another OS's admission refusal requires no particular host: report it in
     none of `required_os`, `required_machine` or `utility_warnings`.
 
+    - **Sandboxed Git metadata writes.** Inspect the description and acceptance
+      criteria for instructions that require the implementing agent to mutate
+      the current checkout's Git metadata, including `git rebase`, index or
+      ref updates, `git checkout --`, `git reset`, `git clean`, or worktree
+      operations such as `git worktree add` and `git worktree remove`. The
+      managed `.git` mount is read-only; the pipeline's deterministic
+      `sync_base` step owns rebasing onto the integration branch.
+      When a task instructs the implementer to perform one of these writes in
+      the task checkout, return a `utility_warnings` object with
+      `holds_promotion: true`. Quote the instruction, explain that the managed
+      `.git` mount cannot accept it, and ask the author to remove the in-agent
+      Git-write step and rely on `sync_base` for rebasing. For another required
+      metadata write, ask for a supported pipeline/host route or a criterion
+      rewrite. Read-only Git inspection, ordinary file edits, and Git mutations
+      confined to a test's disposable temporary repository are not this case.
+      Exclude a task whose subject is Orbit's own `git_rebase` implementation
+      or tests when its references describe the code or exercise Git in
+      disposable test repositories; those references do not require writing
+      the managed task checkout's `.git` metadata. Do not apply this exclusion
+      if the task separately instructs the implementer to mutate the managed
+      task checkout. Examples:
+
+      - Description: `Rebase onto current agent-main before editing.` This
+        directs an in-agent write to the task checkout; emit the holding
+        `utility_warnings` finding described above.
+      - Title: `Test Orbit's git_rebase recovery`; criteria: `Add regression
+        coverage using a disposable repository.` This is about Orbit's own
+        `git_rebase` tests; do not emit a holding finding for those references.
+
     - **Tool feasibility.** A criterion is infeasible when it needs a tool over
       a transport that does not advertise it (an MCP session reaches only
       MCP-advertised tools, so `proc.spawn` is CLI-only); when it names a tool
