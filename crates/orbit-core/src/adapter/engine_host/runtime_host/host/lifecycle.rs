@@ -19,7 +19,11 @@ use crate::app::task;
 
 impl RunLifecycle for EngineHost<'_> {
     fn record_resident_model_launch(&self, run_id: &str) -> Result<(), OrbitError> {
-        crate::app::resident::record_resident_cycle_event_for_run(self.runtime, run_id, true)
+        crate::app::resident::record_resident_cycle_event_for_run(
+            self.runtime,
+            run_id,
+            crate::app::resident::ResidentCycleEvent::ModelLaunched,
+        )
     }
 
     fn start_plugin_broker(

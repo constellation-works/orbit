@@ -33,6 +33,15 @@ use crate::app::task::{TaskRecordUpdateParams, TaskRecords};
 /// How long a cycle's lease lasts: the agent step's budget plus margin.
 pub const RESIDENT_CYCLE_LEASE_MINUTES: i64 = 40;
 
+/// The resident history event a cycle records for its run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ResidentCycleEvent {
+    /// A provider was launched for the run's live cycle.
+    ModelLaunched,
+    /// The run's continuity was rebuilt for its cycle.
+    ContinuityRebuilt,
+}
+
 /// The cycle agent runs the mandate's crew, an explicit activity crew, while
 /// the run was admitted with the assignment task's own `crew` field. Record
 /// the crew that runs, so the run's Resolved Run Crew and recorded model
@@ -440,33 +449,37 @@ pub(crate) fn crew_supports_continuity(rt: &OrbitRuntime, crew_name: &str) -> bo
 pub fn record_resident_cycle_event_for_run(
     rt: &OrbitRuntime,
     run_id: &str,
-    launched: bool,
+    event: ResidentCycleEvent,
 ) -> Result<(), OrbitError> {
     let task_id = match resident_cycle_mandate_of_run(rt, run_id) {
         Ok(task_id) => task_id,
-        Err(error) if launched => return Err(error),
+        Err(error) if event == ResidentCycleEvent::ModelLaunched => return Err(error),
         Err(_) => return Ok(()),
     };
     let history = task::get_task_history(rt, &task_id)?;
     let live = live_cycle_from_history(&history)?.filter(|live| live.run_id == run_id);
-    if launched {
-        let live = live.ok_or_else(|| {
-            OrbitError::Execution("resident cycle no longer holds its lease".into())
-        })?;
-        return append_resident_history(rt, &task_id, "resident_model_launched", live.cycle);
+    match event {
+        ResidentCycleEvent::ModelLaunched => {
+            let live = live.ok_or_else(|| {
+                OrbitError::Execution("resident cycle no longer holds its lease".into())
+            })?;
+            append_resident_history(rt, &task_id, "resident_model_launched", live.cycle)
+        }
+        ResidentCycleEvent::ContinuityRebuilt => {
+            let cycle = live
+                .map(|live| live.cycle)
+                .unwrap_or_else(|| resident_cycle_id(run_id));
+            if !super::due::continuity_rebuilt(&history, &cycle) {
+                append_resident_history(
+                    rt,
+                    &task_id,
+                    orbit_types::workflow::RESIDENT_CONTINUITY_REBUILT_EVENT,
+                    cycle,
+                )?;
+            }
+            Ok(())
+        }
     }
-    let cycle = live
-        .map(|live| live.cycle)
-        .unwrap_or_else(|| resident_cycle_id(run_id));
-    if !super::due::continuity_rebuilt(&history, &cycle) {
-        append_resident_history(
-            rt,
-            &task_id,
-            orbit_types::workflow::RESIDENT_CONTINUITY_REBUILT_EVENT,
-            cycle,
-        )?;
-    }
-    Ok(())
 }
 
 /// The brief a cycle's agent reads, in the checkpoint contract's order.
