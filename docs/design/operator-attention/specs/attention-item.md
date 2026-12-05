@@ -113,11 +113,15 @@ Notes that bind implementations:
   recovered completion (matching workflow id and base branch, `completed` with a
   conclusion, run id and timestamp) clears the per-workflow degradation: a newer
   green completion clears the item, a `failure` or `timed_out` reports the recovered
-  run. The workflow degrades with per-workflow `source_unavailable` (`subject`
-  `id:<workflow_id>`) only when no usable completion is recovered: the workflow has
-  no numeric id to query, the deadline expires first, or the filtered read fails or
-  returns no qualifying run. Recovered runs join the cached listing, so a cached
-  read reuses them without a provider call.
+  run. If no usable completion is recovered, the workflow degrades with per-workflow
+  `source_unavailable`. Its `subject` uses the same key as workflow grouping:
+  `id:<workflow_id>` for any supplied workflow ID, numeric or nonnumeric;
+  `name:<workflow>` when the ID is absent but the workflow name is present; or
+  `run:<run_id>` when neither is present. A filtered lookup is attempted only when
+  the workflow ID is numeric. The degraded entry remains when no numeric ID is
+  available, the deadline expires first, or the filtered read fails or returns no
+  qualifying run. Recovered runs join the cached listing, so a cached read reuses
+  them without a provider call.
   A direct read on a replica checkout degrades
   with `source_unavailable` before the remote is checked, so it degrades whether or not the
   checkout has a remote. A candidate read (Orbit's own fan-out) on a replica contributes
@@ -353,8 +357,8 @@ Ordering of the list: `severity` descending, then `since` ascending (`null` last
   `unreachable_destination`, `tool_not_on_this_host`, `attention_read_refused` (per host, the federated routing
   identities of [attention-federation](./attention-federation.md)). When a source degrades per
   subject rather than for the whole workspace (such as a `ci_red` workflow with missing branch
-  history), `degraded[].subject` carries the stable subject identity (for example `id:<workflow_id>`,
-  `name:<workflow>`, or `run:<run_id>`).
+  history), `degraded[].subject` carries the stable subject identity: `id:<workflow_id>` for any
+  supplied workflow ID, numeric or nonnumeric, otherwise `name:<workflow>` or `run:<run_id>`.
 - **Empty is explicit.** With no items, `message` is `Nothing needs attention` followed by the
   hosts and workspaces actually read (`hosts read: …`, `workspaces read: …`). When neither
   was read it says `no host or workspace was read`. When `degraded` is non-empty the message
