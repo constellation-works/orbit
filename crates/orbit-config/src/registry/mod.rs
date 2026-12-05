@@ -39,8 +39,10 @@ pub(crate) use settings::{
 };
 
 const DEFAULT_WORKFLOW_BASE_BRANCH: &str = "main";
+
 /// Approval policies `execution.codex.approval_policy` admits.
 const CODEX_APPROVAL_POLICIES: &[&str] = &["untrusted", "on-request", "never"];
+
 const DEFAULT_WORKFLOW_CREW: &str = "opus";
 
 /// Live `[crews.<name>]` fields addressable as `crews.<name>.<field>`.
