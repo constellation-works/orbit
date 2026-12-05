@@ -592,7 +592,7 @@ return 400 as on the other scorecard routes.
 
 **Current.**
 
-Unit: **settled reviews**, meaning review gate attempts by the row's model at the row's recorded effort whose verdict settled in the window. Review jobs that file findings as tasks count too: each attempt of a review job task that filed at least one finding (a bug tagged `code-review`, `delivery-code-review`, `security-review` or `qa-sweep`, linked `spawned_from` the job) is one unit, in the window of the attempt's start, under the attempt's model and recorded effort.
+Unit: **settled reviews**, meaning review gate attempts by the row's model at the row's recorded effort whose verdict settled in the window. Review jobs that file findings as tasks count too: each attempt of a review job task that filed at least one finding (a bug tagged `code-review`, `delivery-code-review`, `qa-full-sweep`, `qa-sweep` or `security-review`, linked `spawned_from` the job) is one unit, in the window of the attempt's start, under the attempt's model and recorded effort.
 
 | Term | Weight | Definition |
 |---|---|---|
