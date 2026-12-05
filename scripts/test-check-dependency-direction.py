@@ -114,6 +114,25 @@ class RelativeImportTests(unittest.TestCase):
             "stored/reexported.rs": "use crate::Partition;\n",
             "host/reexported.rs": "use crate::{Partition};\n",
         }, rejected=False, base=runtime)
+        # A `self::`-qualified root path names the same module as the bare one.
+        self.check_rejected_exact_rows(runtime, [
+            (f"stored/self_probe_{index}.rs", source, 1)
+            for index, source in enumerate((
+                "use crate::Composed;\n",
+                "use crate::{Renamed, Nested};\n",
+            ))
+        ], shared={"lib.rs": "pub use self::builder::{Composed, Other as Renamed};\n"
+                             "pub use self::{builder::Nested};\n"})
+        self.check_files({
+            "lib.rs": "pub use self::base::binding::Partition;\npub use self::builder::Composed;\n",
+            "stored/direct.rs": "use crate::base::binding::Partition;\n",
+            "stored/reexported.rs": "use crate::Partition;\n",
+            "host/reexported.rs": "use crate::{Partition};\n",
+        }, rejected=False, base=runtime)
+        with self.fixture_files(runtime, {"lib.rs": "pub use self::builder::*;\n"}):
+            result = self.run_guard()
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn("must not glob re-export builder", result.stdout)
         # A glob re-export cannot be enumerated, so the guard fails closed.
         with self.fixture_files(runtime, {"lib.rs": "pub use builder::*;\n"}):
             result = self.run_guard()
