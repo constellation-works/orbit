@@ -2,12 +2,12 @@
 title: "SQLite task store — Decisions"
 owner: codex
 created_date: 2026-12-03
-updated_date: 2026-12-03
+updated_date: 2026-12-05
 status: Accepted
 feature: task-store-sqlite
 doc_role: decisions
 type: design
-summary: "Rule for changing authority during each phase of the task-store migration."
+summary: "Rules for changing storage authority and verifying imported steering guidance."
 related_features: [task-artifacts, mid-run-steering, task-publication, state-compatibility]
 ---
 
@@ -30,6 +30,16 @@ For each new phase, copy and verify under an explicit maintenance boundary, then
 ### Consequences
 
 A watermark or receipt has one interpretation across an upgrade. Cost: an operator must schedule a maintenance window, retain a matched backup and fence long-lived clients that predate the epoch protocol.
+
+## Require authenticated confirmation for unverifiable imported guidance
+
+The owner accepted this amendment on 2026-12-05. ORB-28173 carries the settlement and implementation criteria.
+
+The original pending-set requirement assumed imported author labels could be traced to authenticated writes. For legacy rows without that evidence, retain every row and watermark, and withhold unverifiable guidance from operator steering until the authenticated owner confirms the specific guidance. Surface every withheld row that was pending before migration for owner review. Keep verifiable pending guidance eligible under the existing rules.
+
+The owner considered attesting a sealed legacy snapshot and its pending set before cutover. The chosen policy allows the streams to migrate with all history intact and gives the owner a way to confirm guidance individually.
+
+Cost: The owner may need to confirm guidance that could previously be selected. Cutover verification must account for each withheld pending row.
 
 ## Task References
 
