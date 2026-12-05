@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::lifecycle;
+use super::stop_evidence::stop_disposition;
 use crate::app::run::WorkerScopeCgroup;
 
 /// The audit row a supervisor writes when it reaps its worker.
@@ -22,6 +23,10 @@ const HOST_MANAGER_SENDER: &str = "systemd";
 /// The audit row a supervisor writes when its worker claims the run; it
 /// carries the worker's scope.
 pub(crate) const WORKER_CLAIM_AUDIT: &str = "pipeline.worker.claimed";
+
+/// Prefix of the line the worker's signal handler writes for a terminating
+/// signal another process sent it.
+pub(crate) const SIGNAL_SENDER_MARKER: &str = "orbit pipeline worker terminating signal:";
 
 /// Reconciliation's clause for a worker nobody was seen reaping.
 pub(crate) const NO_EXIT_OBSERVED: &str = "no supervisor observed or recorded its exit status";
@@ -59,6 +64,67 @@ pub(crate) struct SignalSender {
     pub(crate) command: Option<String>,
 }
 
+impl SignalSender {
+    /// Parse one handler line after [`SIGNAL_SENDER_MARKER`]: the signal, the
+    /// receiving worker's pid and the sender. `None` for a malformed line.
+    pub(crate) fn parse_line(line: &str) -> Option<(i32, u32, Self)> {
+        let (fields, command) = line.split_once(" sender_comm=").unwrap_or((line, ""));
+        let mut values = (None, None, None, None);
+        for field in fields.split_whitespace() {
+            match field.split_once('=') {
+                Some(("signal", value)) => values.0 = value.parse::<i32>().ok(),
+                Some(("worker_pid", value)) => values.1 = value.parse::<u32>().ok(),
+                Some(("sender_pid", value)) => values.2 = value.parse().ok(),
+                Some(("sender_uid", value)) => values.3 = value.parse().ok(),
+                _ => {}
+            }
+        }
+        let (Some(signal), Some(worker_pid), Some(pid), Some(uid)) = values else {
+            return None;
+        };
+        Some((
+            signal,
+            worker_pid,
+            Self {
+                pid,
+                uid,
+                command: Some(command.trim())
+                    .filter(|command| !command.is_empty())
+                    .map(str::to_string),
+            },
+        ))
+    }
+
+    /// The sender the worker `worker_pid` wrote to its log, if its last such
+    /// line names that worker and `signal`.
+    pub(crate) fn from_worker_log(log_tail: &str, worker_pid: u32, signal: i32) -> Option<Self> {
+        let line = log_tail
+            .lines()
+            .rev()
+            .find_map(|line| line.trim().strip_prefix(SIGNAL_SENDER_MARKER))?;
+        let (sent, receiver, sender) = Self::parse_line(line)?;
+        (sent == signal && receiver == worker_pid).then_some(sender)
+    }
+
+    /// `pid <pid> (uid <uid>, command '<comm>')`.
+    pub(crate) fn describe(&self) -> String {
+        format!(
+            "pid {} (uid {}, command {})",
+            self.pid,
+            self.uid,
+            self.command.as_deref().map_or_else(
+                || "unreadable".to_string(),
+                |command| format!("'{command}'")
+            ),
+        )
+    }
+
+    /// Whether the kernel's `comm` of the sender is the host manager's.
+    pub(crate) fn is_host_manager(&self) -> bool {
+        self.command.as_deref() == Some(HOST_MANAGER_SENDER)
+    }
+}
+
 /// What a worker scope reported when it was read.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct ScopeEvidence {
@@ -83,6 +149,12 @@ impl ScopeEvidence {
             oom_kills: counters.and_then(|counters| counters.oom_kills),
             tasks_refused: counters.and_then(|counters| counters.tasks_refused),
         }
+    }
+
+    /// Whether the scope recorded a memory or task-limit breach.
+    pub(crate) fn breached(&self) -> bool {
+        self.oom_kills.is_some_and(|count| count > 0)
+            || self.tasks_refused.is_some_and(|count| count > 0)
     }
 
     pub(crate) fn describe(&self) -> String {
@@ -113,15 +185,7 @@ impl WorkerExit {
     pub(crate) fn sender_clause(&self) -> Option<String> {
         self.signal?;
         Some(match &self.signal_sender {
-            Some(sender) => format!(
-                "sent by pid {} (uid {}, command {})",
-                sender.pid,
-                sender.uid,
-                sender.command.as_deref().map_or_else(
-                    || "unreadable".to_string(),
-                    |command| format!("'{command}'")
-                ),
-            ),
+            Some(sender) => format!("sent by {}", sender.describe()),
             None => "sender unknown: the worker captured none".to_string(),
         })
     }
@@ -165,35 +229,34 @@ impl WorkerExit {
         if self.signal.is_none() {
             return false;
         }
-        if self.scope.as_ref().is_some_and(|scope| {
-            scope.oom_kills.is_some_and(|count| count > 0)
-                || scope.tasks_refused.is_some_and(|count| count > 0)
-        }) {
+        if self.scope.as_ref().is_some_and(ScopeEvidence::breached) {
             return false;
         }
         self.signal_sender
             .as_ref()
-            .and_then(|sender| sender.command.as_deref())
-            == Some(HOST_MANAGER_SENDER)
+            .is_some_and(SignalSender::is_host_manager)
     }
 }
 
 /// Whether `run`'s recorded exit is a host-manager stop.
 ///
-/// False when the run is not running, it has no worker pid, no matching exit
-/// row exists, or the audit cannot be read. Callers that cannot prove the
-/// stop keep the worker-terminated failure.
-pub(crate) fn recorded_host_manager_stop(store: &Store, run: &JobRun) -> bool {
+/// A supervisor's exit row, when one exists, decides alone. Without one, the
+/// worker's validated stop evidence ([`stop_disposition`]) decides. False when
+/// the run is not running, it has no worker pid, the audit cannot be read, or
+/// the evidence is missing or rejected. Callers that cannot prove the stop
+/// keep the worker-terminated failure.
+pub(crate) fn recorded_host_manager_stop(store: &Store, run: &JobRun, logs_dir: &Path) -> bool {
     let Some(pid) = run.pid else {
         return false;
     };
     if run.state != JobRunState::Running {
         return false;
     }
-    matches!(
-        recorded_worker_exit(store, &run.run_id, pid),
-        Ok(Some(exit)) if exit.stopped_by_host_manager()
-    )
+    match recorded_worker_exit(store, &run.run_id, pid) {
+        Ok(Some(exit)) => exit.stopped_by_host_manager(),
+        Ok(None) => stop_disposition(store, run, logs_dir).is_host_manager_stop(),
+        Err(_) => false,
+    }
 }
 
 /// The newest exit a supervisor recorded for `worker_pid` running `run_id`.
@@ -209,7 +272,7 @@ pub(crate) fn recorded_worker_exit(
 }
 
 /// The scope recorded when `worker_pid` claimed `run_id`, if it ran in one.
-fn recorded_worker_scope(
+pub(super) fn recorded_worker_scope(
     store: &Store,
     run_id: &str,
     worker_pid: u32,
@@ -257,7 +320,17 @@ pub(crate) fn reconciled_worker_exit_clause(
     let recovered_from_log = !matches!(&recorded_exit, Ok(Some(_)));
     let clause = match recorded_exit {
         Ok(Some(exit)) => exit.describe(),
-        Ok(None) | Err(_)
+        Ok(None)
+            if provenance
+                .as_ref()
+                .is_some_and(|record| record.reaped.is_some()) =>
+        {
+            format!(
+                "supervisor exit audit unavailable; reaped status retained in worker log; {}",
+                stop_disposition(store, run, logs_dir).describe()
+            )
+        }
+        Err(_)
             if provenance
                 .as_ref()
                 .is_some_and(|record| record.reaped.is_some()) =>
@@ -270,7 +343,10 @@ pub(crate) fn reconciled_worker_exit_clause(
                 Ok(None) => "no worker scope evidence is available".to_string(),
                 Err(error) => format!("worker scope evidence unreadable: {error}"),
             };
-            format!("{NO_EXIT_OBSERVED}; {scope}")
+            format!(
+                "{NO_EXIT_OBSERVED}; {scope}; {}",
+                stop_disposition(store, run, logs_dir).describe()
+            )
         }
         Err(error) => format!("{NO_EXIT_OBSERVED}: exit records unreadable: {error}"),
     };

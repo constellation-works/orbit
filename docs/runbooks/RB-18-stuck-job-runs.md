@@ -312,10 +312,38 @@ worker; once it has, the two race to settle the run. A run interrupted with
   a short recorded duration alone does not establish an early interruption.
 
 ```text
-job run marked interrupted because recorded worker process is no longer alive (reason=process_not_found, pid=4242, pid_start_time=…); worker exit: no supervisor observed or recorded its exit status; worker scope 'orbit-worker-jrun-20261019-1515-c3-1a2b3c4d.scope' was already gone: no unit result or counters remain (see `journalctl --user -u orbit-worker-jrun-20261019-1515-c3-1a2b3c4d.scope`)
+job run marked interrupted because recorded worker process is no longer alive (reason=process_not_found, pid=4242, pid_start_time=…); worker exit: no supervisor observed or recorded its exit status; worker scope 'orbit-worker-jrun-20261019-1515-c3-1a2b3c4d.scope' was already gone: no unit result or counters remain (see `journalctl --user -u orbit-worker-jrun-20261019-1515-c3-1a2b3c4d.scope`); stop disposition unknown: the worker recorded no stop evidence
 ```
 
-The clause names the exit. It does not decide which runs are finalized or when. A terminating signal sent by `systemd` (an operator shutdown, a service stop, or a scope stop), with no recorded memory or task-limit breach, settles `held` under `operator_stopped` when the exit row is available before finalization; that state is left out of failure counts. If stale-owner reconciliation finalizes before the exit row exists, it writes `interrupted` / `worker_terminated`, and a later `afterwards` clause does not rewrite that terminal state. A supervisor that finalizes a running worker's non-signal crash exit first writes `failed` without `worker_terminated`. Both crash outcomes count as failures. An unknown or unreadable sender, another command (including `orbit`), and a resource-limit breach also remain failures (`worker_resource_limit` when the scope records the breach).
+The clause names the exit. It does not decide which runs are finalized or when. A terminating signal sent by `systemd` (an operator shutdown, a service stop, or a scope stop), with no recorded memory or task-limit breach, settles `held` under `operator_stopped` when the exit row is available before finalization; that state is left out of failure counts. When no exit row exists, as when a reboot stops the submitting process together with its worker, the clause ends with the worker's stop disposition instead (see [Stop evidence without an exit row](#stop-evidence-without-an-exit-row)). If stale-owner reconciliation finalizes before the exit row exists and without valid stop evidence, it writes `interrupted` / `worker_terminated`, and a later `afterwards` clause does not rewrite that terminal state. A supervisor that finalizes a running worker's non-signal crash exit first writes `failed` without `worker_terminated`. Both crash outcomes count as failures. An unknown or unreadable sender, another command (including `orbit`), and a resource-limit breach also remain failures (`worker_resource_limit` when the scope records the breach).
+
+#### Stop evidence without an exit row
+
+A host shutdown signals the observer and its worker together, so nobody reaps the worker
+and no `pipeline.worker.exited` row is written. On Linux the worker therefore also
+creates `<run-id>.worker-stop` next to its log when it starts: a private (`0600`) regular
+file, never opened through a link and held on a close-on-exec descriptor that no step or
+provider inherits. Its first line binds it to the run id, the worker pid and that pid's
+start identity. When a SIGTERM, SIGINT or SIGHUP arrives from another process, the
+worker's handler appends the same sender line it writes to the log.
+
+Reconciliation reads that file only when no exit row exists. It settles `held` under
+`operator_stopped`, and keeps the candidate as below, only when every check passes:
+the file is this user's, private and bounded; the header names this run, its recorded pid
+and the same start identity; every line is well formed; the last signal line names that
+pid and a captured signal sent by `systemd` running as root or as this user; and a worker
+scope that still exists records no memory or task-limit breach. The clause then reads
+`stop evidence: host manager sent signal 15, sent by pid <pid> (uid <uid>, command
+'systemd') (exit time unobserved)`. The run waits for an explicit `orbit job resume`.
+
+Anything else stays `interrupted` / `worker_terminated` and says `stop disposition
+unknown: <reason>`: no file (as for a run that started before workers wrote one), a
+malformed file, another run, pid or start identity, another sender or uid, or an
+observed breach. The worker log's lines stay diagnostic: they never decide the
+disposition. The evidence carries no exit time, so the finish time stays detection
+time and the diagnostic keeps its `worker exit time unobserved` label. Evidence found
+after a run settled changes nothing: reconciliation reads only runs that are still
+`running`.
 
 #### Who sent the signal
 

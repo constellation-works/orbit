@@ -15,13 +15,12 @@ use orbit_common::process::identity::{process_start_identity_token, stable_token
 use orbit_types::workflow::JobRun;
 use serde::{Deserialize, Serialize};
 
-use super::{ScopeEvidence, WorkerExit};
+use super::{SIGNAL_SENDER_MARKER, ScopeEvidence, WorkerExit};
 use crate::app::run::WorkerScopeCgroup;
 use crate::app::run::pipeline_worker_file_name;
 
 const LIFETIME_MARKER: &str = "orbit pipeline worker lifetime: ";
 const REAPED_MARKER: &str = "orbit pipeline worker reaped: ";
-const SIGNAL_MARKER: &str = "orbit pipeline worker terminating signal:";
 const LOG_WINDOW_BYTES: u64 = 16 * 1024;
 
 #[derive(Serialize, Deserialize)]
@@ -219,7 +218,7 @@ pub(crate) fn worker_log_provenance(logs_dir: &Path, run: &JobRun) -> Option<Wor
         });
     if let Some(signal) = text
         .lines()
-        .filter_map(|line| line.strip_prefix(SIGNAL_MARKER))
+        .filter_map(|line| line.strip_prefix(SIGNAL_SENDER_MARKER))
         .rfind(|line| {
             line.split_whitespace().any(|field| {
                 field

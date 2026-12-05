@@ -32,6 +32,21 @@ use super::dispatch_admission::isolated;
 const JOB: &str = "worker_exit_fixture";
 const DEADLINE: Duration = Duration::from_secs(30);
 
+/// Where [`signalled_worker`] finds the fixture root and the run it executes.
+#[cfg(target_os = "linux")]
+const SIGNALLED_WORKER_ROOT: &str = "ORBIT_TEST_SIGNALLED_WORKER_ROOT";
+
+#[cfg(target_os = "linux")]
+const SIGNALLED_WORKER_RUN: &str = "ORBIT_TEST_SIGNALLED_WORKER_RUN";
+
+/// Where [`host_manager_named_sender`] finds the worker it signals and the
+/// stop evidence it waits for.
+#[cfg(target_os = "linux")]
+const SENDER_TARGET: &str = "ORBIT_TEST_SENDER_TARGET";
+
+#[cfg(target_os = "linux")]
+const SENDER_EVIDENCE: &str = "ORBIT_TEST_SENDER_EVIDENCE";
+
 struct Fixture {
     root: TempDir,
     runtime: OrbitRuntime,
@@ -73,6 +88,43 @@ impl Fixture {
                 .then_some(run.pid)
                 .flatten()
         })
+    }
+
+    /// A real worker for `run_id` that no Orbit supervisor launched, as after
+    /// its submitter died: its log is its stderr and nobody records its exit.
+    #[cfg(target_os = "linux")]
+    fn spawn_unobserved_worker(&self, run_id: &str) -> orbit_common::process::OwnedChild {
+        use std::os::unix::process::CommandExt;
+        let logs_dir = &self.runtime.paths().logs_dir;
+        std::fs::create_dir_all(logs_dir).unwrap();
+        let log = std::fs::OpenOptions::new()
+            .create_new(true)
+            .append(true)
+            .open(logs_dir.join(format!("{run_id}.worker.log")))
+            .unwrap();
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "worker_exit_diagnostic::signalled_worker",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(SIGNALLED_WORKER_ROOT, self.root.path())
+            .env(SIGNALLED_WORKER_RUN, run_id)
+            .process_group(0)
+            .stdout(log.try_clone().unwrap())
+            .stderr(log)
+            .spawn()
+            .unwrap();
+        orbit_common::process::OwnedChild::from_spawned(child)
+    }
+
+    /// Where `run_id`'s worker writes its stop evidence.
+    fn stop_evidence(&self, run_id: &str) -> PathBuf {
+        self.runtime
+            .paths()
+            .logs_dir
+            .join(format!("{run_id}.worker-stop"))
     }
 
     fn pid_file(&self, run_id: &str) -> PathBuf {
@@ -244,11 +296,137 @@ fn a_reconciled_run_whose_worker_exit_nobody_observed_says_so() {
     );
 }
 
-/// Where [`signalled_worker`] finds the fixture root and the run it executes.
-#[cfg(target_os = "linux")]
-const SIGNALLED_WORKER_ROOT: &str = "ORBIT_TEST_SIGNALLED_WORKER_ROOT";
-#[cfg(target_os = "linux")]
-const SIGNALLED_WORKER_RUN: &str = "ORBIT_TEST_SIGNALLED_WORKER_RUN";
+/// [ORB-32007] The lost-audit boundary with no live worker, supervisor or
+/// scope: only the worker's stop-evidence file can decide. Valid evidence
+/// holds the run under `operator_stopped`, its exit time still unobserved. A
+/// missing file (any run from before workers wrote one), another run's file,
+/// a shared file or a symlink leaves the interrupted failure with an explicit
+/// unknown disposition, and evidence that appears after the run settled
+/// rewrites nothing.
+#[test]
+fn reconciliation_without_an_exit_row_holds_only_on_valid_stop_evidence() {
+    if !isolated(
+        "worker_exit_diagnostic::reconciliation_without_an_exit_row_holds_only_on_valid_stop_evidence",
+    ) {
+        return;
+    }
+    use std::os::unix::fs::PermissionsExt;
+
+    enum Evidence {
+        Valid,
+        Missing,
+        WrongRun,
+        Shared,
+        Symlink,
+    }
+    let header = |run: &JobRun, run_id: &str| {
+        format!(
+            "orbit pipeline worker stop evidence: {}\n\norbit pipeline worker terminating signal: \
+             signal=15 worker_pid={} sender_pid=1 sender_uid=0 sender_comm=systemd\n",
+            json!({
+                "run_id": run_id,
+                "worker_pid": run.pid,
+                "pid_start_time": run.pid_start_time,
+            }),
+            run.pid.unwrap()
+        )
+    };
+    let private = |path: &Path, text: &str| {
+        std::fs::write(path, text).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    };
+    for (label, evidence) in [
+        ("valid", Evidence::Valid),
+        ("missing", Evidence::Missing),
+        ("wrong run", Evidence::WrongRun),
+        ("group-readable", Evidence::Shared),
+        ("symlink", Evidence::Symlink),
+    ] {
+        let fixture = Fixture::new();
+        let run_id = fixture
+            .jobs
+            .insert_job_run(JOB, 1, Utc::now(), Some(json!({})), None)
+            .unwrap()
+            .run_id;
+        let mut worker = std::process::Command::new("sleep")
+            .arg("60")
+            .spawn()
+            .unwrap();
+        fixture
+            .jobs
+            .mark_job_run_running(
+                &run_id,
+                Utc::now() - chrono::Duration::minutes(1),
+                worker.id(),
+            )
+            .unwrap();
+        let running = fixture.jobs.get_job_run(&run_id).unwrap().unwrap();
+        assert!(running.pid_start_time.is_some(), "{label}");
+        worker.kill().unwrap();
+        worker.wait().unwrap();
+
+        let path = fixture.stop_evidence(&run_id);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        match evidence {
+            Evidence::Valid => private(&path, &header(&running, &run_id)),
+            Evidence::Missing => {}
+            Evidence::WrongRun => private(&path, &header(&running, "jrun-other")),
+            Evidence::Shared => {
+                private(&path, &header(&running, &run_id));
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+            }
+            Evidence::Symlink => {
+                let target = fixture.root.path().join("elsewhere");
+                private(&target, &header(&running, &run_id));
+                std::os::unix::fs::symlink(&target, &path).unwrap();
+            }
+        }
+
+        let run = orbit_core::app::run::show_job_run(&fixture.runtime, &run_id).unwrap();
+        let diagnostic = fixture.diagnostic(&run);
+        let code = run
+            .steps
+            .iter()
+            .find_map(|step| step.error_code.clone())
+            .unwrap_or_default();
+        assert!(
+            diagnostic.contains("no supervisor observed or recorded its exit status")
+                && diagnostic.contains("worker exit time unobserved"),
+            "{label}: the finish time stays an upper bound: {diagnostic}"
+        );
+        if matches!(evidence, Evidence::Valid) {
+            assert_eq!(run.state, JobRunState::Held, "{label}: {diagnostic}");
+            assert_eq!(code, "operator_stopped", "{label}");
+            assert!(
+                diagnostic.contains("marked held because the host manager stopped its worker")
+                    && diagnostic.contains(
+                        "stop evidence: host manager sent signal 15, sent by pid 1 (uid 0, \
+                         command 'systemd')"
+                    ),
+                "{label}: {diagnostic}"
+            );
+            continue;
+        }
+        assert_eq!(run.state, JobRunState::Interrupted, "{label}: {diagnostic}");
+        assert_eq!(code, "worker_terminated", "{label}");
+        assert!(
+            diagnostic.contains("stop disposition unknown: "),
+            "{label}: {diagnostic}"
+        );
+        if matches!(evidence, Evidence::Missing) {
+            assert!(
+                diagnostic
+                    .contains("stop disposition unknown: the worker recorded no stop evidence"),
+                "{diagnostic}"
+            );
+            // Valid evidence that arrives after settlement rewrites nothing.
+            private(&path, &header(&running, &run_id));
+            let again = orbit_core::app::run::show_job_run(&fixture.runtime, &run_id).unwrap();
+            assert_eq!(again.state, JobRunState::Interrupted);
+            assert_eq!(fixture.diagnostic(&again), diagnostic);
+        }
+    }
+}
 
 /// Not a check on its own: the substitute pipeline worker of
 /// [`a_terminated_run_names_who_sent_the_signal`] re-executes this binary
@@ -370,34 +548,7 @@ fn reconciliation_keeps_worker_provenance_without_a_supervisor_exit_row() {
         .insert_job_run(JOB, 1, Utc::now(), Some(json!({})), None)
         .unwrap()
         .run_id;
-    std::fs::create_dir_all(&fixture.runtime.paths().logs_dir).unwrap();
-    let log = std::fs::OpenOptions::new()
-        .create_new(true)
-        .append(true)
-        .open(
-            fixture
-                .runtime
-                .paths()
-                .logs_dir
-                .join(format!("{run_id}.worker.log")),
-        )
-        .unwrap();
-    use std::os::unix::process::CommandExt;
-    let child = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "worker_exit_diagnostic::signalled_worker",
-            "--nocapture",
-            "--test-threads=1",
-        ])
-        .env(SIGNALLED_WORKER_ROOT, fixture.root.path())
-        .env(SIGNALLED_WORKER_RUN, &run_id)
-        .process_group(0)
-        .stdout(log.try_clone().unwrap())
-        .stderr(log)
-        .spawn()
-        .unwrap();
-    let mut worker = orbit_common::process::OwnedChild::from_spawned(child);
+    let mut worker = fixture.spawn_unobserved_worker(&run_id);
     let pid = fixture.running_pid(&run_id);
     assert_eq!(worker.pid(), pid);
     // The entry record should not be lost behind a large log either.
@@ -445,9 +596,134 @@ fn reconciliation_keeps_worker_provenance_without_a_supervisor_exit_row() {
         )),
         "captured signal provenance must reach the run failure: {diagnostic}"
     );
+    assert!(
+        diagnostic.contains(&format!(
+            "stop disposition unknown: signal 15 was sent by pid {}",
+            std::process::id()
+        )) && diagnostic.contains("not the host manager"),
+        "a generic SIGTERM is no host-manager stop: {diagnostic}"
+    );
     assert_eq!(
         run.steps.iter().find_map(|step| step.error_code.as_deref()),
         Some("worker_terminated")
+    );
+}
+
+/// Not a check on its own: a process whose kernel `comm` is `systemd` sends
+/// SIGTERM, then stays alive until the worker's handler has written its
+/// stop evidence, so the handler reads that `comm`.
+#[cfg(target_os = "linux")]
+#[test]
+fn host_manager_named_sender() {
+    let (Ok(target), Ok(evidence)) = (std::env::var(SENDER_TARGET), std::env::var(SENDER_EVIDENCE))
+    else {
+        return;
+    };
+    let target: libc::pid_t = target.parse().unwrap();
+    // The process comm is the thread-group leader's, not this test thread's.
+    std::fs::write(
+        format!("/proc/self/task/{}/comm", std::process::id()),
+        "systemd",
+    )
+    .unwrap();
+    // SAFETY: the fixture owns `target`; SIGTERM only ends that worker.
+    assert_eq!(unsafe { libc::kill(target, libc::SIGTERM) }, 0);
+    wait_for("the worker's stop evidence", || {
+        std::fs::read_to_string(&evidence)
+            .ok()
+            .filter(|text| text.contains("orbit pipeline worker terminating signal:"))
+    });
+}
+
+/// [ORB-32007] A reboot stops the submitter with its worker: no supervisor
+/// reaps the worker or records its exit, and its scope is gone. A real
+/// worker signalled by a `systemd`-named process leaves its own bound stop
+/// evidence, and reconciliation holds the run under `operator_stopped`
+/// without reading the journal, its exit time still unobserved.
+#[cfg(target_os = "linux")]
+#[test]
+fn reconciliation_holds_a_host_stopped_worker_whose_exit_audit_was_lost() {
+    if !isolated(
+        "worker_exit_diagnostic::reconciliation_holds_a_host_stopped_worker_whose_exit_audit_was_lost",
+    ) {
+        return;
+    }
+    let fixture = Fixture::new();
+    let run_id = fixture
+        .jobs
+        .insert_job_run(JOB, 1, Utc::now(), Some(json!({})), None)
+        .unwrap()
+        .run_id;
+    let mut worker = fixture.spawn_unobserved_worker(&run_id);
+    let pid = fixture.running_pid(&run_id);
+    assert_eq!(worker.pid(), pid);
+
+    let evidence = fixture.stop_evidence(&run_id);
+    let sender_output = fixture.root.path().join("sender");
+    std::fs::create_dir_all(&sender_output).unwrap();
+    let mut sender = std::process::Command::new(std::env::current_exe().unwrap());
+    sender
+        .args([
+            "--exact",
+            "worker_exit_diagnostic::host_manager_named_sender",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env(SENDER_TARGET, pid.to_string())
+        .env(SENDER_EVIDENCE, &evidence);
+    let sent = orbit_common::test_env::run_child_test(
+        &mut sender,
+        "worker_exit_diagnostic::host_manager_named_sender",
+        &sender_output,
+    );
+    orbit_common::test_env::assert_child_test_passed(
+        "worker_exit_diagnostic::host_manager_named_sender",
+        sent.status,
+        &sent.stdout,
+        &sent.stderr,
+    );
+    let status = wait_for("the host-stopped worker's exit", || {
+        worker.child_mut().try_wait().unwrap()
+    });
+    worker.mark_reaped();
+    {
+        use std::os::unix::process::ExitStatusExt;
+        assert_eq!(
+            status.signal(),
+            Some(libc::SIGTERM),
+            "it died from the signal"
+        );
+    }
+    {
+        use std::os::unix::fs::MetadataExt;
+        let metadata = std::fs::symlink_metadata(&evidence).unwrap();
+        assert!(metadata.is_file());
+        assert_eq!(
+            metadata.mode() & 0o777,
+            0o600,
+            "the evidence file is private"
+        );
+    }
+
+    let run = wait_for("orphan reconciliation after startup grace", || {
+        let run = orbit_core::app::run::show_job_run(&fixture.runtime, &run_id).unwrap();
+        run.state.is_terminal().then_some(run)
+    });
+    let diagnostic = fixture.diagnostic(&run);
+    assert_eq!(run.state, JobRunState::Held, "{diagnostic}");
+    assert_eq!(
+        run.steps.iter().find_map(|step| step.error_code.as_deref()),
+        Some("operator_stopped")
+    );
+    assert!(
+        diagnostic.contains("no supervisor observed or recorded its exit status")
+            && diagnostic.contains("stop evidence: host manager sent signal 15")
+            && diagnostic.contains("command 'systemd'"),
+        "{diagnostic}"
+    );
+    assert!(
+        diagnostic.contains("worker exit time unobserved"),
+        "stop evidence is no exit timing authority: {diagnostic}"
     );
 }
 

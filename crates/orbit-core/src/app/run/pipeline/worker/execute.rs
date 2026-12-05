@@ -7,7 +7,7 @@ use crate::unit::crew_pool;
 pub fn execute_pipeline_run_worker(rt: &OrbitRuntime, run_id: &str) -> Result<(), OrbitError> {
     // [ORB-18166] Before anything can be killed mid-run, so a terminating
     // signal's sender reaches the supervisor's exit record.
-    super::exit::capture_terminating_signal_senders();
+    super::exit::capture_terminating_signal_senders(&rt.paths().logs_dir, run_id);
     let lifetime = crate::app::run::WorkerLifetime::enter(run_id);
     let outcome = execute_pipeline_worker_body(rt, run_id);
     lifetime.record_return(outcome.as_ref().err());

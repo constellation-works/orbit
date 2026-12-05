@@ -26,15 +26,26 @@
 //!   gave the kernel to its log, and dies from the same signal. The
 //!   supervisor reads that line from the log before it records the exit
 //!   [ORB-18166]. With no such line the exit says the sender is unknown.
+//! - A host shutdown can stop the supervisor too, so no exit row is ever
+//!   written. The handler therefore also appends its line to the worker's
+//!   private stop-evidence file, bound at entry to the run, pid and start
+//!   identity; reconciliation validates it (`worker_exit::stop_evidence`)
+//!   before a lost audit can settle as a host-manager hold.
 
 #[cfg(target_os = "linux")]
 mod sender_capture {
+    use std::fs::File;
+    use std::os::fd::IntoRawFd;
     use std::sync::Once;
+    use std::sync::atomic::{AtomicI32, Ordering};
 
-    use super::SIGNAL_SENDER_MARKER;
+    use crate::app::run::SIGNAL_SENDER_MARKER;
 
     const SIGNALS: [libc::c_int; 3] = [libc::SIGTERM, libc::SIGINT, libc::SIGHUP];
     static INSTALL: Once = Once::new();
+    /// The worker's stop-evidence descriptor, or -1. An atomic load is
+    /// async-signal-safe, so the handler reads it.
+    static STOP_EVIDENCE_FD: AtomicI32 = AtomicI32::new(-1);
 
     struct Line {
         bytes: [u8; 192],
@@ -74,6 +85,19 @@ mod sender_capture {
 
         fn bytes(&self) -> &[u8] {
             &self.bytes[..self.len]
+        }
+    }
+
+    /// Make `file` the one the handler also appends its sender line to. It
+    /// stays open, close-on-exec, for the rest of this process.
+    pub(super) fn bind_stop_evidence(file: File) {
+        let previous = STOP_EVIDENCE_FD.swap(file.into_raw_fd(), Ordering::SeqCst);
+        if previous >= 0 {
+            // SAFETY: `previous` came from `into_raw_fd` above and nothing
+            // else owns it; the handler only writes to the current value.
+            unsafe {
+                libc::close(previous);
+            }
         }
     }
 
@@ -184,68 +208,41 @@ mod sender_capture {
         }
         line.push(&comm[..read]);
         line.push(b"\n");
-        // SAFETY: fd 2 is the worker log; a failed write is ignored.
+        // SAFETY: fd 2 is the worker log and the stop-evidence descriptor
+        // is owned for this process's life; a failed write is ignored.
         unsafe {
             libc::write(2, line.bytes().as_ptr().cast(), line.bytes().len());
+            let evidence = STOP_EVIDENCE_FD.load(Ordering::SeqCst);
+            if evidence >= 0 {
+                libc::write(evidence, line.bytes().as_ptr().cast(), line.bytes().len());
+            }
         }
     }
 }
 
-use crate::app::run::SupervisedRuns;
+use chrono::Utc;
+use orbit_common::OrbitError;
+#[cfg(target_os = "linux")]
+use orbit_common::process::identity::process_start_identity_token;
+use orbit_store::contract::JobRunStepParams;
+use orbit_types::workflow::JobRunState;
+use std::path::Path;
 use std::process::ExitStatus;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use chrono::Utc;
-use orbit_common::OrbitError;
-use orbit_store::contract::JobRunStepParams;
-use orbit_types::workflow::JobRunState;
-
+use crate::app::run::SupervisedRuns;
 use crate::app::run::WORKER_TERMINATED_ERROR_CODE;
 use crate::app::run::WorkerScopeCgroup;
 use crate::app::run::{NO_EXIT_OBSERVED, ScopeEvidence, SignalSender, WorkerExit};
+#[cfg(target_os = "linux")]
+use crate::app::run::{STOP_EVIDENCE_HEADER, StopEvidenceHeader, stop_evidence_path};
 
 /// Marks a diagnostic a supervisor that reaped after reconciliation amended.
 const OBSERVED_AFTERWARDS: &str = "afterwards its supervisor reaped";
 /// How long a supervisor that lost the race waits for reconciliation's
 /// diagnostic step, which is written just after the interrupted state.
 const RECONCILED_STEP_WAIT: Duration = Duration::from_secs(5);
-
-/// Prefix of the line the worker's handler writes for a signal another
-/// process sent it.
-const SIGNAL_SENDER_MARKER: &str = "orbit pipeline worker terminating signal:";
-
-impl SignalSender {
-    /// The sender the worker `worker_pid` wrote to its log, if its last such
-    /// line names that worker and `signal`.
-    fn from_worker_log(log_tail: &str, worker_pid: u32, signal: i32) -> Option<Self> {
-        let line = log_tail
-            .lines()
-            .rev()
-            .find_map(|line| line.trim().strip_prefix(SIGNAL_SENDER_MARKER))?;
-        let (fields, command) = line.split_once(" sender_comm=").unwrap_or((line, ""));
-        let mut values = (None, None, None, None);
-        for field in fields.split_whitespace() {
-            match field.split_once('=') {
-                Some(("signal", value)) => values.0 = value.parse::<i32>().ok(),
-                Some(("worker_pid", value)) => values.1 = value.parse::<u32>().ok(),
-                Some(("sender_pid", value)) => values.2 = value.parse().ok(),
-                Some(("sender_uid", value)) => values.3 = value.parse().ok(),
-                _ => {}
-            }
-        }
-        let (Some(sent), Some(receiver), Some(pid), Some(uid)) = values else {
-            return None;
-        };
-        (sent == signal && receiver == worker_pid).then(|| Self {
-            pid,
-            uid,
-            command: Some(command.trim())
-                .filter(|command| !command.is_empty())
-                .map(str::to_string),
-        })
-    }
-}
 
 impl WorkerExit {
     /// The exit `status` of `worker_pid`, with what its scope reports now
@@ -346,13 +343,60 @@ pub(crate) fn note_exit_after_reconciliation(
 /// Catch SIGTERM, SIGINT and SIGHUP for the rest of this worker process's
 /// life, where each still has its default disposition, to name the sender of
 /// the one that ends it. The handler writes one line to stderr, the worker
-/// log, then restores the default disposition and re-raises, so the worker
-/// still dies from that signal with the same exit status. A signal this
-/// process raised itself (a supervised step's signal guard forwarding one
-/// it intercepted) names no sender. Other platforms capture none.
-pub(crate) fn capture_terminating_signal_senders() {
+/// log, and the same line to `run_id`'s stop-evidence file, then restores the
+/// default disposition and re-raises, so the worker still dies from that
+/// signal with the same exit status. A signal this process raised itself (a
+/// supervised step's signal guard forwarding one it intercepted) names no
+/// sender. Other platforms capture none.
+pub(crate) fn capture_terminating_signal_senders(logs_dir: &Path, run_id: &str) {
     #[cfg(target_os = "linux")]
-    sender_capture::install();
+    {
+        match open_stop_evidence(logs_dir, run_id) {
+            Ok(file) => sender_capture::bind_stop_evidence(file),
+            Err(error) => tracing::warn!(
+                run_id,
+                %error,
+                "pipeline worker cannot record stop evidence; a lost exit audit will leave its \
+                 stop disposition unknown",
+            ),
+        }
+        sender_capture::install();
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = (logs_dir, run_id);
+}
+
+/// Create `run_id`'s stop-evidence file afresh: private, regular, never
+/// through a link, and bound by its first line to this worker's pid and
+/// start identity.
+#[cfg(target_os = "linux")]
+fn open_stop_evidence(logs_dir: &Path, run_id: &str) -> std::io::Result<std::fs::File> {
+    use std::io::Write;
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+
+    let path = stop_evidence_path(logs_dir, run_id).map_err(std::io::Error::other)?;
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(&path)?;
+    if !file.metadata()?.is_file() {
+        return Err(std::io::Error::other(
+            "stop evidence path is not a regular file",
+        ));
+    }
+    file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    let worker_pid = std::process::id();
+    let header = StopEvidenceHeader {
+        run_id: run_id.to_string(),
+        worker_pid,
+        pid_start_time: process_start_identity_token(worker_pid),
+    };
+    let json = serde_json::to_string(&header).map_err(std::io::Error::other)?;
+    file.write_all(format!("{STOP_EVIDENCE_HEADER}{json}\n").as_bytes())?;
+    Ok(file)
 }
 
 /// The conventional name of a terminating signal.

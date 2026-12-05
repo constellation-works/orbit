@@ -312,6 +312,7 @@
         "app/run/record/tests/reconcile.rs::reconciliation_keeps_a_rescue_candidate_for_a_host_manager_stopped_worker",
         "app/run/record/tests/reconcile.rs::reconciling_a_reaped_worker_mid_cancel_leaves_the_outcome_to_the_canceller",
         "app/run/record/tests/reconcile.rs::stopped_worker_rescue_records_failure_for_distinct_staged_content",
+        "app/run/record/tests/stop_evidence.rs::stop_evidence_is_a_host_stop_only_when_every_check_passes",
         "app/run/tests/crew_pools/activity.rs::empty_final_recovery_pool_refuses_to_draw",
         "app/run/tests/crew_pools/activity.rs::final_recovery_crew_draw_honours_the_run_allowlist",
         "app/run/tests/crew_pools/activity.rs::final_recovery_crew_is_drawn_once_and_frozen_for_the_run",

@@ -41,7 +41,7 @@ struct CandidateFingerprint {
 }
 
 /// A process alone in its own group, as a pipeline worker runs.
-fn spawn_process() -> Child {
+pub(super) fn spawn_process() -> Child {
     let mut command = Command::new("sleep");
     command
         .arg("60")
@@ -53,7 +53,7 @@ fn spawn_process() -> Child {
 }
 
 /// `run` owned by `owner`, past the startup grace that shields a new owner.
-fn mark_running(runtime: &OrbitRuntime, run: &JobRun, owner: &Child) -> JobRun {
+pub(super) fn mark_running(runtime: &OrbitRuntime, run: &JobRun, owner: &Child) -> JobRun {
     let jobs = runtime.stores().jobs();
     jobs.mark_job_run_running(
         &run.run_id,
@@ -264,6 +264,44 @@ fn reconciliation_keeps_a_rescue_candidate_for_a_host_manager_stopped_worker() {
     )) {
         return;
     }
+    // The supervisor's exit row names the systemd sender.
+    assert_host_manager_stop_keeps_its_candidate(|runtime, running| {
+        crate::app::run::record_pipeline_audit(
+            runtime,
+            WORKER_EXIT_AUDIT,
+            Some(&running.run_id),
+            Some("supervisor"),
+            AuditEventStatus::Success,
+            json!({
+                "worker_pid": running.pid,
+                "exit_status": format!("signal: {}", libc::SIGTERM),
+                "exit_code": null,
+                "signal": libc::SIGTERM,
+                "signal_name": "SIGTERM",
+                "core_dumped": false,
+                "scope": null,
+                "signal_sender": {"pid": 1, "uid": 0, "command": "systemd"},
+                "observed_at": Utc::now().to_rfc3339(),
+            }),
+            None,
+        )
+        .expect("record worker exit");
+    });
+    // [ORB-32007] A reboot that also stopped the supervisor lost that row:
+    // the worker's validated stop evidence holds the run and keeps the same
+    // candidate, and the run waits for an explicit resume.
+    assert_host_manager_stop_keeps_its_candidate(|runtime, running| {
+        super::stop_evidence::write_stop_evidence(
+            runtime,
+            running,
+            &super::stop_evidence::systemd_sigterm(running),
+        );
+    });
+}
+
+/// Reconcile a dead worker whose stop `record_stop` records, and check the
+/// run is held with its candidate kept under the rescue ref.
+fn assert_host_manager_stop_keeps_its_candidate(record_stop: impl FnOnce(&OrbitRuntime, &JobRun)) {
     let (_root, runtime) = test_runtime();
     let repo = runtime.paths().repo_root.clone();
     git(&repo, &["init", "-q", "-b", "main"]);
@@ -302,32 +340,19 @@ fn reconciliation_keeps_a_rescue_candidate_for_a_host_manager_stopped_worker() {
 
     let mut owner = spawn_process();
     let running = mark_running(&runtime, &run, &owner);
-    let pid = running.pid.expect("owner pid");
     owner.kill().expect("end owner");
     owner.wait().expect("reap owner");
-    crate::app::run::record_pipeline_audit(
-        &runtime,
-        WORKER_EXIT_AUDIT,
-        Some(&running.run_id),
-        Some("supervisor"),
-        AuditEventStatus::Success,
-        json!({
-            "worker_pid": pid,
-            "exit_status": format!("signal: {}", libc::SIGTERM),
-            "exit_code": null,
-            "signal": libc::SIGTERM,
-            "signal_name": "SIGTERM",
-            "core_dumped": false,
-            "scope": null,
-            "signal_sender": {"pid": 1, "uid": 0, "command": "systemd"},
-            "observed_at": Utc::now().to_rfc3339(),
-        }),
-        None,
-    )
-    .expect("record worker exit");
+    record_stop(&runtime, &running);
 
     let shown = crate::app::run::show_job_run(&runtime, &run.run_id).expect("show run");
     assert_eq!(shown.state, JobRunState::Held);
+    assert_eq!(
+        shown
+            .steps
+            .last()
+            .and_then(|step| step.error_code.as_deref()),
+        Some(OPERATOR_STOPPED_ERROR_CODE)
+    );
     let rescue_ref = format!("refs/orbit/rescue/{}", run.run_id);
     let message = shown
         .steps
