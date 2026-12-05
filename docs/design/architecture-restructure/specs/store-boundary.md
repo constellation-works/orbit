@@ -1,0 +1,189 @@
+---
+type: design
+summary: "Spec (proposed, not built): orbit-store's boundary/ keeps only the commit protocol; the task record's store, the execution-claim rules, the journal rows and bulk maintenance each move to a unit named for them, in an order with no cycle"
+tags: ["architecture-restructure", "orbit-store"]
+last_validated: 2026-12-05
+last_updated: 2026-12-05
+---
+
+# Spec: Splitting the store's task boundary
+
+> **Status: proposal.** Nothing here is built and no task is filed. It was written for the
+> operator on 2026-12-05 against Orbit at `84e4645141` [ORB-32340]. It extends
+> [2_design.md §7](../2_design.md#7-store), which named `boundary/` as "the one protocol
+> that writes two stores".
+
+`crates/orbit-store/src/boundary/` keeps the commit protocol and nothing else. The task
+record's store becomes `task/`, the execution-claim rules become `claim/`, the journal's
+rows and the bundle store join `repository/`, and bulk maintenance joins `migrate/task/`.
+The units import in one direction. No behaviour and no persisted byte changes.
+
+## Why This Exists
+
+`boundary/` is 72 files and 21,446 lines, close to the size of `repository/` (23,925).
+It holds five things:
+
+| What | Files in `boundary/` | Lines |
+|---|---|---|
+| The commit protocol: sections, commit, apply, recovery | `coordination/{boundary,commit,apply,journal_commit,mod}.rs` | 2,039 |
+| The journal's rows | `journal/` | 749 |
+| The task record's store, `TaskV2Store`, and its bundle store | `v2/`, `operations.rs`, `v2_bundle.rs` | 8,054 |
+| Execution-claim rules: admission, selection, handoff, landing, lifecycle, repair, owner wave, perf lane | the rest of `coordination/` | 9,464 |
+| Bulk maintenance | `import.rs`, `reindex.rs`, `restore.rs` | 1,081 |
+
+Three things follow from that.
+
+- **The name covers a tenth of the unit.** STD-02 R43 asks that a unit say what it owns.
+- **The parts import each other, and nothing checks it.**
+  - `repository/task_document.rs`, `task_history.rs` and `task_artifact.rs` hold an
+    `Arc<TaskV2Store>` and forward to it; `repository/task_reservation` holds the
+    `TaskCommitBoundary`. `boundary/` imports `repository::task_index`,
+    `task_reservation` and `friction`. So `boundary` and `repository` form a cycle
+    (STD-02 R39).
+  - Inside `boundary/`, the protocol, the claim rules and the task store each call the
+    other two ([Edges](#edges-to-cut)).
+  - `scripts/check-dependency-direction.sh` forbids `boundary` only from importing
+    `migrate`, and `scripts/check-architecture-map.py` does not read the `imports`
+    clause of an architecture row.
+- **The store decides.** Every claim rule is an inherent method of `TaskCommitBoundary`.
+  §7 says a rule moves to the app that owns the operation and the store keeps the record
+  methods (STD-02 R40).
+  [orbit-core's decisions](../../orbit-core/4_decisions.md) record the operation-named
+  store methods as a non-conformance, and
+  [the commit boundary pattern](../../../design-patterns/task_commit_boundary.md) says
+  the boundary stores a payload "without interpreting it". No document says the rules
+  belong in the store.
+
+## Target
+
+```text
+crates/orbit-store/src/
+  contract/  fs/  driver/  store.rs  file_store.rs      unchanged
+  repository/
+    task_bundle/             a task's files and registry bindings: TaskBundleStoreV2
+    task_commit_journal.rs   the journal's rows
+    task_coordination.rs     the coordination rows
+    executor_census.rs       the census rows
+    task_index/  task_reservation/  ...                 unchanged
+  boundary/                  the commit protocol: sections, commit, apply, recovery
+  claim/                     execution claims: admission, selection, handoff, landing,
+                             lifecycle, repair, owner wave, perf lane
+  task/                      the task record: TaskV2Store, with its document, history,
+                             artifact and reservation handles
+  migrate/task/              gains import, restore and reindex
+```
+
+The top-level units import only earlier ones:
+
+`contract < fs < driver < store, file_store < repository < boundary < claim < task < migrate`
+
+- **`repository/task_bundle/`** reads and writes a task's bundle files and its registry
+  binding. It names neither the boundary nor a claim.
+- **`boundary/`** serializes writers, records one decision in the journal and replays it.
+  It interprets no coordination payload.
+- **`claim/`** holds what an execution claim is and when one may change. It reaches the
+  store only through `boundary/` and `repository/`.
+- **`task/`** is the task record as a caller holds it. An ordinary task write enters the
+  boundary and asks `claim/` whether a claim forbids it.
+- **`migrate/task/`** holds the import, restore and reindex that only it calls today.
+
+The crate's public names do not change: `TaskV2Store`, `TaskCommitBoundary`,
+`TaskCoordination`, `AdmissionCall` and `admission_refusal` stay at the crate root.
+
+## Edges to cut
+
+These are the calls that run against the order. Each has to go before the gate can hold
+that order.
+
+| Edge today | What | Cut by |
+|---|---|---|
+| protocol to task store | `next_sequence`, `tags_changed_event`, `pending_done_resolves`, `make_creation_grant` (`commit.rs`) | moving the four helpers to `repository/task_bundle/`; they build bundle events |
+| claim rules to task store | `task_from_bundle`, `task_history_from_events`, `task_comment_from_row`, the two artifact-path helpers, `TaskIndexSelector`, `desktop::active_claim_reason` | moving the conversions to `repository/task_bundle/`; `active_claim_reason` moves to `claim/` |
+| bundle store to protocol | `lock_timeout_hook::applied` (`v2_bundle.rs`) | the hook moves down with the bundle store |
+| protocol to claim rules | `TaskCommitIntent` embeds `lifecycle::EvidenceIntent`; `commit.rs` calls `refuse_unscoped_claim_write` and `record_task_lease_overlaps` | the intent's type moves to `boundary/`, since the journal persists it; the two calls go through a port that `boundary/` declares and `claim/` supplies (STD-02 R42) |
+| claim rules to the protocol's private state | 116 uses of four private fields of `TaskCommitBoundary`, plus `Section`, `commit_locked_effects`, `recover_if_pending`, `flush_deferred_apply` and the row helpers | [slice 6](#slices) |
+| `repository` to `boundary` | the three forwarding repositories and `TaskReservationRepository` | they move to `task/`; the reservation's SQL files stay in `repository/task_reservation/` |
+
+The task store calling the protocol and the claim rules is with the order and stays:
+`enter_ordinary`, `recover_if_pending`, `guard_ordinary_footprint`,
+`refuse_unscoped_claim_write`, `protecting_claim_for_task`,
+`record_task_lease_overlaps` and `inspect_task_execution_claims`.
+
+## Slices
+
+Slices 1 to 5 are moves: whole items and whole `impl` blocks, no body change, visibility
+widened to `pub(crate)` only where the move needs it. Tests move with the code they
+test. Each slice adds the gate rule its units can already meet and updates
+`docs/architecture/orbit-store.md`, `crates/orbit-store/AGENTS.md` and the pattern page.
+
+| # | Slice | Kind | What | About |
+|---|---|---|---|---|
+| 1 | Bulk maintenance | move | `import.rs`, `restore.rs`, `reindex.rs` and three helpers of `boundary/mod.rs` to `migrate/task/` | 1,100 lines |
+| 2 | Journal rows | move | `journal/` to three `repository/` files | 750 |
+| 3 | Bundle store | move | `v2_bundle.rs` and the bundle helpers of `v2/` to `repository/task_bundle/` | 1,300 |
+| 4 | Task store | move | `v2/`, `operations.rs`, the three forwarding repositories and `TaskReservationRepository` to `task/` | 7,400 |
+| 5 | Claim rules | move | the rest of `coordination/` to `claim/`; the protocol's five files become `boundary/` | 9,500 |
+| 6 | Claims as their own type | change | the rules stop being methods of `TaskCommitBoundary`; the boundary's sections, row access and commit become its API; the two guards go through the port | not sized |
+
+Slice 1 uses nothing from the protocol or the task store, so it can go first and alone.
+Slices 2 and 3 put what the protocol needs below it. Slice 4 depends on 3. Slice 5 gives
+the units their names; after it the protocol still calls two claim methods and the claim
+rules still read the protocol's fields, which slice 6 ends.
+
+The slices touch the gate script and the architecture page, so they run one at a time.
+
+## What this does not do
+
+- **The rules stay in the store.** After slice 6 the claim rules are one unit with one
+  way in, which is what moving them needs. Moving each family to the `orbit-core` unit
+  that owns its operation is a programme of its own. The mechanism exists: `orbit-core`
+  already passes rules into the boundary in four places (`AdmissionCall`'s three
+  closures, the guard of `mutate_execution_claim_guarded`, `with_admission`, and
+  `validation_hold`).
+- **`TaskV2Store` keeps its 65-method facade.** `operations.rs` forwards 29 of them to
+  the boundary. Callers would reach claims through the claim unit instead; that is not
+  planned here.
+- **The journal rows stay methods of `Store`.** `repository/` reaches a record through
+  `Snapshot` and `Tx` elsewhere; these open their own transactions.
+- **Files past 800 lines** stay as they are (`v2/updates.rs`, `v2/listing.rs`,
+  `v2/index.rs`, `v2_bundle.rs`, `coordination/landing.rs`; STD-02 R18).
+
+## Checks before a slice is filed
+
+Each is an assumption this spec makes and did not verify.
+
+- **Function bodies were not read.** The mapping comes from module headers, sizes,
+  import lines and two read-only surveys of entry points and callers. "Decides" rests
+  on sampled lines of each rule file.
+- **`TaskReservationRepository` can leave its SQL behind.** It holds the boundary and
+  calls `enter_ordinary` and `frozen_claim_conflicts`; the protocol imports
+  `task_reservation::notices` and `reserve_files_in_tx`. Whether `mod.rs` (329 lines)
+  splits cleanly along that line was not checked.
+- **The conversions have no upward call of their own.** `task_from_bundle` and the
+  others are assumed to need only contract and driver types.
+- **The port is enough for the two guards.** `refuse_unscoped_claim_write` and
+  `record_task_lease_overlaps` are called by the commit and by ordinary writes. That
+  the commit can take them as a supplied check was not tried.
+- **Slice 5 widens four fields.** `store`, `registry`, `bundle_store` and
+  `workspace_id` of `TaskCommitBoundary` become `pub(crate)` until slice 6.
+- **Lock order and replay are untouched by a move.** The protocol takes the host lock
+  before the partition lock and replays from the journal. No slice changes a body, but
+  nothing was compiled or run.
+
+## Choices for the operator
+
+1. **The names.** `claim/` and `task/`, or keep `coordination/` for the rules.
+   Recommended: `claim/`, because the pattern page uses "coordination" for the rows
+   and the protocol.
+2. **Whether slice 5 waits for slice 6.** Slice 5 alone names the unit but widens four
+   fields. Recommended: file them together and land them in order.
+3. **Whether the rules move to `orbit-core` afterwards.** The alternative is a recorded
+   deviation from STD-02 R40 saying the claim rules stay in the store, with the reason.
+   Recommended: decide after slice 6, when the size of each family's way in is known.
+
+## Task References
+
+- [ORB-32340] — the advisor record in which the operator asked for this design
+- [ORB-28382] — named the task commit boundary as one module
+- [ORB-28542] — routed the three coordination entry points through the boundary
+- [ORB-32760] — deletes `compose/`, which builds the boundary and the task store
