@@ -1,0 +1,353 @@
+---
+title: Process Inventory — Design
+owner: claude
+created_date: 2026-12-05
+updated_date: 2026-12-05
+last_validated: 2026-12-05
+status: Draft
+feature: process-inventory
+doc_role: design
+type: design
+summary: "Proposed inventory of live Orbit processes and their listeners: the process list is read from the existing generation participant registry, and one new host-store table records the listeners each participant holds"
+tags: [process-inventory, host-registry, process-supervision]
+paths: ["crates/orbit-common/src/fs/generation/registry.rs", "crates/orbit-common/src/process/identity.rs", "crates/orbit-store/src/driver/sqlite/host/schema/**", "crates/orbit-web/src/serve.rs", "crates/orbit-web/src/ssh_tunnel.rs", "crates/orbit-mcp/src/listener.rs", "crates/orbit-runtime/src/host/plugin/broker/mod.rs"]
+related_features: [process-inventory, state-compatibility, host-registry, process-supervision, remote-access, policy-sandbox]
+related_artifacts: [ORB-32340, ORB-10594, ORB-10496]
+---
+
+# Process Inventory — Design
+
+This doc proposes the mechanism. Nothing in it is built. §1 records what exists today,
+read at `agent-main` `172e01101c` on 2026-12-05. §2 compares two ways to build the
+inventory and recommends one. §3 to §9 describe the recommended one. §10 lists the
+limits. It leaves out a scan for ports that Orbit did not open itself and any use of the
+inventory to stop a process, both of which are named in §10.
+
+## 1. What exists today
+
+**The generation participant registry.** Orbit already keeps a list of its live
+processes, for upgrade admission. Each process that can write under an authority root
+writes a record in `.generation-participants/` and holds an exclusive lock on that file
+for its lifetime
+([`fs/generation/registry.rs`](../../../crates/orbit-common/src/fs/generation/registry.rs)).
+
+- A record holds the pid, a role (`command`, `mcp serve`, `mcp listen`, `dashboard`,
+  `drain`, `clock tick`), the start of the running image, the access mode, the SHA-256
+  of the executable and its compatibility identity. The file name is `<pid>-<nonce>`,
+  new for each registration.
+- The lock is the liveness. A record whose lock can be taken belongs to a process that
+  has exited, and the registry removes it at the next registration.
+- The CLI sets the role per command: `orbit mcp listen` and `orbit web serve` register
+  as `mcp listen` and `dashboard`, and a pipeline worker registers as `drain`
+  ([`operation/registry.rs`](../../../crates/orbit-cli/src/command/operation/registry.rs)).
+- Coverage is conditional. A process that cannot write under the root, such as a
+  sandboxed child or one on a read-only mount, registers nothing.
+- The records are advisory by their own contract: they name blockers for an update and
+  let a newer binary ask a live process to yield.
+- Nothing reads the list except update admission and its refusal messages. The record
+  has no listener, no workspace, no run and no display version; the digest is not one.
+
+**Process identity.** `job_runs` carries `pid` and `pid_start_time`. The token in
+`pid_start_time` is written by
+[`process/identity.rs`](../../../crates/orbit-common/src/process/identity.rs)
+(`ps-lstart-utc-v2:pidns=<inode>:<lstart>`): the kernel's start time for the pid plus
+the PID namespace the writer stood in [ORB-10594]. This is the form
+[STD-03@2](../../standards/STD-03-concurrency-and-process-safety/STD-03.md) §R14
+requires of a persisted reference to a process. `probe_process_liveness` judges a
+recorded pid against its token [ORB-10496], and its answers are wider than their names:
+
+- *alive* covers an identity match, and also a visible pid with no token, with a legacy
+  token, or whose identity probe could not run. It means "not shown dead", not
+  "verified".
+- *exited* covers an absent pid and a visible pid whose token differs.
+- *unknown* is a token written in another PID namespace, or a host that cannot probe.
+  A token with no namespace recorded is probed as if it were local.
+
+**Other pid records.** None of these describes a live server.
+
+- `worker_process_binding` in the authority store is keyed by `(pid, identity)` and
+  binds a worker process to its run.
+- `agent_executions` holds the identity a run dispatched with (crew, effort), not a pid.
+- `audit_events` records the pid of the process that ran each call, and a brokered call
+  adds the `peer_pid` of the agent that asked.
+
+**Listeners.** Orbit opens a listener on at least these paths. The list is what a source
+read found, not a proof that there is no other.
+
+| Listener | Kind | Opened in | Held by |
+|---|---|---|---|
+| Dashboard HTTP | TCP, loopback only | `crates/orbit-web/src/serve.rs` | the dashboard process |
+| Dashboard private forwarding | Unix socket, owner only; operator dashboards only | `crates/orbit-web/src/forward_socket.rs` | the dashboard process |
+| Lease intake | Unix socket; only when an intake peer user is configured | `crates/orbit-web/src/lease/intake/socket.rs` | the dashboard process |
+| MCP over TCP | TCP | `crates/orbit-mcp/src/listener.rs` | the `mcp listen` process |
+| Plugin broker, one per run | Unix socket | `crates/orbit-runtime/src/host/plugin/broker/mod.rs` | threads in the process that runs the activity |
+| Tunnel to a registered host | TCP, loopback | `crates/orbit-web/src/ssh_tunnel.rs` | an `ssh` child of the dashboard, or of `orbit web connect` |
+| Client side of a private forward | Unix socket in a private directory, one per forwarded connection | `crates/orbit-web/src/forward_socket.rs` | an `ssh` child of the dashboard |
+
+Some of this is already known in memory: the dashboard keeps its bound TCP address and
+serves its private socket path through the host API. What is missing is one durable
+place that lists every listener on the machine.
+
+**Health checks.** `orbit doctor` has `job-runs` (orphaned runs with no live worker),
+`stale-locks` and `clock-unit` (the installed timer). `stale-locks` tests only whether
+the recorded holder's pid is present; it does not compare a start identity. No check
+lists servers or listeners.
+
+**Not found.** Two lexical searches of the Orbit task store and the friction store
+returned no earlier task, friction or design for a process or port inventory.
+
+## 2. Two ways to build it
+
+| | A. Read the participant registry, add an endpoint table | B. A second registry: process rows with pid and identity token |
+|---|---|---|
+| Process list | Exists. Needs a public read function | New table, new registration in every process |
+| Liveness | The record lock, released by the kernel when the process ends | A token probe on every read |
+| Reused pid | Cannot mislead: the lock belongs to an open file, not to a pid | Caught on an identity match. Linux start times have one-second resolution |
+| Host that cannot probe | Works wherever the file lock works | Every row is unresolved (§10) |
+| Sandboxed child | Registers nothing, so it is unlisted | Its spawner would write the row |
+| Stale rows | The registry removes them at each registration | Readers must reap |
+| New writes | Endpoint rows only | Process rows and endpoint rows |
+| Cost | A read-only dependency on upgrade-admission state | A second truth about which processes are alive |
+
+**Recommendation: A.** The process half of the request is already built and is kept
+honest by the kernel. A second registry would have to be reconciled with the first
+whenever they disagree. The identity token keeps two jobs under A: the `job_runs` join
+and a listener held by a child process that is not an Orbit participant (§3).
+
+The first revision of this proposal recommended B. It had missed the participant
+registry. The choice is still open decision 4 in the
+[overview](./1_overview.md#4-open-decisions-for-the-operator).
+
+## 3. Records
+
+**Processes: nothing new is stored.** A public read function over the participant
+registry returns each live record with its registration name and the authority root it
+sits in. It reads without collecting, so removal of abandoned records stays with the
+generation code. The participant record is not changed.
+
+**Endpoints: one table** in the host store (`~/.orbit/orbit.db`), added by an appended
+migration (STD-03 §R23). A port belongs to the machine, not to a workspace.
+
+```sql
+CREATE TABLE process_endpoints (
+    kind            TEXT NOT NULL,   -- tcp | unix
+    address         TEXT NOT NULL,   -- "127.0.0.1:7878" or a socket path
+    purpose         TEXT NOT NULL,   -- dashboard | forward | lease-intake | mcp | broker | tunnel
+    registration    TEXT NOT NULL,   -- the owner's participant record name, "<pid>-<nonce>"
+    authority_root  TEXT NOT NULL,   -- where that record lives
+    run_id          TEXT,            -- the run a broker socket serves
+    holder_pid      INTEGER,         -- set only when a child process holds the listener
+    holder_start    TEXT,            -- that child's identity token; NULL when none was readable
+    bound_at        TEXT NOT NULL,
+    PRIMARY KEY (kind, address)
+);
+```
+
+- **The owner is a registration, not a pid.** The registration name is new for every
+  process image, so a row cannot be mistaken for one written by an earlier process with
+  the same pid, or by the same pid before a re-exec.
+- **Endpoints are not written into the participant record.** They change while a
+  process runs, and rewriting a lock-held file in place risks a torn read that would
+  hide a participant from an update.
+- **`job_runs` stays canonical for runs.** A broker socket's row points at its run with
+  `run_id` and at the process serving it with `registration`. The run worker is not
+  copied into a process table, and the broker gets no pid of its own.
+- **`holder_pid` is for listeners a child holds.** An `ssh` tunnel child is not an Orbit
+  participant and can outlive its spawner. Its pid and token are recorded as STD-03
+  §R14 requires. When no token can be read at spawn, `holder_start` stays NULL and the
+  holder is shown as unresolved for its whole life (§6).
+- **One row per address.** `(kind, address)` holds the latest claim.
+- **No command line and no secret.**
+
+## 4. Lifecycle
+
+The table is a cache of operating-system state. No background writer keeps it current.
+It is written when a listener opens or closes and checked on every read.
+
+1. **Record after the bind succeeds.** The bind is the truth; the row follows it. A
+   failed bind writes nothing.
+2. **A successful bind replaces the earlier row for that address,** whoever wrote it and
+   whether or not that owner is still alive. A live earlier owner is not a conflict: it
+   may have closed the listener and kept running, and a Unix socket path can be rebound
+   while the old listener still exists on the unlinked file. The table never reports a
+   conflict on its own. When a bind fails because the address is in use, the row may be
+   shown as a hint about who last claimed it.
+3. **Retire on close.** The owner deletes the row when it closes the listener: when a
+   run's broker is dropped, when a tunnel is shut down, before a dashboard handover.
+   This is independent of the process exiting.
+4. **Every delete is conditional on the registration that wrote the row.** A late
+   cleanup from an old owner, or a reader acting on a stale view, cannot remove a
+   replacement's row.
+5. **Re-exec.** The dashboard's handover closes its listener, removes the lease socket
+   and stops its tunnel children before it execs the new image. The new image records
+   its own binds, which replace by address. A row the old image failed to retire is
+   keyed to the old registration and is removed once that registration is gone.
+6. **Reap on read.** A reader deletes a row when its owner's registration is gone and no
+   recorded holder is still verified (§6). A row the reader cannot judge is kept.
+7. **Recording never affects the service.** The write is best-effort with a bounded
+   wait. A process that has bound its listener keeps serving when the host store is
+   busy, read-only or absent, logs a warning and stays unlisted.
+
+**No heartbeat.** The kernel releases a record lock when its process ends, so liveness
+needs no periodic write. A heartbeat would add one to a shared store and buy only two
+things: noticing a process that is alive but hung, and serving a reader on another
+machine. Neither is a recorded need.
+
+## 5. Owners
+
+| Listener | Owner registration | Extra fields |
+|---|---|---|
+| Dashboard HTTP, private forwarding socket, lease intake socket | the `dashboard` participant | — |
+| MCP over TCP | the `mcp listen` participant | — |
+| Plugin broker socket | the participant whose threads serve it | `run_id` |
+| Tunnel to a registered host | the `dashboard` participant, or the `orbit web connect` command | `holder_pid`, `holder_start` of the `ssh` child |
+
+- **Per-connection listeners are left out.** The client side of a private forward lives
+  for one forwarded connection in a private directory. Recording it would add a write
+  per connection for a listener no other user can reach.
+- **A process with no registration records no endpoint.** It has no owner to name. Its
+  listeners are unlisted, and the read surfaces say the view may be incomplete (§7).
+- **Stdio MCP servers, commands and clock ticks appear in the process list** because
+  they are participants. They hold no listener.
+
+## 6. Status: claims and observations
+
+Every field a process wrote about itself is a claim. What the reader's host can check is
+an observation. The read surfaces keep the two apart, in text and in JSON.
+
+| Subject | Claimed | Observed |
+|---|---|---|
+| Participant | pid, role, image start, digest | `live`: the record's lock is held |
+| Endpoint | address, purpose, owner, run | owner `live`, `gone`, or `unreadable` when the reader cannot open that authority root |
+| Child holder, `job_runs` owner | pid, identity token | `matched`, `unresolved`, `inconclusive` or `gone` |
+
+The identity statuses are stricter than `probe_process_liveness`:
+
+- **`matched`** only when a start identity was read for the pid now and equals the
+  stored token. This is the only status shown as verified.
+- **`unresolved`** when the pid is visible but the identity could not be compared: no
+  token, a legacy token, or a probe that could not run. `probe_process_liveness` calls
+  this alive; the inventory does not.
+- **`inconclusive`** when the token was written in another PID namespace or the host
+  cannot probe. The row is kept (STD-03 §R14: unknown is never proof of death).
+- **`gone`** when the pid is absent, or a start identity was read and differs.
+
+A read needs the probe's parts (`probe_process_start_identity` and the token
+comparison), or a new four-way function beside the existing one.
+
+What an observation does not prove:
+
+- A held lock proves that a process holding the record is alive. It does not prove the
+  pid, role or digest written inside the record.
+- `matched` proves the pid is the process that was recorded. It does not prove that the
+  process holds the listener.
+- No status proves that an address is listening. The first version does not connect to
+  a listener to check.
+
+## 7. Read surfaces
+
+- **`orbit ps`.** Long-lived participants on this host by default (`--all` adds commands
+  and clock ticks): role, pid, image start, whether the image is the one answering,
+  and endpoints. A `drain` participant is joined to its `job_runs` row by pid when that
+  row's identity is `matched`. Each endpoint shows its owner status, and a child holder
+  shows its identity status. An endpoint whose owner is gone while its holder is still
+  `matched` is shown as an orphaned holder and kept.
+- **Degraded output is explicit.** The result carries `complete: false` and the reasons
+  when an authority root or the endpoint table cannot be read, or when the reader is in
+  a sandbox. A partial list is never presented as the whole.
+- **`--json`** returns the same rows, with `claimed` and `observed` as separate objects.
+- **`orbit doctor` check `processes`.** It reports the present state only: `warning`
+  when a long-lived participant runs another image than the one answering, when an
+  endpoint has an orphaned or unresolved holder, or when the view is incomplete;
+  otherwise `ok` with the counts. The table keeps no history, and another reader may
+  reap first, so the check does not report what changed since an earlier run.
+- **Dashboard.** The same rows under Observe, beside the Fleet view, for this host. A
+  registered host's rows come through the existing host forward, which runs the read on
+  that host.
+
+Image skew is judged by digest: the participant record carries the executable's SHA-256,
+and the reader compares it with its own. A display version would need a new field in the
+participant record and waits for a need (open decision 1). The name and placement of the
+command are open decision 6.
+
+## 8. Rules
+
+- **A row is a claim, never authority.** Nothing grants, denies, routes or stops on the
+  inventory. Any process that can write the host store or an authority root can write a
+  row or a record, so both are self-reported state under
+  [STD-05@1](../../standards/STD-05-security-boundaries/STD-05.md) §R1 and §R2.
+- **Nothing is signalled from a row.** A command that stops a process re-verifies the
+  identity itself and goes through the owner's existing stop path (run cancellation,
+  the supervisor). The inventory can say what to look at; it never names a kill target.
+- **Claims and observations stay distinguishable** in every output (§6).
+- **The inventory reads the participant registry and never writes it.** It does not
+  collect records, and it adds no field to them.
+- **Listing a listener does not make it safe.** The loopback rules for each listener
+  stay where they are (STD-05 §R16 to §R19).
+- **Rows hold no secret.** No token, no environment, no command line.
+
+## 9. Slices
+
+Each slice is usable alone, and each is a task to file only after the open decisions
+settle.
+
+| Slice | Contents | What it shows |
+|---|---|---|
+| 1 | The public read function over participant records; `orbit ps` listing processes | Whether the existing list answers the need with no new table |
+| 2 | The endpoint table; the dashboard server records its listeners | Whether record, replace, retire and reap hold across a crash, a `kill -9`, a reboot and a handover |
+| 3 | MCP TCP, broker sockets, tunnel children with their holder identity | Every recorded listener on one screen |
+| 4 | The `job_runs` join; the `processes` doctor check | One answer for servers and runs; image skew after an update |
+| 5 | The dashboard view, local and through the host forward | The same answer for a registered host |
+
+## 10. Concerns & Honest Limitations
+
+- **Nothing is validated.** No part of this is built, and no number in it is measured.
+  §1 was read from source and runbooks, not from a running host.
+- **The motivating failure is not on record.** The proposal starts from a request for
+  the table [ORB-32340]. If the need turns out to be one question, such as which
+  dashboard ports are open, a doctor check over the known listeners may answer it with
+  no table at all.
+- **The registry was built for upgrade admission.** Under A the inventory depends on
+  state another feature owns. A change to how participants register changes the
+  inventory's coverage.
+- **Coverage is conditional.** A process that cannot write under its authority root is
+  not a participant, so it and its listeners are unlisted. Which processes that is in
+  practice was not traced.
+- **Which authority roots a host-wide read must visit was not traced.** The registry is
+  kept per authority root. How a reader finds every root on a machine is open.
+- **The record lock across a re-exec was not traced.** §4 holds whether the new image
+  keeps the old registration or takes a new one, because binds replace by address.
+- **A forked child can keep a lock.** A file lock belongs to the open file, so a child
+  that inherited the descriptor would keep a record live after its parent died. Whether
+  any Orbit process forks without exec while registered was not checked.
+- **Lock visibility from a sandbox is assumed, not tested.** A file lock does not
+  depend on the PID namespace, so a sandboxed reader that can open the records should
+  see liveness correctly. The pids it prints still mean nothing inside its namespace.
+- **Stale between reads.** An endpoint row whose owner died stays until the next read.
+  Nothing is wrong in the meantime only because nothing trusts a row unchecked.
+- **Missing rows.** An owner that crashes takes its own sockets with it, so that case
+  leaves a row with no listener, which is reaped. A listener with no row comes from a
+  failed registration, a failed endpoint write, or a child that survives its spawner
+  with no token recorded.
+- **The identity probe has limits.** Linux start times have one-second resolution, so a
+  pid reused within the same second would match. Other Unix hosts may run a bounded
+  `ps` for each probe. A non-Unix host cannot probe, so every child holder and
+  `job_runs` owner there is `inconclusive` and is never reaped by identity. Native
+  Windows is compile-checked only today.
+- **Only recorded listeners appear.** A port opened by an agent's own child process,
+  such as a dev server in a worktree, is invisible. Showing those needs an OS scan
+  (`lsof`, `/proc/net`), which is best-effort, platform-specific and a different
+  feature.
+- **A forged row is possible.** A local process that can write `orbit.db` can insert a
+  row for any address. §8 keeps that harmless by granting nothing from the table, and
+  that rule has to survive every later consumer.
+- **One more writer on the host store.** Each bind and close is one short transaction.
+  The contention this adds beside the run and audit writers is not measured.
+
+## Task References
+
+- [ORB-32340] — the advisor record in which the operator asked for this proposal
+- [ORB-10594] — added the PID namespace to the process identity token
+- [ORB-10496] — added liveness judged against the identity token captured with a pid
+
+> Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

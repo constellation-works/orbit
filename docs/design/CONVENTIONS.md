@@ -282,6 +282,7 @@ Retired features are removed from this table along with their folder.
 | Orbit Search | [docs/design/orbit-search/](./orbit-search/) | codex |
 | Path Leases | [docs/design/path-leases/](./path-leases/) | claude |
 | Policy & Sandboxing | [docs/design/policy-sandbox/](./policy-sandbox/) | claude |
+| Process Inventory | [docs/design/process-inventory/](./process-inventory/) | claude |
 | Process Supervision | [docs/design/process-supervision/](./process-supervision/) | claude |
 | Project Learnings (archived) | [docs/design/_archived/project-learnings/](./_archived/project-learnings/) | claude |
 | Remote Access | [docs/design/remote-access/](./remote-access/) | codex |
