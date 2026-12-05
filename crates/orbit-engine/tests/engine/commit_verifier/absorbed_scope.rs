@@ -19,6 +19,8 @@ use super::{
 
 const COVERING_TASK: &str = "T2";
 
+const GONE_PATH: &str = "gone.txt";
+
 const REPAIR_PATH: &str = "repair.txt";
 
 const REPAIR_BODY: &str = "landed repair\n";
@@ -462,4 +464,104 @@ pub(super) fn mixed_declared_scope_is_not_extended() {
         "covering commit did not change the task's declared scope",
     );
     assert_eq!(context_files(&host), vec!["file:README.md".to_string()]);
+}
+
+/// `gone.txt` is tracked on the base. The candidate deletes it; the marked
+/// covering commit deletes it too (plus an unrelated `extra.txt`), then an
+/// unrelated commit advances HEAD.
+fn deletion_repo() -> RepairRepo {
+    let temp = tempfile::tempdir().expect("create tempdir");
+    let repo = temp.path();
+    init_git_repo(repo);
+    commit_file(repo, GONE_PATH, "to delete\n", "add the doomed file");
+    let branch = git_output(repo, &["rev-parse", "--abbrev-ref", "HEAD"]);
+    git_output(repo, &["checkout", "-q", "-b", "candidate"]);
+    git_output(repo, &["rm", "-q", "--", GONE_PATH]);
+    git_output(repo, &["commit", "-q", "-m", "candidate deletion"]);
+    let candidate = git_head(repo);
+    git_output(repo, &["checkout", "-q", &branch]);
+    git_output(repo, &["rm", "-q", "--", GONE_PATH]);
+    std::fs::write(repo.join("extra.txt"), "covering only\n").unwrap();
+    git_output(repo, &["add", "--", "extra.txt"]);
+    git_output(
+        repo,
+        &[
+            "commit",
+            "-q",
+            "-m",
+            &format!("land the deletion [{COVERING_TASK}]"),
+        ],
+    );
+    let covering = git_head(repo);
+    commit_file(repo, "notes.txt", "later\n", "unrelated follow-up");
+    let head = git_head(repo);
+    RepairRepo {
+        temp,
+        head,
+        covering,
+        candidate,
+    }
+}
+
+pub(super) fn absorbed_regular_file_deletion_lands_and_records_its_file() {
+    let repair = deletion_repo();
+    let task = empty_task();
+    let mut host = VerifierHost::new(repair.path(), task.clone());
+    remember_resume(&host, &repair.head, &repair.candidate, "already_on_base");
+    attach(&host, repair.path(), &task, &repair.head, &repair.covering);
+
+    bind_claim(&mut host);
+    let claimed = run(&host, repair.path(), &repair.head).expect("claim leaf verifies deletion");
+    assert_eq!(claimed["decision"], "verified_already_landed");
+    assert!(context_files(&host).is_empty());
+
+    host.worker = None;
+    let owner = run(&host, repair.path(), &repair.head).expect("owner records the deleted file");
+    assert_eq!(owner["decision"], "verified_already_landed");
+    assert_eq!(owner["committed"], false);
+    assert_eq!(context_files(&host), vec![format!("file:{GONE_PATH}")]);
+
+    let recheck = run(&host, repair.path(), &repair.head).expect("recheck after widening");
+    assert_eq!(recheck["decision"], "verified_already_landed");
+    assert_eq!(context_files(&host), vec![format!("file:{GONE_PATH}")]);
+}
+
+pub(super) fn absent_anchor_without_deletion_evidence_stays_refused() {
+    // The covering commit deleted `gone.txt`; the task names a file nothing
+    // ever tracked, and a file the covering commit added then a later commit
+    // moved away.
+    let repair = deletion_repo();
+    let repo = repair.path();
+    commit_file(repo, "moved-from.txt", "body\n", "add file after landing");
+    git_output(repo, &["mv", "moved-from.txt", "moved-to.txt"]);
+    git_output(repo, &["commit", "-q", "-m", "move it"]);
+    let head = git_head(repo);
+    for anchor in ["never-tracked.txt", "moved-from.txt"] {
+        let mut task = empty_task();
+        task.context_files = vec![format!("file:{anchor}")];
+        let host = VerifierHost::new(repo, task.clone());
+        attach(&host, repo, &task, &head, &repair.covering);
+        expect_refused(run(&host, repo, &head), "scope anchor is unavailable");
+        assert_eq!(context_files(&host), vec![format!("file:{anchor}")]);
+    }
+}
+
+pub(super) fn deleted_anchor_outside_workspace_stays_refused() {
+    let repair = deletion_repo();
+    let repo = repair.path();
+    for selector in ["file:../gone.txt", "file:../../gone.txt"] {
+        let mut task = empty_task();
+        task.context_files = vec![selector.to_string()];
+        let host = VerifierHost::new(repo, task.clone());
+        attach(&host, repo, &task, &repair.head, &repair.covering);
+        let message = run(&host, repo, &repair.head)
+            .expect_err("a non-contained anchor must stay refused")
+            .to_string();
+        assert!(
+            message.contains("scope anchor is unavailable")
+                || message.contains("outside the tested workspace")
+                || message.contains("invalid"),
+            "unexpected refusal for {selector}: {message}"
+        );
+    }
 }

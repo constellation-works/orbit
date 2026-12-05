@@ -47,6 +47,18 @@ pub mod already {
                     "mixed declared scope is not extended",
                     scope::mixed_declared_scope_is_not_extended,
                 ),
+                (
+                    "absorbed regular-file deletion lands and records its file",
+                    scope::absorbed_regular_file_deletion_lands_and_records_its_file,
+                ),
+                (
+                    "absent anchor without deletion evidence stays refused",
+                    scope::absent_anchor_without_deletion_evidence_stays_refused,
+                ),
+                (
+                    "deleted anchor outside workspace stays refused",
+                    scope::deleted_anchor_outside_workspace_stays_refused,
+                ),
             ]);
         });
     }

@@ -503,17 +503,24 @@ fn verify_covering_scope(
     let canonical_workspace = workspace
         .canonicalize()
         .map_err(|_| AlreadyLanded::refused("workspace is unavailable"))?;
+    // An anchor absent from the filesystem is held until the covering
+    // commit's own diff is read: a regular file that commit deleted is
+    // legitimately absent.
+    let mut absent_anchors = Vec::new();
     for selector in &task.context_files {
         let anchor =
             anchor_path(selector).map_err(|error| AlreadyLanded::refused(error.to_string()))?;
-        let resolved = canonical_workspace
-            .join(&anchor)
-            .canonicalize()
-            .map_err(|error| unavailable_anchor_refused(selector, &anchor, error))?;
-        if !resolved.starts_with(&canonical_workspace) {
-            return Err(AlreadyLanded::refused(
-                "scope anchor is outside the tested workspace",
-            ));
+        match canonical_workspace.join(&anchor).canonicalize() {
+            Ok(resolved) if resolved.starts_with(&canonical_workspace) => {}
+            Ok(_) => {
+                return Err(AlreadyLanded::refused(
+                    "scope anchor is outside the tested workspace",
+                ));
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                absent_anchors.push((selector, anchor, error));
+            }
+            Err(error) => return Err(unavailable_anchor_refused(selector, &anchor, error)),
         }
     }
     if task.context_files.is_empty() {
@@ -564,6 +571,19 @@ fn verify_covering_scope(
     {
         return Err(covering_path_refused(path, "Git path is not UTF-8"));
     }
+    for (selector, anchor, error) in absent_anchors {
+        if !deleted_by_covering(
+            process_env,
+            workspace,
+            &canonical_workspace,
+            &anchor,
+            covering,
+            head,
+            &delivered.paths,
+        )? {
+            return Err(unavailable_anchor_refused(selector, &anchor, error));
+        }
+    }
     let in_scope = |path: &str| {
         task.context_files
             .iter()
@@ -610,6 +630,86 @@ fn verify_covering_scope(
         }
     }
     Ok(())
+}
+
+/// Whether an anchor missing from the workspace is a regular file the
+/// covering commit deleted and neither the covering tree nor `head` has.
+///
+/// The anchor must be a relative, lexically contained path whose nearest
+/// existing ancestor resolves inside the workspace, and it must be named
+/// exactly by the covering commit's own delivered paths. A moved file, a
+/// directory or an anchor the covering commit never touched is not evidence.
+/// A path the covering commit renamed away is a move, which stays refused.
+fn deleted_by_covering(
+    process_env: &orbit_common::Env,
+    workspace: &Path,
+    canonical_workspace: &Path,
+    anchor: &Path,
+    covering: &str,
+    head: &str,
+    delivered: &[String],
+) -> Result<bool, OrbitError> {
+    let contained = anchor.is_relative()
+        && anchor
+            .components()
+            .all(|part| matches!(part, std::path::Component::Normal(_)));
+    let Some(path) = anchor.to_str().filter(|_| contained) else {
+        return Ok(false);
+    };
+    if !delivered.iter().any(|delivered| delivered == path) {
+        return Ok(false);
+    }
+    let existing_ancestor = canonical_workspace
+        .join(anchor)
+        .ancestors()
+        .skip(1)
+        .find_map(|ancestor| ancestor.canonicalize().ok());
+    if !existing_ancestor.is_some_and(|ancestor| ancestor.starts_with(canonical_workspace)) {
+        return Ok(false);
+    }
+    // Delete-and-add is how Git reports a move once renames are off, so a
+    // rename source is a move, not a deletion.
+    let renames = git::git_output_exact_paths(
+        process_env,
+        workspace,
+        &[
+            "--no-replace-objects",
+            "diff-tree",
+            "--root",
+            "--no-commit-id",
+            "--name-status",
+            "--find-renames",
+            "--diff-filter=R",
+            "--no-relative",
+            "--ignore-submodules=none",
+            "-r",
+            "--first-parent",
+            "-m",
+            "-z",
+            covering,
+        ],
+    )?;
+    if renames.paths.iter().any(|entry| entry == path) || !renames.unrepresentable.is_empty() {
+        return Ok(false);
+    }
+    for revision in [covering, head] {
+        let entry = git::git_output(
+            process_env,
+            workspace,
+            &[
+                "--no-replace-objects",
+                "--literal-pathspecs",
+                "ls-tree",
+                revision,
+                "--",
+                path,
+            ],
+        )?;
+        if !entry.trim().is_empty() {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 fn covering_path_refused(path: &str, reason: impl std::fmt::Display) -> OrbitError {
