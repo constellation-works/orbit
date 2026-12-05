@@ -1,4 +1,5 @@
 //! Task references corroborate the authenticated publication, independent of order.
+
 use orbit_core::app::task;
 use orbit_types::task::ExternalRef;
 
@@ -149,10 +150,12 @@ crate::scenario_table!(
     historical_pr_inspect_association,
     historical_refs_preserve_inspect_identity
 );
+
 crate::scenario_table!(
     historical_pr_submit_association,
     historical_refs_preserve_submit_identity
 );
+
 crate::scenario_table!(
     invalid_pr_association,
     missing_or_conflicting_associations_refuse_before_reservation

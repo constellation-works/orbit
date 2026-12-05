@@ -97,6 +97,7 @@ impl TaskPrForge for Forge {
             .map(|p| p.blockers.pull.clone())
             .collect())
     }
+
     fn handoff_landing_pull_request(
         &self,
         _: &Path,
@@ -104,9 +105,11 @@ impl TaskPrForge for Forge {
     ) -> Result<Option<HandoffLandingPullRequest>, OrbitError> {
         Ok(self.0.lock().unwrap().pull.clone())
     }
+
     fn merged_pull_requests(&self, _: &Path) -> Result<Vec<MergedPullRequest>, OrbitError> {
         Ok(self.0.lock().unwrap().merged.iter().cloned().collect())
     }
+
     fn lease_pull_request(
         &self,
         _: &Path,
@@ -124,6 +127,7 @@ impl TaskPrForge for Forge {
                 merged: false,
             }))
     }
+
     fn pull_request_blockers(
         &self,
         _: &Path,
@@ -137,6 +141,7 @@ impl TaskPrForge for Forge {
             .as_ref()
             .map(|pull| pull.blockers.clone()))
     }
+
     fn merge_pull_request(
         &self,
         _: &Path,
@@ -166,9 +171,11 @@ impl TaskPrForge for Forge {
             merge_commit: MERGE.into(),
         })
     }
+
     fn authenticated_login(&self, _: &Path) -> Result<String, OrbitError> {
         Ok("orbit-bot".into())
     }
+
     fn close_pull_request(&self, _: &Path, _: u64, _: &str) -> Result<(), OrbitError> {
         Ok(())
     }

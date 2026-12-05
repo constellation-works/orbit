@@ -3,6 +3,7 @@
 //! one `resident_authority` decision request quoting the relay verbatim; the
 //! human's `grant` applies it with the request as provenance, `reject` or an
 //! intervening change leaves it unapplied, and any task writer narrows.
+
 use orbit_core::adapter::command::ToolEntryPoint;
 use orbit_core::app::config::{self, ConfigScope, ConfigWriteInit};
 use orbit_core::app::resident::{
@@ -19,6 +20,7 @@ use std::path::Path;
 
 const CONFIG: &str =
     "[workflow]\ndefault_crew = \"sol\"\n\n[crews.sol]\nprovider = \"codex\"\nmodel = \"test\"\n";
+
 const QUOTE: &str = "you may dispatch in this workspace, not merge";
 
 fn runtime_at(root: &Path) -> OrbitRuntime {

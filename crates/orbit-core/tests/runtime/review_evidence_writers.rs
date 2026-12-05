@@ -17,7 +17,9 @@ use super::review_continuation::{
 use super::review_gate_audit::Fixture;
 
 const COMMAND: &str = "scripts/codeql-rust-local.sh";
+
 const RESULT: &str = "evidence/codeql-rust-linux.json";
+
 const LOG: &str = "evidence/codeql-rust-linux.log.json";
 
 /// An `orbit.task.artifact` call input for its `put` action.

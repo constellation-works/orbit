@@ -13,9 +13,13 @@ use orbit_types::workflow::{DeliveryRefusal, PR_AUTO_FIX_ADMITTED_EVENT, SOURCE_
 use super::super::*;
 
 pub(in super::super) const BOT: &str = "orbit-bot";
+
 pub(in super::super) const PUBLISHED: &str = "published-head";
+
 pub(in super::super) const INCONCLUSIVE: &str = "delivery_check_evidence_inconclusive";
+
 pub(in super::super) const SPENT_1: &str = "repair attempts: 1 of 3 spent, 2 remaining";
+
 pub(in super::super) const SPENT_2: &str = "repair attempts: 2 of 3 spent, 1 remaining";
 
 /// The shipped leaf: the worktree names the batch, `pr_promote` moves the

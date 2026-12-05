@@ -6,6 +6,7 @@
 //! specification is refused with an explicit discard-and-rerun exit. Nothing
 //! is requeued while the run that published is still live, and a human's
 //! word on a transient block stands over the automatic requeue.
+
 use orbit_core::app::routine::{DiscoveredWorkspaces, RoutineWorkspaceProvider};
 use orbit_core::app::routine::{RoutineMachineIdentity, SweepOptions};
 use orbit_core::app::run::JobRunListParams;
@@ -53,6 +54,7 @@ impl TaskPrForge for Forge {
     fn authenticated_login(&self, _: &Path) -> Result<String, orbit_common::OrbitError> {
         Ok(self.open.author.clone())
     }
+
     fn close_pull_request(
         &self,
         _: &Path,

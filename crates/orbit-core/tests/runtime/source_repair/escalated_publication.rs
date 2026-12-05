@@ -7,6 +7,7 @@
 //! foreign owner, a changed specification and a terminal task stay refused
 //! with nothing written. A plain resume whose worktree is gone is refused
 //! before the task moves.
+
 use orbit_core::app::task;
 use orbit_core::runtime::task_pr_forge::{
     ForgePullRequest, GhTaskPrForge, PullRequestBlockers, TaskPrForge,
@@ -31,6 +32,7 @@ impl TaskPrForge for ChecksForge {
     ) -> Result<Vec<ForgePullRequest>, orbit_common::OrbitError> {
         Ok(vec![self.0.lock().unwrap().pull.clone()])
     }
+
     fn pull_request_blockers(
         &self,
         _: &Path,

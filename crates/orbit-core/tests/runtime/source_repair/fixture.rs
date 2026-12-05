@@ -1,4 +1,5 @@
 //! Real-Git host checkpoint fixture for the public source-repair scenarios.
+
 use chrono::Utc;
 use orbit_core::app::run::PipelineWaitStatus;
 use orbit_core::app::run::ShipMode;
@@ -177,6 +178,7 @@ pub(super) struct Fixture {
     pub(super) answer: PathBuf,
     _env: orbit_common::test_env::ScopedEnv,
 }
+
 impl Fixture {
     pub(super) fn new() -> Self {
         Self::with_policy("none")
@@ -195,12 +197,15 @@ impl Fixture {
     pub(super) fn with_policy(timing: &str) -> Self {
         Self::build(timing, false, "17", Vec::new())
     }
+
     pub(super) fn publication() -> Self {
         Self::build("none", false, "4818", Vec::new())
     }
+
     pub(super) fn as_agent() -> Self {
         Self::build("none", true, "17", Vec::new())
     }
+
     pub(super) fn with_historical_pr() -> Self {
         let fixture = Self::build(
             "none",
@@ -220,14 +225,17 @@ impl Fixture {
         )).unwrap();
         fixture
     }
+
     fn build(timing: &str, agent: bool, number: &str, refs: Vec<ExternalRef>) -> Self {
         Self::build_with_command(timing, agent, number, refs, "true")
     }
+
     /// A PR-mode workspace whose task declares `source.txt` as its footprint
     /// and is assessed, so the drain's admission and readiness judge it.
     pub(super) fn drained() -> Self {
         Self::build_shaped("none", false, "17", Vec::new(), "true", true)
     }
+
     pub(super) fn handoff() -> Self {
         Self::build_with_command(
             "before-landing",
@@ -237,6 +245,7 @@ impl Fixture {
             "test ! -f qa-inventory.txt || test -f qa-fixed.txt",
         )
     }
+
     fn build_shaped(
         timing: &str,
         agent: bool,
@@ -529,6 +538,7 @@ impl Fixture {
                     machine_name: None,
                 }));
     }
+
     /// Replace only isolated fixture evidence, including deliberately inconsistent refs.
     pub(super) fn replace_refs(&self, refs: Vec<ExternalRef>) {
         use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
@@ -552,6 +562,7 @@ impl Fixture {
         )
         .unwrap();
     }
+
     /// Model the durable host checkpoints after a reviewer correction was published.
     pub(super) fn publish_review(&mut self, landing: bool) {
         let implementation = self.head.clone();
@@ -648,15 +659,18 @@ impl Fixture {
         orbit_core::app::run::write_run_state(&self.runtime, &self.source.run_id, &self.state)
             .unwrap();
     }
+
     pub(super) fn request(&self, action: &str) -> Value {
         json!({"id":self.source.run_id,"source_repair":{"action":action,"task_id":self.task}})
     }
+
     pub(super) fn inspect(&self) -> Value {
         self.runtime
             .run_tool_as_human("orbit.workflow.run.resume", self.request("inspect"))
             .unwrap()["binding"]
             .clone()
     }
+
     pub(super) fn submit(&self, binding: Value) -> Value {
         let mut input = self.request("submit");
         input["source_repair"]["binding"] = binding;
@@ -666,6 +680,7 @@ impl Fixture {
         );
         input
     }
+
     pub(super) fn wait(&self, id: &str) {
         let waited = orbit_core::app::run::wait_pipeline_runs(
             &self.runtime,
@@ -693,6 +708,7 @@ impl Fixture {
             );
         }
     }
+
     /// The substitute worker has exited and been joined. The harness now
     /// drives this admitted run's host actions in-process as its worker.
     pub(super) fn start_actions(&self, id: &str) {
@@ -710,6 +726,7 @@ impl Fixture {
             })
             .unwrap();
     }
+
     pub(super) fn action(&self, name: &str, input: Value) -> Value {
         if name.starts_with("review_gate_") {
             orbit_core::test_support::EngineHost::new(&self.runtime)
@@ -728,6 +745,7 @@ impl Fixture {
             .unwrap_or_else(|error| panic!("{name}: {error}"))
         }
     }
+
     pub(super) fn assert_original(&self) {
         assert_eq!(
             orbit_core::app::run::show_job_run_observed(&self.runtime, &self.source.run_id)

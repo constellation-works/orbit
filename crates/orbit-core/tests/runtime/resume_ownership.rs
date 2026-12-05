@@ -24,8 +24,11 @@ use std::sync::Arc;
 use tempfile::TempDir;
 
 const JOB: &str = "resume_binding_fixture";
+
 const LOCAL_MACHINE: &str = "hm_local_resume";
+
 const FOREIGN_MACHINE: &str = "hm_9ca6004473492f06";
+
 const FOREIGN_NAME: &str = "Daniels-Mac-mini.local";
 
 fn run_isolated_test(test_name: &str) -> bool {

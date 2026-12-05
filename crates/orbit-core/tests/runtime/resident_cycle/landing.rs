@@ -19,8 +19,11 @@ use std::sync::Mutex;
 use super::*;
 
 const BOT: &str = "orbit-bot";
+
 const HEAD: &str = "0dbd8e2000000000000000000000000000000000";
+
 const MERGE_COMMIT: &str = "03f7af7d6a1b2c3d4e5f60718293a4b5c6d7e8f9";
+
 const PR: u64 = 205;
 
 #[derive(Default)]

@@ -22,9 +22,11 @@ use super::review_gate_audit::Fixture;
 /// ORB-14191's required CodeQL run.
 const CODEQL: &str = "scripts/codeql-rust-local.sh --ram 16384 \
      codeql/rust-queries:codeql-suites/rust-security-extended.qls";
+
 /// ORB-14151's final-candidate workspace diagnostic and the unrelated
 /// fixture it failed in.
 const WORKSPACE: &str = "cargo test --workspace --no-fail-fast";
+
 const UNRELATED_FIXTURE: &str = "crates/orbit-engine/tests/fixtures/f066_resume.rs";
 
 /// The task-scoped regressions, all passing.

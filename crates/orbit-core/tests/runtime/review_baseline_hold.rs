@@ -32,19 +32,24 @@ use crate::scenarios::Outcome;
 /// wherever the candidate's file says so. The red check also logs each
 /// directory it ran in to [`CHECK_CWD_LOG`] in the Git common directory.
 const CHECK: &str = "sh check.sh";
+
 const CHECK_CWD_LOG: &str = "check-cwd.log";
+
 const RED: &str = "#!/bin/sh\npwd -P >> \"$(git rev-parse --path-format=absolute --git-common-dir)/check-cwd.log\"\n\
                    echo 'test suite::broken ... FAILED'\n\
                    if grep -q regressed candidate.txt; then echo 'test suite::regressed ... FAILED'; fi\n\
                    exit 1\n";
+
 /// [`RED`]'s failure as a build error rather than a failed test: it names no
 /// test, so a base that shares it holds the candidate [ORB-15546].
 const RED_BUILD: &str = "#!/bin/sh\npwd -P >> \"$(git rev-parse --path-format=absolute --git-common-dir)/check-cwd.log\"\n\
                          echo 'error: suite::broken does not build'\n\
                          echo '  --> src/lib.rs:1:1'\n\
                          exit 1\n";
+
 /// The failure [`RED_BUILD`] names.
 const BUILD_FAILURE: &str = "src/lib.rs:1:1: error: suite::broken does not build";
+
 /// Fails `suite::flaky` everywhere and `suite::broken` wherever the
 /// candidate's file does not say `mended`: the candidate fails a subset of
 /// the base's tests [ORB-15546].
@@ -52,10 +57,13 @@ const RED_SUBSET: &str = "#!/bin/sh\n\
                           grep -q mended candidate.txt || echo 'test suite::broken ... FAILED'\n\
                           echo 'test suite::flaky ... FAILED'\n\
                           exit 1\n";
+
 const GREEN_ON_BASE: &str = "#!/bin/sh\n\
                              if grep -q after candidate.txt; then echo 'test suite::broken ... FAILED'; exit 1; fi\n\
                              exit 0\n";
+
 const GREEN: &str = "#!/bin/sh\nexit 0\n";
+
 /// Passes everywhere, reporting that it executed no test [ORB-15122].
 const NO_TESTS: &str = "#!/bin/sh\n\
                         printf '{\"schema_version\":1,\"selection\":{\"packages\":[]},\"tests_run\":0}' \
@@ -698,6 +706,7 @@ fn affected_check(honours_selection: bool, fails_where: &str, failure: &str) -> 
 
 /// [`affected_check`] failing the test `suite::broken`.
 const FAILS_TEST: &str = "echo 'test suite::broken ... FAILED'";
+
 /// [`affected_check`] failing to build [`BUILD_FAILURE`], which names no
 /// test.
 const FAILS_BUILD: &str = "echo 'error: suite::broken does not build'; echo '  --> src/lib.rs:1:1'";
@@ -750,6 +759,7 @@ const REPLAYING_GATE: &str = "#!/bin/sh\n\
     printf '{\"schema_version\":1,\"selection\":%s,\"executed_tests\":[\"suite::broken\"],\"tests_run\":1}' \"$selection\" > \"$ORBIT_VALIDATION_SUMMARY\"\n\
     echo 'test suite::broken ... FAILED'\n\
     exit 1\n";
+
 const CHECK_RUNS_LOG: &str = "check-runs.log";
 
 /// [ORB-15590] A genuine signal stops the host's candidate after it reports
