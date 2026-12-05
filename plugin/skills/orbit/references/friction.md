@@ -110,11 +110,18 @@ Use `origin` for what one repository's agents hit and `applies_to` for what
 affects one repository. Filing a second report for a problem someone else
 already filed is correct: each occurrence stays its own record.
 
-To search across origins, include `"scope":"shared"`. Only a host Operator
-grant extends the query beyond the bound workspace. Without shared scope,
-friction hits come only from the bound workspace and omit `workspace`. Shared
-query hits identify their origin at `workspace.workspace_id`; shared listings
-(without `query`) also include the origin at `record.workspace_id`. Use
+To search across origins, include `"scope":"shared"` with a host Operator
+grant; only that combination extends the query beyond the bound workspace.
+A plain single-workspace friction call — one that omits `scope`, `origin`,
+`applies_to`, `offset`, and any federated workspace selector (`workspaces`
+/ `all_workspaces`) — returns hits only from the bound workspace and omits
+`workspace`. Any hub-filtered friction call (one that sets `scope`,
+`origin`, `applies_to`, or `offset`) returns hits with `workspace` populated
+(`workspace.workspace_id` names the origin), even when the read stays within
+the bound workspace. A federated search (`workspaces` or
+`all_workspaces: true`) with a host Operator grant likewise returns hits from
+other workspaces with `workspace` populated. Shared listings (without
+`query`) also include the origin at `record.workspace_id`. Use
 `origin` to filter where a report was filed and `applies_to` to filter its
 workspace applicability. Both accept a workspace name or stable ID. Use
 `offset` with `limit` to page through authorized matches. The CLI list and
