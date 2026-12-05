@@ -164,6 +164,19 @@ class RelativeImportTests(unittest.TestCase):
 
     def test_runtime_mixed_builder_reexports(self):
         runtime = self.root / "crates/orbit-runtime/src"
+        for builder in ("builder", "r#builder"):
+            with self.subTest(builder=builder):
+                self.check_files({
+                    "lib.rs": (
+                        "pub use base::Partition;\n"
+                        f"pub mod assembly {{ pub use crate::{builder}::Composed as Partition; }}\n"
+                    ),
+                    "stored/probe.rs": "use crate::Partition;\n",
+                }, rejected=False, base=runtime)
+                self.check_files({
+                    "lib.rs": f"pub use crate::{builder}::Composed as Partition;\n",
+                    "stored/probe.rs": "use crate::Partition;\n",
+                }, rejected=True, base=runtime)
         for tree, name in (
             ("{base::Partition, builder::Composed}", "Composed"),
             ("crate::{base::Partition, builder::{inner::{Thing as Renamed}}}", "Renamed"),
