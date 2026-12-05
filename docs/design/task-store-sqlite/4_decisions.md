@@ -33,13 +33,19 @@ A watermark or receipt has one interpretation across an upgrade. Cost: an operat
 
 ## Require authenticated confirmation for unverifiable imported guidance
 
-The owner accepted this amendment on 2026-12-05. ORB-28173 carries the settlement and implementation criteria.
+**Recorded:** 2026-12-05 · [ORB-28173]
 
-The original pending-set requirement assumed imported author labels could be traced to authenticated writes. For legacy rows without that evidence, retain every row and watermark, and withhold unverifiable guidance from operator steering until the authenticated owner confirms the specific guidance. Surface every withheld row that was pending before migration for owner review. Keep verifiable pending guidance eligible under the existing rules.
+### Context
 
-The owner considered attesting a sealed legacy snapshot and its pending set before cutover. The chosen policy allows the streams to migrate with all history intact and gives the owner a way to confirm guidance individually.
+The original pending-set requirement assumed legacy author labels could be traced to authenticated writes. The owner considered attesting a sealed legacy snapshot and its pending set before cutover, or deferring the migration until a separate provenance design could resolve the ambiguity.
 
-Cost: The owner may need to confirm guidance that could previously be selected. Cutover verification must account for each withheld pending row.
+### Decision
+
+Retain every legacy row and watermark. A human-labelled legacy comment row has verified provenance when the store can show an authenticated owner write for that specific row. Withhold human-labelled legacy comment rows without verified provenance from operator steering, including any human-labelled legacy comment row the store cannot classify. Surface every withheld row that was pending before migration for owner review. Verified pending guidance stays eligible under the existing rules. The authenticated owner can confirm specific guidance for delivery under those rules.
+
+### Consequences
+
+The streams can migrate with all history intact. Cost: The owner may need to confirm guidance that could previously be selected. Cutover verification must account for each withheld pending row.
 
 ## Task References
 
