@@ -122,9 +122,18 @@ fn body_json(response: Response) -> Value {
 
 /// The body of a 200 response; a failure names the status and the body.
 fn ok_json(response: Response) -> Value {
+    ok_json_with_label(response, "HTTP request")
+}
+
+/// The body of a 200 response; a failure names the request, status and body.
+fn ok_json_with_label(response: Response, label: &str) -> Value {
     let status = response.status();
     let text = response.text().expect("response body");
-    assert_eq!(status, StatusCode::OK, "{text}");
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "{label}: unexpected HTTP status {status}; response body: {text}"
+    );
     serde_json::from_str(&text).expect("JSON body")
 }
 
@@ -589,7 +598,10 @@ fn update_task_refuses_to_fabricate_or_reopen_a_completion() {
                 ("review", json!({ "status": "review" })),
             ] {
                 assert_eq!(
-                    ok_json(patch(&task.id, body))["status"],
+                    ok_json_with_label(
+                        patch(&task.id, body),
+                        &format!("task status transition to {status}")
+                    )["status"],
                     json!(status),
                     "{status}"
                 );
@@ -807,17 +819,25 @@ fn pilot_warnings_are_observational_in_task_displays() {
             &proposal.id,
             "HTTP pilot warning observation",
             |get| {
-                let page = ok_json(get(list));
+                let page = ok_json_with_label(get(list), &format!("pilot-warning list GET {list}"));
                 let items = page["items"].as_array().unwrap();
                 let row = |id: &str| items.iter().find(|row| row["id"] == id).unwrap();
                 assert_eq!(row(&unpiloted.id)["pilot_warnings"], json!([]));
                 assert_eq!(row(&proposal.id)["pilot_warnings"], expected);
-                let detail = ok_json(get(&format!("/tasks/{}", proposal.id)));
+                let detail_path = format!("/tasks/{}", proposal.id);
+                let detail = ok_json_with_label(
+                    get(&detail_path),
+                    &format!("pilot-warning detail GET {detail_path}"),
+                );
                 assert_eq!(detail["pilot_warnings"], expected);
                 assert_eq!(detail["escalation_triage"]["subject"], "pilot_warning");
                 assert_eq!(detail["escalation_triage"]["available"], true);
                 assert_eq!(detail["escalation_triage"]["reason"], "qualifies");
-                let filtered = ok_json(get("/tasks?pilot=warnings"));
+                let filtered_path = "/tasks?pilot=warnings";
+                let filtered = ok_json_with_label(
+                    get(filtered_path),
+                    &format!("pilot-warning filtered GET {filtered_path}"),
+                );
                 assert_eq!(filtered["total"], 1);
                 assert_eq!(filtered["items"][0]["id"], proposal.id);
             },
