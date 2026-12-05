@@ -179,7 +179,7 @@ B keeps one advantage: a probe can read anything a shell can, so a signal Orbit 
 | Surface | Change |
 |---|---|
 | Configuration | `resident.seats`, `resident.shift_start`, `resident.default_rights`, `resident.keeper.enabled` |
-| `orbit resident list` and `show` | The seat, and for a seat with no live mandate, why (between shifts, paused, stopped) |
+| `orbit resident list` and `show` | The seat, and for a seat with no live mandate, why (between shifts, including a wait for the outgoing shift's handoff, paused, stopped) |
 | `orbit resident control pause` and `resume` | Accept a seat as well as a mandate. Pausing a seat stops the keeper opening its next shift |
 | `orbit resident digest` | One line per shift handoff |
 | Dashboard Residents view | Seats as the top level. Each row names the workspace and shows the live shift's status and next wake, or why the seat is empty. Opening a seat shows that shift's existing controls and recent handoff checkpoints. A mandate with no seat stays in the list as before ([ORB-32071], built) |
