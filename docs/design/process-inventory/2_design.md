@@ -18,7 +18,7 @@ related_artifacts: [ORB-32340, ORB-10594, ORB-10496]
 # Process Inventory — Design
 
 This doc proposes the mechanism. Nothing in it is built. §1 records what exists today,
-read at `agent-main` `172e01101c` on 2026-12-05. §2 compares two ways to build the
+read at `agent-main` `a4655eec4` on 2026-12-05. §2 compares two ways to build the
 inventory and recommends one. §3 to §9 describe the recommended one. §10 lists the
 limits. It leaves out a scan for ports that Orbit did not open itself and any use of the
 inventory to stop a process, both of which are named in §10.
@@ -44,8 +44,18 @@ for its lifetime
   sandboxed child or one on a read-only mount, registers nothing.
 - The records are advisory by their own contract: they name blockers for an update and
   let a newer binary ask a live process to yield.
-- Nothing reads the list except update admission and its refusal messages. The record
-  has no listener, no workspace, no run and no display version; the digest is not one.
+- The readers are all upgrade-related, but they are not one kind. Update admission names
+  the blockers in its refusal messages. Generation join admission
+  ([`admission/join.rs`](../../../crates/orbit-common/src/fs/generation/admission/join.rs))
+  reads the list to decide whether a joiner waits or is refused, and the sweep tick and
+  run resume read the pending switch. The read-only observer `upgrade_standing`
+  ([`observe.rs`](../../../crates/orbit-common/src/fs/generation/observe.rs), `barrier` at
+  lines 51-86) reads live records for the task readmission check
+  ([`upgrade_readmission.rs`](../../../crates/orbit-core/src/app/task/upgrade_readmission.rs),
+  lines 22-38). Drain admission reaches that check, as do backlog exclusion and an
+  operator's requeue reset. The observer itself never joins, records or changes anything.
+  The record has no listener, no workspace, no run and no display version; the digest is
+  not one.
 
 **Process identity.** `job_runs` carries `pid` and `pid_start_time`. The token in
 `pid_start_time` is written by
@@ -78,11 +88,19 @@ read found, not a proof that there is no other.
 |---|---|---|---|
 | Dashboard HTTP | TCP, loopback only | `crates/orbit-web/src/serve.rs` | the dashboard process |
 | Dashboard private forwarding | Unix socket, owner only; operator dashboards only | `crates/orbit-web/src/forward_socket.rs` | the dashboard process |
-| Lease intake | Unix socket; only when an intake peer user is configured | `crates/orbit-web/src/lease/intake/socket.rs` | the dashboard process |
+| Lease intake, **disabled** | Unix socket; not bound at baseline | `crates/orbit-web/src/lease/intake/socket.rs`, reached only through `bind_lease_intake` in `serve.rs`, which returns before binding | the dashboard process, if re-enabled |
 | MCP over TCP | TCP | `crates/orbit-mcp/src/listener.rs` | the `mcp listen` process |
 | Plugin broker, one per run | Unix socket | `crates/orbit-runtime/src/host/plugin/broker/mod.rs` | threads in the process that runs the activity |
 | Tunnel to a registered host | TCP, loopback | `crates/orbit-web/src/ssh_tunnel.rs` | an `ssh` child of the dashboard, or of `orbit web connect` |
 | Client side of a private forward | Unix socket in a private directory, one per forwarded connection | `crates/orbit-web/src/forward_socket.rs` | an `ssh` child of the dashboard |
+
+Six rows are active. The lease intake row is disabled scaffolding: the
+`LEASE_INTAKE_PEER_USER` constant is `None`
+([`serve.rs:45-48`](../../../crates/orbit-web/src/serve.rs)), so `bind_lease_intake`
+returns before binding (`serve.rs:445-455`). The `lease.intake.peer_user` key is listed as
+retired and ignored ([`key.rs:289-298`](../../../crates/orbit-config/src/registry/key.rs)).
+The Unix intake implementation is kept but inactive. Its owner in §5 and its handover step
+in §4 apply only if it is re-enabled.
 
 Some of this is already known in memory: the dashboard keeps its bound TCP address and
 serves its private socket path through the host API. What is missing is one durable
@@ -188,10 +206,11 @@ It is written when a listener opens or closes and checked on every read.
    bind A, then records bind B at the same address with a fresh token. If A's cleanup
    arrives after B's write, A's token no longer matches, so B remains. The same guard
    protects B from a reader that decided to reap A before B was written.
-5. **Re-exec.** The dashboard's handover closes its listener, removes the lease socket
-   and stops its tunnel children before it execs the new image. The new image records
-   its own binds, which replace by address. A row the old image failed to retire is
-   keyed to the old registration and is removed once that registration is gone.
+5. **Re-exec.** The dashboard's handover closes its listener, removes the lease intake
+   socket if one is bound (none is at baseline) and stops its tunnel children before it
+   execs the new image. The new image records its own binds, which replace by address. A
+   row the old image failed to retire is keyed to the old registration and is removed once
+   that registration is gone.
 6. **Reap on read.** A reader deletes a row only when a complete registry lookup shows
    that its exact owner registration is gone and either `holder_pid` was not recorded or
    the recorded holder is observed as `gone` (§6). An unreadable owner, an incomplete
@@ -211,7 +230,7 @@ machine. Neither is a recorded need.
 
 | Listener | Owner registration | Extra fields |
 |---|---|---|
-| Dashboard HTTP, private forwarding socket, lease intake socket | the `dashboard` participant | — |
+| Dashboard HTTP, private forwarding socket (lease intake socket only if re-enabled) | the `dashboard` participant | — |
 | MCP over TCP | the `mcp listen` participant | — |
 | Plugin broker socket | the participant whose threads serve it | `run_id` |
 | Tunnel to a registered host | the `dashboard` participant, or the `orbit web connect` command | `holder_pid`, `holder_start` of the `ssh` child |
@@ -369,7 +388,11 @@ settle.
   pid reused within the same second would match. Other Unix hosts may run a bounded
   `ps` for each probe. A non-Unix host cannot probe, so every child holder and
   `job_runs` owner there is `inconclusive` and is never reaped by identity. Native
-  Windows is compile-checked only today.
+  Windows is not compiled in CI. Windows is supported through WSL2
+  ([toolchain](../../development/toolchain.md#windows)). Its only Windows check is the lexical
+  [`check-windows-portability.py`](../../../scripts/check-windows-portability.py) guard,
+  which rejects Unix-only std APIs. A native `cargo check --target x86_64-pc-windows-msvc`
+  is a manual step in [RB-05](../../runbooks/RB-05-compiler-cache.md#windows), outside CI.
 - **Only recorded listeners appear.** A port opened by an agent's own child process,
   such as a dev server in a worktree, is invisible. Showing those needs an OS scan
   (`lsof`, `/proc/net`), which is best-effort, platform-specific and a different

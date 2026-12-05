@@ -39,11 +39,16 @@ Orbit knows its live processes for one purpose and its listeners for none.
   registry lists every Orbit process that can write under an authority root, with its
   role, pid and executable digest
   ([`fs/generation/registry.rs`](../../../crates/orbit-common/src/fs/generation/registry.rs)).
-  Only update admission reads it, to name the processes blocking an update.
+  Its readers are all upgrade-related, but not all are update admission: update admission
+  names the processes blocking an update, and a read-only observer, `upgrade_standing`,
+  tells the task readmission check whether an upgrade still stands. Drain admission
+  reaches that check. The callers are listed in
+  [2_design.md §1](./2_design.md#1-what-exists-today).
 - **Runs are recorded.** `job_runs` stores `pid` and `pid_start_time`, and `orbit
   doctor` reports orphaned runs (`job-runs`).
-- **Listeners have no durable inventory.** Orbit opens listeners on at least seven
-  paths (the table in [2_design.md §1](./2_design.md#1-what-exists-today)). A process
+- **Listeners have no durable inventory.** Orbit opens listeners on at least six
+  paths, and keeps a seventh, lease intake, disabled (the table in
+  [2_design.md §1](./2_design.md#1-what-exists-today)). A process
   knows its own, and the dashboard serves two of its own through the host API. Nothing
   lists them all. The dashboard's loopback listener is unauthenticated by design, so
   which listeners exist on a machine is a question worth being able to answer.
@@ -81,7 +86,7 @@ Every row is proposed; the file is the existing code the concern builds on.
 | Live process list, read as is | [generation/registry.rs](../../../crates/orbit-common/src/fs/generation/registry.rs) | — |
 | Identity token for child holders and the `job_runs` join | [process/identity.rs](../../../crates/orbit-common/src/process/identity.rs) | [ORB-10594], [ORB-10496] |
 | One new table in the host store, for endpoints | [host/schema/](../../../crates/orbit-store/src/driver/sqlite/host/schema/) | — |
-| Dashboard server records its TCP listener and its two Unix sockets | [serve.rs](../../../crates/orbit-web/src/serve.rs) | — |
+| Dashboard server records its TCP listener and its private forwarding socket | [serve.rs](../../../crates/orbit-web/src/serve.rs) | — |
 | TCP MCP server records its listener | [listener.rs](../../../crates/orbit-mcp/src/listener.rs) | — |
 | Plugin broker socket, recorded by the process that serves it | [broker/mod.rs](../../../crates/orbit-runtime/src/host/plugin/broker/mod.rs) | — |
 | SSH tunnel children and their local ports | [ssh_tunnel.rs](../../../crates/orbit-web/src/ssh_tunnel.rs) | — |
