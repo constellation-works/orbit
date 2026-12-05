@@ -663,6 +663,7 @@
         "tests/scripts.rs::script_grant_round_trips_and_verifies_only_with_its_witness",
         "tests/tool_exec.rs::corrupted_drain_identities_are_detected_in_nested_replies",
         "tests/tool_exec.rs::linked_worktree_checkout_resolves_without_spawning_git",
+        "tests/tool_exec.rs::non_utf8_ancestor_does_not_match_replacement_character_ceiling",
         "tests/tool_exec.rs::source_inspection_checkout_second_call_spawns_no_git"
       ]
     },
