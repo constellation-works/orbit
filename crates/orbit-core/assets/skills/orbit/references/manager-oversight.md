@@ -36,7 +36,8 @@ Residents report only through Orbit; there is no inbox to check.
   reconstruct progress from chat.
 - `orbit.resident.digest` — the derived manager view (read-only; defaults to
   `14d` and the top `5` pains): resident state, latest outcome, open requests
-  and stalled flag; open escalations oldest first; reversible decisions in the
+  and stalled flag; `shift_handoffs` with one line per seat handoff in the
+  window; open escalations oldest first; reversible decisions in the
   window still awaiting veto; top recurring evolution pains by minutes plus slot
   minutes with occurrence, cycle and mandate counts; evolution proposals
   awaiting human approval; and resident metrics totals. Surface it at the start
@@ -77,6 +78,11 @@ The digest is the operational view for the shift — state, open escalations,
 reversible decisions awaiting veto, top pains, pending proposals, plus
 metrics totals. The metrics report is the evidence behind those totals:
 per-mandate and per-day rates to read before a widening decision.
+
+A seat's routine deadline handoff archives the assignment and carries its
+notes, open requests, planned wake and watched work into the next shift.
+Review is still required for a blocking request, an incomplete ending or an
+operator stop.
 
 Per-mandate-day
 rates divide by each mandate's active days; the per-human-day escalation rate

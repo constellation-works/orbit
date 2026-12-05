@@ -332,13 +332,13 @@ pub fn control_resident(
 
 /// End every mandate in this workspace whose deadline has passed, with
 /// reason `deadline` recorded as a `resident_control` stop in its
-/// history, and hand its assignment off to review. This is the
+/// history, and settle its assignment's handoff. This is the
 /// owner-side enforcement the sweep clock runs every tick, so a
 /// deadline ends a mandate even when its cycle routine is disabled and
 /// no cycle ever evaluates it. Idempotent: an ended, handed-off or
 /// invalid mandate, and one whose deadline is still ahead, is left
 /// alone. Returns the task ids this call expired. A mandate with a
-/// live cycle is still ended here; its assignment reaches review when
+/// live cycle is still ended here; its assignment settles when
 /// that cycle finalizes (or is found dead), through the same handoff a
 /// manager's stop uses.
 pub fn expire_resident_mandates_past_deadline(
@@ -380,7 +380,8 @@ pub fn expire_resident_mandates_past_deadline(
         if mandate.deadline.is_none_or(|deadline| deadline > now) {
             continue;
         }
-        if expire_resident_mandate_at_deadline(rt, &task_id, now)? {
+        if record_resident_deadline_stop(rt, &task_id, now)? {
+            hand_off_stopped_resident_at(rt, &task_id, now)?;
             expired.push(task_id);
         }
     }
@@ -389,9 +390,8 @@ pub fn expire_resident_mandates_past_deadline(
 
 /// Write the deadline stop for one mandate under its write lock,
 /// re-checking inside the lock that it is still live and past its
-/// deadline, then hand the assignment off. Returns whether this call
-/// wrote the stop.
-fn expire_resident_mandate_at_deadline(
+/// deadline. Returns whether this call wrote the stop.
+pub(super) fn record_resident_deadline_stop(
     rt: &OrbitRuntime,
     task_id: &str,
     now: DateTime<Utc>,
@@ -460,7 +460,6 @@ fn expire_resident_mandate_at_deadline(
                 by_session: None,
             },
         );
-        hand_off_stopped_resident_at(rt, task_id, now)?;
     }
     Ok(wrote)
 }
@@ -499,12 +498,12 @@ fn leave_resident_control_line(rt: &OrbitRuntime, task_id: &str, entry: &Residen
     }
 }
 
-/// Move a stopped mandate's assignment to review with a synthesized
+/// Settle a stopped mandate's assignment with a synthesized
 /// handoff, unless a cycle is still live (its finalize does it then).
 /// A live cycle that has died is closed here instead: its synthesized
 /// `incomplete` checkpoint is written and its live entry cleared, so
 /// retrying this handoff recovers a stop whose cycle never finalized.
-/// Returns what happened: `review`, `cycle_live`, `already`,
+/// Returns what happened: `archived`, `review`, `cycle_live`, `already`,
 /// `not_stopped` or `refused: <why>` when the lifecycle does not allow
 /// the move. An assignment still `proposed` is walked through
 /// `in-progress`, so a stop always settles it.
@@ -551,6 +550,15 @@ pub(crate) fn hand_off_stopped_resident_at(
     }
     let comments = task::get_task_comments(rt, task_id)?;
     let recorded = checkpoints(task_id, &comments);
+    let routine_shift_end = super::seat::is_deadline_stop(&entry)
+        && recorded
+            .last()
+            .is_none_or(|checkpoint| checkpoint.outcome != "incomplete")
+        && resident_mandate_from_artifact(rt, task_id)?.is_ok_and(|mandate| mandate.seat.is_some())
+        && !super::shift_handoff::ShiftHandoffs(rt)
+            .requests(task_id, &comments)?
+            .iter()
+            .any(super::shift_handoff::ShiftRequest::is_open_blocker);
     // An incomplete synthetic checkpoint carries no observations. Keep the
     // last checkpoint that actually recorded state, if one exists.
     let last = recorded.iter().rev().find(|checkpoint| {
@@ -594,7 +602,12 @@ pub(crate) fn hand_off_stopped_resident_at(
         at.to_rfc3339(),
         entry.reason
     );
-    super::assignment::move_resident_assignment_to_review(rt, task_id, Some(summary))
+    let handoff = if routine_shift_end {
+        super::assignment::AssignmentHandoff::Archive
+    } else {
+        super::assignment::AssignmentHandoff::Review
+    };
+    super::assignment::settle_resident_assignment(rt, task_id, handoff, Some(summary))
 }
 
 /// `orbit.resident.relay`: write one `resident.answer` comment carrying

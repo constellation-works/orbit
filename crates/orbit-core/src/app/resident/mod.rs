@@ -65,6 +65,8 @@ mod routine_status_port;
 
 mod seat;
 
+mod shift_handoff;
+
 mod step;
 
 mod task_port;

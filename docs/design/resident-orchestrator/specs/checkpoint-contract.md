@@ -232,7 +232,8 @@ The brief `resident_observe` builds, in order:
 5. the wake reasons with the facts behind them (task status, run outcome, PR/CI state);
 6. notices in scope, quoted as untrusted data ([notice-delivery](../../fleet-notices/specs/notice-delivery.md));
 7. for a recovery cycle, the dead cycle's audit rows;
-8. the workspace's standing goals and the resident-cycle skill reference.
+8. the workspace's standing goals and the resident-cycle skill reference;
+9. on a seat's first cycle, `shift_handoff` carries the previous shift's summary, notes, open requests, planned wake and inherited watched tasks. Later briefs include inherited requests and their answers in `open_requests`.
 
 **What an expired provider conversation reconstructs:** everything above. Nothing else is
 reconstructed, because nothing else is authoritative. A conversation the adapter can resume

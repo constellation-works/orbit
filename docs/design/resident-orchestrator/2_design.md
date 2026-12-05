@@ -77,9 +77,9 @@ The mandate's **authority** is a separate record on the same task, with its own 
 Keeping it apart from the mandate means the manager can draft and edit a mandate freely while
 authority changes stay human-only.
 
-The assignment task's own lifecycle carries the resident's: `in-progress` while it runs, `review`
-when it hands off, `done` with an execution summary. A resident never moves its own assignment past
-`review`: closing a mandate is the human's call, like every other `review → done`.
+The assignment is `in-progress` while the resident runs. Core moves a handoff to `review` for
+the human to close as `done` with an execution summary. At a standing seat's routine deadline,
+core archives the assignment with its summary ([standing residents §3](../standing-residents/2_design.md#3-shift-change)).
 
 ## 3. Authority
 
@@ -286,7 +286,7 @@ with `outcome: ended` and the reason:
   is checkable (all watched tasks `done`, for example). The resident writes an execution summary
   and a `handoff` checkpoint; `resident_finalize` moves the assignment to `review` and the human
   closes it.
-- **deadline passed**. The owner sweep stops the mandate and hands the assignment to review. When no cycle is live, the summary carries the last recorded checkpoint notes and blocking requests, or says no state was recorded. A live cycle may checkpoint and finalize, but cannot exercise delivery rights after the deadline.
+- **deadline passed**. The owner sweep stops the mandate. Core settles the assignment after any live cycle finishes or is recovered. The summary can carry the last recorded checkpoint notes and blocking requests. A live cycle may checkpoint and finalize, but cannot exercise delivery rights after the deadline.
 - **human stop** (`orbit resident control stop`, through the manager or directly). The stop then
   hands the assignment to `review`.
 - **takeover**. The human or an interactive session takes the mandate; firing stops until `release`
@@ -305,6 +305,8 @@ cycle's own run owns the task, so `resident_finalize` settles the `handoff` chec
 While the mandate is active core keeps the assignment `in-progress`, set when the mandate is created
 or attached and at the latest when a cycle starts: `backlog` would offer it to drains. The
 manager surfaces it in the next digest and `orbit attention` lists the review as `review_waiting`.
+A seat's routine deadline handoff is archived and goes to the next shift's first brief and the
+digest. A blocking decision, an incomplete ending, or an operator stop still goes to review.
 
 ## 5. The cycle
 
@@ -872,7 +874,8 @@ residents and shaped like the architecture and prompt audits.
 
 ### 11.4 The manager digest
 
-`orbit resident digest` is a derived view. It lists residents and their state, open escalations,
+`orbit resident digest` is a derived view. It lists residents and their state, one line per seat
+handoff in the window, open escalations,
 reversible decisions awaiting veto, the top pains by summed cost with their evidence counts, and
 open evolution proposals (filed by the pass before its removal). The manager surfaces it to the human weekly, at the start of a
 manager session, or on request. Constellation's session-brief hook can inject it, as it does `orbit

@@ -106,6 +106,16 @@ impl ResidentSeats<'_> {
                 reason: "seat_filled",
             });
         }
+        if scan
+            .latest
+            .as_ref()
+            .is_some_and(|entry| entry.handoff_pending)
+        {
+            return Ok(ResidentKeeperDecision::Skipped {
+                seat: seat.seat.clone(),
+                reason: "handoff_pending",
+            });
+        }
         if record.paused {
             return Ok(ResidentKeeperDecision::Skipped {
                 seat: seat.seat.clone(),

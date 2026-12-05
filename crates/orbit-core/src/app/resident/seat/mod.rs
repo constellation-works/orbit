@@ -15,6 +15,7 @@ use orbit_registry::workspace_registry::{
     find_checkout_by_id, find_workspace, find_workspace_by_id, load_registry_from_read_only,
     registry_path_for,
 };
+use orbit_types::task::TaskStatus;
 use orbit_types::workflow::{RESIDENT_TAG, ResidentMandate};
 use orbit_types::workspace::WorkspaceCheckoutRole;
 use serde::{Deserialize, Serialize};
@@ -124,6 +125,7 @@ pub(super) struct SeatMandateEntry {
     pub(super) state: ResidentMandateState,
     pub(super) mandate: ResidentMandate,
     pub(super) human_stop: Option<(ResidentControlEntry, DateTime<Utc>)>,
+    pub(super) handoff_pending: bool,
 }
 
 /// Scanned mandates for one seat in the workspace task store.
@@ -298,6 +300,12 @@ impl ResidentSeats<'_> {
             return Err(OrbitError::PolicyDenied(format!(
                 "seat `{seat}` already has a live mandate ({}); only one live mandate per seat is allowed",
                 live.task_id
+            )));
+        }
+        if let Some(previous) = scan.latest.filter(|entry| entry.handoff_pending) {
+            return Err(OrbitError::PolicyDenied(format!(
+                "seat `{seat}` is waiting for shift {} to hand off",
+                previous.task_id
             )));
         }
         Ok(())
@@ -724,6 +732,9 @@ impl ResidentSeats<'_> {
                 state,
                 mandate,
                 human_stop,
+                handoff_pending: state == ResidentMandateState::Ended
+                    && !super::resident_mandate_ended(view.task.status)
+                    && view.task.status != TaskStatus::Review,
             };
             if entry.state.is_live()
                 && live.as_ref().is_none_or(|current| {
