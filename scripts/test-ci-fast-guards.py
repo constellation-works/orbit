@@ -4601,6 +4601,27 @@ runpy.run_path(sys.argv[1], run_name='__main__')
                 self.assertIn(f'"{self.LABEL}"', result.stderr)
                 self.git("reset", "-q", "--hard", "HEAD")
 
+    def test_postfix_increment_division_keeps_visible_label(self):
+        source = (
+            f'const rate = count++ / 2; node.textContent = "{self.LABEL}"; '
+            f'const share = total / 2;\n'
+        )
+        result = self.remove_label_keeping({"js/other.js": source})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.git("reset", "-q", "--hard", "HEAD")
+
+    def test_postfix_increment_and_split_division_do_not_hide_block_comment(self):
+        for source in (
+            f'const rate = count++ / 2; /* "{self.LABEL}" */\n',
+            'const rate = count\n'
+            f'/ 2; /* "{self.LABEL}" */\n',
+        ):
+            with self.subTest(source=source):
+                result = self.remove_label_keeping({"js/other.js": source})
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn(f'"{self.LABEL}"', result.stderr)
+                self.git("reset", "-q", "--hard", "HEAD")
+
     def test_removed_dashboard_comments_do_not_supply_labels(self):
         comment_labels = (
             ("js-comments.js", '// `JavaScript comment label`\n'),
