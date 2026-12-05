@@ -731,9 +731,14 @@ function configuredSeatNames(payload) {
   return new Set((payload?.seats || []).map(seat => seat.seat).filter(Boolean));
 }
 
+function isSeatHandoff(mandate) {
+  return (mandate?.state === "ended" || mandate?.state === "handed_off")
+    && mandate.latest_checkpoint?.outcome === "handoff";
+}
+
 function coveredBySeat(payload, mandate) {
   if (!mandate?.seat || !configuredSeatNames(payload).has(mandate.seat)) return false;
-  if (mandate.state === "ended") return mandate.latest_checkpoint?.outcome === "handoff";
+  if (isSeatHandoff(mandate)) return true;
   const seat = (payload?.seats || []).find(item => item.seat === mandate.seat);
   if (!seat) return false;
   if (seat.status === "filled") return !seat.task_id || seat.task_id === mandate.task_id;
@@ -744,16 +749,17 @@ function mandateForSeat(payload, seat) {
   const mandates = payload?.mandates || [];
   if (seat.task_id) {
     const named = mandates.find(mandate => mandate.task_id === seat.task_id);
-    if (named) return named;
+    if (named && named.state !== "ended" && !isSeatHandoff(named)) return named;
   }
-  return mandates.find(mandate => mandate.seat === seat.seat && mandate.state !== "ended") || null;
+  return mandates.find(mandate => mandate.seat === seat.seat
+    && mandate.state !== "ended" && !isSeatHandoff(mandate)) || null;
 }
 
 function liveMandateForSeat(payload, seat) {
   if (seat.status === "filled") return mandateForSeat(payload, seat);
   if (seat.status !== "fill_failed" || !seat.task_id) return null;
   return (payload?.mandates || []).find(mandate =>
-    mandate.task_id === seat.task_id && mandate.state !== "ended",
+    mandate.task_id === seat.task_id && mandate.state !== "ended" && !isSeatHandoff(mandate),
   ) || null;
 }
 
@@ -851,13 +857,12 @@ function seatCard(payload, seat) {
   return card;
 }
 
-// Ended shifts whose latest checkpoint asked for a handoff, newest first.
+// Handed-off and ended shifts whose latest checkpoint asked for a handoff, newest first.
 function shiftHandoffs(payload, seatName, excludeId) {
   return (payload?.mandates || [])
     .filter(mandate => mandate.seat === seatName
-      && mandate.state === "ended"
       && mandate.task_id !== excludeId
-      && mandate.latest_checkpoint?.outcome === "handoff")
+      && isSeatHandoff(mandate))
     .sort((a, b) => String(b.ended_at || b.latest_checkpoint?.at || "").localeCompare(
       String(a.ended_at || a.latest_checkpoint?.at || ""),
     ));
@@ -1633,7 +1638,9 @@ function renderResidents(payload, deliberate = false) {
   ui.payload = payload;
   const mandates = payload?.mandates || [];
   const seats = Array.isArray(payload?.seats) ? payload.seats : [];
-  const live = sortedLive(mandates.filter(mandate => mandate.state !== "ended"));
+  const configuredSeats = configuredSeatNames(payload);
+  const live = sortedLive(mandates.filter(mandate => mandate.state !== "ended"
+    && !(isSeatHandoff(mandate) && configuredSeats.has(mandate.seat))));
   const unseatedLive = live.filter(mandate => !coveredBySeat(payload, mandate));
   const ended = mandates.filter(mandate => mandate.state === "ended" && !coveredBySeat(payload, mandate));
   if (count) count.textContent = live.length ? String(live.length) : "";
