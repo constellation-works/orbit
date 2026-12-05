@@ -2,10 +2,10 @@
 title: Performance admission — Overview
 owner: codex
 created_date: 2026-12-04
-updated_date: 2026-12-04
-status: Draft
-stage: designing
-next: "Operator certification of the admission and measurement design (ORB-32041)."
+updated_date: 2026-12-05
+status: Accepted
+stage: parked
+next: "Not pursued 2026-12-05. STD-15 governs; each repository sets its own budget."
 feature: performance-admission
 doc_role: overview
 type: design
@@ -16,7 +16,7 @@ related_artifacts: [ORB-32041]
 
 # Performance admission — Overview
 
-Orbit's performance sweep finds slow operations. This proposal keeps those observations available for discussion, requires approval of the solution before execution, and measures the finished candidate in a separately budgeted lane.
+**Not pursued · 2026-12-05.** The operator certified the design, then declined the Orbit runtime enforcement. [STD-15@1](https://github.com/constellation-works/constellation/blob/d6a18724e17bdacf3c6124b6dfd7aa95850a7f26/docs/standards/STD-15-performance-work/STD-15.md) governs performance work. Each repository sets its own measurement budget. The design is retained as a record of the proposal.
 
 ## 1. Motivation
 

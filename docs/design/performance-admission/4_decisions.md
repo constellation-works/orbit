@@ -2,8 +2,8 @@
 title: Performance admission — Decisions
 owner: codex
 created_date: 2026-12-04
-updated_date: 2026-12-04
-status: Draft
+updated_date: 2026-12-05
+status: Accepted
 feature: performance-admission
 doc_role: decisions
 type: design
@@ -14,7 +14,7 @@ related_artifacts: [ORB-32041]
 
 # Performance admission — Decisions
 
-This entry records the chosen policy direction. The implementation contract and proposed time limits are in the [design](2_design.md).
+**Not pursued · 2026-12-05.** After certifying the design, the operator chose [STD-15@1](https://github.com/constellation-works/constellation/blob/d6a18724e17bdacf3c6124b6dfd7aa95850a7f26/docs/standards/STD-15-performance-work/STD-15.md) with repository-specific budgets. The entry below records the earlier choice that led to the [design](2_design.md).
 
 ## Workspace enforcement for optimization and measurement
 
