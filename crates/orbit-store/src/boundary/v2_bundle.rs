@@ -17,14 +17,14 @@ use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::driver::file::task_bundle::bundle_lock_target;
 use crate::driver::file::task_bundle::{
-    ManifestBlobReadFailure, PENDING_WRITE_FILE_NAME, append_jsonl_rows,
-    cleanup_partial_bundle_best_effort, is_unpublished_stub, publish_envelope,
-    read_artifact_manifest_at, read_bundle_at, read_bundle_lightweight_at, read_comments_at,
-    read_envelope_at, read_events_at, read_search_docs_at, read_verified_manifest_blob,
-    recover_pending_write, write_bundle_at,
+    EnvelopeSettlement, ManifestBlobReadFailure, PENDING_WRITE_FILE_NAME, append_jsonl_rows,
+    check_envelope_pending_write, cleanup_partial_bundle_best_effort, is_unpublished_stub,
+    publish_envelope, read_artifact_manifest_at, read_bundle_at, read_bundle_lightweight_at,
+    read_comments_at, read_envelope_at, read_events_at, read_search_docs_at,
+    read_verified_manifest_blob, recover_pending_write, write_bundle_at,
 };
+use crate::driver::file::task_bundle::{bundle_lock_target, bundle_writer_holds};
 use crate::fs::yaml::write_yaml_durable_with;
 use crate::repository::task_index::{TaskBundleBinding, TaskRegistryStore};
 
@@ -112,6 +112,16 @@ impl TaskBundleStoreV2 {
     /// that decide whether that parse is still needed.
     pub(crate) fn envelope_path(&self, task_id: &str) -> Result<PathBuf, OrbitError> {
         Ok(self.bundle_path(task_id)?.join(TASK_ENVELOPE_FILE_NAME))
+    }
+
+    /// Canonical single-envelope read under this task's shared bundle lock.
+    ///
+    /// Waits for any active bundle writer to release the lock before reading
+    /// `task.yaml`, refuses an interrupted commit or unresolved pending write,
+    /// and returns [`OrbitError::NotFound`] when no bundle exists.
+    pub(crate) fn read_envelope(&self, task_id: &str) -> Result<TaskEnvelopeV2, OrbitError> {
+        let bundle_dir = self.bundle_path(task_id)?;
+        read_envelope_consistently(&bundle_dir)
     }
 
     /// Run `op` while holding this task's exclusive bundle lock.
@@ -616,10 +626,40 @@ impl TaskBundleStoreV2 {
         task_id: &str,
     ) -> Result<Option<TaskEnvelopeV2>, OrbitError> {
         let bundle_dir = self.bundle_path(task_id)?;
-        match hold_step(ENVELOPE_READ_STEP, || read_envelope_at(&bundle_dir)) {
-            Ok(envelope) => Ok(Some(envelope)),
-            Err(err) => skip_if_in_flight(&bundle_dir, err),
-        }
+        hold_step(ENVELOPE_READ_STEP, || {
+            const IN_FLIGHT_ENVELOPE_RECHECKS: usize = 2;
+            let mut rechecks_remaining = IN_FLIGHT_ENVELOPE_RECHECKS;
+            loop {
+                let envelope = match read_envelope_at(&bundle_dir) {
+                    Ok(envelope) => envelope,
+                    Err(err) => return skip_if_in_flight(&bundle_dir, err),
+                };
+                match check_envelope_pending_write(&bundle_dir) {
+                    Ok(EnvelopeSettlement::Settled) => return Ok(Some(envelope)),
+                    Ok(EnvelopeSettlement::RecoveryRequired(err)) => {
+                        // A live `PendingWriteGuard` writer still holds the
+                        // exclusive bundle lock between `rewrite_envelope` and
+                        // `pending.finish()`. Skip it instead of treating the
+                        // in-flight write as requiring recovery; if the lock is
+                        // now free, re-check briefly in case the writer just
+                        // finished `pending.finish()` and unlocked.
+                        if bundle_writer_holds(&bundle_dir) {
+                            orbit_common::tracing::debug!(
+                                target: "orbit.store.task_bundle_v2",
+                                bundle_dir = %bundle_dir.display(),
+                                "skipped a task bundle envelope held by an active pending-write writer",
+                            );
+                            return Ok(None);
+                        }
+                        if rechecks_remaining == 0 {
+                            return skip_if_in_flight(&bundle_dir, err);
+                        }
+                        rechecks_remaining -= 1;
+                    }
+                    Err(err) => return skip_if_in_flight(&bundle_dir, err),
+                }
+            }
+        })
     }
 
     pub(crate) fn rewrite_document(
@@ -799,6 +839,48 @@ fn read_bundle_consistently(bundle_dir: &Path) -> Result<TaskBundleV2, OrbitErro
             read_bundle_at(bundle_dir)
         })
     })
+}
+
+/// Same shared bundle lock as [`read_bundle_consistently`], reading only the
+/// envelope instead of assembling the whole bundle.
+fn read_envelope_consistently(bundle_dir: &Path) -> Result<TaskEnvelopeV2, OrbitError> {
+    let _span = orbit_common::tracing::trace_span!(
+        target: "orbit.store.task_query",
+        "task_envelope_canonical_read",
+    )
+    .entered();
+    // A missing bundle cannot be in a lifecycle transition. Avoid asking the
+    // shared-lock helper to create a stable lock target for a filtered miss.
+    if !bundle_dir.try_exists()? {
+        return read_envelope_at(bundle_dir);
+    }
+
+    hold_step(ENVELOPE_READ_STEP, || {
+        with_shared_file_lock_options(
+            &bundle_lock_target(bundle_dir),
+            "task artifact v2",
+            bundle_read_lock_options(),
+            || {
+                refuse_interrupted_commit(bundle_dir)?;
+                let envelope = read_envelope_at(bundle_dir)?;
+                match check_envelope_pending_write(bundle_dir)? {
+                    EnvelopeSettlement::Settled => Ok(envelope),
+                    EnvelopeSettlement::RecoveryRequired(err) => Err(err),
+                }
+            },
+        )
+    })
+}
+
+fn bundle_read_lock_options() -> FileLockOptions {
+    #[cfg(feature = "test-support")]
+    {
+        crate::boundary::coordination::lock_timeout_hook::applied(FileLockOptions::default())
+    }
+    #[cfg(not(feature = "test-support"))]
+    {
+        FileLockOptions::default()
+    }
 }
 
 /// Same lock as [`read_bundle_consistently`], without hashing artifact blobs.

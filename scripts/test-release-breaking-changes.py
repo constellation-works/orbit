@@ -263,11 +263,31 @@ class ReleaseBreakingChangesTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout
 
+    def refused_survey(self):
+        result = subprocess.run(
+            [sys.executable, str(SCRIPT), "--repo", str(self.repo.root), "--offline", "--json"],
+            env=git_environment(self.repo.env), capture_output=True, text=True,
+            timeout=self_test_hang.HANG_CEILING_SECONDS)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertNotIn("bump", result.stdout)
+        return result.stderr
+
     def report(self, *extra, tasks=None):
         return json.loads(self.survey("--json", *extra, tasks=tasks))
 
     def signals(self, report):
         return {(s["task"], s["signal"], s["detail"]) for s in report["signals"]}
+
+    def test_malformed_tool_entries_stop_survey_with_snapshot_diagnostic(self):
+        for entry in ("x", {}, {"name": 3}):
+            with self.subTest(entry=entry):
+                self.repo.git("reset", "--hard", "v0.35.0")
+                self.repo.write_mcp([entry])
+                self.repo.commit("chore: malformed tool fixture")
+                error = self.refused_survey()
+                self.assertIn(MCP, error)
+                self.assertIn("tool entry 0", error)
+                self.assertNotIn("Traceback", error)
 
     def test_three_dot_range_is_refused_and_names_the_two_dot_form(self):
         result = subprocess.run(
@@ -1157,6 +1177,54 @@ class ReleaseBreakingChangesTest(unittest.TestCase):
                 self.assertEqual(report["bump"], "minor")
                 self.assertEqual(self.signals(report), {("ORB-26158", "mcp-schema", detail)})
 
+    def test_unreadable_mcp_baseline_refuses_a_recommendation(self):
+        def advance_baseline(write):
+            write()
+            self.repo.commit("chore: prepare baseline snapshot [ORB-60]")
+            self.repo.git("tag", "-f", "v0.35.0")
+            return self.repo.git("rev-parse", "HEAD").strip()
+
+        # Controls: an absent path and a valid empty catalog accept a first catalog.
+        for label, baseline in (("absent", None), ("empty-array", "[]"),
+                                ("empty-tools", '{"tools": []}')):
+            with self.subTest(control=label):
+                advance_baseline(lambda: self.repo.remove(MCP) if baseline is None
+                                 else self.repo.write(MCP, baseline + "\n"))
+                self.repo.write_mcp(MCP_TOOLS)
+                self.repo.commit("feat: add the first catalog [ORB-61] (#1)")
+                report = self.report()
+                self.assertEqual(report["signals"], [])
+                self.assertEqual(report["bump"], "patch")
+        # A readable baseline still reports a removed tool.
+        advance_baseline(lambda: self.repo.write_mcp(MCP_TOOLS))
+        self.repo.write_mcp(MCP_TOOLS[1:])
+        self.repo.commit("feat: drop a tool [ORB-62] (#2)")
+        report = self.report()
+        self.assertEqual(report["bump"], "minor")
+        self.assertEqual(self.signals(report), {
+            ("ORB-62", "mcp-schema", f"tool `{MCP_TOOLS[0]['name']}` removed")})
+
+        # A baseline object without `tools` or with a non-array one is refused.
+        for label, baseline in (("no-tools", '{"version": 1}'), ("scalar-tools", '{"tools": 3}'),
+                                ("null", "null")):
+            with self.subTest(refused=label):
+                base = advance_baseline(lambda: self.repo.write(MCP, baseline + "\n"))
+                self.repo.write_mcp(MCP_TOOLS[1:])
+                self.repo.commit("feat: replace the catalog [ORB-63] (#3)")
+                stderr = self.refused_survey()
+                self.assertIn(base, stderr)
+                self.assertIn(MCP, stderr)
+
+        # A tree that lists the baseline blob but cannot read it is refused too.
+        base = advance_baseline(lambda: self.repo.write_mcp(MCP_TOOLS[:1]))
+        blob = self.repo.git("rev-parse", f"{base}:{MCP}").strip()
+        (self.repo.root / ".git/objects" / blob[:2] / blob[2:]).unlink()
+        self.repo.write_mcp(MCP_TOOLS)
+        self.repo.commit("feat: grow the catalog [ORB-64] (#4)")
+        stderr = self.refused_survey()
+        self.assertIn(base, stderr)
+        self.assertIn(MCP, stderr)
+
     def test_help_removal_is_found_when_repo_is_a_subdirectory(self):
         self.repo.write("tools/note.txt", "x\n")
         self.repo.remove(f"{GOLDENS}/task/show.txt")
@@ -1277,6 +1345,21 @@ class ReleaseBreakingChangesTest(unittest.TestCase):
                        '`orbit_task_show` `inputSchema.id` type "string" → "integer"'),
                       self.signals(report))
 
+    def test_removing_output_type_alone_decides_minor(self):
+        tools = self.repo.mcp()
+        tools[0]["outputSchema"] = {"type": "integer"}
+        self.repo.write_mcp(tools)
+        self.repo.commit("chore: prepare output type")
+        self.repo.git("tag", "-f", "v0.35.0")
+        del tools[0]["outputSchema"]["type"]
+        self.repo.write_mcp(tools)
+        self.repo.commit("chore: remove output type [ORB-65]")
+        report = self.report()
+        self.assertEqual(report["bump"], "minor")
+        self.assertIn(("ORB-65", "mcp-schema",
+                       "`orbit_task_show` `outputSchema` type constraint removed"),
+                      self.signals(report))
+
     def test_removing_type_inside_oneof_decides_minor_with_additive_controls(self):
         tools = self.repo.mcp()
         tools[0]["inputSchema"] = {"oneOf": [{"type": "string"}, {"type": "integer"}]}
@@ -1296,6 +1379,8 @@ class ReleaseBreakingChangesTest(unittest.TestCase):
             ("ORB-65", "mcp-schema",
              "`orbit_task_show` `inputSchema{oneOf0}` type constraint removed "
              "inside oneOf alternative"),
+            ("ORB-65", "mcp-schema",
+             "`orbit_task_show` `outputSchema` type constraint removed"),
         })
 
         tools[0]["inputSchema"]["oneOf"][0] = {"type": "string"}

@@ -8,11 +8,16 @@
 //! 3. COMMIT POINT: durable `task.yaml` publish (temp `fsync`, rename, parent
 //!    `fsync`). After this, the envelope is the new truth.
 //! 4. Remove the pending record (best-effort). A leftover pending file after
-//!    a changed envelope digest means commit succeeded.
+//!    a changed envelope digest requires recovery before it can be read.
 //!
 //! Failure before commit, in-process or on crash: abort restores documents,
 //! truncates jsonl to the recorded lengths, and removes pending. The bundle
 //! returns to its pre-call state.
+//!
+//! A journal is evidence, not trusted input: before abort or the read view
+//! touches anything, its documents must be exactly the canonical slots and its
+//! log lengths must fit the logs on disk. A journal that fails keeps the bundle
+//! and the record as found and reports the cause.
 //!
 //! Failure during abort/recovery: pending remains. The next recover retries.
 //! A settled event/envelope mismatch with no pending file is corruption.
@@ -21,8 +26,80 @@
 //! does so on `begin`, and the repository's bundle write lock does so for
 //! every writer it admits, including coordinated commits and their replay.
 
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) mod drop_fault {
+    use std::cell::RefCell;
+    use std::path::{Path, PathBuf};
+
+    thread_local! {
+        static ABANDON: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+    }
+
+    pub(crate) fn set_abandon(bundle_dir: PathBuf) {
+        let canonical = std::fs::canonicalize(&bundle_dir).unwrap_or(bundle_dir);
+        ABANDON.with(|slot| *slot.borrow_mut() = Some(canonical));
+    }
+
+    pub(super) fn take_abandon(bundle_dir: &Path) -> bool {
+        let canonical =
+            std::fs::canonicalize(bundle_dir).unwrap_or_else(|_| bundle_dir.to_path_buf());
+        ABANDON.with(|slot| {
+            let mut slot = slot.borrow_mut();
+            if slot.as_ref().is_some_and(|target| target == &canonical) {
+                *slot = None;
+                true
+            } else {
+                false
+            }
+        })
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) mod finish_checkpoint {
+    use std::cell::RefCell;
+    use std::path::{Path, PathBuf};
+
+    struct FinishHook {
+        target: PathBuf,
+        hook: Box<dyn FnOnce()>,
+    }
+
+    thread_local! {
+        static HOOK: RefCell<Option<FinishHook>> = const { RefCell::new(None) };
+    }
+
+    pub(crate) fn set(bundle_dir: PathBuf, hook: impl FnOnce() + 'static) {
+        let canonical = std::fs::canonicalize(&bundle_dir).unwrap_or(bundle_dir);
+        HOOK.with(|slot| {
+            *slot.borrow_mut() = Some(FinishHook {
+                target: canonical,
+                hook: Box::new(hook),
+            });
+        });
+    }
+
+    pub(super) fn run(bundle_dir: &Path) {
+        let canonical =
+            std::fs::canonicalize(bundle_dir).unwrap_or_else(|_| bundle_dir.to_path_buf());
+        let hook = HOOK.with(|slot| {
+            let mut slot = slot.borrow_mut();
+            if slot.as_ref().is_some_and(|item| item.target == canonical) {
+                slot.take().map(|item| item.hook)
+            } else {
+                None
+            }
+        });
+        if let Some(hook) = hook {
+            hook();
+        }
+    }
+}
+
 use orbit_common::OrbitError;
-use orbit_common::fs::io::{StagedTextFile, atomic_write_text, with_exclusive_file_lock};
+use orbit_common::fs::io::{
+    StagedTextFile, atomic_write_text, sync_parent_dir, with_exclusive_file_lock,
+};
 use orbit_common::security::release::sha256_hex;
 use orbit_types::task::{
     TASK_ACCEPTANCE_FILE_NAME, TASK_COMMENTS_FILE_NAME, TASK_DESCRIPTION_FILE_NAME,
@@ -31,7 +108,7 @@ use orbit_types::task::{
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::path::{Path, PathBuf};
 
 use super::{
@@ -83,6 +160,8 @@ impl PendingWriteGuard {
 
     pub(crate) fn finish(&mut self) {
         self.commit();
+        #[cfg(any(test, feature = "test-support"))]
+        finish_checkpoint::run(&self.bundle_dir);
         self.remove_pending();
     }
 
@@ -103,15 +182,44 @@ impl Drop for PendingWriteGuard {
         if self.committed {
             return;
         }
-        if let Err(error) = abort_pending(&self.bundle_dir, &self.pending) {
+        #[cfg(any(test, feature = "test-support"))]
+        if drop_fault::take_abandon(&self.bundle_dir) {
+            return;
+        }
+        // A failed parent sync can follow a successful rename. Never compensate
+        // an envelope that has already changed; leave the journal for recovery.
+        let result = match envelope_sha256(&self.bundle_dir) {
+            Ok(current) if current == self.pending.envelope_sha256 => {
+                abort_pending(&self.bundle_dir, &self.pending)
+            }
+            Ok(_) => return,
+            Err(error) => Err(error),
+        };
+        if let Err(error) = result {
             orbit_common::tracing::warn!(
                 target: "orbit.store.task_bundle_v2",
                 bundle_dir = %self.bundle_dir.display(),
                 error = %error,
-                "failed to abort an uncommitted bundle write; pending-write record retained",
+                "failed to settle bundle write; pending-write record retained",
             );
         }
     }
+}
+
+/// Result of checking `.pending-write.yaml` against the current `task.yaml`.
+pub(crate) enum EnvelopeSettlement {
+    /// Either no pending write exists or `task.yaml` still matches its
+    /// pre-image digest.
+    Settled,
+    /// `.pending-write.yaml` exists beside a changed `task.yaml`, so a reader
+    /// without an active writer must require recovery.
+    RecoveryRequired(OrbitError),
+}
+
+enum PendingWriteInspection {
+    None,
+    PreImage(PendingWrite),
+    ChangedEnvelope,
 }
 
 /// Recover a leftover pending write under the bundle lock, then read.
@@ -134,9 +242,86 @@ pub(crate) fn recover_pending_write(bundle_dir: &Path) -> Result<(), OrbitError>
     if current == pending.envelope_sha256 {
         abort_pending(bundle_dir, &pending)?;
     } else {
+        // The original rename may have returned a sync error. Make the new
+        // envelope durable before discarding its recovery record.
+        let dir =
+            File::open(bundle_dir).map_err(|err| OrbitError::from_write_io(bundle_dir, err))?;
+        sync_parent_dir(&dir).map_err(|err| OrbitError::from_write_io(bundle_dir, err))?;
         remove_pending_file(bundle_dir)?;
     }
     Ok(())
+}
+
+fn inspect_pending_write(bundle_dir: &Path) -> Result<PendingWriteInspection, OrbitError> {
+    let Some(pending) = read_pending(bundle_dir)? else {
+        return Ok(PendingWriteInspection::None);
+    };
+    if envelope_sha256(bundle_dir)? != pending.envelope_sha256 {
+        return Ok(PendingWriteInspection::ChangedEnvelope);
+    }
+    Ok(PendingWriteInspection::PreImage(pending))
+}
+
+fn pending_write_recovery_error(bundle_dir: &Path) -> OrbitError {
+    OrbitError::Store(format!(
+        "pending-write recovery required for {} before reading the changed envelope",
+        bundle_dir.display()
+    ))
+}
+
+/// Active pending-write record whose pre-image envelope still matches disk.
+fn active_pending_write(bundle_dir: &Path) -> Result<Option<PendingWrite>, OrbitError> {
+    match inspect_pending_write(bundle_dir)? {
+        PendingWriteInspection::None => Ok(None),
+        PendingWriteInspection::PreImage(pending) => Ok(Some(pending)),
+        PendingWriteInspection::ChangedEnvelope => Err(pending_write_recovery_error(bundle_dir)),
+    }
+}
+
+/// Check whether `bundle_dir`'s `.pending-write.yaml` leaves `task.yaml`
+/// readable or requires recovery before exposing the changed envelope.
+pub(crate) fn check_envelope_pending_write(
+    bundle_dir: &Path,
+) -> Result<EnvelopeSettlement, OrbitError> {
+    match inspect_pending_write(bundle_dir)? {
+        PendingWriteInspection::None | PendingWriteInspection::PreImage(_) => {
+            Ok(EnvelopeSettlement::Settled)
+        }
+        PendingWriteInspection::ChangedEnvelope => Ok(EnvelopeSettlement::RecoveryRequired(
+            pending_write_recovery_error(bundle_dir),
+        )),
+    }
+}
+
+/// Committed `events.jsonl` prefix length whenever a pending record exists.
+/// The prefix remains safe even after envelope publication or a failed sync.
+pub(crate) fn pending_committed_events_len(bundle_dir: &Path) -> Result<Option<u64>, OrbitError> {
+    Ok(read_pending(bundle_dir)?.map(|pending| pending.events_len))
+}
+
+/// Read and validate the committed `events.jsonl` prefix recorded by an active
+/// pending write.
+pub(crate) fn read_pending_events_prefix(
+    bundle_dir: &Path,
+    events_len: u64,
+) -> Result<Vec<orbit_types::task::TaskEventRowV2>, OrbitError> {
+    let path = bundle_dir.join(TASK_EVENTS_FILE_NAME);
+    let raw = read_required_bytes(&path)?;
+    let len = usize::try_from(events_len).map_err(|_| {
+        OrbitError::Store(format!(
+            "events prefix length overflow at {}",
+            path.display()
+        ))
+    })?;
+    if raw.len() < len {
+        return Err(OrbitError::Store(format!(
+            "truncated task events log at {}: expected at least {} bytes, found {}",
+            path.display(),
+            len,
+            raw.len()
+        )));
+    }
+    super::jsonl::parse_task_events(&path, &raw[..len])
 }
 
 /// In-memory abort view of an incomplete pending write so listing does not
@@ -145,12 +330,10 @@ pub(crate) fn apply_pending_read_view(
     bundle_dir: &Path,
     bundle: &mut TaskBundleV2,
 ) -> Result<(), OrbitError> {
-    let Some(pending) = read_pending(bundle_dir)? else {
+    let Some(pending) = active_pending_write(bundle_dir)? else {
         return Ok(());
     };
-    if envelope_sha256(bundle_dir)? != pending.envelope_sha256 {
-        return Ok(());
-    }
+    validate_log_bounds(bundle_dir, &pending)?;
     bundle.events = read_jsonl_prefix(&bundle_dir.join(TASK_EVENTS_FILE_NAME), pending.events_len)?;
     bundle.comments = read_jsonl_prefix(
         &bundle_dir.join(TASK_COMMENTS_FILE_NAME),
@@ -190,8 +373,10 @@ fn snapshot_pending(bundle_dir: &Path) -> Result<PendingWrite, OrbitError> {
     }
     Ok(PendingWrite {
         schema_version: PENDING_WRITE_SCHEMA_VERSION,
-        events_len: existing_file_len(&bundle_dir.join(TASK_EVENTS_FILE_NAME))?,
-        comments_len: existing_file_len(&bundle_dir.join(TASK_COMMENTS_FILE_NAME))?,
+        events_len: super::jsonl::jsonl_valid_prefix_len(&bundle_dir.join(TASK_EVENTS_FILE_NAME))?,
+        comments_len: super::jsonl::jsonl_valid_prefix_len(
+            &bundle_dir.join(TASK_COMMENTS_FILE_NAME),
+        )?,
         envelope_sha256: envelope_sha256(bundle_dir)?,
         documents,
     })
@@ -227,6 +412,7 @@ fn read_pending(bundle_dir: &Path) -> Result<Option<PendingWrite>, OrbitError> {
                     path.display()
                 )));
             }
+            validate_document_inventory(&path, &pending)?;
             Ok(Some(pending))
         }
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -234,7 +420,90 @@ fn read_pending(bundle_dir: &Path) -> Result<Option<PendingWrite>, OrbitError> {
     }
 }
 
+/// Refuse a journal whose documents are not exactly the four canonical slots.
+///
+/// Abort writes each stored key as a path under the bundle, so an unknown key
+/// would name an arbitrary file and a missing one would leave a slot
+/// unrestored. The journal stays on disk as evidence.
+fn validate_document_inventory(path: &Path, pending: &PendingWrite) -> Result<(), OrbitError> {
+    if let Some(unknown) = pending
+        .documents
+        .keys()
+        .find(|name| !DOCUMENT_FILES.contains(&name.as_str()))
+    {
+        return Err(OrbitError::Store(format!(
+            "invalid pending-write record at {}: unknown document '{unknown}'; the record is \
+             preserved and the bundle is unchanged",
+            path.display()
+        )));
+    }
+    if let Some(missing) = DOCUMENT_FILES
+        .iter()
+        .find(|name| !pending.documents.contains_key(**name))
+    {
+        return Err(OrbitError::Store(format!(
+            "invalid pending-write record at {}: missing document '{missing}'; the record is \
+             preserved and the bundle is unchanged",
+            path.display()
+        )));
+    }
+    Ok(())
+}
+
+/// Refuse a journal whose log lengths the current logs cannot honor.
+///
+/// A recorded length past the end of its file would extend the log on abort,
+/// and one inside a record would leave a cut row. Both mean the journal does
+/// not describe these files, so nothing is restored or truncated.
+fn validate_log_bounds(bundle_dir: &Path, pending: &PendingWrite) -> Result<(), OrbitError> {
+    validate_log_bound(
+        &bundle_dir.join(TASK_EVENTS_FILE_NAME),
+        pending.events_len,
+        "pending-write record",
+    )?;
+    validate_log_bound(
+        &bundle_dir.join(TASK_COMMENTS_FILE_NAME),
+        pending.comments_len,
+        "pending-write record",
+    )
+}
+
+pub(crate) fn validate_log_bound(path: &Path, len: u64, record: &str) -> Result<(), OrbitError> {
+    let actual = existing_file_len(path)?;
+    let invalid = |reason: String| {
+        OrbitError::Store(format!(
+            "invalid {record} for {}: {reason}; the record is preserved and the \
+             bundle is unchanged",
+            path.display()
+        ))
+    };
+    if len > actual {
+        return Err(invalid(format!(
+            "recorded length {len} is past the {actual} bytes on disk"
+        )));
+    }
+    // A torn tail is allowed after the recorded prefix, but the prefix itself
+    // must end at a row boundary, including when it reaches EOF.
+    if len > 0 {
+        use std::io::{Read, Seek, SeekFrom};
+        let mut options = OpenOptions::new();
+        options.read(true);
+        let mut file = super::open_bundle_file_no_follow(path, &mut options)
+            .map_err(|err| OrbitError::from_write_io(path, err))?;
+        file.seek(SeekFrom::Start(len - 1))
+            .map_err(|err| OrbitError::from_write_io(path, err))?;
+        let mut last = [0u8; 1];
+        file.read_exact(&mut last)
+            .map_err(|err| OrbitError::from_write_io(path, err))?;
+        if last[0] != b'\n' {
+            return Err(invalid(format!("recorded length {len} does not end a row")));
+        }
+    }
+    Ok(())
+}
+
 fn abort_pending(bundle_dir: &Path, pending: &PendingWrite) -> Result<(), OrbitError> {
+    validate_log_bounds(bundle_dir, pending)?;
     truncate_jsonl_file(&bundle_dir.join(TASK_EVENTS_FILE_NAME), pending.events_len)?;
     truncate_jsonl_file(
         &bundle_dir.join(TASK_COMMENTS_FILE_NAME),
@@ -290,15 +559,21 @@ pub(crate) fn truncate_jsonl_file(path: &Path, len: u64) -> Result<(), OrbitErro
     options.write(true);
     match super::open_bundle_file_no_follow(path, &mut options) {
         Ok(file) => {
-            // Already at that length: nothing to cut, and the next append's
-            // sync covers the file's length anyway.
-            if file
+            let actual = file
                 .metadata()
                 .map_err(|err| OrbitError::from_write_io(path, err))?
-                .len()
-                == len
-            {
+                .len();
+            // Already at that length: nothing to cut, and the next append's
+            // sync covers the file's length anyway.
+            if actual == len {
                 return Ok(());
+            }
+            // `set_len` would zero-extend a shorter log to an unverified length.
+            if actual < len {
+                return Err(OrbitError::Store(format!(
+                    "cannot roll back {} to {len} bytes: it holds only {actual}",
+                    path.display()
+                )));
             }
             file.set_len(len)
                 .map_err(|err| OrbitError::from_write_io(path, err))?;

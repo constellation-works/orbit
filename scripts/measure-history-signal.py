@@ -10,7 +10,8 @@ It reports, per surface (`events.jsonl` history rows and `comments.jsonl` rows):
 
 * bytes per entry — n, total, mean, p50, p95, max
 * boilerplate ratio — JSON envelope bytes (ids, timestamps, statuses) as a
-  fraction of total bytes, i.e. how much is structure rather than payload
+  fraction of total bytes, using a canonical JSON envelope and decoded payload
+  so JSON escaping in the payload is not counted as structure
 * embedded-blob frequency — entries whose free-text payload carries a
   serialized JSON object or array rather than prose
 * a by-event-type breakdown of every entry over `--blob-threshold`, which is
@@ -92,6 +93,7 @@ def measure_surface(
 ) -> dict:
     sizes: list[int] = []
     payload_bytes = 0
+    ratio_total = 0
     payloads = 0
     blobs = 0
     oversized: dict[str, dict] = {}
@@ -104,10 +106,18 @@ def measure_surface(
             size = len(line.encode("utf-8"))
             sizes.append(size)
             if not isinstance(parsed, dict):
+                ratio_total += size
                 continue
             payload = parsed.get(payload_key)
             if not isinstance(payload, str):
                 payload = ""
+            # Compare decoded payload with a canonical envelope in the same
+            # representation; raw entry sizes remain available separately.
+            envelope = dict(parsed)
+            if isinstance(envelope.get(payload_key), str):
+                envelope[payload_key] = ""
+            ratio_total += len(json.dumps(envelope, ensure_ascii=False).encode("utf-8"))
+            ratio_total += len(payload.encode("utf-8"))
             if payload:
                 payloads += 1
                 payload_bytes += len(payload.encode("utf-8"))
@@ -123,11 +133,12 @@ def measure_surface(
                     entry["examples"].append({"task": bundle.name, "bytes": size})
 
     stats = summarize(sizes)
-    total = stats["total"]
+    total = ratio_total
     return {
         "surface": filename,
         "entries": stats,
         "payload_bytes": payload_bytes,
+        "ratio_total_bytes": total,
         "payload_entries": payloads,
         "boilerplate_ratio": round((total - payload_bytes) / total, 3) if total else 0.0,
         "blob_shaped_payloads": blobs,
@@ -149,7 +160,7 @@ def render(report: dict, blob_threshold: int) -> str:
         )
         lines.append(
             f"  boilerplate ratio {surface['boilerplate_ratio']} "
-            f"(envelope {stats['total'] - surface['payload_bytes']} B / payload "
+            f"(envelope {surface['ratio_total_bytes'] - surface['payload_bytes']} B / payload "
             f"{surface['payload_bytes']} B)"
         )
         lines.append(

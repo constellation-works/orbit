@@ -311,6 +311,7 @@ fn script_grant_request_scenarios() {
     a_registered_channel_answer_writes_the_grant_with_channel_provenance();
     granted_bytes_come_from_the_verified_witness_snapshot();
     a_symlinked_witness_is_refused_by_the_verified_read();
+    a_non_ascii_witness_hex_is_refused_without_panicking();
     agents_and_plugin_callbacks_cannot_answer_or_grant();
 }
 
@@ -361,6 +362,32 @@ fn a_symlinked_witness_is_refused_by_the_verified_read() {
 
 #[cfg(not(unix))]
 fn a_symlinked_witness_is_refused_by_the_verified_read() {}
+
+fn a_non_ascii_witness_hex_is_refused_without_panicking() {
+    let fx = fixture();
+    let grant = fx
+        .runtime
+        .grant_script(SCRIPT, &ScriptGrantOptions::default())
+        .unwrap();
+    let global = fx.runtime.global_root();
+    let path = scripts::script_grant_witness_path(&global, &grant.workspace_id, SCRIPT);
+    let original = std::fs::read_to_string(&path).unwrap();
+
+    // "0é0" is four bytes, so the length check passes, and its two-byte
+    // character crosses byte index 2: the offset a byte-offset slice panics on.
+    for field in ["manifest_hex", "entry_hex"] {
+        let mut witness: serde_json::Value = serde_json::from_str(&original).unwrap();
+        witness[field] = json!("0é0");
+        std::fs::write(&path, format!("{witness}\n")).unwrap();
+
+        // The integrity digest covers only the grant, so the edited witness
+        // still verifies and its recorded bytes reach the decoder.
+        let snapshot = scripts::read_verified_script_grant_witness(&global, &grant).unwrap();
+        let refused = snapshot.granted_bytes().unwrap_err().to_string();
+        assert!(refused.contains("not hex"), "{field}: {refused}");
+        fx.runtime.granted_script_bytes(SCRIPT).unwrap_err();
+    }
+}
 
 fn a_missing_grant_raises_one_request_and_a_repeat_refusal_reuses_it() {
     let fx = fixture();

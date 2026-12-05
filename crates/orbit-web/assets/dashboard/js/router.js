@@ -924,6 +924,7 @@ function setActiveTabImpl(ctx, raw, opts = {}) {
   // Reveal the current destination on initial deep links and history changes,
   // as well as clicks.
   // A repeated hash normalization must not undo intervening keyboard scrolling.
+  const activeTabEl = document.querySelector(".tab.active");
   const activeSubtab = document.querySelector(".rail-subtabs:not(.dimmed) .subtab.active");
   if (activeTabEl !== previousTab || activeSubtab !== previousSubtab) {
     revealActiveRailSelection();

@@ -13,14 +13,19 @@ mod outcomes {
         RUN_ID_PLACEHOLDER, install_substitute_pipeline_worker, pipeline_worker_observer_completed,
     };
     use orbit_store::V2AuditEventInsertParams;
+    use orbit_store::contract::JobRunStepParams;
     use orbit_types::workflow::{
-        AUDIT_ENVELOPE_SCHEMA_VERSION, ImageInputMode, JobRunState, V2AuditEnvelope, V2AuditEvent,
-        V2AuditEventKind,
+        AUDIT_ENVELOPE_SCHEMA_VERSION, ImageInputMode, JobRunState, JobTargetType, V2AuditEnvelope,
+        V2AuditEvent, V2AuditEventKind,
     };
     use std::time::{Duration, Instant};
     use tempfile::TempDir;
 
     const WORKER: &str = "vision_probe::outcomes::settle_probe_worker";
+
+    /// The runner's canary-miss diagnostic, as delivery steps record it.
+    const MISS_MESSAGE: &str = "[image_not_seen] provider `claude` finished without returning \
+                                the canary code in `result.canary` (it returned none)";
 
     #[test]
     fn reports_only_its_own_canary_check() {
@@ -46,6 +51,9 @@ mod outcomes {
             ("checked_miss", VisionProbeResult::ImageNotSeen),
             ("checked_seen", VisionProbeResult::Seen),
             ("checked_failed", VisionProbeResult::Failed),
+            ("verified_miss_failed", VisionProbeResult::ImageNotSeen),
+            ("legacy_miss_failed", VisionProbeResult::ImageNotSeen),
+            ("unrelated_failed", VisionProbeResult::Failed),
         ];
         let mut config = String::from("[workflow]\ndefault_crew = \"missing_success\"\n");
         for (crew, _) in &cases {
@@ -127,7 +135,7 @@ mod outcomes {
         jobs.mark_job_run_running(&run_id, Utc::now(), std::process::id())
             .unwrap();
         if crew.starts_with("checked_") {
-            write_check(&runtime, &run_id, crew, crew != "checked_miss");
+            write_check(&runtime, &run_id, crew, crew != "checked_miss", Utc::now());
         }
         // A newer concurrent delivery for this crew must never supply this row.
         write_check(
@@ -135,7 +143,77 @@ mod outcomes {
             &format!("other-{run_id}"),
             crew,
             crew == "checked_miss",
+            Utc::now(),
         );
+        // Exceed the per-query window with unrelated canary events after the
+        // probe's check so per-run lookup cannot be crowded out.
+        if crew == "checked_seen" {
+            let workspace_id = runtime.workspace_id().unwrap();
+            let base = Utc::now() + chrono::Duration::seconds(1);
+            runtime
+                .sqlite_store()
+                .unwrap()
+                .write(|tx| {
+                    for index in 0..510 {
+                        let other_run = format!("noise-{run_id}-{index}");
+                        let event = canary_event(
+                            &other_run,
+                            &format!("noise-{index}"),
+                            "unrelated_crew",
+                            true,
+                            base + chrono::Duration::milliseconds(index),
+                        );
+                        tx.v2_audit().insert(&V2AuditEventInsertParams {
+                            workspace_id: workspace_id.clone(),
+                            event_id: event.envelope.event_id.clone(),
+                            source: "v2_envelope".into(),
+                            schema_version: event.envelope.schema_version,
+                            event_type: event.envelope.event_type.clone(),
+                            ts: event.envelope.ts,
+                            run_id: other_run,
+                            agent_identity: "fixture".into(),
+                            parent_event_id: None,
+                            workspace_path: None,
+                            payload_json: serde_json::to_string(&event).unwrap(),
+                        })?;
+                    }
+                    Ok(())
+                })
+                .unwrap();
+        }
+        // Failed step records without this run's check: the verified code,
+        // a code-less record written before the typed code existed, and an
+        // unrelated failure quoting a neutralized marker-shaped diagnostic.
+        let failed_step = match crew {
+            "verified_miss_failed" => Some((Some("image_not_seen"), MISS_MESSAGE.to_string())),
+            "legacy_miss_failed" => Some((None, MISS_MESSAGE.to_string())),
+            "unrelated_failed" => Some((
+                Some("AGENT_INVOCATION_FAILED"),
+                orbit_types::workflow::neutralize_control_plane_markers(MISS_MESSAGE),
+            )),
+            _ => None,
+        };
+        if let Some((code, message)) = failed_step {
+            let now = Utc::now();
+            jobs.complete_job_run_step(
+                &run_id,
+                &JobRunStepParams {
+                    lock_wait_ms: None,
+                    step_index: 0,
+                    target_type: JobTargetType::Activity,
+                    target_id: "image_input_probe".into(),
+                    started_at: now,
+                    finished_at: now,
+                    duration_ms: Some(0),
+                    exit_code: Some(0),
+                    agent_response_json: None,
+                    state: JobRunState::Failed,
+                    error_code: code.map(str::to_string),
+                    error_message: Some(message),
+                },
+            )
+            .unwrap();
+        }
         let status = if crew.ends_with("failed") {
             JobRunState::Failed
         } else {
@@ -145,7 +223,13 @@ mod outcomes {
             .unwrap();
     }
 
-    fn write_check(runtime: &OrbitRuntime, run_id: &str, crew: &str, seen: bool) {
+    fn canary_event(
+        run_id: &str,
+        event_id: &str,
+        crew: &str,
+        seen: bool,
+        ts: chrono::DateTime<Utc>,
+    ) -> V2AuditEvent {
         let kind = V2AuditEventKind::ImageCanaryChecked {
             step_id: "probe".into(),
             activity_name: "image_input_probe".into(),
@@ -154,19 +238,29 @@ mod outcomes {
             mode: ImageInputMode::NativeRead,
             seen,
         };
-        let event = V2AuditEvent {
+        V2AuditEvent {
             envelope: V2AuditEnvelope {
                 schema_version: AUDIT_ENVELOPE_SCHEMA_VERSION,
                 event_type: kind.event_type().into(),
-                event_id: format!("evt-{run_id}"),
-                ts: Utc::now(),
+                event_id: event_id.into(),
+                ts,
                 run_id: run_id.into(),
                 agent_identity: "fixture".into(),
                 parent_event_id: None,
                 workspace_path: None,
             },
             kind,
-        };
+        }
+    }
+
+    fn write_check(
+        runtime: &OrbitRuntime,
+        run_id: &str,
+        crew: &str,
+        seen: bool,
+        ts: chrono::DateTime<Utc>,
+    ) {
+        let event = canary_event(run_id, &format!("evt-{run_id}"), crew, seen, ts);
         let workspace_id = runtime.workspace_id().unwrap();
         let payload_json = serde_json::to_string(&event).unwrap();
         runtime
@@ -290,4 +384,107 @@ fn explicit_able_then_incapable_crew_submits_no_probe_run() {
             runs.len()
         );
     }
+}
+
+#[test]
+fn visual_hold_survives_more_than_500_unrelated_canary_events() {
+    if !super::dispatch_admission::isolated(
+        "vision_probe::visual_hold_survives_more_than_500_unrelated_canary_events",
+    ) {
+        return;
+    }
+    let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let global = root.path().join("global");
+    let workspace = root.path().join("repo/.orbit");
+    std::fs::create_dir_all(&global).unwrap();
+    std::fs::create_dir_all(&workspace).unwrap();
+    std::fs::write(
+        workspace.join("config.toml"),
+        "[workflow]\ndefault_crew = \"held\"\n[crews.held]\nprovider = \"claude\"\nmodel = \"fixture\"\n[crews.other]\nprovider = \"claude\"\nmodel = \"fixture\"\n",
+    )
+    .unwrap();
+    let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
+    let workspace_id = runtime.workspace_id().unwrap();
+    let now = chrono::Utc::now();
+    let insert_check =
+        |tx: &orbit_store::Tx<'_>, event_id: &str, run_id: &str, crew: &str, seen: bool, ts| {
+            let kind = orbit_types::workflow::V2AuditEventKind::ImageCanaryChecked {
+                step_id: "probe".into(),
+                activity_name: "image_input_probe".into(),
+                provider: "claude".into(),
+                crew: Some(crew.into()),
+                mode: orbit_types::workflow::ImageInputMode::NativeRead,
+                seen,
+            };
+            let event = orbit_types::workflow::V2AuditEvent {
+                envelope: orbit_types::workflow::V2AuditEnvelope {
+                    schema_version: orbit_types::workflow::AUDIT_ENVELOPE_SCHEMA_VERSION,
+                    event_type: kind.event_type().into(),
+                    event_id: event_id.into(),
+                    ts,
+                    run_id: run_id.into(),
+                    agent_identity: "fixture".into(),
+                    parent_event_id: None,
+                    workspace_path: None,
+                },
+                kind,
+            };
+            tx.v2_audit()
+                .insert(&orbit_store::V2AuditEventInsertParams {
+                    workspace_id: workspace_id.clone(),
+                    event_id: event_id.into(),
+                    source: "v2_envelope".into(),
+                    schema_version: event.envelope.schema_version,
+                    event_type: event.envelope.event_type.clone(),
+                    ts,
+                    run_id: run_id.into(),
+                    agent_identity: "fixture".into(),
+                    parent_event_id: None,
+                    workspace_path: None,
+                    payload_json: serde_json::to_string(&event).unwrap(),
+                })
+        };
+    runtime
+        .sqlite_store()
+        .unwrap()
+        .write(|tx| {
+            insert_check(
+                tx,
+                "held-miss-1",
+                "run-held-1",
+                "held",
+                false,
+                now - chrono::Duration::minutes(5),
+            )?;
+            insert_check(
+                tx,
+                "held-miss-2",
+                "run-held-2",
+                "held",
+                false,
+                now - chrono::Duration::minutes(2),
+            )?;
+            for index in 0..510 {
+                insert_check(
+                    tx,
+                    &format!("other-pass-{index}"),
+                    &format!("run-other-{index}"),
+                    "other",
+                    true,
+                    now - chrono::Duration::seconds(60) + chrono::Duration::milliseconds(index),
+                )?;
+            }
+            Ok(())
+        })
+        .unwrap();
+
+    let hold = runtime
+        .visual_hold("held")
+        .unwrap()
+        .expect("two consecutive misses behind 510 unrelated events still hold the crew");
+    assert_eq!(hold.consecutive_misses, 2);
+    assert!(
+        runtime.visual_hold("other").unwrap().is_none(),
+        "passing crew stays unheld"
+    );
 }

@@ -1,7 +1,6 @@
 use clap::Args;
 use orbit_core::Core;
-use orbit_core::app::workspace::{Command, Outcome, exec};
-use orbit_types::workspace::WorkspaceRegistry;
+use orbit_core::app::workspace::{Command, Outcome, WorkspaceListRow, exec};
 use serde_json::{Value, json};
 
 use crate::command::{CommandOut, ExecuteCore, Payload};
@@ -16,55 +15,35 @@ pub struct WorkspaceListArgs {
 
 impl ExecuteCore for WorkspaceListArgs {
     fn execute(self, core: &Core) -> CommandOut {
-        let Outcome::Listed(registry) = exec(core, Command::List)? else {
+        let command = Command::List {
+            include_replicas: self.all,
+        };
+        let Outcome::Listed(rows) = exec(core, command)? else {
             unreachable!("workspace list returned an unrelated outcome");
         };
-        let records = workspace_list_records(&registry, self.all);
-        let table = workspace_list_table(&registry, self.all);
-        Ok(Payload::list(records, table).into())
+        let records = rows.iter().map(workspace_list_record).collect();
+        Ok(Payload::list(records, workspace_list_table(&rows)).into())
     }
 }
 
-fn matching_workspaces(
-    registry: &WorkspaceRegistry,
-    include_replicas: bool,
-) -> impl Iterator<Item = &orbit_types::workspace::Workspace> {
-    registry.workspaces.iter().filter(move |workspace| {
-        include_replicas
-            || registry
-                .checkouts
-                .iter()
-                .find(|checkout| checkout.workspace_id == workspace.id)
-                .is_none_or(|checkout| {
-                    checkout.role != Some(orbit_types::workspace::WorkspaceCheckoutRole::Replica)
-                })
+/// One record per listed workspace, carrying the same fields the text
+/// columns show.
+fn workspace_list_record(row: &WorkspaceListRow) -> Value {
+    let workspace = &row.workspace;
+    let checkout = row.checkout.as_ref();
+    json!({
+        "id": workspace.id,
+        "name": workspace.name,
+        "status": workspace.status.to_string(),
+        "ship_mode": orbit_core::app::run::resolved_ship_mode(workspace).as_input_value(),
+        "owner_machine_id": workspace.owner_machine_id,
+        "role": row.role().map(|role| role.to_string()),
+        "repo_root": checkout.map(|checkout| checkout.repo_root.to_string_lossy()),
+        "orbit_dir": checkout.map(|checkout| checkout.orbit_dir.to_string_lossy()),
     })
 }
 
-/// One record per registered workspace, carrying the same fields the text
-/// columns show (ORB-10586).
-fn workspace_list_records(registry: &WorkspaceRegistry, include_replicas: bool) -> Vec<Value> {
-    matching_workspaces(registry, include_replicas)
-        .map(|workspace| {
-            let checkout = registry
-                .checkouts
-                .iter()
-                .find(|checkout| checkout.workspace_id == workspace.id);
-            json!({
-                "id": workspace.id,
-                "name": workspace.name,
-                "status": workspace.status.to_string(),
-                "ship_mode": orbit_core::app::run::resolved_ship_mode(workspace).as_input_value(),
-                "owner_machine_id": workspace.owner_machine_id,
-                "role": checkout.and_then(|checkout| checkout.role.map(|role| role.to_string())),
-                "repo_root": checkout.map(|checkout| checkout.repo_root.to_string_lossy()),
-                "orbit_dir": checkout.map(|checkout| checkout.orbit_dir.to_string_lossy()),
-            })
-        })
-        .collect()
-}
-
-fn workspace_list_table(registry: &WorkspaceRegistry, include_replicas: bool) -> Table {
+fn workspace_list_table(rows: &[WorkspaceListRow]) -> Table {
     let mut table = Table::new(vec![
         Column::new("NAME"),
         Column::new("ID").fixed(),
@@ -77,21 +56,12 @@ fn workspace_list_table(registry: &WorkspaceRegistry, include_replicas: bool) ->
     ])
     .empty_message("no workspaces registered");
 
-    for workspace in matching_workspaces(registry, include_replicas) {
-        let checkout = registry
-            .checkouts
-            .iter()
-            .find(|checkout| checkout.workspace_id == workspace.id);
-        let root = checkout
-            .map(|checkout| checkout.repo_root.display().to_string())
-            .unwrap_or_else(|| "-".to_string());
+    let dash = || "-".to_string();
+    for row in rows {
+        let workspace = &row.workspace;
+        let checkout = row.checkout.as_ref();
         // Owner and local role are visible in multi-host output and render as
         // "-" in the standalone case where neither is declared.
-        let owner = workspace.owner_machine_id.as_deref().unwrap_or("-");
-        let role = checkout
-            .and_then(|checkout| checkout.role)
-            .map(|role| role.to_string())
-            .unwrap_or_else(|| "-".to_string());
         table.add_row(vec![
             workspace.name.clone(),
             workspace.id.clone(),
@@ -99,12 +69,10 @@ fn workspace_list_table(registry: &WorkspaceRegistry, include_replicas: bool) ->
             orbit_core::app::run::resolved_ship_mode(workspace)
                 .as_input_value()
                 .to_string(),
-            owner.to_string(),
-            role,
-            root,
-            checkout
-                .map(|checkout| checkout.orbit_dir.display().to_string())
-                .unwrap_or_else(|| "-".to_string()),
+            workspace.owner_machine_id.clone().unwrap_or_else(dash),
+            row.role().map_or_else(dash, |role| role.to_string()),
+            checkout.map_or_else(dash, |checkout| checkout.repo_root.display().to_string()),
+            checkout.map_or_else(dash, |checkout| checkout.orbit_dir.display().to_string()),
         ]);
     }
     table

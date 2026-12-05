@@ -4496,6 +4496,16 @@ class RemovedCodeIdentifierTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertIn("insufficient history", result.stderr)
         self.assertNotIn("audit_event", result.stderr)
+        subprocess.run(["git", "-C", str(clone), "update-ref",
+                        "refs/heads/agent-main", base_tip], env=self.env, check=True)
+        env = dict(self.env)
+        env.pop("CI_TEST_BASE", None)
+        fallback = subprocess.run(
+            [sys.executable, str(clone / "scripts/check-removed-code-identifiers.py")],
+            env=env, text=True, capture_output=True)
+        self.assertNotEqual(fallback.returncode, 0, fallback.stdout)
+        self.assertIn("insufficient history", fallback.stderr)
+        self.assertNotIn("cannot resolve agent-main", fallback.stderr)
 
     def test_removed_const_named_through_a_path_prefix_fails(self):
         self.write(self.SOURCE, "// constant moved out of this module\n")

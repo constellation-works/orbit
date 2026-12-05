@@ -102,6 +102,48 @@ pub mod test_support {
     pub fn job_run_rows_hydrated() -> u64 {
         crate::repository::job_run::job_run_rows_hydrated()
     }
+
+    /// Arm the next JSONL append targeting `path` to fail right after
+    /// `repair_jsonl_tail`, optionally writing `partial_bytes` of the
+    /// uncommitted replacement row first.
+    pub fn fail_next_jsonl_append_after_repair(path: std::path::PathBuf, partial_bytes: usize) {
+        crate::driver::file::task_bundle::bundle_io::jsonl_append_fault::set(path, partial_bytes);
+    }
+
+    /// Arm the next `PendingWriteGuard` drop on `bundle_dir` to skip abort
+    /// recovery, simulating a process crash that leaves `.pending-write.yaml`
+    /// on disk.
+    pub fn abandon_next_pending_write(bundle_dir: std::path::PathBuf) {
+        crate::driver::file::task_bundle::bundle_io::pending_drop_fault::set_abandon(bundle_dir);
+    }
+
+    /// Arm the next `PendingWriteGuard::finish` on `bundle_dir` to run `hook`.
+    ///
+    /// `finish` marks the guard committed, runs the hook, then removes
+    /// `.pending-write.yaml`. The hook therefore always sees the journal on disk.
+    ///
+    /// The arm is thread-local: only a `finish` on the calling thread can take
+    /// it. The supplied `bundle_dir` is canonicalized when arming, falling back
+    /// to its original path if canonicalization fails. The finishing guard's
+    /// bundle directory is canonicalized independently, with the same fallback
+    /// to its original path on failure. A finish matches when the resulting
+    /// paths are equal; a finish for any other bundle leaves the arm in place.
+    /// The first match takes the hook and runs it once. Arming again on the same
+    /// thread replaces an arm that has not fired, dropping that hook unrun.
+    ///
+    /// A matching finish does not guarantee an envelope rewrite. `finish` also
+    /// runs while `task.yaml` still holds its pre-image: when the expected-status
+    /// check fails in `write_task_history`, and on the no-publish branches of
+    /// `write_task_history` and `update_task_document`. A hook that must observe
+    /// the post-rename state has to check the envelope bytes itself.
+    pub fn pause_next_pending_write_finish(
+        bundle_dir: std::path::PathBuf,
+        hook: impl FnOnce() + 'static,
+    ) {
+        crate::driver::file::task_bundle::bundle_io::pending_finish_checkpoint::set(
+            bundle_dir, hook,
+        );
+    }
 }
 
 use chrono::{DateTime, Utc};

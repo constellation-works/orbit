@@ -6,9 +6,12 @@ from dataclasses import dataclass
 from decimal import Decimal
 
 
-def compare_mcp_snapshots(before_text, after_text):
-    """Return ordered descriptions of non-additive changes between snapshots."""
-    old, new = mcp_tools(before_text), mcp_tools(after_text)
+class McpSnapshotError(ValueError):
+    """A snapshot is not a readable MCP tool catalog."""
+
+
+def compare_mcp_catalogs(old, new):
+    """Return ordered descriptions of non-additive changes between decoded catalogs."""
     found = []
     for name in sorted(old):
         if name not in new:
@@ -387,10 +390,10 @@ def compare_locations(name, alignment, report):
             dpath = display_path_for(loc, after_types, before.get("schema_nodes", {}))
             report(f"`{name}` `{dpath}` type constraint added")
         elif old_types is not None and new_types is None:
-            if inside_oneof(loc):
+            if inside_oneof(loc) or loc.startswith("outputSchema"):
                 dpath = display_path_for(loc, before.get("type", {}))
-                report(f"`{name}` `{dpath}` type constraint removed "
-                       "inside oneOf alternative")
+                suffix = " inside oneOf alternative" if inside_oneof(loc) else ""
+                report(f"`{name}` `{dpath}` type constraint removed{suffix}")
         elif old_types is not None and new_types is not None:
             # Output consumers may still validate against the old schema;
             # newly permitted output types can therefore break them too.
@@ -901,12 +904,30 @@ def schema_facts(schema, path, facts):
 
 
 def mcp_tools(text):
+    """Decode a snapshot into `{tool name: schema facts}`.
+
+    `None` is a snapshot absent from its revision and decodes to an empty
+    catalog. Text that is not a tool array, or an object with a `tools` array,
+    raises `McpSnapshotError` instead of decoding to an empty catalog.
+    """
     if text is None:
         return {}
-    data = json.loads(text)
-    tools = data.get("tools", []) if isinstance(data, dict) else data
+    try:
+        data = json.loads(text)
+    except ValueError as error:
+        raise McpSnapshotError(f"not valid JSON: {error}") from error
+    if isinstance(data, dict):
+        if "tools" not in data:
+            raise McpSnapshotError("JSON object has no `tools` member")
+        tools = data["tools"]
+    else:
+        tools = data
+    if not isinstance(tools, list):
+        raise McpSnapshotError("tool catalog is not a JSON array")
     result = {}
-    for tool in tools:
+    for index, tool in enumerate(tools):
+        if not isinstance(tool, dict) or not isinstance(tool.get("name"), str):
+            raise McpSnapshotError(f"tool entry {index} must be an object with a string name")
         facts = {}
         for key in ("inputSchema", "outputSchema"):
             if key in tool:

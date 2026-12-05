@@ -16,9 +16,9 @@ use tempfile::TempDir;
 
 use super::super::publish::{PendingWriteStage, publish_task_snapshot_inner};
 use super::super::{
-    AttachmentPolicy, AttachmentPolicyKind, PublicationCallerRole, PublicationLastSuccess,
-    PublicationPublishOutcome, PublicationPublishRequest, PublicationPublishStatus,
-    ScannerFailureBehavior, publish_task_snapshot,
+    AttachmentPolicy, AttachmentPolicyKind, PublicationCallerRole, PublicationInspectRequest,
+    PublicationLastSuccess, PublicationPublishOutcome, PublicationPublishRequest,
+    PublicationPublishStatus, ScannerFailureBehavior, inspect_publication, publish_task_snapshot,
 };
 use super::task::{bundle_store, make_bundle, open_registry, seed};
 use crate::repository::task_index::{BindWorkspaceParams, TaskRegistryStore};
@@ -131,6 +131,76 @@ impl Fixture {
     fn tip(&self) -> String {
         git_output(&self.bare, &["rev-parse", &format!("refs/heads/{BRANCH}")])
     }
+}
+
+/// Exercise the public inspection API with a deterministic swap after its
+/// metadata pre-check and before the private-file opener runs.
+#[test]
+fn inspect_refuses_snapshot_entries_swapped_after_preopen_check() {
+    if !isolated("inspect_refuses_snapshot_entries_swapped_after_preopen_check") {
+        return;
+    }
+
+    let fixture = Fixture::open();
+    fixture.add_task();
+    fixture.publish().expect("publish inspect fixture");
+
+    let directory_error = inspect_with_swapped_envelope(&fixture, "directory", |path| {
+        fs::create_dir(path).expect("install swapped directory");
+    });
+    assert_eq!(
+        directory_error,
+        "invalid input: publication inspect: refusing to read non-regular publication snapshot entry 'orbit-task-publication.yaml'"
+    );
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+
+        let outside = fixture.cache.join("outside-envelope.yaml");
+        fs::write(&outside, "outside snapshot").expect("outside snapshot");
+        let outside_for_swap = outside.clone();
+        let symlink_error = inspect_with_swapped_envelope(&fixture, "symlink", move |path| {
+            symlink(&outside_for_swap, path).expect("install swapped symlink");
+        });
+        assert_eq!(
+            symlink_error,
+            "invalid input: publication inspect: refusing to read symlink 'orbit-task-publication.yaml' in the publication snapshot"
+        );
+        assert_eq!(
+            fs::read_to_string(outside).expect("outside snapshot remains unread and unchanged"),
+            "outside snapshot"
+        );
+    }
+}
+
+fn inspect_with_swapped_envelope(
+    fixture: &Fixture,
+    cache_name: &str,
+    swap: impl FnOnce(&Path) + 'static,
+) -> String {
+    let preserved = fixture
+        .cache
+        .join(format!("checked-envelope-{cache_name}.yaml"));
+    crate::migrate::task::inspect::set_snapshot_open_hook(move |path| {
+        fs::rename(path, &preserved).expect("preserve pre-checked envelope");
+        swap(path);
+    });
+    let request = PublicationInspectRequest {
+        workspace_id: WORKSPACE_ID.to_string(),
+        source_repository_fingerprint: FINGERPRINT.to_string(),
+        publication_id: PUBLICATION_ID.to_string(),
+        authority_machine_id: AUTHORITY.to_string(),
+        publication_remote: fixture.bare.to_str().expect("publication path").to_string(),
+        publication_branch: BRANCH.to_string(),
+        cache_dir: fixture
+            .cache
+            .with_file_name(format!("inspect-{cache_name}-cache")),
+        commit: None,
+    };
+    inspect_publication(&orbit_common::Env::capture(), request)
+        .expect_err("swapped publication envelope must be refused")
+        .to_string()
 }
 
 /// Admitted unit test: force the push/write/save race through the same workflow

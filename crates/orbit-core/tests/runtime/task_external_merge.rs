@@ -14,10 +14,11 @@ use orbit_core::runtime::task_pr_forge::ForgePullRequest;
 use orbit_core::unit::landing;
 use orbit_store::contract::HandoffObservation;
 use orbit_store::contract::{ClaimInvocation, ClaimMutation, ExecutionClaimPhase};
-use orbit_types::task::ExternalRef;
-use orbit_types::task::TaskStatus;
+use orbit_types::task::{ExternalRef, TaskDecision, TaskStatus};
 use orbit_types::workflow::automation::SourceRevision;
-use orbit_types::workflow::handoff::{HandoffDelivery, LandingAttemptState, LandingStartState};
+use orbit_types::workflow::handoff::{
+    ExternalMergeSettlementEvidence, HandoffDelivery, LandingAttemptState, LandingStartState,
+};
 use serde_json::json;
 use std::time::{Duration, Instant};
 
@@ -520,6 +521,24 @@ fn a_revoked_handoff_and_its_claim_settle_from_its_candidate_pr_merged_outside_o
             "revoked history",
         );
         fx.note_has(task, &["#4930", MERGE_COMMIT, LANDING], "revoked note");
+        let entry = fx.settled_entry(task);
+        let expected_evidence = ExternalMergeSettlementEvidence {
+            pr_number: 4930,
+            base_branch: LANDING.into(),
+            merge_commit: MERGE_COMMIT.into(),
+        };
+        assert_eq!(
+            entry.decision,
+            Some(TaskDecision::ExternalMergeSettled(
+                expected_evidence.clone()
+            )),
+            "revoked settlement attaches typed decision"
+        );
+        assert_eq!(
+            ExternalMergeSettlementEvidence::from_history_entry(&entry),
+            Some(expected_evidence),
+            "revoked settlement resolves through shared reader"
+        );
 
         // The claim settled in the same write and protects nothing.
         let claims = task::inspect_execution_claims(&fx.runtime).unwrap();
@@ -743,6 +762,27 @@ fn the_owner_store_settles_a_revoked_handoff_and_its_task_in_one_write_or_neithe
         ExecutionClaimPhase::Revoked,
         "owner store claim revoked",
     );
+    let entry = fx.settled_entry(&revoked.task);
+    let expected = ExternalMergeSettlementEvidence {
+        pr_number: 4934,
+        base_branch: LANDING.into(),
+        merge_commit: MERGE_COMMIT.into(),
+    };
+    assert_eq!(
+        entry.note.as_deref(),
+        Some("settled from pull request #4934"),
+        "owner store keeps display note byte-identical"
+    );
+    assert_eq!(
+        entry.decision,
+        Some(TaskDecision::ExternalMergeSettled(expected.clone())),
+        "owner store claim settlement attaches typed evidence"
+    );
+    assert_eq!(
+        ExternalMergeSettlementEvidence::from_history_entry(&entry),
+        Some(expected),
+        "owner store claim settlement resolves typed evidence"
+    );
 }
 /// Template body without a placeholder settles via the identity comment;
 /// another author/branch, no token, or a longer id does not.
@@ -888,9 +928,21 @@ fn clock_tick_settles_blocked_and_review_tasks_without_a_drain() {
             .all(|r| r.source == "tick-workspace"),
         "tick source"
     );
-    for task in [&blocked, &reviewed] {
+    for (task, pr_number) in [(&blocked, 601), (&reviewed, 602)] {
         fx.history_to(task, TaskStatus::Done, "tick history");
         fx.note_has(task, &[MERGE_COMMIT], "tick note");
+        let entry = fx.settled_entry(task);
+        assert_eq!(
+            entry.decision,
+            Some(TaskDecision::ExternalMergeSettled(
+                ExternalMergeSettlementEvidence {
+                    pr_number,
+                    base_branch: fx.base.clone(),
+                    merge_commit: MERGE_COMMIT.into(),
+                }
+            )),
+            "ordinary settlement attaches typed evidence"
+        );
     }
 }
 
@@ -1011,13 +1063,41 @@ fn stopped_handoff_settles_a_deleted_branch_after_two_operator_updates() {
                 LandingStartState::Completed,
                 "stopped request completed"
             );
+            let settled_entry = task::get_task_history(&fx.runtime, &handoff.task)
+                .unwrap()
+                .into_iter()
+                .find(|r| r.event == EXTERNAL_MERGE_SETTLED_EVENT)
+                .expect("stopped history records external_merge_settled");
+            let note = settled_entry.note.as_deref().expect("stopped note");
             assert!(
-                task::get_task_history(&fx.runtime, &handoff.task)
-                    .unwrap()
-                    .iter()
-                    .any(|r| r.event == EXTERNAL_MERGE_SETTLED_EVENT
-                        && r.note.as_ref().is_some_and(|n| n.contains(&head))),
-                "stopped history names head"
+                note.ends_with(&format!(
+                    " outside Orbit; verified accepted candidate plus base merges at head {head}"
+                )),
+                "stopped history keeps byte-identical verified-head suffix: {note}"
+            );
+            let expected = ExternalMergeSettlementEvidence {
+                pr_number: 4938,
+                base_branch: LANDING.into(),
+                merge_commit: merge.clone(),
+            };
+            assert_eq!(
+                settled_entry.decision,
+                Some(TaskDecision::ExternalMergeSettled(expected.clone())),
+                "stopped verified-head settlement attaches typed evidence"
+            );
+            assert_eq!(
+                ExternalMergeSettlementEvidence::from_history_entry(&settled_entry),
+                Some(expected.clone()),
+                "typed reader resolves verified-head settlement"
+            );
+            let legacy_entry = orbit_types::task::TaskHistoryEntry {
+                decision: None,
+                ..settled_entry
+            };
+            assert_eq!(
+                ExternalMergeSettlementEvidence::from_history_entry(&legacy_entry),
+                Some(expected),
+                "legacy compatibility reader resolves historical verified-head suffix"
             );
         }
     }

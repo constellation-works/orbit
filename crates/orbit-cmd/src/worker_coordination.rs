@@ -214,14 +214,15 @@ impl LocalDrainMcpHost {
     fn list_federated_workspaces(&self) -> Result<Value, OrbitError> {
         let registry_path =
             orbit_registry::workspace_registry::registry_path_for(&self.global_root);
-        let registry = orbit_registry::workspace_registry::load_validated_registry_from(
+        let rows = orbit_core::app::workspace::list_host_workspaces(
             &registry_path,
-            orbit_registry::workspace_registry::WorkspaceValidationMode::InMemory,
-        )?;
+            orbit_core::app::workspace::WorkspaceListSelection::LocallyBound,
+        )?
+        .rows;
         let host_facts =
             crate::hosts::local_host_facts(&self.global_root, &self.process_machine_id);
         Ok(orbit_mcp::execute_federated_workspace_discovery(
-            &registry,
+            &rows,
             &host_facts,
         ))
     }

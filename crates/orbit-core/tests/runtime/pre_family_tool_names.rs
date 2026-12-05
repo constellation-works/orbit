@@ -21,7 +21,18 @@ const RENAMES: &[(&str, &str)] = &[
 ];
 
 const MIGRATION_MARKER: &str = "tool-family-names-v1.migrated";
-const PLUGIN_MIGRATION_MARKER: &str = "plugin-tool-family-names-v2.migrated";
+
+const PLUGIN_MIGRATION_MARKER: &str = "plugin-tool-family-names-v4.migrated";
+
+// The intermediate scanner published this marker without recognizing a
+// historical rewrite.
+const PLUGIN_V2_MIGRATION_MARKER: &str = "plugin-tool-family-names-v2.migrated";
+
+// The receipt-backed scanner published this marker after skipping a pre-receipt
+// rewrite it could not reconstruct.
+const PLUGIN_V3_MIGRATION_MARKER: &str = "plugin-tool-family-names-v3.migrated";
+
+const AUTO_TASK_MIGRATION_MARKER: &str = "auto-task-tool-family-names-v2.migrated";
 const MIGRATION_LEDGER: &str = "tool-name-migrations.jsonl";
 const MANAGED_MANIFEST: &str = ".orbit-managed-assets.json";
 
@@ -36,13 +47,14 @@ template:
   title: Boundary review
   description: Review orbit.task.artifact.put in prose.
   required_tools:
-    - \"orbit.task.artifact.get\"
+    - \"orbit.task.artifact.get\"  # [orbit.task.artifact.put], - orbit.decision.raise
     - orbit.task.show  # then orbit.task.artifact.put, a note
     # orbit.task.artifact.put is named in a comment line
+    # [orbit.task.artifact.put], - orbit.decision.raise
     - orbit.task.artifact.put.extra
     - orbit.task.artifact.put ready
     - orbit.task.artifactput
-    - orbit.decision.raise  # ask the operator
+    - orbit.decision.raise  # ask, orbit.task.artifact.put, the operator
   tags: [boundary]
 ";
 
@@ -57,13 +69,14 @@ template:
   title: Boundary review
   description: Review orbit.task.artifact.put in prose.
   required_tools:
-    - \"orbit.task.artifact:get\"
+    - \"orbit.task.artifact:get\"  # [orbit.task.artifact.put], - orbit.decision.raise
     - orbit.task.show  # then orbit.task.artifact.put, a note
     # orbit.task.artifact.put is named in a comment line
+    # [orbit.task.artifact.put], - orbit.decision.raise
     - orbit.task.artifact.put.extra
     - orbit.task.artifact.put ready
     - orbit.task.artifactput
-    - orbit.decision:raise  # ask the operator
+    - orbit.decision:raise  # ask, orbit.task.artifact.put, the operator
   tags: [boundary]
 ";
 
@@ -99,8 +112,11 @@ impl Fixture {
     fn forget_migration(&self) {
         for (root, name) in [
             (&self.global, PLUGIN_MIGRATION_MARKER),
+            (&self.global, PLUGIN_V2_MIGRATION_MARKER),
+            (&self.global, PLUGIN_V3_MIGRATION_MARKER),
             (&self.global, MIGRATION_MARKER),
             (&self.workspace, MIGRATION_MARKER),
+            (&self.workspace, AUTO_TASK_MIGRATION_MARKER),
         ] {
             let marker = root.join("state").join(name);
             if marker.exists() {
@@ -714,6 +730,206 @@ fn edited_recorded_manifest() -> String {
 }
 
 #[test]
+fn historical_plugin_comment_rewrite_recovers_only_with_consent() {
+    if !super::dispatch_admission::isolated(
+        "pre_family_tool_names::historical_plugin_comment_rewrite_recovers_only_with_consent",
+    ) {
+        return;
+    }
+    let original = CALLBACK_MANIFEST.replace(
+        "orbit_tools: [orbit.task.show, orbit.task.artifact.get, orbit.workflow.run.list, orbit.decision.raise]",
+        "orbit_tools: [orbit.task.show, orbit.task.artifact.get]  # [orbit.decision.raise]",
+    );
+    // These literal replacements are the bytes published by the former scanner.
+    let historical = original
+        .replace("orbit.task.artifact.get", "orbit.task.artifact:get")
+        .replace("# [orbit.decision.raise]", "# [orbit.decision:raise]");
+    for case in ["authentic", "edited", "wrong original"] {
+        let fixture = Fixture::new();
+        std::fs::create_dir_all(fixture.global.join("state")).unwrap();
+        drop(fixture.open());
+        let install = fixture.global.join("plugins/callback/1.0.0");
+        install_callback_tree(&install);
+        let runtime = fixture.open();
+        record_callback(&runtime, &install, &original);
+        drop(runtime);
+        let digest = orbit_tools::plugin::manifest_digest(original.as_bytes());
+        let originals = fixture.global.join("state/plugin-tool-name-originals");
+        std::fs::create_dir_all(&originals).unwrap();
+        let retained = if case == "wrong original" {
+            original.replace("Callback fixture.", "Different original.")
+        } else {
+            original.clone()
+        };
+        std::fs::write(originals.join(format!("{digest}.yaml")), retained).unwrap();
+        let on_disk = if case == "edited" {
+            historical.replace("Callback fixture.", "Unconsented edit.")
+        } else {
+            historical.clone()
+        };
+        std::fs::write(install.join("plugin.yaml"), &on_disk).unwrap();
+        fixture.forget_migration();
+        drop(fixture.open());
+        let runtime = fixture.open();
+        // A retained file that fails the recorded digest is never trusted, but
+        // the bounded reconstruction still proves the real original.
+        if case != "edited" {
+            assert_callback_loads(&runtime, &historical);
+        } else {
+            let plugin = callback_plugin(&runtime);
+            assert_eq!(plugin.status, orbit_types::plugin::PluginStatus::Inactive);
+            assert_eq!(plugin.manifest_digest, digest);
+            assert!(
+                plugin
+                    .diagnostic
+                    .unwrap_or_default()
+                    .contains("does not match the stored digest")
+            );
+        }
+        assert_eq!(
+            std::fs::read_to_string(install.join("plugin.yaml")).unwrap(),
+            on_disk
+        );
+    }
+}
+
+#[test]
+fn pre_receipt_plugin_comment_rewrite_recovers_without_a_retained_original() {
+    if !super::dispatch_admission::isolated(
+        "pre_family_tool_names::pre_receipt_plugin_comment_rewrite_recovers_without_a_retained_original",
+    ) {
+        return;
+    }
+    let original = CALLBACK_MANIFEST.replace(
+        "orbit_tools: [orbit.task.show, orbit.task.artifact.get, orbit.workflow.run.list, orbit.decision.raise]",
+        "orbit_tools: [orbit.task.show, orbit.task.artifact.get]  # [orbit.decision.raise]",
+    );
+    // The bytes the pre-receipt writer published: it rewrote the comment too
+    // and kept no original.
+    let historical = original
+        .replace("orbit.task.artifact.get", "orbit.task.artifact:get")
+        .replace("# [orbit.decision.raise]", "# [orbit.decision:raise]");
+    for case in ["authentic", "edited"] {
+        let fixture = Fixture::new();
+        std::fs::create_dir_all(fixture.global.join("state")).unwrap();
+        drop(fixture.open());
+        let install = fixture.global.join("plugins/callback/1.0.0");
+        install_callback_tree(&install);
+        let runtime = fixture.open();
+        record_callback(&runtime, &install, &original);
+        drop(runtime);
+        let digest = orbit_tools::plugin::manifest_digest(original.as_bytes());
+        let on_disk = if case == "edited" {
+            historical.replace("Callback fixture.", "Unconsented edit.")
+        } else {
+            historical.clone()
+        };
+        std::fs::write(install.join("plugin.yaml"), &on_disk).unwrap();
+        fixture.forget_migration();
+        assert!(
+            !fixture
+                .global
+                .join("state/plugin-tool-name-originals")
+                .exists(),
+            "no original may be retained"
+        );
+        // The receipt-backed pass skipped this pair and still published its
+        // completion marker, which stays in place.
+        let v3_marker = fixture
+            .global
+            .join("state")
+            .join(PLUGIN_V3_MIGRATION_MARKER);
+        std::fs::write(&v3_marker, "2026-01-01T00:00:00Z\n").unwrap();
+
+        // Ordinary writable opens reconcile the digest without removing a marker.
+        drop(fixture.open());
+        for _ in 0..2 {
+            let runtime = fixture.open();
+            if case == "authentic" {
+                assert_callback_loads(&runtime, &historical);
+            } else {
+                let plugin = callback_plugin(&runtime);
+                assert_eq!(plugin.status, orbit_types::plugin::PluginStatus::Inactive);
+                assert_eq!(plugin.manifest_digest, digest);
+            }
+            assert_eq!(
+                std::fs::read_to_string(install.join("plugin.yaml")).unwrap(),
+                on_disk
+            );
+        }
+        assert!(v3_marker.exists(), "the earlier marker is never removed");
+    }
+}
+
+#[test]
+fn historical_plugin_rewrite_retries_after_the_intermediate_scanner_marked_it_complete() {
+    if !super::dispatch_admission::isolated(
+        "pre_family_tool_names::historical_plugin_rewrite_retries_after_the_intermediate_scanner_marked_it_complete",
+    ) {
+        return;
+    }
+    let original = CALLBACK_MANIFEST.replace(
+        "orbit_tools: [orbit.task.show, orbit.task.artifact.get, orbit.workflow.run.list, orbit.decision.raise]",
+        "orbit_tools: [orbit.task.show, orbit.task.artifact.get]  # [orbit.decision.raise]",
+    );
+    let historical = original
+        .replace("orbit.task.artifact.get", "orbit.task.artifact:get")
+        .replace("# [orbit.decision.raise]", "# [orbit.decision:raise]");
+    for case in ["authentic", "edited", "wrong original"] {
+        let fixture = Fixture::new();
+        std::fs::create_dir_all(fixture.global.join("state")).unwrap();
+        drop(fixture.open());
+        let install = fixture.global.join("plugins/callback/1.0.0");
+        install_callback_tree(&install);
+        let runtime = fixture.open();
+        record_callback(&runtime, &install, &original);
+        drop(runtime);
+        let digest = orbit_tools::plugin::manifest_digest(original.as_bytes());
+        let originals = fixture.global.join("state/plugin-tool-name-originals");
+        std::fs::create_dir_all(&originals).unwrap();
+        let retained = if case == "wrong original" {
+            original.replace("Callback fixture.", "Different original.")
+        } else {
+            original.clone()
+        };
+        std::fs::write(originals.join(format!("{digest}.yaml")), retained).unwrap();
+        let on_disk = if case == "edited" {
+            historical.replace("Callback fixture.", "Unconsented edit.")
+        } else {
+            historical.clone()
+        };
+        std::fs::write(install.join("plugin.yaml"), &on_disk).unwrap();
+        // The intermediate scanner skipped this file and still published its
+        // completion marker; no other marker exists.
+        fixture.forget_migration();
+        let state = fixture.global.join("state");
+        std::fs::write(
+            state.join(PLUGIN_V2_MIGRATION_MARKER),
+            "2026-01-01T00:00:00Z\n",
+        )
+        .unwrap();
+
+        // Ordinary writable opens reconcile the digest without removing a marker.
+        drop(fixture.open());
+        for _ in 0..2 {
+            let runtime = fixture.open();
+            // A wrong retained file is ignored; reconstruction proves the original.
+            if case != "edited" {
+                assert_callback_loads(&runtime, &historical);
+            } else {
+                let plugin = callback_plugin(&runtime);
+                assert_eq!(plugin.status, orbit_types::plugin::PluginStatus::Inactive);
+                assert_eq!(plugin.manifest_digest, digest);
+            }
+            assert_eq!(
+                std::fs::read_to_string(install.join("plugin.yaml")).unwrap(),
+                on_disk
+            );
+        }
+    }
+}
+
+#[test]
 fn mixed_plugin_tool_rewrites_recover_without_accepting_unrelated_edits() {
     if !super::dispatch_admission::isolated(
         "pre_family_tool_names::mixed_plugin_tool_rewrites_recover_without_accepting_unrelated_edits",
@@ -936,7 +1152,9 @@ fn a_competing_plugin_migration_survives_a_failed_digest_write() {
 
 /// Only a whole list item is offered to the mapper. A quoted item and an item
 /// with a trailing comment convert; a partial name, an item followed by prose,
-/// and a name in a comment or in a trailing comment stay byte for byte.
+/// and whole-line or trailing comments (including bracketed, comma-separated, or
+/// dash-prefixed spellings) stay byte for byte across forward rewrites and
+/// legacy preimage recovery.
 #[test]
 fn token_boundaries_rewrite_only_whole_list_items() {
     if !super::dispatch_admission::isolated(
@@ -946,10 +1164,278 @@ fn token_boundaries_rewrite_only_whole_list_items() {
     }
     let fixture = Fixture::new();
     std::fs::write(fixture.auto_task("boundary-review"), BOUNDARY_DEFINITION).unwrap();
+    let install = fixture.global.join("plugins/callback/1.0.0");
+    install_callback_tree(&install);
+    let plugin_manifest = "\
+schemaVersion: 2
+kind: Plugin
+metadata:
+  name: callback
+  version: 1.0.0
+  description: Callback fixture.
+spec:
+  permissions:
+    # [orbit.task.artifact.get], - orbit.decision.raise
+    # [orbit.task.artifact:get], - orbit.decision:raise
+    orbit_tools: [orbit.task.show, orbit.task.artifact.get]  # [orbit.decision.raise], orbit.decision:raise
+  backend:
+    type: exec
+    command: bin/backend.sh
+  tools:
+    - name: hello
+      description: Say hello.
+      execution_kind: read_only
+      mcp_scope: workspace
+";
+    let plugin_healed = plugin_manifest.replace(
+        "orbit_tools: [orbit.task.show, orbit.task.artifact.get]",
+        "orbit_tools: [orbit.task.show, orbit.task.artifact:get]",
+    );
+    std::fs::write(install.join("plugin.yaml"), plugin_manifest).unwrap();
+    let runtime = fixture.open();
+    record_callback(&runtime, &install, plugin_manifest);
+    drop(runtime);
     fixture.forget_migration();
-    let _runtime = fixture.open();
+    let runtime = fixture.open();
     assert_eq!(
         std::fs::read_to_string(fixture.auto_task("boundary-review")).unwrap(),
         BOUNDARY_HEALED,
+    );
+    assert_eq!(
+        std::fs::read_to_string(install.join("plugin.yaml")).unwrap(),
+        plugin_healed,
+        "plugin forward rewrite keeps whole-line and trailing comments byte-identical"
+    );
+    assert_callback_loads(&runtime, &plugin_healed);
+
+    // Pre-receipt legacy preimage recovery (without a retained original) must
+    // also keep comments byte-identical so the recovered preimage matches the
+    // original manifest digest.
+    let originals_dir = fixture.global.join("state/plugin-tool-name-originals");
+    if originals_dir.exists() {
+        std::fs::remove_dir_all(&originals_dir).unwrap();
+    }
+    record_callback(&runtime, &install, plugin_manifest);
+    drop(runtime);
+    fixture.forget_migration();
+    drop(fixture.open());
+    let runtime = fixture.open();
+    assert_eq!(
+        std::fs::read_to_string(install.join("plugin.yaml")).unwrap(),
+        plugin_healed
+    );
+    assert_callback_loads(&runtime, &plugin_healed);
+}
+
+#[test]
+fn interrupted_managed_auto_task_migration_converges_without_converting_forks() {
+    if !super::dispatch_admission::isolated(
+        "pre_family_tool_names::interrupted_managed_auto_task_migration_converges_without_converting_forks",
+    ) {
+        return;
+    }
+    let fixture = Fixture::new();
+    std::fs::create_dir_all(fixture.global.join("state")).unwrap();
+    std::fs::create_dir_all(fixture.workspace.join("state")).unwrap();
+    drop(fixture.open());
+    reconcile_workspace_managed_artifacts(&fixture.global, &fixture.workspace, None, "main", false)
+        .unwrap();
+
+    let managed = fixture.auto_task("code-review");
+    let shipped = std::fs::read_to_string(&managed).unwrap();
+    let legacy = pre_family(&shipped);
+    assert_ne!(legacy, shipped);
+
+    // Keep an operator-forked definition in the same catalog so every recovery
+    // path must preserve it as a fork.
+    let forked = fixture.auto_task("qa-full-sweep");
+    let shipped_fork = std::fs::read_to_string(&forked).unwrap();
+    std::fs::write(&forked, format!("# operator fork note\n{shipped_fork}")).unwrap();
+
+    let manifest_digest_for = |name: &str| -> String {
+        let manifest: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(fixture.workspace.join("auto_tasks").join(MANAGED_MANIFEST))
+                .unwrap(),
+        )
+        .unwrap();
+        manifest["assets"][name].as_str().unwrap().to_string()
+    };
+
+    // 1. A failed manifest write with working rollback restores the pre-family
+    // file and keeps the upgrade marker absent so the next open finishes it.
+    std::fs::write(&managed, &legacy).unwrap();
+    track_as_managed(&fixture.workspace, "code-review");
+    fixture.forget_migration();
+    orbit_core::test_support::with_auto_task_publish_hook(
+        orbit_core::test_support::fail_next_auto_task_manifest_write,
+        || drop(fixture.open()),
+    );
+    assert_eq!(std::fs::read_to_string(&managed).unwrap(), legacy);
+    assert!(
+        !fixture
+            .workspace
+            .join("state")
+            .join(MIGRATION_MARKER)
+            .exists(),
+        "failed manifest write must keep the migration marker absent"
+    );
+    let runtime = fixture.open();
+    assert_eq!(std::fs::read_to_string(&managed).unwrap(), shipped);
+    assert_eq!(
+        manifest_digest_for("code-review"),
+        sha256(shipped.as_bytes())
+    );
+    assert_eq!(
+        orbit_core::app::auto_task::auto_task_layering(&runtime, "code-review")
+            .unwrap()
+            .body,
+        AutoTaskBody::Managed
+    );
+    assert_eq!(
+        orbit_core::app::auto_task::auto_task_layering(&runtime, "qa-full-sweep")
+            .unwrap()
+            .body,
+        AutoTaskBody::Forked
+    );
+    drop(runtime);
+
+    // 2. When rollback fails/crashes after publishing the rewritten definition,
+    // all four paths (upgrade, scheduler load, mint, workspace sync) converge
+    // the manifest digest to the healed bytes without converting the fork.
+    let plant_torn_pair = |with_retained_original: bool| {
+        let originals = fixture
+            .workspace
+            .join("state/auto-task-tool-name-originals");
+        if originals.exists() {
+            std::fs::remove_dir_all(&originals).unwrap();
+        }
+        std::fs::write(&managed, &legacy).unwrap();
+        track_as_managed(&fixture.workspace, "code-review");
+        if with_retained_original {
+            fixture.forget_migration();
+            orbit_core::test_support::with_auto_task_publish_hook(
+                || {
+                    orbit_core::test_support::fail_next_auto_task_manifest_write();
+                    orbit_core::test_support::fail_next_auto_task_manifest_restore();
+                },
+                || drop(fixture.open()),
+            );
+            assert_eq!(std::fs::read_to_string(&managed).unwrap(), shipped);
+            assert_eq!(
+                manifest_digest_for("code-review"),
+                sha256(legacy.as_bytes())
+            );
+        } else {
+            std::fs::write(&managed, &shipped).unwrap();
+            assert_eq!(
+                manifest_digest_for("code-review"),
+                sha256(legacy.as_bytes())
+            );
+        }
+    };
+
+    // 2a. Upgrade path (including revisiting a v1 marker left by an older pass).
+    plant_torn_pair(true);
+    std::fs::write(
+        fixture.workspace.join("state").join(MIGRATION_MARKER),
+        "old pass\n",
+    )
+    .unwrap();
+    let runtime = fixture.open();
+    assert_eq!(
+        manifest_digest_for("code-review"),
+        sha256(shipped.as_bytes())
+    );
+    assert_eq!(
+        orbit_core::app::auto_task::auto_task_layering(&runtime, "code-review")
+            .unwrap()
+            .body,
+        AutoTaskBody::Managed
+    );
+    assert_eq!(
+        orbit_core::app::auto_task::auto_task_layering(&runtime, "qa-full-sweep")
+            .unwrap()
+            .body,
+        AutoTaskBody::Forked
+    );
+
+    // 2b. Scheduler definition load path (also without retained original).
+    plant_torn_pair(false);
+    orbit_core::app::auto_task::run_auto_task_scheduler_at(
+        &runtime,
+        chrono::Utc::now(),
+        orbit_core::app::auto_task::SchedulerOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(
+        manifest_digest_for("code-review"),
+        sha256(shipped.as_bytes())
+    );
+    assert_eq!(
+        orbit_core::app::auto_task::auto_task_layering(&runtime, "code-review")
+            .unwrap()
+            .body,
+        AutoTaskBody::Managed
+    );
+    assert_eq!(
+        orbit_core::app::auto_task::auto_task_layering(&runtime, "qa-full-sweep")
+            .unwrap()
+            .body,
+        AutoTaskBody::Forked
+    );
+
+    // 2c. Mint path.
+    plant_torn_pair(true);
+    let runtime = fixture.open();
+    orbit_core::app::auto_task::auto_task_mint(&runtime, "code-review").unwrap();
+    assert_eq!(
+        manifest_digest_for("code-review"),
+        sha256(shipped.as_bytes())
+    );
+    assert_eq!(
+        orbit_core::app::auto_task::auto_task_layering(&runtime, "code-review")
+            .unwrap()
+            .body,
+        AutoTaskBody::Managed
+    );
+    assert_eq!(
+        orbit_core::app::auto_task::auto_task_layering(&runtime, "qa-full-sweep")
+            .unwrap()
+            .body,
+        AutoTaskBody::Forked
+    );
+
+    // 2d. Workspace sync path.
+    plant_torn_pair(false);
+    let report = reconcile_workspace_managed_artifacts(
+        &fixture.global,
+        &fixture.workspace,
+        None,
+        "main",
+        false,
+    )
+    .unwrap();
+    assert_eq!(
+        manifest_digest_for("code-review"),
+        sha256(shipped.as_bytes())
+    );
+    assert_eq!(
+        orbit_core::app::auto_task::auto_task_layering(&runtime, "code-review")
+            .unwrap()
+            .body,
+        AutoTaskBody::Managed
+    );
+    assert_eq!(
+        orbit_core::app::auto_task::auto_task_layering(&runtime, "qa-full-sweep")
+            .unwrap()
+            .body,
+        AutoTaskBody::Forked
+    );
+    assert!(
+        !report.actions.iter().any(|action| {
+            action.name == "code-review"
+                && action.outcome == orbit_core::app::workspace::ManagedArtifactOutcome::Preserved
+        }),
+        "recovered managed definition must not be treated as a fork: {report:?}"
     );
 }

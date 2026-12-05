@@ -23,7 +23,7 @@ mod crud;
 pub(crate) mod desktop;
 mod envelope_cache;
 mod index;
-mod listing;
+pub(crate) mod listing;
 
 mod observation;
 mod query;
@@ -70,6 +70,8 @@ pub(crate) use artifacts::{coverage_witness, reject_reserved_artifact, review_re
 pub(crate) use creation_grant::make_creation_grant;
 pub(crate) use index::TaskIndexSelector;
 pub(crate) use sidecars::{task_comment_from_row, task_history_from_events};
+#[cfg(test)]
+pub(crate) use updates::pending_document_write_checkpoint;
 pub(crate) use updates::{pending_done_resolves, tags_changed_event};
 
 pub struct TaskV2Store {

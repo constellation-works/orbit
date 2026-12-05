@@ -1,6 +1,7 @@
 //! Dependency waiters: failed jobs whose only diagnostic is an authenticated
 //! dependency record take the class of the jobs they name.
 
+use orbit_types::workflow::CiDependencyEvidenceRecord;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -30,18 +31,16 @@ fn dependency_ids_in_log(log: &str) -> Vec<u64> {
     let Some(record) = body
         .lines()
         .next()
-        .and_then(|line| serde_json::from_str::<Value>(line.trim()).ok())
+        .and_then(|line| CiDependencyEvidenceRecord::parse(line.trim()).ok())
     else {
         return Vec::new();
     };
-    record["dependencies"]
-        .as_array()
-        .map(|deps| {
-            deps.iter()
-                .filter_map(|dep| dep["job_id"].as_u64())
-                .collect()
-        })
-        .unwrap_or_default()
+    record
+        .dependencies
+        .into_iter()
+        .flatten()
+        .filter_map(|dependency| dependency.job_id)
+        .collect()
 }
 
 /// Fold authenticated dependency waiters into the jobs they name: a waiter

@@ -336,12 +336,29 @@ fn owner_lands_green_handoff_and_refusals_change_nothing() {
             .iter()
             .any(|e| e.event == "decision_answered" && e.by == "human:owner")
     );
-    assert!(history.iter().any(|e| {
-        e.to_status == Some(TaskStatus::Done)
-            && e.note
-                .as_ref()
-                .is_some_and(|note| note.contains(MERGE) && note.contains("#17"))
-    }));
+    let settled = history
+        .iter()
+        .find(|e| e.event == "external_merge_settled")
+        .expect("owner decision records external_merge_settled");
+    assert_eq!(settled.to_status, Some(TaskStatus::Done));
+    assert_eq!(
+        settled.note.as_deref(),
+        Some(
+            format!("settled from pull request #17, merged into main as {MERGE} by owner decision")
+                .as_str()
+        )
+    );
+    assert_eq!(
+        settled.decision,
+        Some(orbit_types::task::TaskDecision::ExternalMergeSettled(
+            orbit_types::workflow::handoff::ExternalMergeSettlementEvidence {
+                pr_number: 17,
+                base_branch: "main".into(),
+                merge_commit: MERGE.into(),
+            }
+        )),
+        "owner decision attaches typed settlement evidence"
+    );
     assert!(
         task::get_task_comments(&f.runtime, &f.task)
             .unwrap()

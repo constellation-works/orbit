@@ -43,8 +43,9 @@ pub use private::create_dir_symlink;
 #[cfg(feature = "sqlite")]
 pub(crate) use private::set_private_file_permissions;
 pub use private::{
-    PrivateDirError, create_private_dir, create_private_dir_all, create_private_dir_chain,
-    is_readonly_or_access_error, open_read_only_no_follow,
+    PrivateDirError, PrivateFilePathRefusal, create_private_dir, create_private_dir_all,
+    create_private_dir_chain, is_readonly_or_access_error, open_read_only_no_follow,
+    private_file_path_refusal,
 };
 pub(crate) use private::{
     append_private_file, create_new_private_file, open_private_file,
@@ -56,6 +57,9 @@ pub(crate) use private::{
     open_sqlite_permission_handle_no_follow, set_private_permissions_for_sqlite_handle,
     set_read_only_private_file_permissions,
 };
+
+#[cfg(feature = "test-support")]
+pub use atomic::fail_next_staged_commit;
 
 #[cfg(test)]
 mod tests;

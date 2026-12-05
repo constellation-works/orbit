@@ -111,7 +111,6 @@ pub(crate) use merge_audit::{
 };
 pub use model::ExternalMergeSettlement;
 pub use model::ExternalMergeSettlementProfile;
-pub(crate) use persistence::settled_merge_commit;
 pub use refresh::refresh_task_pull_request;
 pub(crate) use refresh::{audited_delivery_refreshes, refresh_run_delivery_pull_request};
 pub use rescued::settle_recovered_claim_merge;

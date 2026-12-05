@@ -766,3 +766,177 @@ fn handoff_approval_respects_open_revision_decisions() {
         },
     );
 }
+
+fn coordination_row_count(runtime: &OrbitRuntime) -> i64 {
+    let connection = runtime.sqlite_store().expect("sqlite store").connection();
+    let connection = connection.lock().expect("sqlite connection");
+    connection
+        .query_row("SELECT COUNT(*) FROM task_coordination_rows", [], |row| {
+            row.get(0)
+        })
+        .expect("count coordination rows")
+}
+
+/// Give a fixture claim's lifecycle row raw-only evidence: a steering
+/// watermark the console never renders.
+fn add_raw_steering_evidence(runtime: &OrbitRuntime, claim_id: &str) {
+    let connection = runtime.sqlite_store().expect("sqlite store").connection();
+    let connection = connection.lock().expect("sqlite connection");
+    let payload: String = connection
+        .query_row(
+            "SELECT payload_json FROM task_coordination_rows WHERE kind = 'distributed-claim-lifecycle-v1' AND row_id = ?1",
+            [claim_id],
+            |row| row.get(0),
+        )
+        .expect("lifecycle row");
+    let mut payload: Value = serde_json::from_str(&payload).expect("lifecycle json");
+    payload["steering"] = serde_json::json!({});
+    connection
+        .execute(
+            "UPDATE task_coordination_rows SET payload_json = ?1 WHERE kind = 'distributed-claim-lifecycle-v1' AND row_id = ?2",
+            (payload.to_string(), claim_id),
+        )
+        .expect("update lifecycle row");
+}
+
+/// The owner tool's raw listing and the HTTP console (full and compact rows)
+/// render the same inspected claims: identity, phase and timestamps agree,
+/// while each profile keeps its own fields and the reads write nothing.
+#[test]
+fn owner_tool_and_console_project_the_same_claim_inspection() {
+    isolated(
+        "distributed_contracts::owner_tool_and_console_project_the_same_claim_inspection",
+        || {
+            // The raw owner read is the operator's recovery surface; no
+            // agent envelope from the calling shell may stand in for it.
+            let _operator = orbit_common::test_env::scoped([
+                ("ORBIT_OPERATOR", Some("1")),
+                ("ORBIT_AGENT_NAME", None),
+                ("ORBIT_AGENT_MODEL", None),
+                ("ORBIT_MANAGED_RUN_CONTEXT", None),
+                ("ORBIT_TASK_ACTOR_KIND", None),
+            ]);
+            let fixture = Fixture::new();
+            owner_state_with_claims(
+                &fixture.runtime,
+                [
+                    (
+                        "active-1".into(),
+                        "ORB-1".into(),
+                        ExecutionClaimPhase::Running,
+                    ),
+                    (
+                        "settled-1".into(),
+                        "ORB-1".into(),
+                        ExecutionClaimPhase::Landed,
+                    ),
+                ],
+            );
+            add_raw_steering_evidence(&fixture.runtime, "settled-1");
+            let rows_before = coordination_row_count(&fixture.runtime);
+
+            let raw = fixture
+                .runtime
+                .run_tool("orbit.drain.claims", serde_json::json!({}))
+                .expect("owner tool claims");
+            let raw = raw.as_array().expect("raw claims are an array");
+            assert_eq!(raw.len(), 2, "{raw:?}");
+            let raw_row = |id: &str| {
+                raw.iter()
+                    .find(|row| row["claim"]["claim_id"] == id)
+                    .unwrap_or_else(|| panic!("raw claim {id}"))
+                    .clone()
+            };
+
+            let server = fixture.server(true);
+            let full = body_json(get(
+                &server,
+                "/distributed/claims?workspace=default&state=all&detail=true",
+            ));
+            let full = full["claims"].as_array().expect("full claims").clone();
+            assert_eq!(full.len(), 2);
+            let compact = body_json(get(
+                &server,
+                "/distributed/claims?workspace=default&state=settled",
+            ));
+            let compact = compact["claims"]
+                .as_array()
+                .expect("compact claims")
+                .clone();
+            assert_eq!(compact.len(), 1);
+            let active = body_json(get(&server, "/distributed/claims?workspace=default"));
+            let active = active["claims"].as_array().expect("active claims").clone();
+            assert_eq!(active.len(), 1);
+            assert_eq!(active[0]["claim_id"], "active-1");
+
+            for console in &full {
+                let id = console["claim_id"].as_str().expect("claim id");
+                let raw = raw_row(id);
+                let claim = &raw["claim"];
+                for key in ["claim_id", "task_id", "request_id", "phase", "footprint"] {
+                    assert_eq!(console[key], claim[key], "{id} {key}");
+                }
+                for key in ["created_at", "updated_at", "last_event", "bound_run"] {
+                    assert_eq!(console[key], raw[key], "{id} {key}");
+                }
+                assert_eq!(console["executed_on"]["known"], true);
+                assert_eq!(
+                    console["executed_on"]["machine_id"],
+                    claim["executed_on"]["machine_id"]
+                );
+                assert_eq!(console["reservation"]["id"], claim["reservation_id"]);
+                assert_eq!(
+                    console["reservation"]["expires_at"],
+                    claim["reservation_expires_at"]
+                );
+                // Dashboard-only derived fields stay off the raw read.
+                for key in [
+                    "phase_summary",
+                    "authorizes_execution",
+                    "unsettled",
+                    "bound_run_navigable",
+                    "inspect_on",
+                    "footprint_protected",
+                    "handoff",
+                    "current",
+                    "recover_targets",
+                ] {
+                    assert!(console.get(key).is_some(), "{id} console {key}");
+                    assert!(raw.get(key).is_none(), "{id} raw {key}");
+                }
+                // Raw optional evidence stays off the console.
+                assert!(console.get("steering").is_none(), "{id} console steering");
+            }
+            assert_eq!(raw_row("settled-1")["steering"], serde_json::json!({}));
+            assert!(raw_row("active-1").get("steering").is_none());
+
+            let settled = raw_row("settled-1");
+            assert_eq!(
+                compact[0],
+                serde_json::json!({
+                    "claim_id": "settled-1",
+                    "task_id": "ORB-1",
+                    "host": "fixture-host",
+                    "outcome": settled["claim"]["phase"],
+                    "settled_at": settled["updated_at"],
+                })
+            );
+
+            assert_eq!(
+                coordination_row_count(&fixture.runtime),
+                rows_before,
+                "owner claim reads create no claim or receipt"
+            );
+
+            let replica = Fixture::replica_of("hm_fixture_remote");
+            let refused = replica
+                .runtime
+                .run_tool("orbit.drain.claims", serde_json::json!({}))
+                .expect_err("a replica refuses the raw owner read");
+            assert!(
+                refused.to_string().contains("replica of machine"),
+                "{refused}"
+            );
+        },
+    );
+}

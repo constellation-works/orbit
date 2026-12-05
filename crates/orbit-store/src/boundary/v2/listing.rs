@@ -1,5 +1,7 @@
-use orbit_types::task::satisfy_completed_archived_dependencies;
-use std::collections::BTreeSet;
+use orbit_types::task::{
+    archived_task_completed_before_archive, satisfy_completed_archived_dependencies,
+};
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::index::IndexUsable;
 use super::*;
@@ -88,6 +90,25 @@ impl TaskV2Store {
                 TaskLifecycleStamp::from_matching_envelope(bundle.envelope, statuses, updated_since)
             })
             .collect())
+    }
+
+    /// Read one task's settled envelope under its shared bundle lock, waiting
+    /// for any live writer to finish rather than treating an in-flight write
+    /// as absent.
+    pub(crate) fn task_envelope_bare(
+        &self,
+        id: &str,
+    ) -> Result<Option<TaskEnvelopeV2>, OrbitError> {
+        orbit_types::task::validate_orb_task_id(id)?;
+        self.ensure_recovered()?;
+        match self.bundle_store.read_envelope(id) {
+            Ok(envelope) => Ok(Some(envelope)),
+            Err(OrbitError::NotFound {
+                kind: NotFoundKind::Task,
+                ..
+            }) => Ok(None),
+            Err(error) => Err(error),
+        }
     }
 
     /// Informational read: never enter coordination, settle pending writes,
@@ -768,6 +789,8 @@ impl TaskV2Store {
         selected: impl IntoIterator<Item = &'a TaskEnvelopeV2>,
         override_envelopes: &[TaskEnvelopeV2],
     ) -> Result<BTreeMap<String, TaskStatus>, OrbitError> {
+        #[cfg(test)]
+        listing_status_checkpoint::run();
         let relations = selected
             .into_iter()
             .flat_map(|envelope| envelope.relations.iter())
@@ -776,39 +799,78 @@ impl TaskV2Store {
             .iter()
             .map(|relation| relation.target.clone())
             .collect::<BTreeSet<_>>();
+        let blocking_targets = relations
+            .iter()
+            .filter(|relation| relation.relation_type == TaskRelationType::BlockedBy)
+            .map(|relation| relation.target.clone())
+            .collect::<BTreeSet<_>>();
         let mut status_by_id = self
             .registry
             .task_status_index_for(&self.workspace_id, &targets)?;
         let whole_workspace =
             targets.is_empty() || targets.len() > crate::repository::task_index::ID_CHUNK;
+        // Archives whose writer still holds the bundle and whose index row
+        // still carries the pre-archive status keep that projection without
+        // reading history (which would wait for the writer). Once the index
+        // row itself is archived, the history on disk is already complete, so
+        // resolve it from an unsynchronized event-log read instead of waiting.
         let mut in_flight_archives = BTreeSet::new();
+        let mut unlocked_archives = BTreeSet::new();
         for envelope in override_envelopes {
             if whole_workspace
                 || targets.contains(&envelope.id)
                 || status_by_id.contains_key(&envelope.id)
             {
-                // The index still carries the pre-commit status while an
-                // archive writer owns the bundle. Reading its history would
-                // wait for that writer; retain the indexed projection instead.
-                if envelope.status == TaskStatus::Archived && self.bundle_writer_holds(&envelope.id)
+                if blocking_targets.contains(&envelope.id)
+                    && envelope.status == TaskStatus::Archived
+                    && {
+                        #[cfg(test)]
+                        listing_status_checkpoint::record(&envelope.id, "override_probe");
+                        self.bundle_writer_holds(&envelope.id)
+                    }
                 {
+                    if status_by_id.get(&envelope.id) == Some(&TaskStatus::Archived) {
+                        if self.archived_completed_unsynchronized(&envelope.id) {
+                            status_by_id.insert(envelope.id.clone(), TaskStatus::Done);
+                        }
+                        in_flight_archives.insert(envelope.id.clone());
+                        continue;
+                    }
                     in_flight_archives.insert(envelope.id.clone());
                     continue;
+                }
+                if blocking_targets.contains(&envelope.id)
+                    && envelope.status == TaskStatus::Archived
+                {
+                    unlocked_archives.insert(envelope.id.clone());
                 }
                 status_by_id.insert(envelope.id.clone(), envelope.status);
             }
         }
-        let dependencies = relations
-            .iter()
-            .filter(|relation| relation.relation_type == TaskRelationType::BlockedBy)
-            .filter(|relation| !in_flight_archives.contains(&relation.target))
-            .map(|relation| relation.target.clone());
+        let mut blocking = Vec::new();
+        for target in blocking_targets {
+            if in_flight_archives.contains(&target) {
+                continue;
+            }
+            if status_by_id.get(&target) != Some(&TaskStatus::Archived) {
+                continue;
+            }
+            if !unlocked_archives.contains(&target) && self.dependency_writer_holds(&target) {
+                if self.archived_completed_unsynchronized(&target) {
+                    status_by_id.insert(target, TaskStatus::Done);
+                }
+                continue;
+            }
+            blocking.push(target);
+        }
         // A listing must not fail on one unreadable dependency owner; that
         // edge keeps its archived dead end, as it did before this rule.
         let Ok(()) = satisfy_completed_archived_dependencies::<std::convert::Infallible>(
             &mut status_by_id,
-            dependencies,
+            blocking,
             |id| {
+                #[cfg(test)]
+                listing_status_checkpoint::record(id, "history");
                 Ok(self
                     .registered_task_history_bare(id)
                     .unwrap_or_else(|error| {
@@ -822,6 +884,60 @@ impl TaskV2Store {
             },
         );
         Ok(status_by_id)
+    }
+
+    /// Whether `id`'s archived history ends in an archive that reached `done`
+    /// first, read without taking its bundle lock. The writer that still holds
+    /// the lock has either already appended the archive transition (once the
+    /// index row itself reads `archived`) or holds a live pending document
+    /// write over a committed archive (whose committed event prefix
+    /// `.pending-write.yaml` preserves). A torn tail truncates to the
+    /// pre-archive prefix and keeps the dead end. Any unreadable log or
+    /// pending record also keeps the dead end, never failing the listing.
+    fn archived_completed_unsynchronized(&self, id: &str) -> bool {
+        #[cfg(test)]
+        listing_status_checkpoint::record(id, "events");
+        let binding = match self.registry.find_task_binding(id) {
+            Ok(Some(binding)) => binding,
+            Ok(None) => return false,
+            Err(error) => {
+                orbit_common::tracing::warn!(
+                    task_id = id,
+                    %error,
+                    "archived dependency binding unreadable; keeping it a dead end"
+                );
+                return false;
+            }
+        };
+        let events = match crate::driver::file::task_bundle::bundle_io::read_committed_events_at(
+            &binding.canonical_path,
+        ) {
+            Ok(events) => events,
+            Err(error) => {
+                orbit_common::tracing::warn!(
+                    task_id = id,
+                    %error,
+                    "archived dependency history unreadable; keeping it a dead end"
+                );
+                return false;
+            }
+        };
+        let history = super::task_history_from_events(events);
+        archived_task_completed_before_archive(&history)
+    }
+
+    /// Whether the bundle lock for `id`'s owning partition is currently held,
+    /// without waiting for it. Unlike [`Self::bundle_writer_holds`], which
+    /// probes this workspace's bundle path, this follows the task's registered
+    /// binding so cross-partition dependencies probe their owner's lock.
+    fn dependency_writer_holds(&self, id: &str) -> bool {
+        #[cfg(test)]
+        listing_status_checkpoint::record(id, "probe");
+        let binding = match self.registry.find_task_binding(id) {
+            Ok(Some(binding)) => binding,
+            _ => return false,
+        };
+        crate::driver::file::task_bundle::bundle_writer_holds(&binding.canonical_path)
     }
 
     pub(crate) fn get_task_row_uncached_bare(
@@ -928,4 +1044,54 @@ fn select_candidates(
     limit: usize,
 ) -> TaskCandidates {
     filter.select_owned_snapshot(envelopes, limit)
+}
+
+/// A hook run inside [`TaskV2Store::listing_status_index`], after candidate
+/// selection and before the dependency status lookup, so a test can publish
+/// the archive index row in between and prove the listing still projects the
+/// completed dependency as done without waiting.
+#[cfg(test)]
+pub(crate) mod listing_status_checkpoint {
+    use std::cell::RefCell;
+    use std::collections::BTreeMap;
+
+    type Counts = BTreeMap<(String, &'static str), usize>;
+
+    thread_local! {
+        static HOOK: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
+        static COUNTS: RefCell<Counts> = const { RefCell::new(BTreeMap::new()) };
+    }
+
+    pub(crate) fn clear_counts() {
+        COUNTS.with(|counts| counts.borrow_mut().clear());
+    }
+
+    pub(crate) fn count(id: &str, operation: &'static str) -> usize {
+        COUNTS.with(|counts| {
+            *counts
+                .borrow()
+                .get(&(id.to_string(), operation))
+                .unwrap_or(&0)
+        })
+    }
+
+    pub(super) fn record(id: &str, operation: &'static str) {
+        COUNTS.with(|counts| {
+            *counts
+                .borrow_mut()
+                .entry((id.to_string(), operation))
+                .or_default() += 1
+        });
+    }
+
+    /// Run `hook` once, in the next listing status lookup on this thread.
+    pub(crate) fn set(hook: impl FnOnce() + 'static) {
+        HOOK.with(|slot| *slot.borrow_mut() = Some(Box::new(hook)));
+    }
+
+    pub(super) fn run() {
+        if let Some(hook) = HOOK.with(|slot| slot.borrow_mut().take()) {
+            hook();
+        }
+    }
 }

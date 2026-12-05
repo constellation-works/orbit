@@ -928,7 +928,7 @@ def scenario_cancellation_flag_clear(root, script):
 def probe_expired_flag_clear_hook(hook_text, root):
     """Exhaust the generated record_arm once and require the proof to be withdrawn.
 
-    seq and sleep are stubs, so the ack wait ends without elapsed time. The
+    wait_for_path is stubbed, so the ack wait ends without elapsed time. The
     publish helper is stubbed to advertise an arm, and no acknowledgement
     appears. Returning from the hook must not leave that advertisement behind.
     """

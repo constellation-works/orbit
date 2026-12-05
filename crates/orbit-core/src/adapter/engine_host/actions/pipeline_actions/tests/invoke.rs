@@ -247,14 +247,15 @@ fn dispatch_child(
         &input,
         |_| Ok(json!({"run_id": child, "queued": false})),
         |_| {
-            let result = crate::app::run::wait_pipeline_runs_with_clock(
+            let result = crate::app::run::wait_pipeline_runs_readout(
                 runtime,
                 &[child.to_string()],
                 GATE_TIMEOUT_SECONDS,
                 GATE_POLL_SECONDS,
                 None,
-                &clock,
-            )?;
+                Some(&clock),
+            )
+            .map(crate::app::run::PipelineWaitResult::from)?;
             Ok(serde_json::to_value(result).expect("encode wait result"))
         },
     )

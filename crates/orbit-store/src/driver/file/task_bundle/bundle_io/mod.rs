@@ -25,13 +25,20 @@ pub(crate) use artifacts::{
     ManifestBlobReadFailure, copy_artifact_blobs, read_verified_manifest_blob,
 };
 pub(crate) use commit::{
-    PENDING_WRITE_FILE_NAME, PendingWriteGuard, publish_envelope, recover_pending_bundle_at,
-    recover_pending_write, truncate_jsonl_file,
+    EnvelopeSettlement, PENDING_WRITE_FILE_NAME, PendingWriteGuard, check_envelope_pending_write,
+    publish_envelope, recover_pending_bundle_at, recover_pending_write, truncate_jsonl_file,
+    validate_log_bound,
 };
-pub(crate) use jsonl::append_jsonl_rows;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use commit::{
+    drop_fault as pending_drop_fault, finish_checkpoint as pending_finish_checkpoint,
+};
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use jsonl::append_fault as jsonl_append_fault;
+pub(crate) use jsonl::{append_jsonl_rows, jsonl_valid_prefix_len};
 pub(crate) use read::{
     read_artifact_manifest_at, read_bundle_at, read_bundle_lightweight_at, read_comments_at,
-    read_envelope_at, read_events_at, read_search_docs_at,
+    read_committed_events_at, read_envelope_at, read_events_at, read_search_docs_at,
 };
 pub use stub::is_unpublished_stub;
 pub(crate) use stub::reap_unpublished_stub;

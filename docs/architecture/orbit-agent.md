@@ -1,7 +1,7 @@
 ---
 type: context
 summary: "Architecture map for orbit-agent: what it owns, main modules, dependencies and entry points."
-last_validated: 2026-11-29
+last_validated: 2026-12-04
 tags: [architecture, orbit-agent]
 ---
 
@@ -30,7 +30,7 @@ Design intent: [docs/design/agent-families/](../../docs/design/agent-families/) 
 
 ## Ownership by module
 
-- `agent`: Agent facade and configuration constructors; selects factories through the provider registry and imports runtime and types.
+- `agent`: Agent facade and configuration constructors; selects factories through the provider registry and imports providers, runtime and types.
 - `loop_engine`: Audit blob sinks for runtime persistence; imports `orbit-common`.
 - `providers`: Provider registry, concrete CLI adapters and stdout projection helpers; imports the runtime port and types.
 - `runtime`: Provider runtime and factory traits; imports types and `orbit-common`, with no concrete provider selection.

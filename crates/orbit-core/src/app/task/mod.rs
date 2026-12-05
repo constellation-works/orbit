@@ -243,7 +243,6 @@ pub(crate) use external_merge::{
     PullRequestMergeAttribution, audited_delivery_refreshes, audited_forge_merge,
     audited_private_vcs_merge, delivery_target_branch, open_recorded_pull_requests,
     preflight_handoff_landing, refresh_run_delivery_pull_request, settle_externally_merged_task_as,
-    settled_merge_commit,
 };
 #[cfg(not(feature = "test-support"))]
 pub(crate) use external_merge::{

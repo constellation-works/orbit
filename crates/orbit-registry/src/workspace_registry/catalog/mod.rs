@@ -1,9 +1,11 @@
 //! Versioned logical workspace catalog and machine-local checkout bindings.
 
+mod listing;
 mod lookup;
 mod mutations;
 mod validation;
 
+pub use listing::{WorkspaceListRow, WorkspaceListSelection, workspace_list_rows};
 pub use lookup::{
     find_checkout_by_id, find_checkout_by_path, find_workspace, find_workspace_by_id,
     find_workspace_by_path, local_workspaces, resolve_logical_workspace,

@@ -13,8 +13,10 @@ use super::contract::{
     DeclaredCallerContract, is_remote, owner_binary_version, session_machine_id, trusted_identity,
 };
 use crate::OrbitRuntime;
-use crate::app::review::{ReviewSwitches, review_switches};
-use crate::app::task;
+use crate::app::review::{
+    ClaimInspectionProfile, OwnerClaimRead, ReviewSwitches, inspect_owner_claims, raw_claim_json,
+    review_switches,
+};
 use crate::runtime::authorization::resolved_caller_capabilities;
 
 /// What the owner reports about itself before a follower enables pull.
@@ -282,16 +284,18 @@ pub fn lookup_admission_receipt(
     })
 }
 
-/// Owner-side claim listing for inspection and deliberate recovery.
+/// Owner-side claim listing for inspection and deliberate recovery: the raw
+/// owner-inspection profile of the shared owner claim read.
 ///
 /// Age, reservation expiry, and an absent local run are diagnostics, not
 /// proof of death: nothing here reclaims, rebinds, or repairs.
 pub fn inspect_distributed_claims(rt: &OrbitRuntime) -> Result<Vec<serde_json::Value>, OrbitError> {
-    super::contract::ensure_distributed_owner_workspace(rt)?;
-    task::inspect_execution_claims(rt)?
-        .iter()
-        .map(|claim| serde_json::to_value(claim).map_err(json_error))
-        .collect()
+    match inspect_owner_claims(rt, ClaimInspectionProfile::RawOwnerInspection)? {
+        OwnerClaimRead::Owner(claims) => claims.iter().map(raw_claim_json).collect(),
+        OwnerClaimRead::Replica(error) => Err(
+            super::contract::distributed_owner_workspace_refusal(rt.role().replica_owner(), error),
+        ),
+    }
 }
 
 fn probe_session(env: &orbit_common::Env, session: &ToolSessionContext) -> DrainProbeSession {

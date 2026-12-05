@@ -9,7 +9,8 @@ use orbit_types::tool::is_tool_family_operation;
 use super::auto_task_catalog::heal_auto_task_catalog;
 use super::plugin_manifest::{run_once, run_plugin_manifest_migration_once};
 use super::{
-    TASK_ENVELOPE_BATCH, TOOL_NAME_MIGRATION_MARKER, TOOL_NAMES_MIGRATION_ACTOR, ToolNameRewrite,
+    AUTO_TASK_TOOL_NAME_MIGRATION_MARKER, TASK_ENVELOPE_BATCH, TOOL_NAME_MIGRATION_MARKER,
+    TOOL_NAMES_MIGRATION_ACTOR, ToolNameRewrite,
 };
 use crate::OrbitRuntime;
 use crate::app::auto_task::cursor_state_path;
@@ -150,6 +151,14 @@ impl OrbitRuntime {
                 Ok(())
             },
         );
+        if workspace_state.join(TOOL_NAME_MIGRATION_MARKER).exists() {
+            run_once(
+                &workspace_state,
+                AUTO_TASK_TOOL_NAME_MIGRATION_MARKER,
+                "auto-task definition provenance",
+                || self.heal_local_auto_task_tool_names().map(|_| ()),
+            );
+        }
     }
 }
 

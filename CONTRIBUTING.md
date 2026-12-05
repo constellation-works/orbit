@@ -84,17 +84,6 @@ The harness uses the real binary with an isolated home and working directory,
 scrubs inherited authority, normalizes the package version, and compares the
 entire help text.
 
-For the next path-risk measurement after this discovery refactor lands, use a
-separate cohort of subsequent command-addition deliveries that add help bindings.
-The numerator is deliveries whose implementation widens onto
-`tests/output/help_goldens.rs` solely to register argv/golden pairs; the
-denominator is all deliveries in that cohort. Identify registration-only changes
-by reviewing diffs and widening receipts, excluding harness behavior changes.
-Report the cohort's start revision, observation window, counts and support
-separately from the historical 25/40 footprint-miss window. Do not infer an
-immediate analytics-rate drop or a causal regression-rate improvement; existing
-gate, review, lock and analytics definitions still apply.
-
 ## Review
 
 - Pull requests require `Check / Clippy / Test` and `Test shard 1/3`, `2/3` and `3/3`. Fork PRs get no secrets.

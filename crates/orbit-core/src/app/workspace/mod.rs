@@ -14,6 +14,8 @@ mod gitignore;
 
 mod host_workspace;
 
+mod listing;
+
 mod live_run;
 
 mod migrate;
@@ -44,10 +46,12 @@ use orbit_registry::workspace_registry::{WorkspaceShipModeRebind, WorkspaceSourc
 use orbit_types::task::TaskStatus;
 use orbit_types::workspace::{
     Workspace, WorkspaceCheckout, WorkspaceCheckoutRole, WorkspacePublicationBinding,
-    WorkspaceRegistry,
 };
 use serde_json::Value;
 
+pub use self::listing::{
+    HostWorkspaceListing, WorkspaceListRow, WorkspaceListSelection, list_host_workspaces,
+};
 pub use self::migrate::MigrateStatus;
 
 use super::exec::{self, App, Operation};
@@ -110,8 +114,12 @@ pub type HostFlow<'a> = &'a mut dyn FnMut(&Path) -> Result<(), OrbitError>;
 
 /// One workspace command, shared by the surfaces that invoke it.
 pub enum Command<'a> {
-    /// List the registered workspaces.
-    List,
+    /// List the host's registered workspaces, replica checkouts only with
+    /// `include_replicas`.
+    List {
+        /// Whether workspaces whose local checkout is a replica are listed.
+        include_replicas: bool,
+    },
     /// Show the workspace bound to the current checkout.
     Show,
     /// The replica readiness report of the bound checkout, refused for a
@@ -327,8 +335,8 @@ pub struct UnavailableWorkspace {
 
 /// What the command produced, before the caller renders it.
 pub enum Outcome {
-    /// The host registry.
-    Listed(WorkspaceRegistry),
+    /// The listed workspaces, each with its local checkout.
+    Listed(Vec<WorkspaceListRow>),
     /// The bound workspace.
     Shown(Box<Shown>),
     /// The replica readiness report.
@@ -403,7 +411,7 @@ impl<'a> App for WorkspaceApp<'a> {
 
     fn operation(command: &Self::Command) -> Operation {
         let subcommand = match command {
-            Command::List => "list",
+            Command::List { .. } => "list",
             Command::Show => "show",
             Command::Readiness { .. } => {
                 // A report leaves durable state unchanged (STD-01 §R31), so it
@@ -450,7 +458,9 @@ impl<'a> App for WorkspaceApp<'a> {
     fn run(core: &Core, command: Self::Command) -> Result<Outcome, crate::Error> {
         let runtime = core.runtime();
         Ok(match command {
-            Command::List => Outcome::Listed(registry::list(core)?),
+            Command::List { include_replicas } => {
+                Outcome::Listed(registry::list(core, include_replicas)?)
+            }
             Command::Show => Outcome::Shown(Box::new(registry::show(core)?)),
             Command::Readiness { env, host } => {
                 Outcome::Readiness(Box::new(replica_report::report(core, &env, host.as_ref())?))

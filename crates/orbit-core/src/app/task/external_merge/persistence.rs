@@ -1,7 +1,9 @@
 use orbit_common::OrbitError;
 use orbit_store::contract::{ClaimInvocation, ClaimMutation};
-use orbit_types::plugin::is_sha1_commit_id;
-use orbit_types::task::{ExternalRef, Task, TaskStatus, push_external_ref_if_missing};
+use orbit_types::task::{
+    ExternalRef, Task, TaskDecision, TaskStatus, push_external_ref_if_missing,
+};
+use orbit_types::workflow::handoff::ExternalMergeSettlementEvidence;
 
 use super::candidate::{Candidate, DeliveryLanding, RevokedHandoff};
 use super::candidate::{delivery_target_branch, owed_settlement_hold, settlement_candidate};
@@ -278,6 +280,13 @@ pub(super) fn write_external_merge_settlement_as(
                 external_refs: Some(external_refs),
                 status_event: Some(EXTERNAL_MERGE_SETTLED_EVENT.to_string()),
                 status_note: Some(note.clone()),
+                status_decision: Some(TaskDecision::ExternalMergeSettled(
+                    ExternalMergeSettlementEvidence {
+                        pr_number: number,
+                        base_branch: landing.base_branch.clone(),
+                        merge_commit: landing.merge_commit.clone(),
+                    },
+                )),
                 expected_status: Some(vec![task.status]),
                 ..TaskRecordUpdateParams::default()
             },
@@ -328,16 +337,4 @@ fn landing_note(landing: &MergedPullRequest, refreshed_from: Option<&str>) -> (S
     );
     let note = format!("settled from {landed}");
     (landed, note)
-}
-
-/// The full merge commit a settlement note from [`landing_note`] records;
-/// `None` for any other note or an abbreviated commit.
-pub(crate) fn settled_merge_commit(note: &str) -> Option<&str> {
-    let landed = note.strip_prefix("settled from pull request #")?;
-    let (_, merged) = landed.split_once(", merged into ")?;
-    let merged = merged
-        .strip_suffix(" outside Orbit")
-        .or_else(|| merged.strip_suffix(" by owner decision"))?;
-    let (_, commit) = merged.rsplit_once(" as ")?;
-    is_sha1_commit_id(commit).then_some(commit)
 }

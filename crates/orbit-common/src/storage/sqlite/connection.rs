@@ -3,7 +3,8 @@
 use rusqlite::{Connection, OpenFlags};
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use super::errors::{
     is_readonly_or_access_sqlite_error, sqlite_error_detail, sqlite_operation_error,
@@ -13,7 +14,7 @@ use super::hardening::{
     harden_read_only_sqlite_files, harden_sqlite_files, prepare_private_database_file,
     sidecar_metadata, sqlite_sidecar_paths, validated_sqlite_path,
 };
-use super::header::database_uses_wal;
+use super::header::{database_uses_wal, try_lock_shared};
 use super::pragma;
 use super::sqlite_busy_timeout_ms;
 use crate::{OrbitError, StorageLayer};
@@ -21,6 +22,9 @@ use crate::{OrbitError, StorageLayer};
 /// Bytes in a WAL file header. A `-wal` of at most this size carries no
 /// frames, so the main database file already holds every committed page.
 const WAL_HEADER_BYTES: u64 = 32;
+
+/// Pause between attempts to take the main file's SHARED lock.
+const LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(5);
 
 /// A file-backed SQLite connection opened under Orbit's filesystem policy.
 pub struct OpenedConnection {
@@ -215,10 +219,18 @@ fn apply_default_pragmas_inner(
 /// turned an observation into `attempt to write a readonly database`, and how
 /// a checkpointed database kept reporting its pre-open row count.
 ///
+/// A WAL database's last writer unlinks both sidecars when it closes, and a
+/// read-only connection's first read would recreate them. The open therefore
+/// holds SQLite's SHARED lock on the main file from before the sidecar probe
+/// through that first read, which keeps a closing writer from winning the
+/// exclusive lock it needs to delete them.
+///
 /// The database's own state decides which reads are possible. A published
 /// main file without a wal-index is accepted as a degraded read; see
 /// `observation_currency`.
 pub fn open_observational(path: &Path) -> Result<OpenedConnection, OrbitError> {
+    let path = resolved_observation_path(path)?;
+    let path = path.as_path();
     let metadata =
         fs::symlink_metadata(path).map_err(|error| sqlite_path_error("inspect", path, error))?;
     if !metadata.is_file() || metadata.file_type().is_symlink() {
@@ -231,6 +243,10 @@ pub fn open_observational(path: &Path) -> Result<OpenedConnection, OrbitError> {
     // whether a schema read could create a wal-index. Merely opening the normal
     // SQLite main-file handle does not request a read transaction or WAL access.
     let connection = open_read_only_connection(path, ObservationCurrency::Live)?;
+    // The sidecar set is only trustworthy while no writer can close and unlink
+    // it, so hold SQLite's SHARED lock from before the probe until the first
+    // read below has opened whatever the probe found.
+    hold_shared_lock(&connection, path)?;
     let currency = observation_currency(path, &connection)?;
     let connection = match currency {
         ObservationCurrency::Live => connection,
@@ -243,6 +259,8 @@ pub fn open_observational(path: &Path) -> Result<OpenedConnection, OrbitError> {
         }
     };
     configure_observational_connection(&connection, path)?;
+    #[cfg(feature = "test-support")]
+    super::run_after_mode_selected_hook();
 
     // Opening is lazy, so an unreadable database or an unusable wal-index would
     // otherwise surface as an opaque failure inside whichever query happened to
@@ -272,6 +290,27 @@ pub fn open_observational(path: &Path) -> Result<OpenedConnection, OrbitError> {
         read_only: true,
         currency,
     })
+}
+
+/// Resolve the directory symlinks of `path`, leaving its final component alone.
+///
+/// SQLite's `NOFOLLOW` open refuses a symlink anywhere in the path, not only at
+/// the database file, so a root reached through one (macOS temp directories
+/// live under the `/var` link) fails with `SQLITE_CANTOPEN_SYMLINK`. Resolving
+/// the parent matches `open_private`; the database file itself is still
+/// rejected when it is a symlink. Nothing is created.
+fn resolved_observation_path(path: &Path) -> Result<PathBuf, OrbitError> {
+    let (Some(parent), Some(file_name)) = (path.parent(), path.file_name()) else {
+        return Ok(path.to_path_buf());
+    };
+    let parent = if parent.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        parent
+    };
+    let canonical_parent = fs::canonicalize(parent)
+        .map_err(|error| sqlite_path_error("resolve parent for", parent, error))?;
+    Ok(canonical_parent.join(file_name))
 }
 
 /// Open an existing database for reads that write nothing.
@@ -405,6 +444,22 @@ fn observation_currency(
         )),
         (Some(_) | None, None) => Ok(ObservationCurrency::MainFileOnly),
     }
+}
+
+/// Take the main file's SHARED lock, waiting out a writer that is committing or
+/// closing for as long as a query would wait on the busy timeout.
+fn hold_shared_lock(connection: &Connection, path: &Path) -> Result<(), OrbitError> {
+    let deadline = Instant::now() + Duration::from_millis(u64::from(sqlite_busy_timeout_ms()));
+    while !try_lock_shared(connection, path)? {
+        if Instant::now() >= deadline {
+            return Err(observational_unavailable(
+                path,
+                "a writer holds it exclusively (committing or closing)",
+            ));
+        }
+        std::thread::sleep(LOCK_RETRY_INTERVAL);
+    }
+    Ok(())
 }
 
 fn open_read_only_connection(

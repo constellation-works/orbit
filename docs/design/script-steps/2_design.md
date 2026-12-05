@@ -2,7 +2,7 @@
 title: Script Steps — Design
 owner: claude
 created_date: 2026-10-27
-updated_date: 2026-11-28
+updated_date: 2026-12-04
 last_validated: 2026-11-21
 status: Draft
 feature: script-steps
@@ -337,14 +337,28 @@ happen in a later deterministic step that reads the script's output.
 
 **Secrets.** They reach a script only through the grant's `env_pass` list, read from
 the environment of the process that runs the job. The captured log, the stdout that
-becomes `steps.<id>.output` and the recorded argv go through the shared redaction
-(`redact_secret_values_text`), with each passed value, and its JSON and Debug
-encodings, registered as a literal to redact, before they leave the host boundary.
-Overlapping literal matches are redacted across their combined original spans. The
-recorded argv runs that literal pass on each original argument before the argv
-credential patterns, so a pattern matching only part of a passed value cannot split its
-span. So the audit entry, `orbit run show` and `orbit script history` never hold a
-passed value.
+becomes `steps.<id>.output` use `redact_secret_values_text`; recorded argv uses
+`redact_secret_values_with_redactor` with `argv_redactor`. Each passed value and
+its JSON and Debug encodings are registered as literals before data leaves the
+host boundary. Both paths merge overlapping literal and credential-pattern spans
+on the original text and also match credential patterns against literal-masked
+text to catch newly exposed boundaries. Only some rules constrain which masked
+literals they can cross, checking the original characters against their own
+value syntax. The `sk-` token rules allow token characters and use a literal-pass
+expression that hides an original `[REDACTED]`, so that marker cannot bridge
+those rules. Among API-key assignment rules, only the unquoted same-line rules
+use bridge predicates; the query `key=` rule also uses one. They check the
+original characters with the corresponding value-character predicate: API-key
+values stop at whitespace, quotes, commas, semicolons, brackets, `)` and `}`,
+while query values also stop at `&`. These rules match `[REDACTED...]`
+placeholders and leave an original `[REDACTED]` available to be consumed as
+value text. Quoted JSON API-key rules and quoted
+same-line API-key assignments have no bridge predicate or placeholder
+alternative, so their value expressions can span a masked literal without
+checking its original characters. Other rules see
+`[REDACTED]` as ordinary input in the second pass; whether it matches depends on
+their regex. All discovered spans are merged before rendering. So
+the audit entry, `orbit run show` and `orbit script history` never hold a passed value.
 Declared output files are kept byte for byte and are not redacted (§4). A secret file, such as a backup tool's credentials, is reachable only when
 it is listed in `read_roots` and isn't under a credential-deny path. A dedicated
 `secret_files` grant is an open question.

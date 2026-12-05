@@ -1,6 +1,72 @@
 //! JSONL sidecars (events, comments): whole-file writes, reads, durable
 //! appends and torn-tail repair.
 
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) mod append_fault {
+    use orbit_common::OrbitError;
+    use std::cell::RefCell;
+    use std::fs::OpenOptions;
+    use std::io::Write;
+    use std::path::{Path, PathBuf};
+
+    use crate::driver::file::task_bundle::bundle_io::{
+        open_bundle_file_no_follow, validated_bundle_file_path,
+    };
+
+    struct ArmedFault {
+        path: PathBuf,
+        partial_bytes: usize,
+    }
+
+    thread_local! {
+        static FAULT: RefCell<Option<ArmedFault>> = const { RefCell::new(None) };
+    }
+
+    /// Arm the next `append_jsonl_rows` for `path` to fail right after
+    /// `repair_jsonl_tail`, optionally writing `partial_bytes` of the
+    /// uncommitted replacement payload first.
+    pub(crate) fn set(path: PathBuf, partial_bytes: usize) {
+        let canonical = validated_bundle_file_path(&path).unwrap_or(path);
+        FAULT.with(|slot| {
+            *slot.borrow_mut() = Some(ArmedFault {
+                path: canonical,
+                partial_bytes,
+            });
+        });
+    }
+
+    pub(super) fn check(validated_path: &Path, encoded: &[u8]) -> Result<(), OrbitError> {
+        let armed = FAULT.with(|slot| {
+            let mut slot = slot.borrow_mut();
+            if slot
+                .as_ref()
+                .is_some_and(|armed| armed.path == validated_path)
+            {
+                slot.take()
+            } else {
+                None
+            }
+        });
+        let Some(armed) = armed else {
+            return Ok(());
+        };
+        if armed.partial_bytes > 0 {
+            let prefix_len = armed.partial_bytes.min(encoded.len());
+            let mut options = OpenOptions::new();
+            options.create(true).append(true);
+            let mut file = open_bundle_file_no_follow(validated_path, &mut options)
+                .map_err(|err| OrbitError::from_write_io(validated_path, err))?;
+            file.write_all(&encoded[..prefix_len])
+                .map_err(|err| OrbitError::from_write_io(validated_path, err))?;
+            file.flush()
+                .map_err(|err| OrbitError::from_write_io(validated_path, err))?;
+        }
+        Err(OrbitError::Store(
+            "injected jsonl append failure after tail repair".into(),
+        ))
+    }
+}
+
 use orbit_common::OrbitError;
 use orbit_common::fs::io::{atomic_write_text, with_exclusive_file_lock};
 use orbit_types::task::{TaskCommentRowV2, TaskEventRowV2};
@@ -30,7 +96,15 @@ where
 }
 
 pub(super) fn read_task_events(path: &Path) -> Result<Vec<TaskEventRowV2>, OrbitError> {
-    let events: Vec<TaskEventRowV2> = read_jsonl_file(path)?;
+    let raw = read_required_bytes(path)?;
+    parse_task_events(path, &raw)
+}
+
+pub(super) fn parse_task_events(
+    path: &Path,
+    raw: &[u8],
+) -> Result<Vec<TaskEventRowV2>, OrbitError> {
+    let events: Vec<TaskEventRowV2> = scan_jsonl_records(path, raw)?;
     for event in &events {
         event.validate()?;
     }
@@ -51,6 +125,17 @@ where
 {
     let raw = read_required_bytes(path)?;
     scan_jsonl_records(path, &raw)
+}
+
+/// Byte length of the valid JSONL prefix on disk (excluding any ignorable
+/// torn tail). Returns `0` when the sidecar file does not yet exist.
+pub(crate) fn jsonl_valid_prefix_len(path: &Path) -> Result<u64, OrbitError> {
+    let raw = match super::read_bundle_file_bytes(path) {
+        Ok(bytes) => bytes,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(err) => return Err(OrbitError::from_write_io(path, err)),
+    };
+    Ok(scan_jsonl_tail(path, &raw)?.truncate_at)
 }
 
 /// Append `rows` in order with one write and one sync; nothing at all, not
@@ -82,6 +167,8 @@ where
         let validated_path = super::validated_bundle_file_path(path)
             .map_err(|err| OrbitError::from_write_io(path, err))?;
         repair_jsonl_tail(&validated_path)?;
+        #[cfg(any(test, feature = "test-support"))]
+        append_fault::check(&validated_path, encoded.as_bytes())?;
         let mut options = OpenOptions::new();
         options.create(true).append(true);
         #[cfg(unix)]

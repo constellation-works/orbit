@@ -540,6 +540,19 @@ impl JobRunStep {
                 .map(crate::workflow::StepFailureCode::parse)
         })
     }
+
+    /// [`Self::typed_failure_code`], with a code-less record written before
+    /// the typed canary code existed normalized from its historical
+    /// `[image_not_seen]` message marker to
+    /// [`StepFailureCode::ImageNotSeen`](crate::workflow::StepFailureCode::ImageNotSeen).
+    /// A record carrying any code keeps that code.
+    #[must_use]
+    pub fn failure_code_with_legacy_markers(&self) -> Option<crate::workflow::StepFailureCode> {
+        self.typed_failure_code().or_else(|| {
+            crate::workflow::is_image_not_seen(None, self.error_message.as_deref())
+                .then_some(crate::workflow::StepFailureCode::ImageNotSeen)
+        })
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]

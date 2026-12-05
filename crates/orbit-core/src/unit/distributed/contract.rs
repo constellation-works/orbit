@@ -86,17 +86,24 @@ pub(crate) fn claimed_review_refusal(
 /// through here, which is why the message does not talk about writes.
 pub(super) fn ensure_distributed_owner_workspace(rt: &OrbitRuntime) -> Result<(), OrbitError> {
     rt.ensure_coordination_task_write_permitted()
-        .map_err(|error| match (&error, rt.role().replica_owner()) {
-            (OrbitError::CapabilityRefused(_), Some(owner)) => {
-                OrbitError::CapabilityRefused(format!(
-                    "this checkout is a replica of machine '{owner}'; the distributed \
-                         drain's owner tools (probe, receipt lookup, claims, pull) are served by \
-                         the owner, not a replica checkout. Run them on the owner's checkout, or \
-                         call them through the owner's federated selector"
-                ))
-            }
-            _ => error,
-        })
+        .map_err(|error| distributed_owner_workspace_refusal(rt.role().replica_owner(), error))
+}
+
+/// The owner-tool wording of an owner-workspace refusal: a replica of
+/// `replica_owner` names the owner to reach instead.
+pub(super) fn distributed_owner_workspace_refusal(
+    replica_owner: Option<&str>,
+    error: OrbitError,
+) -> OrbitError {
+    match (&error, replica_owner) {
+        (OrbitError::CapabilityRefused(_), Some(owner)) => OrbitError::CapabilityRefused(format!(
+            "this checkout is a replica of machine '{owner}'; the distributed \
+                 drain's owner tools (probe, receipt lookup, claims, pull) are served by \
+                 the owner, not a replica checkout. Run them on the owner's checkout, or \
+                 call them through the owner's federated selector"
+        )),
+        _ => error,
+    }
 }
 
 pub(crate) fn distributed_owner_machine_id(rt: &OrbitRuntime) -> Option<String> {

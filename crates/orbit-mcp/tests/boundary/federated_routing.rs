@@ -1446,8 +1446,12 @@ fn workspace_discovery_redacts_destination_envelopes() {
     };
     let mut expected = json!([legacy, absent]);
     expected[0]["git_remote"] = json!("https://***@github.com/example/orbit.git");
-    let local = execute_discovery_tool("orbit.workspace.list", &registry, &facts).unwrap();
-    let destination_envelope = execute_federated_workspace_discovery(&registry, &facts);
+    let rows = orbit_registry::workspace_registry::workspace_list_rows(
+        &registry,
+        orbit_registry::workspace_registry::WorkspaceListSelection::LocallyBound,
+    );
+    let local = execute_discovery_tool("orbit.workspace.list", &rows, &facts).unwrap();
+    let destination_envelope = execute_federated_workspace_discovery(&rows, &facts);
     assert_eq!(local["workspaces"], expected);
     assert_eq!(destination_envelope["workspaces"], expected);
 

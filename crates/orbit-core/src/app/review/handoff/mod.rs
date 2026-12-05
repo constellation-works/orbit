@@ -7,6 +7,7 @@ mod accept;
 mod candidate;
 mod console;
 mod console_json;
+mod inspection;
 mod repair;
 mod resident_recovery;
 
@@ -21,6 +22,9 @@ pub use console::{DistributedClaimState, HandoffConsoleRefusal};
 pub use console::{
     ObservedClaim, approve_handoff_as_operator, distributed_claim_console_filtered,
     handoff_console_refusal, recover_claim_as_operator, revoke_handoff_as_operator,
+};
+pub(crate) use inspection::{
+    ClaimInspectionProfile, OwnerClaimRead, inspect_owner_claims, raw_claim_json,
 };
 pub use repair::repair_missing_handoff_pr_refs;
 pub use resident_recovery::{
