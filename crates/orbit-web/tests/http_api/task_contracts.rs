@@ -1125,7 +1125,7 @@ fn blocked_open_decisions_are_observational_in_task_detail() {
                 &blocked.id,
                 "HTTP blocked open_decisions observation",
                 |get| {
-                    let detail = ok_json(get(&format!("/tasks/{}", blocked.id)));
+                    let detail = ok_json(get(&format!("/tasks/{}?projection=board", blocked.id)));
                     assert_eq!(detail["id"], blocked.id);
                     let open = &detail["open_decisions"][0];
                     assert_eq!(open["id"], decision.id, "{detail}");

@@ -1152,6 +1152,8 @@ pub enum Read {
         riskiness: Option<Arc<dyn TaskRiskinessEstimator>>,
         /// Whether the detail reports a published candidate.
         include_candidate: bool,
+        /// Whether open decisions use deferred board summaries.
+        defer_decision_options: bool,
     },
     /// The dashboard's summary rows of this workspace's tasks, in order.
     Rows(Box<RowsRead>),

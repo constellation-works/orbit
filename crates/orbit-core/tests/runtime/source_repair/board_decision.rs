@@ -307,6 +307,7 @@ fn board_reads(f: &Fixture, remote: &RemoteCalls, task_id: &str) -> BoardReads {
             read,
             riskiness: None,
             include_candidate: true,
+            defer_decision_options: true,
         },
     )
     .into_answer()

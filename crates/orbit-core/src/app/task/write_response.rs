@@ -194,6 +194,8 @@ impl TaskWriteMetadata {
 /// does; a lent value must come from the same request and the same runtime.
 #[derive(Default)]
 pub struct DashboardPageReads<'a> {
+    /// Whether open decisions use deferred board summaries.
+    pub defer_decision_options: bool,
     /// The page's origin-remote reader for unlinked pull-request refs.
     pub pull_request_links: Option<&'a PullRequestLinks>,
     /// The page's [`active_task_triage_map`].
@@ -688,8 +690,8 @@ pub fn summary_status_transitions(task: &Task) -> Value {
 /// and a mutation response enrich a record the same way.
 ///
 /// `page` lends the reads a list page already made for its rows (see
-/// [`DashboardPageReads`]); a standalone detail passes the default and reads
-/// them itself. Either way the record is the same.
+/// [`DashboardPageReads`]). Board details defer decision options; an ordinary
+/// standalone detail keeps the locally stored task-show options.
 pub fn task_detail_with_dashboard_extras(
     runtime: &OrbitRuntime,
     row: &TaskRow,
@@ -697,9 +699,9 @@ pub fn task_detail_with_dashboard_extras(
     page: &DashboardPageReads<'_>,
 ) -> Result<Value, OrbitError> {
     let mut object = task::observe_task_show_json(runtime, row, status_by_id)?;
-    // A standalone detail keeps the task-show projection for locally stored
-    // decision options. A detail embedded in a board page remains deferred.
-    if page.pull_request_links.is_none()
+    // Task-show details keep locally stored options. Board reads, including
+    // the dashboard's selected-task refresh, keep deferred decision summaries.
+    if !page.defer_decision_options
         && row
             .history
             .iter()

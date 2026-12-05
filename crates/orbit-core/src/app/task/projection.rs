@@ -108,6 +108,7 @@ impl TaskListProjection {
     /// it itself otherwise.
     pub(super) fn detail_page_reads(&self) -> DashboardPageReads<'_> {
         DashboardPageReads {
+            defer_decision_options: true,
             pull_request_links: Some(&self.pull_request_links),
             active_triage: self.active_triage.get().and_then(|read| read.as_ref().ok()),
             preparing: Some(&self.preparing),
