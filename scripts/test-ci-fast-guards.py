@@ -1159,6 +1159,18 @@ qa.main()
         self.assertIn("FAILED check-self-test-registration.py", unregistered.stderr)
         self.assertIn("scripts/test-example.py", unregistered.stderr)
 
+        guardrails = self.scripts / "ci-guardrails.sh"
+        original_guardrails = guardrails.read_text()
+        guardrails.write_text(original_guardrails.replace(
+            'run_guard "$repo_root/scripts/check-self-test-registration.py"',
+            'run_guard "$repo_root/scripts/check-self-test-registration.py"\n'
+            '  printf \'%s\\n\' \'run_guard "$repo_root/scripts/test-example.py"\'',
+        ))
+        quoted_example = subprocess.run(["make", "ci-guards"], cwd=self.root,
+                                        env=self.env, text=True, capture_output=True)
+        self.assertNotEqual(quoted_example.returncode, 0, quoted_example.stdout + quoted_example.stderr)
+        self.assertIn("scripts/test-example.py", quoted_example.stderr)
+
         inventory = self.scripts / "self_test_inventory.py"
         original_inventory = inventory.read_text()
         inventory.write_text(original_inventory.replace(
@@ -1170,8 +1182,6 @@ qa.main()
         self.assertEqual(listed.returncode, 0, listed.stdout + listed.stderr)
 
         inventory.write_text(original_inventory)
-        guardrails = self.scripts / "ci-guardrails.sh"
-        original_guardrails = guardrails.read_text()
         guardrails.write_text(original_guardrails.replace(
             'run_guard "$repo_root/scripts/check-self-test-registration.py"',
             'run_guard "$repo_root/scripts/check-self-test-registration.py"\n'

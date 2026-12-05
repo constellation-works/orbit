@@ -10,13 +10,15 @@ import self_test_inventory
 
 SCRIPTS = Path(__file__).resolve().parent
 INVOKED_TEST_RE = re.compile(
-    r'(?:run_guard|run_exclusive_guard|start_waiting_guard|run_phase\s+\S+)\s+'
+    r'^[ \t]*(?:run_guard|run_exclusive_guard|start_waiting_guard|run_phase\s+\S+)\s+'
     r'(?:(?:python3|bash|/bin/bash)\s+)?["\']?\$repo_root/scripts/(test-[\w.-]+)["\']?'
+    r'(?=\s|$)',
+    re.MULTILINE,
 )
 
 
 def invoked_self_tests(guardrails_text: str) -> set[str]:
-    """Return `scripts/test-*` filenames invoked from non-comment lines of `ci-guardrails.sh`."""
+    """Return `scripts/test-*` filenames used as commands on non-comment runner lines."""
     non_comment = "\n".join(
         line for line in guardrails_text.splitlines()
         if not line.lstrip().startswith("#")
