@@ -67,10 +67,7 @@ impl GithubQuotaStore {
     /// The store under the Orbit data root: `ORBIT_ROOT` when set, else the
     /// machine-global `~/.orbit`.
     pub fn in_data_root(env: &orbit_common::Env) -> Option<Self> {
-        let root = match env.orbit_root().and_then(std::ffi::OsStr::to_str) {
-            Some(root) if !root.trim().is_empty() => PathBuf::from(root),
-            _ => orbit_common::fs::path::global_orbit_dir(env).ok()?,
-        };
+        let root = crate::data_root::orbit_data_root(env)?;
         Some(Self::new(
             STORE_DIRECTORY
                 .iter()

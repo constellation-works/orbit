@@ -55,6 +55,7 @@ Design intent: [docs/design/granted-tools/](../../docs/design/granted-tools/) â€
 - `artifact_materialize`: Local task-artifact materialization shared by spoke connectors and `orbit.task.artifact.put`; imports `context`, `orbit-common`, and `orbit-types` (never `builtin`).
 - `builtin`: Built-in tool implementations (`github`, `orbit`, `proc`) registered into `ToolRegistry`; imports crate-root leaves, `orbit-common`, `orbit-exec`, and `orbit-types`.
 - `context`: Per-call `ToolContext`, caller identity, binding, and grant types; imports `fs_audit`, `host`, `plugin`, `orbit-common`, `orbit-policy`, and `orbit-types` (never `builtin`).
+- `data_root`: Orbit data root resolution (`ORBIT_ROOT`, else the machine-global `~/.orbit`) shared by the quota store and the GitHub log cache; imports `orbit-common` only (never `builtin`).
 - `external`: User-defined external executable tool adapter (`ExternalTool`); imports `program_policy`, `timeouts`, `tool`, `context`, `orbit-common`, `orbit-exec`, and `orbit-types` (never `builtin`).
 - `family`: Multi-action `ToolFamily` dispatch wrapper over registered operations; imports `artifact_materialize`, `context`, `tool`, `orbit-common`, and `orbit-types` (never `builtin`).
 - `fs_audit`: Filesystem-call audit events retained for harness plumbing; imports `orbit-common` only (never `builtin`).
