@@ -157,8 +157,34 @@ ones by default:
 orbit search "reservation limit" --kind friction
 orbit search "sandbox" --kind friction --all               # add triaged and resolved
 orbit search "sandbox" --kind friction --status friction:resolved
-orbit search "sandbox" --kind friction --all-workspaces    # every workspace on this machine
+orbit search "sandbox" --kind friction --scope shared      # authorized workspaces on this machine
 ```
+
+## Read a shared view
+
+Use shared scope to read the workspaces your Operator grant covers on this
+machine. Without that grant, the view covers your current workspace.
+The CLI uses its local Operator grant, MCP uses its session grant, and the
+dashboard API uses the server's startup grant. Managed runs and claimed
+workers stay in their own workspace.
+
+```bash
+orbit friction list --scope shared --origin orbit
+orbit friction list --scope shared --applies-to orbit
+orbit search "reservation limit" --kind friction --scope shared
+orbit friction stats --scope shared --month 2026-12
+```
+
+Origin records where the report was filed. Add `--tag workspace:orbit` when
+a report applies to another workspace. The tag follows that workspace when
+its name changes. Editing or clearing the tag leaves the original report
+and its origin in place. Existing taxonomy tags remain available.
+
+`orbit_search` accepts `scope: "shared"`, `origin`, `applies_to`, `limit`
+and `offset` for friction-only searches. Use `orbit_friction` with
+`action: "stats"` for rates. The dashboard API accepts `scope=shared`,
+`origin` and `applies_to` on `/api/frictions` and
+`/api/frictions/stats`. Requests that omit scope keep their workspace default.
 
 ## Triage: open, triaged, resolved
 
@@ -203,8 +229,10 @@ orbit friction stats --json
   `frictions_per_10_tasks`
 - `by_tag`: the same rates split by tag within each family
 
-A rate is frictions per 10 done tasks. A high rate on a small `tasks_done` is a
-small sample, so read the counts beside it.
+A rate is frictions per 10 done tasks. Shared rates sum reports and
+completions over the same origin workspaces. Use `--month` for a calendar
+month or `--from` and `--to` for timestamp bounds. An applicability filter
+shows raw counts because it has no matching task denominator.
 
 ## Rehome a record filed in the wrong workspace
 

@@ -432,7 +432,10 @@ fn execute_admitted(
         // authorized and audited the call.
         OrbitBuiltinAction::Friction(verb) => friction::exec(
             core,
-            friction::Command::new(verb, friction::Input::from_tool_entry(input, model)),
+            friction::Command::new(
+                verb,
+                friction::Input::from_tool_entry(input, model, session_context.clone()),
+            ),
         )
         .map(friction::Outcome::into_value),
         OrbitBuiltinAction::PipelineInvoke => run::exec(
@@ -457,7 +460,13 @@ fn execute_admitted(
                 core,
                 search::Command::Operation(
                     verb,
-                    search::Input::from_tool_entry(input, tool_call::Caller::default()),
+                    search::Input::from_tool_entry(
+                        input,
+                        tool_call::Caller {
+                            session: session_context.clone(),
+                            ..Default::default()
+                        },
+                    ),
                 ),
             )?
             .into_value()

@@ -92,6 +92,7 @@ fn terminal_replay_finishes_side_effects_after_a_post_lock_read_failure() {
                 tags: vec!["tooling".to_string()],
                 status: FrictionStatus::Open,
                 during_task: None,
+                applicable_workspace_ids: Vec::new(),
                 created_at: Utc::now(),
             })
             .expect("add friction")
@@ -216,6 +217,7 @@ fn replay_resolves_text_targets_with_the_covering_commit_after_a_failed_history_
                 tags: vec!["tooling".to_string()],
                 status: FrictionStatus::Open,
                 during_task: None,
+                applicable_workspace_ids: Vec::new(),
                 created_at: Utc::now(),
             })
             .expect("add friction")

@@ -19,7 +19,6 @@ const INACTIVE_TOOL_NAMES: &[&str] = &[
     "orbit.task.locks",
     "orbit.task.locks.release",
     "orbit.task.locks.reserve",
-    "orbit.friction.stats",
 ];
 
 /// An `orbit` invocation pinned to the fixture's own home, with no inherited
@@ -274,6 +273,16 @@ fn tool_list_json_all_includes_inactive_tools_with_status() {
         .find(|tool| tool["name"] == "orbit.auto_task")
         .expect("auto-task tool, whose actions include mint");
     assert_eq!(mint["status"], "active");
+    let friction = tools
+        .iter()
+        .find(|tool| tool["name"] == "orbit.friction")
+        .expect("friction tool");
+    assert_eq!(friction["status"], "active");
+    assert!(
+        !tools
+            .iter()
+            .any(|tool| tool["name"] == "orbit.friction.stats")
+    );
     let reserve = tools
         .iter()
         .find(|tool| tool["name"] == "orbit.task.locks.reserve")

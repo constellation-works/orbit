@@ -15,12 +15,18 @@ use rusqlite::{Connection, OptionalExtension, Row};
 use std::path::PathBuf;
 use std::str::FromStr;
 
-use crate::contract::{FrictionListFilter, StoredFrictionRecord};
+use crate::contract::{
+    FrictionListFilter, FrictionReadFilter, IdentifiedFriction, StoredFrictionRecord,
+};
 use crate::driver::sqlite::host::connection::{UNICODE_LOWER_SQL, unicode_lower};
 
 /// Columns every record read selects, in decode order.
-const RECORD_COLUMNS: &str = "friction_id, title, model, status, created_at, resolved_at, \
-     during_task, resolved_by_task, tags_json, body, legacy_path, rehome_to";
+const RECORD_COLUMNS: &str = "r.friction_id, r.title, r.model, r.status, \
+     r.created_at, r.resolved_at, r.during_task, r.resolved_by_task, r.tags_json, \
+     r.body, r.legacy_path, r.rehome_to, r.applicable_workspace_ids";
+
+pub(super) const IDENTITY_JOIN: &str = "LEFT JOIN friction_identity i \
+    ON i.workspace_id = r.workspace_id AND i.friction_id = r.friction_id";
 
 /// A `WHERE` fragment plus its bound parameters, built once and reused by the
 /// list and count paths.
@@ -46,7 +52,8 @@ pub(super) fn decode_timestamp(raw: &str) -> Result<DateTime<Utc>, OrbitError> {
 /// Builds the predicate with explicit `?N` placeholders. The free-text clause
 /// repeats one bound parameter across seven columns, so anonymous `?` would
 /// mis-number every parameter after it.
-pub(super) fn build_predicate(workspace_id: &str, filter: &FrictionListFilter) -> RecordPredicate {
+pub(super) fn build_predicate(workspaces: &[&str], read: &FrictionReadFilter) -> RecordPredicate {
+    let filter = &read.page;
     let mut clauses = Vec::new();
     let mut params: Vec<SqlValue> = Vec::new();
     let bind = |params: &mut Vec<SqlValue>, value: SqlValue| -> usize {
@@ -54,8 +61,33 @@ pub(super) fn build_predicate(workspace_id: &str, filter: &FrictionListFilter) -
         params.len()
     };
 
-    let workspace_index = bind(&mut params, SqlValue::Text(workspace_id.to_string()));
-    clauses.push(format!("r.workspace_id = ?{workspace_index}"));
+    if workspaces.is_empty() {
+        clauses.push("0".into());
+    } else {
+        let placeholders = workspaces
+            .iter()
+            .map(|id| {
+                let index = bind(&mut params, SqlValue::Text((*id).to_string()));
+                format!("?{index}")
+            })
+            .collect::<Vec<_>>();
+        clauses.push(format!("r.workspace_id IN ({})", placeholders.join(", ")));
+    }
+
+    if let Some(id) = &read.applicable_workspace_id {
+        let index = bind(&mut params, SqlValue::Text(id.clone()));
+        clauses.push(format!(
+            "EXISTS (SELECT 1 FROM json_each(r.applicable_workspace_ids) a WHERE a.value = ?{index})"
+        ));
+    }
+    for tag in &read.tags {
+        let index = bind(&mut params, SqlValue::Text(tag.clone()));
+        clauses.push(format!(
+            "EXISTS (SELECT 1 FROM friction_record_tags t
+             WHERE t.workspace_id = r.workspace_id AND t.friction_id = r.friction_id
+               AND lower(t.tag) = ?{index})"
+        ));
+    }
 
     if let Some(model) = &filter.model {
         let index = bind(&mut params, SqlValue::Text(model.clone()));
@@ -99,6 +131,7 @@ pub(super) fn build_predicate(workspace_id: &str, filter: &FrictionListFilter) -
             let lower = UNICODE_LOWER_SQL;
             clauses.push(format!(
                 "(instr({lower}(r.friction_id), ?{index}) > 0 \
+                 OR instr(lower(i.canonical_id), ?{index}) > 0 \
                  OR instr({lower}(COALESCE(r.title, '')), ?{index}) > 0 \
                  OR instr({lower}(r.model), ?{index}) > 0 \
                  OR instr(r.status, ?{index}) > 0 \
@@ -126,7 +159,31 @@ pub(super) fn list_records(
     workspace_id: &str,
     filter: &FrictionListFilter,
 ) -> Result<Vec<StoredFrictionRecord>, OrbitError> {
-    let predicate = build_predicate(workspace_id, filter);
+    let filter = FrictionReadFilter {
+        page: filter.clone(),
+        ..Default::default()
+    };
+    list_page(conn, &[workspace_id], &filter, false)
+        .map(|rows| rows.into_iter().map(|row| row.stored).collect())
+}
+
+pub(super) fn list_visible(
+    conn: &Connection,
+    workspace_ids: &[String],
+    filter: &FrictionReadFilter,
+) -> Result<Vec<IdentifiedFriction>, OrbitError> {
+    let workspaces = workspace_ids.iter().map(String::as_str).collect::<Vec<_>>();
+    list_page(conn, &workspaces, filter, true)
+}
+
+fn list_page(
+    conn: &Connection,
+    workspaces: &[&str],
+    filter: &FrictionReadFilter,
+    canonical_order: bool,
+) -> Result<Vec<IdentifiedFriction>, OrbitError> {
+    let predicate = build_predicate(workspaces, filter);
+    let filter = &filter.page;
     let mut params = predicate.params;
     // A negative LIMIT is SQLite's "no bound"; OFFSET still applies.
     params.push(SqlValue::Integer(match filter.limit {
@@ -139,9 +196,14 @@ pub(super) fn list_records(
     ));
     let offset_index = params.len();
     let direction = if filter.newest_first { "DESC" } else { "ASC" };
+    let tie_breaker = if canonical_order {
+        format!("i.sequence {direction}, r.workspace_id {direction}, r.friction_id {direction}")
+    } else {
+        format!("r.friction_id {direction}")
+    };
     let sql = format!(
-        "SELECT {RECORD_COLUMNS} FROM friction_records r \
-         WHERE {} ORDER BY r.created_at {direction}, r.friction_id {direction} \
+        "SELECT {RECORD_COLUMNS}, r.workspace_id, i.canonical_id FROM friction_records r {IDENTITY_JOIN} \
+         WHERE {} ORDER BY r.created_at {direction}, {tie_breaker} \
          LIMIT ?{limit_index} OFFSET ?{offset_index}",
         predicate.sql
     );
@@ -149,7 +211,13 @@ pub(super) fn list_records(
     let mut statement = conn.prepare_cached(&sql).map_err(sqlite_store_error)?;
     let rows = statement
         .query_map(rusqlite::params_from_iter(params.iter()), |row| {
-            Ok(decode_record(row))
+            let workspace_id = row.get(13)?;
+            let canonical_id = row.get(14)?;
+            Ok(decode_record(row).map(|stored| IdentifiedFriction {
+                stored,
+                workspace_id,
+                canonical_id,
+            }))
         })
         .map_err(sqlite_store_error)?;
 
@@ -296,6 +364,9 @@ fn decode_record(row: &Row<'_>) -> Result<StoredFrictionRecord, OrbitError> {
         .map(|raw| decode_timestamp(&raw))
         .transpose()?;
 
+    let applicable_workspace_ids = serde_json::from_str(&get_text(12)?).map_err(|error| {
+        OrbitError::Store(format!("friction record {id} applicability: {error}"))
+    })?;
     Ok(StoredFrictionRecord {
         record: FrictionRecord {
             id,
@@ -310,6 +381,7 @@ fn decode_record(row: &Row<'_>) -> Result<StoredFrictionRecord, OrbitError> {
             rehome_to: get_optional(11)?,
             body: get_text(9)?,
         },
+        applicable_workspace_ids,
         path: get_optional(10)?.map(PathBuf::from),
     })
 }

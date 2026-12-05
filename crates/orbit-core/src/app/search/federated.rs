@@ -64,6 +64,7 @@ struct WorkspaceOutcome {
 pub(super) fn federated_search(
     rt: &OrbitRuntime,
     params: GlobalSearchParams,
+    foreign_frictions_granted: bool,
 ) -> Result<GlobalSearchResponse, OrbitError> {
     ensure_federated_scope_supported(&params)?;
     ensure_federated_scope_permitted(crate::runtime::run_input::managed_run_context_from_env(
@@ -89,8 +90,16 @@ pub(super) fn federated_search(
         });
     }
 
+    let own = rt.workspace_id()?;
+    let logical = rt
+        .workspace_runtime_binding()
+        .map(|binding| binding.logical_workspace_id.as_str());
     let outcomes = fan_out(targets.len(), MAX_FEDERATED_CONCURRENCY, |index| {
-        query_one_workspace(catalog.as_ref(), &targets[index], &params)
+        let target = &targets[index];
+        let include_frictions = foreign_frictions_granted
+            || target.workspace_id == own
+            || Some(target.workspace_id.as_str()) == logical;
+        query_one_workspace(catalog.as_ref(), target, &params, include_frictions)
     });
 
     let mut branches = Vec::with_capacity(outcomes.len());
@@ -117,6 +126,7 @@ fn query_one_workspace(
     catalog: &dyn WorkspaceCatalog,
     target: &FederatedWorkspaceTarget,
     params: &GlobalSearchParams,
+    include_frictions: bool,
 ) -> WorkspaceOutcome {
     let mut report = WorkspaceSearchReport {
         workspace_id: target.workspace_id.clone(),
@@ -149,7 +159,7 @@ fn query_one_workspace(
     // own — takes the plain single-workspace path and cannot recurse.
     let mut scoped = params.clone();
     scoped.workspaces = WorkspaceScope::Current;
-    match super::runtime::workspace_search(&runtime, scoped) {
+    match super::runtime::workspace_search(&runtime, scoped, None, include_frictions) {
         Ok(response) => {
             for note in response.notes {
                 notes.push(workspace_note(&target.name, &note));

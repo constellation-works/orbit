@@ -40,6 +40,18 @@ Options:
       --all-workspaces
           Search every active workspace registered on this machine. Overrides `--workspaces`
 
+      --scope <SCOPE>
+          Friction scope: workspace or shared
+
+      --origin <ORIGIN>
+          Filter friction by origin workspace
+
+      --applies-to <APPLIES_TO>
+          Filter friction by workspace applicability
+
+      --offset <OFFSET>
+          Skip this many friction matches
+
   -h, --help
           Print help (see a summary with '-h')
 

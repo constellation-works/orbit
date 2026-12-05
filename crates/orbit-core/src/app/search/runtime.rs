@@ -96,15 +96,17 @@ pub fn global_search(
     params: GlobalSearchParams,
 ) -> Result<GlobalSearchResponse, OrbitError> {
     if params.workspaces.is_federated() {
-        return super::federated::federated_search(rt, params);
+        return super::federated::federated_search(rt, params, true);
     }
-    workspace_search(rt, params)
+    workspace_search(rt, params, None, true)
 }
 
-/// One workspace's answer: this runtime's own checkout, nothing else.
+/// Search one checkout, optionally with an authorized shared friction branch.
 pub(super) fn workspace_search(
     rt: &OrbitRuntime,
     params: GlobalSearchParams,
+    scope: Option<(&crate::unit::friction::ReadScope, usize)>,
+    include_frictions: bool,
 ) -> Result<GlobalSearchResponse, OrbitError> {
     let limit = params.normalized_limit();
     let status_filters = SearchStatusFilters::parse(&params.status)?;
@@ -148,7 +150,7 @@ pub(super) fn workspace_search(
         branches.push(super::candidate::task_branch(rt, branch_context)?);
     }
 
-    if params.kind.includes_frictions() {
+    if include_frictions && params.kind.includes_frictions() {
         if has_path {
             notes.push(
                 "friction branch skipped: --path is set; frictions are not path-filtered"
@@ -163,6 +165,7 @@ pub(super) fn workspace_search(
                 query_owned.as_deref(),
                 &tag_filter,
                 limit,
+                scope,
             )?;
             if listing && truncated {
                 notes.push(format!(

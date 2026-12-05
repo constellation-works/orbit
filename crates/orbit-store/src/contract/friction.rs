@@ -19,6 +19,9 @@ pub struct FrictionAddParams {
     #[serde(default)]
     pub status: FrictionStatus,
     pub during_task: Option<String>,
+    /// Applicability resolved by the owner before submitting the report.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub applicable_workspace_ids: Vec<String>,
     pub created_at: DateTime<Utc>,
 }
 
@@ -109,6 +112,8 @@ pub struct FrictionRehomeOutcome {
 #[derive(Debug, Clone)]
 pub struct StoredFrictionRecord {
     pub record: FrictionRecord,
+    /// Logical workspace IDs; separate from the origin and custom taxonomy.
+    pub applicable_workspace_ids: Vec<String>,
     /// The legacy Markdown file this record was imported from, retained as
     /// read-only rollback evidence for one release.
     ///
@@ -118,6 +123,22 @@ pub struct StoredFrictionRecord {
     pub path: Option<PathBuf>,
 }
 
+/// Record and identity read together from the hub ledger.
+#[derive(Debug, Clone)]
+pub struct IdentifiedFriction {
+    pub stored: StoredFrictionRecord,
+    pub workspace_id: String,
+    pub canonical_id: Option<String>,
+}
+
+/// Filters applied within an already authorized set of origin partitions.
+#[derive(Debug, Clone, Default)]
+pub struct FrictionReadFilter {
+    pub page: FrictionListFilter,
+    pub applicable_workspace_id: Option<String>,
+    pub tags: Vec<String>,
+}
+
 /// Friction count for one reporting model label, as `orbit.friction.stats`
 /// reads it: the row count is bounded by distinct model labels, not by
 /// corpus size.
@@ -125,4 +146,13 @@ pub struct StoredFrictionRecord {
 pub struct FrictionReportedCount {
     pub model: String,
     pub count: u64,
+}
+
+/// Aggregate inputs for the shared rate projection. No report bodies are read.
+#[derive(Debug, Default)]
+pub struct FrictionCounts {
+    pub by_status: std::collections::BTreeMap<String, u64>,
+    pub resolved_this_month: u64,
+    pub by_model: Vec<FrictionReportedCount>,
+    pub by_tag_and_model: Vec<(String, String, u64)>,
 }

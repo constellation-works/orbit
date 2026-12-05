@@ -57,6 +57,7 @@ fn read_record_at(path: &Path) -> Result<StoredFrictionRecord, OrbitError> {
             rehome_to: frontmatter.rehome_to,
             body: body.trim_start_matches('\n').trim_end().to_string(),
         },
+        applicable_workspace_ids: Vec::new(),
         path: Some(path.to_path_buf()),
     })
 }

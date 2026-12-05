@@ -137,3 +137,92 @@ pub(super) fn stats(runtime: &OrbitRuntime) -> Result<Value, OrbitError> {
     };
     crate::runtime::stored::friction::store_for(runtime)?.stats_with_family_counts(&tasks_done)
 }
+
+/// A filtered report read uses the same origin predicate as the page.
+pub(super) fn requested(
+    core: &crate::Core,
+    input: &orbit_common::governance::operation::OperationInput,
+    hub_granted: bool,
+) -> Result<Value, OrbitError> {
+    use crate::runtime::stored::friction::{current_month, render_stats};
+    use orbit_store::contract::{FrictionListFilter, FrictionReadFilter};
+
+    let runtime = core.runtime();
+    let options = crate::unit::friction::ReadOptions::parse(input)?;
+    let (from, to) = super::list::date_bounds(input)?;
+    if !options.uses_hub_query() && from.is_none() && to.is_none() {
+        return stats(runtime);
+    }
+    let scope = options.resolve(runtime, hub_granted)?;
+    let partitions = scope.partitions();
+    let (month_start, next_month_start) = current_month()?;
+    let counts = runtime.sqlite_store()?.read()?.friction().visible_counts(
+        &partitions,
+        &FrictionReadFilter {
+            page: FrictionListFilter {
+                from,
+                to,
+                ..Default::default()
+            },
+            applicable_workspace_id: scope.applies_to,
+            ..Default::default()
+        },
+        month_start,
+        next_month_start,
+    )?;
+    let tasks_done = if options.applies_to.is_some() {
+        None
+    } else {
+        let own = runtime.workspace_id()?;
+        let mut counts = BTreeMap::new();
+        for (id, target) in scope.origins {
+            let owner = if id == own {
+                None
+            } else {
+                let catalog = runtime.workspace_catalog().ok_or_else(|| {
+                    OrbitError::WorkspaceError(
+                        "shared friction scope requires a workspace registry".into(),
+                    )
+                })?;
+                let target = target.ok_or_else(|| {
+                    OrbitError::WorkspaceError(
+                        "shared friction scope lost its registered origin".into(),
+                    )
+                })?;
+                Some(OrbitRuntime::from_kernel(
+                    catalog.open_observational(&target)?,
+                ))
+            };
+            let owner = owner.as_ref().unwrap_or(runtime);
+            let mut tasks = if owner.stored().task().held_by_owner() {
+                task::list_task_metadata(owner)?
+            } else {
+                task::observe_task_metadata(owner)?
+            };
+            if from.is_some() || to.is_some() {
+                let mut dated = Vec::new();
+                for task in tasks {
+                    if !matches!(task.status, TaskStatus::Done | TaskStatus::Archived)
+                        || from.is_some_and(|from| task.updated_at < from)
+                    {
+                        continue;
+                    }
+                    let history = task::get_task_history(owner, &task.id)?;
+                    if task::latest_status_entry_at(&history, TaskStatus::Done).is_some_and(|at| {
+                        from.is_none_or(|from| at >= from) && to.is_none_or(|to| at <= to)
+                    }) {
+                        dated.push(task);
+                    }
+                }
+                tasks = dated;
+            }
+            for (family, done) in
+                crate::runtime::stored::friction::completed_tasks_by_family(&tasks)
+            {
+                *counts.entry(family).or_default() += done;
+            }
+        }
+        Some(counts)
+    };
+    Ok(render_stats(counts, tasks_done.as_ref()))
+}

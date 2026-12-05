@@ -137,6 +137,7 @@ fn completion_replay_finishes_side_effects_after_a_post_lock_read_failure() {
             tags: vec!["tooling".to_string()],
             status: FrictionStatus::Open,
             during_task: None,
+            applicable_workspace_ids: Vec::new(),
             created_at: Utc::now(),
         })
         .expect("add friction")
@@ -150,6 +151,7 @@ fn completion_replay_finishes_side_effects_after_a_post_lock_read_failure() {
             tags: vec!["tooling".to_string()],
             status: FrictionStatus::Open,
             during_task: None,
+            applicable_workspace_ids: Vec::new(),
             created_at: Utc::now(),
         })
         .expect("add text friction")

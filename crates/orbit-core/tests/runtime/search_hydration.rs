@@ -59,6 +59,7 @@ fn seed_frictions(runtime: &OrbitRuntime, tags: &[Vec<String>]) -> (FrictionStor
                     tags: tags.clone(),
                     status: orbit_types::record::FrictionStatus::Open,
                     during_task: None,
+                    applicable_workspace_ids: Vec::new(),
                     created_at: chrono::DateTime::from_timestamp(1_800_000_000 + index as i64, 0)
                         .unwrap(),
                 })

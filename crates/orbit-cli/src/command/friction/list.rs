@@ -21,24 +21,39 @@ pub(super) fn render(value: &Value) -> CommandOut {
 
     use crate::output::common::table::{Column, Table};
     // `orbit friction show <id>` prints a record in full.
-    let mut table = Table::new(vec![
-        Column::new("ID").fixed(),
+    let shared = records
+        .iter()
+        .any(|record| record.get("origin_workspace_name").is_some());
+    let mut columns = vec![Column::new("ID").fixed()];
+    if shared {
+        columns.push(Column::new("ORIGIN"));
+    }
+    columns.extend([
         Column::new("STATUS").fixed(),
         Column::new("MODEL").fixed(),
         Column::new("TAGS"),
         Column::new("TASK").fixed(),
         Column::new("TITLE"),
-    ])
-    .empty_message("no friction records matching the given filters");
+    ]);
+    let mut table =
+        Table::new(columns).empty_message("no friction records matching the given filters");
     for record in &records {
-        table.add_row(vec![
-            value_string(record, "id"),
+        let mut row = vec![if shared && record["canonical_id"].is_string() {
+            value_string(record, "canonical_id")
+        } else {
+            value_string(record, "id")
+        }];
+        if shared {
+            row.push(value_string(record, "origin_workspace_name"));
+        }
+        row.extend([
             value_string(record, "status"),
             value_string(record, "model"),
             value_string_list(record, "tags"),
             value_string(record, "during_task"),
             value_string(record, "title"),
         ]);
+        table.add_row(row);
     }
     if notes.is_empty() {
         return Ok(Payload::list(records, table).into());

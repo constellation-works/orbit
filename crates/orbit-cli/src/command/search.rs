@@ -48,11 +48,24 @@ impl FromArgMatches for SearchCommand {
     fn from_arg_matches(matches: &ArgMatches) -> Result<Self, clap::Error> {
         let spec = SearchVerb::Query.spec();
         let command = if matches.subcommand().is_some() {
-            for name in ["kind", "limit", "tag", "all", "status"] {
+            for name in [
+                "kind",
+                "limit",
+                "tag",
+                "all",
+                "status",
+                "scope",
+                "origin",
+                "applies_to",
+                "offset",
+            ] {
                 if matches.value_source(name) == Some(clap::parser::ValueSource::CommandLine) {
                     return Err(clap::Error::raw(
                         clap::error::ErrorKind::ArgumentConflict,
-                        format!("--{name} cannot be used with search reindex"),
+                        format!(
+                            "--{} cannot be used with search reindex",
+                            name.replace('_', "-")
+                        ),
                     ));
                 }
             }
@@ -165,7 +178,8 @@ fn search_table(results: &[Value]) -> crate::output::common::table::Table {
             );
         }
         row.extend([
-            hit.get("id")
+            hit.get("canonical_id")
+                .or_else(|| hit.get("id"))
                 .and_then(Value::as_str)
                 .unwrap_or_default()
                 .to_string(),

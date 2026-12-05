@@ -4,10 +4,11 @@
 
 use orbit_common::{NotFoundKind, OrbitError};
 use orbit_store::contract::StoredFrictionRecord;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::runtime::RuntimeKernel;
 use crate::runtime::stored::friction::{FrictionPartition, FrictionReach, ResolvedFriction};
+use crate::unit::friction::identify;
 
 /// A resolved report and the store of its partition.
 pub(super) struct Target {
@@ -17,8 +18,17 @@ pub(super) struct Target {
 
 impl Target {
     /// Resolve `reference` within the caller's reach and bind its partition.
-    pub(super) fn resolve(runtime: &RuntimeKernel, reference: &str) -> Result<Self, OrbitError> {
-        let resolved = runtime.resolve_friction_reference(reference, reach(runtime))?;
+    pub(super) fn resolve(
+        runtime: &RuntimeKernel,
+        reference: &str,
+        hub_granted: bool,
+    ) -> Result<Self, OrbitError> {
+        let reach = if hub_granted {
+            FrictionReach::Hub
+        } else {
+            FrictionReach::Workspace
+        };
+        let resolved = runtime.resolve_friction_reference(reference, reach)?;
         let partition = runtime.friction_partition(&resolved)?;
         Ok(Self {
             resolved,
@@ -98,27 +108,4 @@ pub(super) enum Write {
     Resolve,
     /// Any other edit.
     Edit,
-}
-
-/// Add `canonical_id` and the origin `workspace_id` to one record's JSON.
-/// The legacy `id` field keeps the monthly ID scoped clients address.
-pub(super) fn identify(mut value: Value, workspace_id: &str, canonical_id: Option<&str>) -> Value {
-    if let Some(object) = value.as_object_mut() {
-        object.insert("canonical_id".to_string(), json!(canonical_id));
-        object.insert("workspace_id".to_string(), json!(workspace_id));
-    }
-    value
-}
-
-/// How far a caller's references reach. A managed run and a claimed worker
-/// keep to their own workspace, as multi-workspace search does; every other
-/// caller reaches every partition of this hub's store.
-fn reach(runtime: &RuntimeKernel) -> FrictionReach {
-    if crate::runtime::run_input::managed_run_context_from_env(runtime.env())
-        || runtime.run().claim_owner().is_some()
-    {
-        FrictionReach::Workspace
-    } else {
-        FrictionReach::Hub
-    }
 }

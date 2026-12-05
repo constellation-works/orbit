@@ -19,15 +19,23 @@ Give every report, including each migrated record, an immutable canonical ID. Us
 
 Record the stable origin workspace ID from the authorized filing context. Use its current display name in the UI and retain the stored ID if the workspace is renamed or retired. Task references retain their original routing context. Keep the existing taxonomy, including historical custom tags. Accept a workspace applicability tag by resolving a registered name to its stable ID and render its display name on read. Applying or clearing that tag leaves origin and access rights intact.
 
-Shared list, search, detail, totals and breakdowns operate over the caller’s authorized workspace set on the selected hub. Apply visibility before pagination, suggestions, ambiguity checks and counts. Resolve writes through the authoritative owner with the report’s existing mutation permissions. A workspace-only token cannot gain access by guessing a canonical ID or an alias.
+Shared list, search, totals and breakdowns start with the bound workspace. An explicit shared request can add active owner workspaces registered on this hub when the caller already holds the hub's Operator capability. Orbit resolves each registered owner to its stored partition before querying. Selecting a scope, origin, or applicability does not grant access. Managed runs, claimed workers, scoped application sessions and replica runtimes stay in their bound workspace.
+
+| Surface | Existing authorization that can add an origin to a shared read |
+|---|---|
+| CLI | The local process Operator capability, resolved through the existing terminal or explicit `ORBIT_OPERATOR` rules. |
+| MCP | Operator capability asserted by the serving session. The server process's terminal and environment cannot supply it to an agent or reader session. |
+| Dashboard HTTP | Operator capability granted to the server session at startup. A standard dashboard session can read the workspace its request binds. |
+
+Apply visibility before pagination, suggestions, ambiguity checks and counts. Native CLI reference commands retain the existing local host access for explicitly addressed historical reports. A workspace-only session cannot gain access by guessing a canonical ID or an alias. Resolve writes through the authoritative owner with the report’s existing mutation permissions.
 
 ## Filing, retrieval and triage
 
-New shared callers see all visible reports by default and can filter separately by origin and applicability. Results include canonical identity and origin. Sort by creation time with canonical ID as a stable tie-breaker. Share one pagination and filtering contract across dashboard, CLI and MCP. A second filing creates a second report, even when its text matches another report.
+A client opts into the visible hub corpus with `scope=shared`. Omission keeps the existing scoped behavior. Filter separately by `origin` or `applies_to` using a registered name or stable ID. Results include canonical identity and origin. Sort by creation time with canonical ID as a stable tie-breaker. Share one pagination and filtering contract across dashboard, CLI and MCP. A second filing creates a second report, even when its text matches another report.
 
 Keep explicitly workspace-scoped reads and existing clients’ response fields and scoped defaults compatible. Expose shared scope explicitly to old protocols or via a versioned contract before switching the first-party clients to it. Updating or resolving a report through either address changes the same record. Keep the existing rehome operation and its response for legacy clients, including source and destination records. New clients express workspace applicability by editing the tag.
 
-The shared dashboard counts each visible report once, including each historical rehome record. For family rates, sum reports and completed tasks across the same authorized origin workspaces and period before dividing. Never average per-workspace rates. Show raw counts for applicability-only filters until a corresponding task denominator exists. Scope statistics caches by hub, visible workspace set and filters. Invalidate after writes through either address.
+The shared dashboard counts each visible report once, including each historical rehome record. For family rates, sum reports and completed tasks across the same authorized origin workspaces and period before dividing. Never average per-workspace rates. Show raw counts for applicability-only filters until a corresponding task denominator exists. Keep filtered and shared report aggregates request-local. The existing workspace dashboard memo keys on its bound runtime and the hub ledger revision. The same transaction advances the revision for canonical, alias, and local report writes. All-time denominators count completed tasks across the admitted origins. Date-filtered rates use recorded transitions into Done for the same period.
 
 ## Historical links
 

@@ -11,9 +11,9 @@ use orbit_core::app::search::{
 use std::str::FromStr;
 
 use super::{bad_request, blocking, non_empty_string};
-use crate::state::Ws;
+use crate::state::WsCore;
 
-pub(super) async fn search(Ws(runtime): Ws, RawQuery(raw): RawQuery) -> Response {
+pub(super) async fn search(WsCore(runtime): WsCore, RawQuery(raw): RawQuery) -> Response {
     let request = match parse_search_query(raw.as_deref()) {
         Ok(request) => request,
         Err(message) => return bad_request(message),
@@ -61,6 +61,14 @@ pub(super) fn parse_search_query(raw: Option<&str>) -> Result<SearchRequest, Str
             "all" => request.all = parse_bool("all", &value)?,
             "status" | "statuses" => append_csv(&mut request.status, &value),
             "path" => request.path = non_empty_string(&value),
+            "scope" => request.scope = non_empty_string(&value),
+            "origin" => request.origin = non_empty_string(&value),
+            "applies_to" => request.applies_to = non_empty_string(&value),
+            "offset" => {
+                request.offset = value.parse().map_err(|_| {
+                    format!("invalid offset `{value}`; expected a non-negative integer")
+                })?
+            }
             // `workspace` is consumed by the Ws extractor. Ignore unknown
             // query keys like the other dashboard GET endpoints do.
             _ => {}

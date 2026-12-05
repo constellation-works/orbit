@@ -3,9 +3,9 @@ use orbit_store::contract::TaskCreateParams;
 use orbit_types::task::{ExternalRef, TaskComment, TaskPriority, TaskStatus, TaskType};
 use std::process::Command;
 
-/// Remove replayed migration tables before fixtures replay their migrations
+/// Remove migrated schema objects before fixtures replay their migrations
 /// from an older schema. A `job_runs` trigger names `run_resource_minutes`,
-/// which those fixtures drop, and v99 owns the friction identity objects.
+/// which those fixtures drop.
 pub fn drop_replayed_migration_tables(connection: &rusqlite::Connection) -> rusqlite::Result<()> {
     connection.execute_batch(
         "DROP TRIGGER IF EXISTS delivery_runs_stamp_run_insert;
@@ -26,6 +26,18 @@ pub fn drop_replayed_migration_tables(connection: &rusqlite::Connection) -> rusq
          DROP TRIGGER IF EXISTS friction_identity_on_insert;
          DROP TRIGGER IF EXISTS friction_identity_on_update;
          DROP TABLE IF EXISTS friction_identity;",
+    )?;
+    rewind_friction_applicability(connection)
+}
+
+/// Remove the v102 schema while preparing an older friction fixture.
+pub fn rewind_friction_applicability(connection: &rusqlite::Connection) -> rusqlite::Result<()> {
+    connection.execute_batch(
+        "DROP TRIGGER IF EXISTS friction_revision_insert;
+         DROP TRIGGER IF EXISTS friction_revision_update;
+         DROP TRIGGER IF EXISTS friction_revision_delete;
+         DROP TABLE IF EXISTS friction_revision;
+         ALTER TABLE friction_records DROP COLUMN applicable_workspace_ids;",
     )
 }
 pub fn isolated(test: &str) -> bool {

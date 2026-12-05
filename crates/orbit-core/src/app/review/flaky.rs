@@ -28,6 +28,7 @@ pub(crate) fn record_frictions(
             sha256_hex(format!("{}\0{failure}", record.command.trim()).as_bytes())
         ))?;
         store.add_or_reuse_with_key(&key, FrictionAddParams {
+            applicable_workspace_ids: Vec::new(),
             model: "system".into(),
             title: Some(format!("Flaky test: {}", failure.strip_prefix("test ").unwrap_or(failure))),
             body: format!("dedupe-key: {key}\n\nRequired command `{}` failed `{failure}` on candidate `{}`, passed on base `{}`, then passed one serial isolated candidate replay ({} executed tests).\n\nEvidence: {}\n", record.command, record.tested_head, record.base_sha, record.rerun_tests_run, record.text()),
