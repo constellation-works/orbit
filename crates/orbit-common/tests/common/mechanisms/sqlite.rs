@@ -588,6 +588,30 @@ fn sidecars(path: &std::path::Path) -> Vec<bool> {
         .collect()
 }
 
+/// A root reached through a symlinked directory (macOS temp directories live
+/// under the `/var` link) is observed like any other; the database file itself
+/// stays refused when it is a symlink.
+#[cfg(unix)]
+#[test]
+fn observing_through_a_symlinked_directory_reads_the_database() {
+    use orbit_common::storage::sqlite::open_observational;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let real = dir.path().join("real");
+    std::fs::create_dir(&real).expect("real directory");
+    let path = clean_wal_database(&real);
+    let link = dir.path().join("link");
+    std::os::unix::fs::symlink(&real, &link).expect("directory symlink");
+
+    let opened = open_observational(&link.join("inspected.db")).expect("observe through link");
+    assert_eq!(fixture_value(&opened.connection), 7);
+    assert_eq!(sidecars(&path), [false, false]);
+
+    let file_link = dir.path().join("file-link.db");
+    std::os::unix::fs::symlink(&path, &file_link).expect("file symlink");
+    assert!(open_observational(&file_link).is_err());
+}
+
 fn fixture_value(connection: &Connection) -> i64 {
     connection
         .query_row("SELECT max(value) FROM fixture", [], |row| row.get(0))
