@@ -38,7 +38,17 @@ pub struct ReviewDeliveryHead {
     pub activity_at: Option<DateTime<Utc>>,
 }
 
-type CachedDeliveries = HashMap<(PathBuf, u64), (Instant, ReviewDelivery)>;
+/// A stored observation: when it was stored (freshness and eviction), when its
+/// provider read began (ordering among reads of one pull request) and the
+/// observation itself.
+#[derive(Debug, Clone)]
+struct CachedDelivery {
+    stored_at: Instant,
+    read_started: Instant,
+    delivery: ReviewDelivery,
+}
+
+type CachedDeliveries = HashMap<(PathBuf, u64), CachedDelivery>;
 
 #[derive(Debug, Clone, Default)]
 pub(super) struct ReviewDeliveryCache(Arc<Mutex<CachedDeliveries>>);
@@ -56,10 +66,11 @@ impl ReviewDeliveryCache {
             .unwrap_or_else(|poison| poison.into_inner())
             .insert(
                 (repo.to_path_buf(), number),
-                (
-                    Instant::now() - FRESH_FOR - Duration::from_secs(1),
-                    ReviewDelivery::Closed,
-                ),
+                CachedDelivery {
+                    stored_at: Instant::now() - FRESH_FOR - Duration::from_secs(1),
+                    read_started: Instant::now(),
+                    delivery: ReviewDelivery::Closed,
+                },
             );
     }
 
@@ -68,7 +79,7 @@ impl ReviewDeliveryCache {
     pub(super) fn cached(&self, repo: &Path, number: u64) -> Option<ReviewDelivery> {
         let key = (repo.to_path_buf(), number);
         let cache = self.0.lock().unwrap_or_else(|poison| poison.into_inner());
-        cache.get(&key).map(|(_, delivery)| delivery.clone())
+        cache.get(&key).map(|cached| cached.delivery.clone())
     }
 
     pub(super) fn read(
@@ -81,24 +92,42 @@ impl ReviewDeliveryCache {
         let key = (repo.to_path_buf(), number);
         {
             let cache = self.0.lock().unwrap_or_else(|poison| poison.into_inner());
-            if let Some((at, delivery)) = cache.get(&key)
-                && at.elapsed() < FRESH_FOR
+            if let Some(cached) = cache.get(&key)
+                && cached.stored_at.elapsed() < FRESH_FOR
             {
-                return Ok(Some(delivery.clone()));
+                return Ok(Some(cached.delivery.clone()));
             }
         }
+        let read_started = Instant::now();
         let delivery = read_delivery(env, repo, number, deadline)?;
         let mut cache = self.0.lock().unwrap_or_else(|poison| poison.into_inner());
+        // Runtimes in one process share this cache, so reads of one pull
+        // request can finish out of order. A read that began before the stored
+        // observation's read neither replaces it nor renews its freshness, and
+        // answers with the newer observation instead.
+        if let Some(newer) = cache
+            .get(&key)
+            .filter(|cached| cached.read_started > read_started)
+        {
+            return Ok(Some(newer.delivery.clone()));
+        }
         if !cache.contains_key(&key)
             && cache.len() >= MAX_CACHED_DELIVERIES
             && let Some(oldest) = cache
                 .iter()
-                .min_by_key(|(_, (at, _))| *at)
+                .min_by_key(|(_, cached)| cached.stored_at)
                 .map(|(key, _)| key.clone())
         {
             cache.remove(&oldest);
         }
-        cache.insert(key, (Instant::now(), delivery.clone()));
+        cache.insert(
+            key,
+            CachedDelivery {
+                stored_at: Instant::now(),
+                read_started,
+                delivery: delivery.clone(),
+            },
+        );
         Ok(Some(delivery))
     }
 }
