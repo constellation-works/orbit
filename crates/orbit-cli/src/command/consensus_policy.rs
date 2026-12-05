@@ -13,11 +13,11 @@ use crate::output::common::table::{Column, Table};
 #[derive(Args)]
 #[command(
     about = "Show which resident writes need a second reader",
-    long_about = "Show which resident writes need a second reader.\n\nEvery write a resident \
-                  cycle makes lands in one list: no_approval, leader_approval, quorum_approval \
-                  or operator_only. Each operation ships a default list; [consensus.tools] in \
-                  config.toml overrides it. The lists are logged with each write; no call is \
-                  held because of them yet.",
+    long_about = "Show which resident writes need a second reader.\n\nOrbit checks the mandate's \
+                  rights before classifying a write as no_approval, leader_approval, \
+                  quorum_approval or operator_only. A call that needs approval is held and \
+                  routed to the operator. Use [consensus.tools] in config.toml to override \
+                  the shipped lists.",
     subcommand_required = true
 )]
 pub struct ConsensusCommand {

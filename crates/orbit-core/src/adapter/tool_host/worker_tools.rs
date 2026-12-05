@@ -63,6 +63,7 @@ fn worker_route(action: OrbitBuiltinAction) -> Option<WorkerRoute> {
         | OrbitBuiltinAction::DesktopTaskWrite
         | OrbitBuiltinAction::Experiment(_)
         | OrbitBuiltinAction::PipelineInvoke
+        | OrbitBuiltinAction::PipelineCancel
         | OrbitBuiltinAction::PipelineWait
         | OrbitBuiltinAction::Notice(_)
         | OrbitBuiltinAction::Resident(_)

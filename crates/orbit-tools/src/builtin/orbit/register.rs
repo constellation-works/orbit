@@ -58,6 +58,10 @@ pub fn register(registry: &mut ToolRegistry) {
         pipeline::invoke::OrbitPipelineInvokeTool,
         McpToolScope::WorkspaceRequired,
     );
+    registry.register_mcp(
+        pipeline::cancel::OrbitPipelineCancelTool,
+        McpToolScope::WorkspaceRequired,
+    );
     registry.register(pipeline::wait::OrbitPipelineWaitTool);
     operation::register_noun(registry, &SEARCH);
     // Read-only codebase analytics, the dashboard Codebase view's rankings.

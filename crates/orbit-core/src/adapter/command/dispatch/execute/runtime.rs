@@ -261,8 +261,7 @@ impl OrbitRuntime {
             || crate::runtime::plugin::broker::is_brokered_resident_completion(name, &input)
             || crate::runtime::authorization::is_resident_drain_observation_call(name, &input))
             && (self.env_names_resident_cycle(env)
-                || (name
-                    == crate::runtime::plugin::broker::BROKERED_RESIDENT_RESUME_DELIVERY_TOOL
+                || (crate::runtime::authorization::resident_workspace_write_right(name).is_some()
                     && crate::runtime::run_input::managed_run_context_run_id_from_env(env)
                         .is_some_and(|run_id| {
                             resident::is_live_resident_cycle_run(self, &run_id)

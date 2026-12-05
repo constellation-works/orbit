@@ -1,5 +1,4 @@
-//! Resident consensus lists: which of a resident's writes need a second
-//! reader. Only the classification is here; nothing is held yet.
+//! The resident consensus operation catalogue, lists and call classification.
 
 mod catalog;
 mod floor;

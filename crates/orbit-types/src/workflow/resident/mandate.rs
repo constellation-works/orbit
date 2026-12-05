@@ -31,11 +31,13 @@ pub enum ResidentRight {
     /// Answer a final-recovery block-triage request with its recommended
     /// answer, when every answer is low risk and reversible.
     AnswerTriage,
+    /// Invoke a catalog job or cancel a run in a covered workspace.
+    Jobs,
 }
 
 impl ResidentRight {
     /// Every right, in contract order.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Dispatch,
         Self::Promote,
         Self::Merge,
@@ -44,9 +46,10 @@ impl ResidentRight {
         Self::Recover,
         Self::PromoteHeld,
         Self::AnswerTriage,
+        Self::Jobs,
     ];
     /// Every right name, in contract order.
-    pub const ALL_NAMES: [&'static str; 8] = [
+    pub const ALL_NAMES: [&'static str; 9] = [
         "dispatch",
         "promote",
         "merge",
@@ -55,10 +58,11 @@ impl ResidentRight {
         "recover",
         "promote_held",
         "answer_triage",
+        "jobs",
     ];
     /// The right names, for refusal messages.
-    pub const NAMES: &'static str =
-        "dispatch, promote, merge, plugin_upgrade, refresh, recover, promote_held or answer_triage";
+    pub const NAMES: &'static str = "dispatch, promote, merge, plugin_upgrade, refresh, recover, \
+                                     promote_held, answer_triage or jobs";
 
     /// Stable right name.
     pub fn as_str(self) -> &'static str {
@@ -71,6 +75,7 @@ impl ResidentRight {
             Self::Recover => "recover",
             Self::PromoteHeld => "promote_held",
             Self::AnswerTriage => "answer_triage",
+            Self::Jobs => "jobs",
         }
     }
 

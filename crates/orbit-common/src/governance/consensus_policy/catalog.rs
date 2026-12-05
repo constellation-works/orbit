@@ -21,10 +21,13 @@ use crate::governance::{
 };
 
 /// Named inputs of builtin tools that have no registry spec.
-const UNSPECIFIED_TOOL_INPUTS: &[(&str, &[&str])] = &[(
-    "orbit.pipeline.invoke",
-    &["job_name", "priority", "workspace", "default_input"],
-)];
+const UNSPECIFIED_TOOL_INPUTS: &[(&str, &[&str])] = &[
+    (
+        "orbit.pipeline.invoke",
+        &["job_name", "priority", "workspace", "default_input"],
+    ),
+    ("orbit.pipeline.cancel", &["run_id", "confirm", "workspace"]),
+];
 
 /// An input that is not in the call but that core reads from the record the
 /// call names, so a selector and the floor can match on it.

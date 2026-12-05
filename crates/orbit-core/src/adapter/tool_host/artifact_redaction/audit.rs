@@ -134,6 +134,7 @@ pub(super) fn classify_action(action: OrbitBuiltinAction) -> Option<AuditTarget>
         | OrbitBuiltinAction::Drain(_)
         | OrbitBuiltinAction::Experiment(_)
         | OrbitBuiltinAction::PipelineInvoke
+        | OrbitBuiltinAction::PipelineCancel
         | OrbitBuiltinAction::PipelineWait
         | OrbitBuiltinAction::Search(_)
         | OrbitBuiltinAction::Workflow(_)

@@ -9,7 +9,7 @@ use orbit_core::Core;
 use orbit_core::app::plugin::{
     HostPluginMcpCache, HostPluginMcpSurface, execute_global_plugin_tool,
 };
-use orbit_core::app::resident::route_resident_delivery_recovery_to_broker;
+use orbit_core::app::resident::route_resident_workspace_write_to_broker;
 use orbit_core::app::tool::{
     GlobalAuditStoreCache, GlobalToolCall, ToolEntryPoint,
     execute_global_in_process_tool_dispatch_with_audit_writer,
@@ -746,13 +746,13 @@ impl ServerMcpHost {
         {
             object.insert("all".into(), Value::Bool(true));
         }
-        // An authenticated resident broker resolves the recovery target.
+        // An authenticated resident broker resolves the target of a scoped write.
         // Resolve only this session's binding before handing it the selector.
         let broker_home = Self::workspace_selector(None, &context)
             .filter(|_| {
                 context.application.is_none()
                     && context.worker_invocation.is_none()
-                    && route_resident_delivery_recovery_to_broker(&self.env, &operation)
+                    && route_resident_workspace_write_to_broker(&self.env, &operation)
             })
             .map(|home| serde_json::json!({"workspace": home}));
         let (core, selected) = match self.resolve_workspace_runtime(

@@ -1,8 +1,7 @@
 //! The consensus app: `orbit consensus show` and `explain`, and the
 //! classification every resident cycle write is logged with.
 //!
-//! Slice 1 of resident consensus classifies and logs. No call is held or
-//! refused because of the lists.
+//! The resident guard uses the classification to decide whether to hold a write.
 //!
 //! Tier: leaf. Names: none.
 

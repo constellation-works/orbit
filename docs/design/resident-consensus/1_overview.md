@@ -5,14 +5,14 @@ created_date: 2026-12-05
 updated_date: 2026-12-05
 status: Accepted
 stage: building
-next: "Slice 3, new rights — jobs (ORB-32074), auto_task (ORB-32075) and config (ORB-32076); the leader slices wait for seats (ORB-32069)"
+next: "Finish slice 3 with auto_task (ORB-32075) and config (ORB-32076). The leader slices wait for seats (ORB-32069)."
 feature: resident-consensus
 doc_role: overview
 type: design
 summary: "Lists that say which resident acts and decisions need a second reader, a leader seat or a quorum of seats that answers the held request, and seats that know each other by seat and never by model"
 tags: [resident-consensus, resident-orchestrator, standing-residents, human-decision-channel]
 related_features: [resident-orchestrator, standing-residents, human-decision-channel, operations-as-data, operator-attention]
-related_artifacts: [ORB-32037, ORB-32072, ORB-32073]
+related_artifacts: [ORB-32037, ORB-32072, ORB-32073, ORB-32074]
 ---
 
 # Resident Consensus — Overview
@@ -32,9 +32,9 @@ Orbit has most of the parts and lacks one.
 | A risk class on each answer | `risk_tier`: `routine`, `reversible`, `irreversible`, `authority`, `spend` |
 | A log of what a resident did | The action ledger and `orbit resident digest` |
 | A resident answering a low-risk question alone | The `answer_triage` right |
-| **A resident answering another resident's request** | Nothing. Only the human answers, and every write a resident's rights allow runs unchecked |
+| **A resident answering another resident's request** | The operator answers held requests. Peer answers are planned |
 
-Two limits of today's shape follow from the last row. A right is all or nothing: a resident with `dispatch` may make every call under it, and one without may make none. And a resident cannot reach several acts the operator wants delegated (invoking a job, minting an auto-task, changing a setting), because they are operator-only whatever its rights ([§12 of the design](./2_design.md#12-reach-four-new-rights)).
+A mandate's rights determine the operations it can reach. Consensus lists can hold particular calls for approval. The `jobs` right lets a resident invoke catalog jobs and cancel runs in covered workspaces. The planned `auto_task` and `config` rights cover minting an auto-task and changing a setting. See [§12 of the design](./2_design.md#12-reach-four-new-rights).
 
 An earlier draft of this idea placed the gate outside Orbit, as a wrapper around the commands a resident runs. That cannot work for a resident. A resident runs no commands: it calls Orbit tools from a read-only sandbox, and core decides each write from the run's own binding. The gate has to be where the decision is made.
 
@@ -57,7 +57,7 @@ An earlier draft of this idea placed the gate outside Orbit, as a wrapper around
 
 ## 3. At a Glance
 
-Slices 1 and 2 (lists, classification, and held calls to the operator) are built. The table maps each concern to where it is designed.
+Slices 1 and 2 (lists, classification, and held calls to the operator) are built. Slice 3 has delivered the `jobs` right.
 
 | Concern | Designed in | Task |
 |---|---|---|
@@ -92,7 +92,7 @@ Settled 2026-12-05 [ORB-32037]. The operator delegated these decisions to the de
 - [ORB-32037] — wrote this design and the standing-residents design, and settled the decisions in §4
 - [ORB-32072] — built slice 1: the lists, `orbit consensus show` and `explain`, and the logged classification
 - [ORB-32073] — built slice 2: holds listed calls as `consensus_call` decision requests to the operator, with undo, bindings, run-once, lapse and `in_doubt`
-- [ORB-32074] — builds the `jobs` right
+- [ORB-32074] — built the `jobs` right
 - [ORB-32075] — builds the `auto_task` right
 - [ORB-32076] — builds the `config` right
 - [ORB-32077] — builds blind seats

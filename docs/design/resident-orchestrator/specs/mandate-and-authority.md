@@ -101,16 +101,16 @@ the history is already the task's append-only audit trail. Folded, it reads:
 ```
 
 Rights include `dispatch`, `promote`, `merge`, `plugin_upgrade`, `refresh`,
-`recover`, `promote_held` and `answer_triage`. Unknown rights are refused.
+`recover`, `promote_held`, `answer_triage` and `jobs`. Unknown rights are refused.
 Releases, tags, publishing, host changes, config edits and secrets are not rights; they are not
 grantable to a resident in v1.
 
 ### Rights → tools
 
-| Right | Tools the cycle may call (writes in the mandate's own workspace) |
+| Right | Tools the cycle may call (writes in the mandate's own workspace unless specified) |
 |---|---|
 | none | read tools, `orbit.attention` runtime reads in covered workspaces [ORB-25254], `orbit.workflow` action `auto` with `mode: "status"` (drain readiness read [ORB-26832]); `orbit.task.add` filed `proposed` (or with no status); `orbit.task.update` without a status (edits, comments); `orbit.task.artifact` action `put`; `orbit.friction` action `add` (own workspace only) and `update` (without `rehome_to` or `move`, in any covered workspace [ORB-26833]); `orbit.evolution.add`; `orbit.decision` action `raise`; `orbit.notice.post`; `orbit.notice.close` for notices posted by the mandate's own cycles in its own workspace; and `orbit.resident.checkpoint`, including the `handoff` outcome that has finalize move the assignment to `review` |
-| `dispatch` | `orbit.pipeline.invoke`, `orbit.run.auto`/`ship`/`resume`, `orbit.task.recover` action `requeue`/`repilot`, drain pull and claim bind/settle, `orbit.task.update` to `in-progress` |
+| `dispatch` | `orbit.run.ship`, `orbit.task.recover` action `requeue`/`repilot`, drain pull and claim bind/settle, `orbit.task.update` to `in-progress` |
 | `promote` | `orbit.task.update` to `backlog` for ordinary proposals and other backlog moves, `orbit.task.add` filed `backlog` |
 | `promote_held` | `orbit.task.update` to `backlog` for eligible `no-auto-approve` proposals with a current clean pilot |
 | `merge` | `orbit.workflow` action `land`, `orbit.task.update` to `done` (refused while the task has an open pull request) |
@@ -118,6 +118,7 @@ grantable to a resident in v1.
 | `refresh` | `orbit.workflow` action `refresh` [ORB-26834] (conflict-free base-branch merge commit into a held or review delivery pull request head, starting its required checks; lands nothing) |
 | `answer_triage` | brokered `orbit.decision.answer` for a block-triage request final recovery raised with no human action, every answer low risk (`routine` or `reversible`) and none archiving, rejecting or landing the task, answered only with its `recommended` answer. The answer's writer is the run's agent identity and its provenance is `resident <action key>`, so it never reads as a human's or enters the decision corpus. The tool stays inactive for every other agent |
 | `recover` | `orbit.task.recover` action `resume_delivery` [ORB-26835] (starts a review-only recovery leaf for a preserved candidate, or continues an unchanged PR completion after a verified GitHub core quota reset); `orbit.drain.claims` (the owner's claim inspection, read in covered workspaces) and `orbit.task.recover` action `recover_claim` for an abandoned claim in the mandate's own workspace (see [Claim recovery](#claim-recovery)) [ORB-30761] |
+| `jobs` | In a covered workspace on the owner host, use `orbit.pipeline.invoke` to submit a directly runnable catalog job, or `orbit.pipeline.cancel` with `run_id` and `confirm: true` to cancel a run. Resident cycle and drain jobs are reserved. The shipped consensus lists hold `store_gc_pipeline` invocations for leader approval and place other job calls in `no_approval`. |
 
 A held proposal must be a bug, refactor or chore with a current pilot
 assessment free of holds and warnings. The `breaking-change`, `design` and
@@ -142,7 +143,7 @@ restoration is unchanged. Other refused writes include `orbit.task.update` with 
 targets, `orbit.friction` action `update` carrying `rehome_to` or `move` (whatever rights are granted: moving a friction between workspaces stays with the operator and the curation pass), `orbit.resident.grant`, decision answers (except an `answer_triage` answer) and administration,
 `orbit.command.exec`, desktop writes and every write on another noun. Operator-only tools stay
 operator-only, because their capability check runs before the guard, so `orbit.run.auto`/`resume`,
-`orbit.pipeline.invoke`, drain control actions (`orbit.workflow` action `auto` with `mode: "start"`/`"stop"`/`"resize"`) and recovery actions outside the rights described here are refused as `capability_denied`
+drain control actions (`orbit.workflow` action `auto` with `mode: "start"`/`"stop"`/`"resize"`) and recovery actions outside the rights described here are refused as `capability_denied`
 even with the right. One observation half is admitted on its own read path: a live `resident_cycle_pipeline` run may call `orbit.workflow` action `auto` with `mode: "status"` (`orbit.workflow.auto` action `status`) in its covered workspaces, with or without any granted right, returning `controls_authorized: false`. Naming a workspace outside the mandate's authority is refused as `resident_scope_refused`; drain control actions from a cycle and `status` reads from any caller outside a live resident cycle keep the operator requirement (`capability_denied`). See
 [Live resident cycles read drain status without operator capability](../4_decisions.md#live-resident-cycles-read-drain-status-without-operator-capability). Three `dispatch` tools are the exception: `orbit.workflow` action `ship`
 (`orbit.run.ship` in the table), the tool a resident dispatches with, and `orbit.task.recover` actions

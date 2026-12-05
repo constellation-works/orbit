@@ -115,6 +115,7 @@ pub enum OrbitBuiltinAction {
     /// action variant carries the verb instead of one variant per verb.
     Friction(FrictionVerb),
     PipelineInvoke,
+    PipelineCancel,
     PipelineWait,
     /// Shared lexical search operation.
     Search(SearchVerb),
@@ -145,6 +146,7 @@ impl OrbitBuiltinAction {
             OrbitBuiltinAction::DesktopTaskSnapshot => "orbit.desktop.task.snapshot",
             OrbitBuiltinAction::DesktopTaskWrite => "orbit.desktop.task.write",
             OrbitBuiltinAction::PipelineInvoke => "orbit.pipeline.invoke",
+            OrbitBuiltinAction::PipelineCancel => "orbit.pipeline.cancel",
             OrbitBuiltinAction::PipelineWait => "orbit.pipeline.wait",
             OrbitBuiltinAction::AutoTask(verb) => verb.tool_name(),
             OrbitBuiltinAction::Agents(verb) => verb.tool_name(),

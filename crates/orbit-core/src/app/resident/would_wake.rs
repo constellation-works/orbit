@@ -280,7 +280,10 @@ pub(crate) fn qualifying_attention_kinds(rights: &[ResidentRight]) -> BTreeSet<A
                 kinds.insert(AttentionKind::Blocked);
                 kinds.insert(AttentionKind::DecisionOpen);
             }
-            ResidentRight::Promote | ResidentRight::PromoteHeld | ResidentRight::PluginUpgrade => {}
+            ResidentRight::Promote
+            | ResidentRight::PromoteHeld
+            | ResidentRight::PluginUpgrade
+            | ResidentRight::Jobs => {}
         }
     }
     kinds

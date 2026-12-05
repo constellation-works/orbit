@@ -123,6 +123,7 @@ const GOVERNED_TOOL_PLACEMENT: &[(&str, Placement)] = &[
     // Listed only by a server that enables the opt-in `notice` toolset.
     ("orbit.notice.close", Placement::Advertised),
     ("orbit.notice.post", Placement::Advertised),
+    ("orbit.pipeline.cancel", Placement::Advertised),
     ("orbit.pipeline.invoke", Placement::Advertised),
     // Listed only by a server that enables the opt-in `resident` toolset.
     ("orbit.resident.checkpoint", Placement::Advertised),
