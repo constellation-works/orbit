@@ -376,13 +376,23 @@ fn friction_tool_calls_outside_repo_do_not_spawn_git_repeatedly() {
 
             let fixture = Fixture::new();
             let temp = tempfile::tempdir().expect("tempdir");
-            // The managed test runner's scratch path is inside its worktree.
-            // Keep these paths under the fixture's non-Git root and cap Git
-            // discovery there so the enclosing worktree cannot be discovered.
-            let fixture_repo = fixture.work.parent().expect("fixture repo root");
-            let non_git = fixture_repo.join("outside-home");
+            // Keep both paths outside the fixture runtime's registered repo
+            // root, so they reach the outside-repo checkout resolution. Cap Git
+            // discovery at the scratch root: a worktree-local TMPDIR sits
+            // inside an enclosing worktree that must not be discovered.
+            let repo_root = fixture
+                .work
+                .parent()
+                .expect("fixture repo root")
+                .canonicalize()
+                .expect("canonicalize fixture repo root");
+            let scratch_root = temp
+                .path()
+                .canonicalize()
+                .expect("canonicalize scratch root");
+            let non_git = scratch_root.join("outside-home");
             std::fs::create_dir_all(&non_git).expect("non-git dir");
-            let other_repo = fixture_repo.join("other-repo");
+            let other_repo = scratch_root.join("other-repo");
             std::fs::create_dir_all(&other_repo).expect("other repo dir");
             assert!(
                 std::process::Command::new("git")
@@ -401,10 +411,7 @@ fn friction_tool_calls_outside_repo_do_not_spawn_git_repeatedly() {
                     })
                 })
                 .expect("real git on PATH");
-            let git_ceiling = fixture_repo
-                .canonicalize()
-                .expect("canonicalize git ceiling");
-            let git_ceiling_env = git_ceiling.to_str().expect("UTF-8 git ceiling");
+            let git_ceiling_env = scratch_root.to_str().expect("UTF-8 git ceiling");
             let probe_git_discovery = |cwd: &std::path::Path| {
                 std::process::Command::new(&real_git)
                     .args(["rev-parse", "--show-toplevel"])
@@ -413,6 +420,17 @@ fn friction_tool_calls_outside_repo_do_not_spawn_git_repeatedly() {
                     .output()
                     .expect("probe git discovery")
             };
+            for path in [&non_git, &other_repo] {
+                assert!(
+                    !path
+                        .canonicalize()
+                        .expect("canonicalize fixture path")
+                        .starts_with(&repo_root),
+                    "{} must be outside the registered repo root {}",
+                    path.display(),
+                    repo_root.display()
+                );
+            }
             let outside_git_probe = probe_git_discovery(&non_git);
             assert!(
                 !outside_git_probe.status.success(),
