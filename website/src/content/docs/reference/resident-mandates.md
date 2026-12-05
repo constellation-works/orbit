@@ -6,8 +6,10 @@ description: "Start a resident under a mandate, grant and narrow its authority, 
 A resident is an orchestrator agent that Orbit wakes in bounded cycles to work
 toward a goal. Its mandate is an assignment task tagged `resident` with a
 `resident/mandate.json` artifact. Its authority, the rights and workspaces it
-may use, is a separate record that starts empty: a human widens it, and anyone
-who can write the assignment task can narrow it.
+may use, is a separate record. For a manually created mandate it starts empty:
+a human widens it, and anyone who can write the assignment task can narrow it.
+Keeper-opened shifts can instead inherit the configured
+[`resident.default_rights`](/reference/config/#settable-keys).
 
 ## Start a resident
 
@@ -150,6 +152,7 @@ flag.
 | `refresh` | Merge the base branch tip into a held or review delivery pull request head (conflict-free) and re-run its required checks. |
 | `recover` | Start a recovery leaf for a blocked task’s preserved delivery, or for a review task whose failed or held delivery run left a published pull request that conflicts with its base. It also resumes a quota-held review task’s original run, reads the workspace's drain claims and recovers an abandoned claim. |
 | `promote_held` | Move eligible `no-auto-approve` proposals to `backlog` after a current pilot with no holds or warnings. |
+| `answer_triage` | Choose the recommended answer to an eligible final-recovery block-triage request with only routine or reversible options. |
 
 The effective authority is what the resident can act on now: the granted
 rights, in the granted workspaces that the mandate also lists. It is empty for
@@ -230,7 +233,8 @@ decision allows source recovery only when it is a block-triage request raised
 by final recovery, has at least one answer, requires no human action, and both
 the request and every answer have routine or reversible risk. No answer may
 have an archive, reject or land action, even if its risk is reversible.
-Decision answers stay with the operator.
+With `answer_triage`, a cycle may choose the recommended answer to such a
+request; other decision answers stay with the operator.
 
 `recover` also frees a task whose drain claim was abandoned. The cycle reads
 `orbit.drain.claims` for the mandate's own workspace, then calls
