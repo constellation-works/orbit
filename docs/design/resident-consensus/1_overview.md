@@ -1,0 +1,94 @@
+---
+title: Resident Consensus — Overview
+owner: claude
+created_date: 2026-12-05
+updated_date: 2026-12-05
+status: Draft
+stage: designing
+next: "The operator settles the seven open decisions in §4; nothing is approved to build (ORB-32037)"
+feature: resident-consensus
+doc_role: overview
+type: design
+summary: "Lists that say which resident acts and decisions need a second reader, a leader seat or a quorum of seats that answers the held request, and seats that know each other by seat and never by model"
+tags: [resident-consensus, resident-orchestrator, standing-residents, human-decision-channel]
+related_features: [resident-orchestrator, standing-residents, human-decision-channel, operations-as-data, operator-attention]
+related_artifacts: [ORB-32037]
+---
+
+# Resident Consensus — Overview
+
+Resident consensus lets the residents of one owner host check each other. The operator lists which Orbit operations and which kinds of decision need a second reader. A resident that makes a listed call is held, and the held call becomes a decision request that the **leader** seat, or a **quorum** of seats, answers. What only the operator may settle stays with the operator. This is the design deliverable of [ORB-32037]. Nothing in it is built or approved to build.
+
+## 1. Motivation
+
+The operator's direction (2026-12-04) is that residents should do the routine work of a workspace without a grant for each act, that a configurable set of acts should be checked case by case, and that the check should come from another resident and not from a supervising session. The stated reason is attention: a human approval that is given without reading is ceremony, and the operator wants to set policy once and read a log.
+
+Orbit has most of the parts and lacks one.
+
+| Need | Orbit today |
+|---|---|
+| A resident bounded in what it can do | The mandate's rights, checked by core on every write ([mandate-and-authority](../resident-orchestrator/specs/mandate-and-authority.md)) |
+| A record of a question with options, a stale guard and an expiry | Decision requests ([human-decision-channel](../human-decision-channel/2_design.md)) |
+| A risk class on each answer | `risk_tier`: `routine`, `reversible`, `irreversible`, `authority`, `spend` |
+| A log of what a resident did | The action ledger and `orbit resident digest` |
+| A resident answering a low-risk question alone | The `answer_triage` right |
+| **A resident answering another resident's request** | Nothing. Only the human answers, and every write a resident's rights allow runs unchecked |
+
+Two limits of today's shape follow from the last row. A right is all or nothing: a resident with `dispatch` may make every call under it, and one without may make none. And a resident cannot reach several acts the operator wants delegated (invoking a job, minting an auto-task, changing a setting), because they are operator-only whatever its rights ([§12 of the design](./2_design.md#12-reach-four-new-rights)).
+
+An earlier draft of this idea placed the gate outside Orbit, as a wrapper around the commands a resident runs. That cannot work for a resident. A resident runs no commands: it calls Orbit tools from a read-only sandbox, and core decides each write from the run's own binding. The gate has to be where the decision is made.
+
+## 2. Core Concepts
+
+| Term | Meaning |
+|---|---|
+| Seat | A workspace's standing place for a resident ([standing-residents](../standing-residents/1_overview.md)). Consensus knows residents by seat |
+| Group | The seats of one owner host |
+| List | One of `no_approval`, `leader_approval`, `quorum_approval`, `operator_only`. An operation selector or a decision tag sits in exactly one |
+| Hold | Core's refusal of a listed call, with the request that would release it |
+| Request | The decision request a hold opens: the exact call, the reason, the evidence, how to undo it |
+| Reader | The seat that answers a leader-list request. Never the requester |
+| Leader | The seat holding the leader lease. It reads requests and holds no other authority |
+| Term | A number that goes up each time the lease changes hands. An answer carries the term it was written under |
+| Panel | The seats that vote on a quorum request |
+| Floor | The acts that are operator-only in code, whatever the lists say |
+| Shadow | A rollout mode: peers record their verdict and the operator still decides |
+| Blind seat | A seat is shown to other seats by its seat name only, with no crew, model or provider |
+
+## 3. At a Glance
+
+Nothing is implemented. The table maps each concern to where it is designed.
+
+| Concern | Designed in | Task |
+|---|---|---|
+| The three layers and the configuration | [2_design.md §1 and §2](./2_design.md#1-three-layers) | — |
+| Classifying a call | [2_design.md §3](./2_design.md#3-classifying-a-call) | — |
+| Holds, requests and their lifecycle | [2_design.md §4](./2_design.md#4-holds-and-requests) | — |
+| The reader and the quorum panel | [2_design.md §5 and §6](./2_design.md#5-the-reader) | — |
+| Decisions and tags | [2_design.md §7](./2_design.md#7-decisions-and-tags) | — |
+| The leader lease, dispute and election | [2_design.md §8 and §9](./2_design.md#8-the-leader-lease) | — |
+| Blind seats | [2_design.md §10](./2_design.md#10-blind-seats) | — |
+| The floor, and what the operator reads | [2_design.md §11](./2_design.md#11-the-floor-and-the-operators-view) | — |
+| New rights for residents | [2_design.md §12](./2_design.md#12-reach-four-new-rights) | — |
+| Recorded decisions this changes | [2_design.md §13](./2_design.md#13-recorded-decisions-this-changes) | — |
+| The evidence for hiding models | [3_vision.md §2](./3_vision.md#2-prior-work) | — |
+
+## 4. Open Decisions
+
+Each is the operator's. The recommendation is the design as written.
+
+| # | Decision | Options | Recommended |
+|---|---|---|---|
+| 1 | Where it lives | a. In Orbit. b. An outside tool decides and Orbit enforces through a new pre-call seam. c. A wrapper outside Orbit | a |
+| 2 | An unlisted call or tag | a. Leader approval for both. b. Quorum. c. Leader for a call; an unknown tag is refused when raised; no tag means leader | c |
+| 3 | No second seat is live, or a group of fewer than three | a. The request waits for a seat, then goes to the operator. b. A one-shot review run on another model family stands in. c. Proceed and log | a |
+| 4 | Shadow first | a. Yes, until the agreement figures satisfy the operator. b. Live from the start | a |
+| 5 | Re-election | a. Its own commands and ballots. b. On the quorum ballot, built last. c. Not now | b |
+| 6 | New reach for residents | a. `jobs`, `auto_task` and `config` rights; drains stay the operator's. b. Those and deploys. c. None yet | a |
+| 7 | What a seat may know about another | a. The seat name only. b. The provider, not the model. c. Everything, as today | a |
+
+## Task References
+
+- [ORB-32037] — wrote this design and the standing-residents design
+
+> Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

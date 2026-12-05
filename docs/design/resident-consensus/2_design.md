@@ -1,0 +1,318 @@
+---
+title: Resident Consensus — Design
+owner: claude
+created_date: 2026-12-05
+updated_date: 2026-12-05
+status: Draft
+feature: resident-consensus
+doc_role: design
+type: design
+summary: "Consensus lists over Orbit operations and decision tags, held calls as decision requests, the reader, the quorum panel, the leader lease with terms, dispute and election, blind seats, the code floor, new rights and the build order"
+tags: [resident-consensus, resident-orchestrator, standing-residents, human-decision-channel]
+related_features: [resident-orchestrator, standing-residents, human-decision-channel, operations-as-data, operator-attention]
+related_artifacts: [ORB-32037]
+---
+
+# Resident Consensus — Design
+
+This doc proposes how residents check each other: which calls are held, who releases them, and what stays the operator's. It builds on seats ([standing-residents](../standing-residents/2_design.md)) and on decision requests ([human-decision-channel](../human-decision-channel/2_design.md)). Nothing here is built. The evidence behind hiding models, and the questions left open, are in [3_vision.md](./3_vision.md).
+
+## 1. Three layers
+
+Each layer answers one question. Only the middle one is new.
+
+| Layer | Answers | Set by | Status |
+|---|---|---|---|
+| Rights | Can this resident reach this operation at all? | The operator, per mandate or as default rights | Exists. Gains four rights (§12) |
+| Consensus lists | Of what it can reach, what needs a second reader? | The operator, in `[consensus]` | New |
+| Requests | Who answered, and what did they check? | Seats, or the operator | Exists as decision requests. Gains two gates |
+
+```
+a resident calls an Orbit operation
+        │
+        ▼
+  rights allow it? ──no──▶ refused, as today
+        │yes
+        ▼
+  which list?  ─ no_approval ───────▶ runs, logged
+        │      ─ leader_approval ───▶ held: a request to the leader
+        │      ─ quorum_approval ───▶ held: a request to the panel
+        │      ─ operator_only ─────▶ held: a request to the operator
+        ▼
+  approved ──▶ the requester repeats the identical call ──▶ runs once, logged
+  declined, split or timed out ──▶ the operator's queue, with the verdicts so far
+```
+
+**Consensus only ever adds a hold.** It never lets a resident do what its rights do not cover. A mistake in the lists can make residents ask too often. It cannot make one act too far. This is what keeps the recorded decision "Narrowing is free, widening needs the human" ([resident-orchestrator/4_decisions.md](../resident-orchestrator/4_decisions.md#narrowing-is-free-widening-needs-the-human)) intact.
+
+## 2. Configuration
+
+```toml
+[consensus]
+quorum = "majority"              # or "all"
+leader = ["orbit"]               # optional: seats preferred as leader, in order
+shadow = true                    # rollout: peers record a verdict, the operator decides
+
+[consensus.tools]
+no_approval     = []
+leader_approval = ["orbit.pipeline.invoke job=store_gc_pipeline", "orbit.config.set"]
+quorum_approval = []
+operator_only   = ["orbit.workflow.auto mode=start"]
+
+[consensus.decisions]
+no_approval     = ["routine"]
+leader_approval = ["reversible", "design", "priority"]
+quorum_approval = ["breaking", "irreversible", "spend"]
+operator_only   = ["authority", "security", "release"]
+```
+
+- **An entry under `tools` is a selector:** an operation id from the governed-operations catalogue (`GOVERNED_OPERATIONS`, `crates/orbit-common/src/governance/authorization/catalog/operation.rs`), then optional `name=value` pairs matched against the call's named input. `*` matches any value. The entries above are illustrative: `orbit.config.set` would be new, and the input names of each operation were not read for this design.
+- **An entry under `decisions` is a tag.** The values are the operator's. Orbit's five risk tiers are included, so a request raised today routes without retagging.
+- **Orbit ships a default list for each of its own operations.** The configuration holds only the operator's differences. A new operation arrives with its label, so a release does not flood the leader. `orbit consensus show` prints the effective table and marks each line as a default or an override.
+- **Timings are constants, not keys.** Starting values, none measured: a leader request goes to the operator after 1 hour, a quorum request after 2, and an approval is usable for 6 hours or until the requester's shift ends, whichever is first.
+- **Only the operator edits `[consensus]`.** A change is on the floor (§11).
+
+## 3. Classifying a call
+
+1. **Reads pass.** Only writes are classified, as in the resident guard today.
+2. **Rights first.** A call the mandate's rights do not cover is refused exactly as now, and is never held.
+3. **The most specific selector wins.** A selector with more `name=value` pairs beats one with fewer, and an exact value beats `*`. Order in the file does not matter.
+4. **A tie goes to the stricter list.**
+5. **No match needs leader approval.** With shipped defaults this happens only for an operation a plugin adds.
+6. **The floor cannot be configured** (§11).
+
+`orbit consensus explain <operation> [name=value…]` prints the list a call lands in and the selector that decided it, so a rule can be checked before a resident meets it.
+
+Selectors name operations and inputs, not command lines, for two reasons. A resident issues no command line: it calls tools with structured input. And one act has many spellings as a command, so a pattern that gates one spelling misses the others.
+
+## 4. Holds and requests
+
+A held call is refused with `consensus_held` and a request id. The cycle goes on with other work, as escalation already does ([resident-orchestrator/2_design.md §8.3](../resident-orchestrator/2_design.md#83-how-a-resident-escalates)).
+
+The request is a decision request on a new gate, `consensus_call`. It carries:
+
+| Field | Content |
+|---|---|
+| The call | The operation id and its exact input, with a digest |
+| Reason | Why now, in the requester's words |
+| Evidence | The record ids the reader should open: tasks, runs, pull requests |
+| Undo | How to put it back, or that it cannot be undone. Required |
+| Binding | What must still be true when it runs: the authority revision, and for a setting the old value |
+| Route | The list it matched, the selector, and the leader's term when it opened |
+
+| State | Meaning | Next |
+|---|---|---|
+| `open` | Waiting for its reader or its panel | `approved`, `declined`, `to_operator` |
+| `approved` | The requester may repeat the identical call | `executed`, `lapsed`, `in_doubt` |
+| `declined` | The reader said no, with a reason | `to_operator`, if the requester appeals |
+| `to_operator` | In the operator's queue with every verdict so far | The operator answers |
+| `executed` | The call ran once under the approval | End |
+| `lapsed` | Not used in 6 hours, the requester's shift ended, or a binding changed | The seat asks again |
+| `in_doubt` | The call started and did not report | The requester reads the state and reports. No retry without a new request |
+
+- **Bound to the exact call.** The guard matches the repeated call's operation and input digest against one approved, unused request from the same mandate. Anything else is a new request.
+- **Once.** The run is keyed on the action ledger, which already answers a retried, completed action with its recorded result.
+- **A peer answer is never a human answer.** It is recorded with the answering seat and the gate, as `answer_triage` answers are today. The funnel through which an answer counts as the human's ([human-decision-channel/2_design.md §3](../human-decision-channel/2_design.md#3-delegated-human-authority)) is untouched. `orbit decision reverse` re-opens a peer settlement.
+- **Appeal goes up, never sideways.** A declined request may go to the operator. It cannot be reopened for a different reader.
+
+## 5. The reader
+
+| Situation | Who reads a leader-list request |
+|---|---|
+| Another seat holds the lease | The leader |
+| The requester is the leader | Any other live seat, first to answer |
+| No other seat is live | It waits for one |
+| Nobody answers in 1 hour | The operator |
+
+**What a reader must record.** An answer carries `checked`: the record ids it opened and what it confirmed. An answer without it is refused. Orbit cannot prove the reader read anything. The field makes a rubber stamp visible in the log.
+
+**A request is an addressed wake.** A request waiting on a seat is a wake item for that seat ([standing-residents/2_design.md §6](../standing-residents/2_design.md#6-condition-wakes)), so its reader starts within the cadence floor.
+
+## 6. Quorum
+
+- **Ballots.** Each voter picks one option and records `checked`. Ballots are sealed until the request closes: the brief and the read tools show a voter no other ballot.
+- **The panel is the group's seats,** whether or not each is live at the moment. A seat between shifts votes when its next shift starts.
+- **A panel needs at least three seats.** Below three, `majority` and `all` are the same thing, so the request goes to the operator.
+- **Counted against the panel,** not against those who answered. One answering voter is never a majority.
+- **Settles** when an option reaches `quorum`. A split, a dissent under `all`, or 2 hours with no result sends it to the operator with the tally.
+- **The leader votes like the others** and has no casting vote.
+
+## 7. Decisions and tags
+
+A decision is the same record as a held call, on the gate `consensus_decision`. Its answers are its options, not approve and decline.
+
+- **The requester tags it.** A tag in no list is refused when the request is raised, with the known tags: a typo should fail, not route. A request with no tag takes leader approval.
+- **The strictest list among its tags applies.**
+- **A reader may add a tag and never remove one.** A decision can move toward the panel or the operator, never away.
+- **No-approval decisions get a reader after the fact.** They are written to the cycle's checkpoint, which the digest already lists for veto. The leader reads that list each cycle and may dispute an entry (§9).
+- **A decision is enforced only through its act.** Where a decision ends in a call, the list for that operation is the gate. The tag list says who should agree first, and the log shows when an act ran without that agreement.
+
+## 8. The leader lease
+
+One row in the owner host's store: the holding seat, a term number and an expiry.
+
+| Event | Rule |
+|---|---|
+| No holder, or the lease expired | The next seat to start a cycle takes it by compare-and-set, and the term goes up by one. Of two that try at once, one wins |
+| A seat named in `leader` starts a cycle while a seat later in that order holds the lease | The named seat takes it. With no `leader` key nobody is preferred |
+| The leader's cycle starts | It renews the lease to its next planned wake plus a grace period |
+| The leader's shift ends | Finalize releases the lease. It does not pass to the next shift in the same seat |
+| A leader comes back after losing the lease | Its write carries the old term and is refused. The request stays open for the new leader |
+| An approval recorded before a handover | Stands. The term is checked when the approval is written, not when it is used |
+| The operator names a leader | `orbit consensus lead <seat>` from a terminal. It ends any election |
+
+- **Requests wait on "the leader", not on a seat or a mandate,** so a handover moves nothing.
+- **The lease rotates by itself.** With daily shifts and no `leader` key, the lease is released daily and goes to whichever seat cycles next. No seat leads past its shift.
+- **The leader holds no other authority.** It is a resident doing its own workspace's work that also reads requests.
+
+A lease with a term is enough because the group shares one store on one host. Nothing here needs a consensus protocol between machines.
+
+## 9. Dispute and election
+
+**Dispute.** Any seat may dispute a settlement, with a reason. If the call has not run, the request moves up one list: leader to panel, panel to operator. If it has run, the dispute is a mark in the operator's log. A dispute is about one request, so it carries its own evidence.
+
+**Election.** An election is a quorum request with a built-in tag, whose options are the seats. It adds no ballot machinery.
+
+- Any seat may call one, once in 6 hours, and must cite at least one disputed request.
+- No seat votes for itself. A tie, or an election in which nobody else votes, keeps the incumbent.
+- The winner starts a new term and holds it to the end of its shift, even against a seat named in `leader`.
+
+The election exists for the case the rotation does not cover: a seat named in `leader` takes the lease back every day, and an election is what removes it for cause.
+
+## 10. Blind seats
+
+**A seat is known to the other seats by its seat name, and by nothing about the model behind it.**
+
+Internal research on how orchestrating agents choose crews found that a model's name in front of the chooser moves the choice, that hiding the name removes the effect, and that the chooser's stated reasons do not show it ([3_vision.md §2](./3_vision.md#2-prior-work)). A reader that knows which model wrote a request has the same information in front of it. `checked` would not reveal the bias, because the stated reasons never did.
+
+| Surface a resident reads | Rule |
+|---|---|
+| A request, an answer, a ballot once opened, the lease row, an election's options | Seats by name. No crew, model, provider or effort |
+| The cycle brief | The same. It names the resident's own seat, and other seats by name |
+| Another seat's mandate assignment, checkpoints and runs | The crew, model and provider fields read as `hidden` when the caller is a resident cycle |
+| Text a seat writes into a request, an answer or a ballot | Refused with `seat_identity_in_text` when it contains a configured crew name, a model id or a provider name as a whole word. The writer rewords |
+
+- **The operator sees everything.** The operator's views show each reader's model family beside the requester's and mark an approval `same_family` when they match. That mark is how independence is measured (§15), and it is never shown to a seat.
+- **The provider is hidden too.** In the research a provider label alone carried a shared belief about which crews should get hard work. Showing the provider and hiding the model would keep that.
+- **The text check is a leak check, not a filter of meaning.** It catches a name. It cannot catch a description.
+- **Redaction by caller is new.** Orbit's operation specs already declare a redaction class per parameter ([operations-as-data/4_decisions.md](../operations-as-data/4_decisions.md#declare-effect-aliases-and-redaction-in-the-spec-and-validate-input-once-at-the-tool-entry)). Choosing the redaction from the caller's run binding is an addition to it.
+
+This is not a secrecy boundary. §16 lists how a seat can still learn or guess a model. The aim is narrower: to keep the name out of the place where the judgment is made, which is what the evidence supports.
+
+## 11. The floor and the operator's view
+
+**The floor is code.** Three things are `operator_only` whatever the lists say:
+
+- granting or widening rights, default rights included;
+- any change under `consensus.*`, to seats, or to credentials;
+- answering a `resident_authority` request.
+
+Without the floor, two residents could approve each other into anything. A configuration that lists a floor operation under a weaker list loads with a warning, and the floor still applies.
+
+| Kept by | What |
+|---|---|
+| The floor | The three items above |
+| `operator_only`, the operator's list | Starting a drain; decisions tagged `authority`, `security` or `release` |
+| Outside a resident's operations | Releases, tags, publishing and plugin installs. No resident operation performs them, so there is nothing to list |
+
+| The operator wants | The operator reads |
+|---|---|
+| What waits | The decision queue: `to_operator` requests, each with the verdicts so far and one recommendation |
+| What was settled without them | `orbit resident digest`, one line per settlement: the list, the tags, the requester, each reader with its model family and `checked`, the term, any dispute |
+| To overturn one | `orbit decision reverse`. Orbit undoes nothing already done. A new order does |
+| Whether peers judge as the operator would | `orbit consensus stats`: of the requests the operator answered in shadow, the share where the peers' verdict matched |
+
+**Shadow.** With `shadow = true`, every held request still goes to the operator, and the reader's or the panel's verdict is recorded beside it. Nothing a peer says settles anything. The agreement figures, split by `same_family`, are the evidence for turning shadow off, one list at a time.
+
+## 12. Reach: four new rights
+
+Consensus adds holds. These rights add reach, and are separate slices that amend [mandate-and-authority](../resident-orchestrator/specs/mandate-and-authority.md). The operator grants them as rights are granted now.
+
+| Right | Operations | Starting list |
+|---|---|---|
+| `jobs` | Invoke a catalog job; cancel a run | No approval, except `store_gc_pipeline`: leader |
+| `auto_task` | Mint or update an auto-task | Leader |
+| `config` | Set one key, with the old value as its binding | Leader. Keys on the floor: never |
+| `drain` | Start, stop or resize a drain | `operator_only`. With the standing-drain keeper on, a resident has no need to start one |
+
+- **Each is refused to a resident today.** `orbit.pipeline.invoke` and drain control are operator-only even with rights, the auto-task tools are on the cycle activity's disallow list, and configuration edits are not grantable in v1.
+- **Rescue and hand repair are unchanged.** The `recover` and `refresh` rights start a recovery leaf. A resident does not edit files.
+- **Deploys are out of scope.** A resident cannot reach a host, and no Orbit operation updates a binary. Until a deploy job exists, a deploy is a decision request to the operator.
+
+## 13. Recorded decisions this changes
+
+| Record | Today | After |
+|---|---|---|
+| [Narrowing is free, widening needs the human](../resident-orchestrator/4_decisions.md#narrowing-is-free-widening-needs-the-human) | Only the human widens | Unchanged. Consensus only holds |
+| [resident-orchestrator/2_design.md §8.1](../resident-orchestrator/2_design.md#81-classes-that-always-escalate) | `irreversible`, `authority` and `spend` always escalate to the human | They go where their tag's list says. With the starting lists `authority` stays the operator's, and `irreversible` and `spend` go to the panel |
+| The manager is a relay, not a delegate (a consequence recorded under the same decision, and [mandate-and-authority, Widening](../resident-orchestrator/specs/mandate-and-authority.md#widening)) | No agent answers for the human | A seat may approve another seat's held call or answer a listed decision, recorded as a peer answer. Never its own, and never one on the floor |
+
+Each becomes a decision entry when the design is approved ([4_decisions.md](./4_decisions.md)).
+
+## 14. Placement
+
+The gate could sit outside Orbit, in a session-coordination tool that keeps the lists and the ballots. Two forms were weighed.
+
+| | In Orbit (this design) | An outside tool decides, Orbit enforces | A wrapper outside Orbit |
+|---|---|---|---|
+| Enforcement | The resident guard | The resident guard, after asking an external authorizer | None for a resident, which runs no commands |
+| Requests and ballots | Decision requests | The outside tool's store | The outside tool's store |
+| Wake for readers | An addressed wake item | A bridge into Orbit's triggers | None |
+| Path to the operator | The decision queue | A second inbox, or a bridge | None |
+| New to Orbit | Two gates, the lease, four rights, redaction by caller | A pre-call authorizer seam, sandbox access to the outside store, the four rights | Nothing, and no effect |
+| Coupling | None | A resident's writes depend on the outside tool being up, and two stores must agree | None |
+
+The subject, the guard, the store, the wake, the queue and the log are all Orbit's. Orbit Hooks is not the missing seam: it adds guidance to tool results and is not a pre-call check ([orbit-hook](../orbit-hook/1_overview.md)).
+
+## 15. Slices and verification
+
+[Standing residents](../standing-residents/2_design.md#12-slices-and-verification) comes first: the seat is this design's key, and a leader is only as fast as its wake.
+
+| # | Slice | Shows |
+|---|---|---|
+| 1 | **Classify and log.** Default labels in the catalogue, `[consensus]`, `orbit consensus show` and `explain`. Every resident write is logged with its list. Nothing is held | How many calls a day each list would hold |
+| 2 | **Hold, to the operator.** Held calls become requests in the operator's queue. The record, bindings, run-once, `in_doubt` | The lifecycle, with the reader the operator trusts |
+| 3 | **Rights.** `jobs`, `auto_task`, `config`, one slice each | Residents reach the delegated acts |
+| 4 | **Blind seats.** Seat names on consensus surfaces, redaction by caller, the text check | No model name in anything a reader sees |
+| 5 | **Leader, in shadow.** The lease, terms, the addressed wake, `checked` | Agreement between leader and operator, split by `same_family` |
+| 6 | **Live.** `shadow = false` for the leader list | Requests that no longer reach the operator |
+| 7 | **Quorum,** shadow then live. The panel, sealed ballots, decision tags | Agreement on the decisions the operator would have made |
+| 8 | **Dispute and election** | Whether either is ever used |
+
+| Result | Check |
+|---|---|
+| A rule lands where intended | `orbit consensus explain orbit.pipeline.invoke job=store_gc_pipeline` names the leader list and the selector; with `job=worktree_gc_pipeline` it names no approval |
+| Rights still bound everything | A mandate without `jobs` is refused a job in the no-approval list with the rights refusal, not a hold |
+| The floor holds | A `[consensus]` that lists `orbit.resident.grant` under no approval loads with a warning, and the call is still `operator_only` |
+| An approval is for one call | After approval, the same operation with a different input is held again |
+| An approval runs once | A second identical call returns the recorded result and runs nothing |
+| An approval lapses | After a setting changes under an approved request, or the requester's shift ends, the call is refused as lapsed |
+| Nobody approves its own | An answer from the requesting seat is refused, from the next shift in that seat too |
+| A late leader settles nothing | An answer carrying an old term is refused, and the request stays open |
+| A request is read within the floor | A leader-list request starts the leader's cycle within the cadence floor |
+| A panel is never two | A quorum request in a group of two seats goes to the operator |
+| A peer answer is not the human's | A settled request shows the answering seat and the gate, and nothing downstream treats it as an operator resolution |
+| A seat is blind | A resident cycle reading another seat's request, answer, mandate and checkpoint sees no crew, model or provider |
+| A name does not get through | An answer whose text contains a configured crew name is refused with `seat_identity_in_text` |
+| Shadow changes nothing | With `shadow = true`, every held request reaches the operator and no peer verdict settles one |
+
+## 16. Concerns & Honest Limitations
+
+- **Correlated readers.** A reader on another model family reduces shared mistakes. It does not remove them, and a leader on the requester's model adds little. Which family each seat runs is the operator's choice of crew. The `same_family` mark and the shadow figures are how this is measured.
+- **Blind seats leak.** A resident knows its own model. A model can often recognise another's writing. The seat definitions, crew included, are in a configuration file a cycle's sandbox can read. The run store names the model of every invocation. Hiding takes the name off the surfaces a reader is shown. It does not stop a reader that goes looking.
+- **The research is about choosing crews, not about approving requests.** That a name moves an approval is an inference from it, not a measured result ([3_vision.md §1](./3_vision.md#1-open-questions)).
+- **The text check has false positives.** A crew named after a common word makes ordinary sentences fail it. It also only knows the names in the configuration.
+- **A reader's comprehension becomes a boundary** for held calls, which the "relay, not delegate" rule avoided. It is bounded by the floor, by rights and by short lists.
+- **Sealing is a convention.** A cycle mounts the store read-only and could read another ballot from it.
+- **A decision without an act is not enforced.** A resident can decide and not ask.
+- **A seat can be empty.** Requests waiting on it wait, and then go to the operator.
+- **One owner host.** A group is one host's seats. Workspaces owned elsewhere are another group.
+- **Interactive sessions are outside all of it.** A session served operator access is not a resident, and nothing here gates it.
+- **Every number here is a starting value.** None is measured.
+- **Not read for this design:** the resident guard's code (its spec and the cycle activity file were), each operation's input names, each job's real effect, and the exact refusal a cycle gets for cancelling a run.
+
+## Task References
+
+- [ORB-32037] — wrote this design
+
+> Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
