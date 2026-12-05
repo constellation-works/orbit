@@ -523,6 +523,13 @@ impl ResidentSeats<'_> {
         }
 
         let last_mandate_id = scan.latest.as_ref().map(|entry| entry.task_id.clone());
+        // An ended shift whose assignment has not settled keeps the keeper from
+        // opening the seat, so a due seat is waiting on it, not on a tick.
+        let handoff_pending = scan
+            .latest
+            .as_ref()
+            .filter(|entry| entry.handoff_pending)
+            .map(|entry| entry.task_id.clone());
         if record.paused {
             return Ok(SeatStatus {
                 seat: seat.seat.clone(),
@@ -576,7 +583,12 @@ impl ResidentSeats<'_> {
                 keeper_enabled,
             );
             let reason = if next_start.is_none() {
-                format!("{failure_reason}; retry pending next keeper tick")
+                match &handoff_pending {
+                    Some(previous) => {
+                        format!("{failure_reason}; {}", waiting_for_handoff(previous))
+                    }
+                    None => format!("{failure_reason}; retry pending next keeper tick"),
+                }
             } else {
                 failure_reason
             };
@@ -612,6 +624,8 @@ impl ResidentSeats<'_> {
                 "between shifts (next shift starts at {})",
                 next.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
             )
+        } else if let Some(previous) = &handoff_pending {
+            format!("between shifts ({})", waiting_for_handoff(previous))
         } else {
             "between shifts (waiting for next keeper tick)".to_string()
         };
@@ -1181,6 +1195,10 @@ pub(super) fn covered_by_ended_shift(
         return None;
     }
     Some(deadline)
+}
+
+fn waiting_for_handoff(previous: &str) -> String {
+    format!("waiting for shift {previous} to hand off")
 }
 
 fn next_between_shifts_start(

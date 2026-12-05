@@ -23,9 +23,10 @@ use orbit_core::app::resident::{
 };
 use orbit_core::app::task::{self, TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::OrbitRuntime;
+use orbit_engine::{RunLifecycle, TaskAutomationUpdate};
 use orbit_registry::workspace_registry::{registry_path_for, save_registry_to};
 use orbit_store::contract::AuditEventFilter;
-use orbit_types::task::TaskArtifact;
+use orbit_types::task::{TaskArtifact, TaskHistoryEntry};
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use orbit_types::workflow::{RESIDENT_MANDATE_ARTIFACT, RESIDENT_TAG, ResidentRight};
 use orbit_types::workspace::{
@@ -792,6 +793,77 @@ fn due_empty_seat_reports_keeper_tick_and_future_start() {
             expected
         );
     }
+}
+
+/// An ended shift whose assignment has not settled keeps the keeper from
+/// opening the seat, and the status `list` and `show` project names that wait
+/// instead of a tick. Read at a fixed instant, like the other keeper scenarios.
+fn unsettled_outgoing_shift_is_reported_as_the_wait_before_the_next_tick() {
+    let (_temp, runtime) = keeper_shift_fixture();
+    let core = orbit_core::composition::core_for_command(runtime.clone());
+    let utc = FixedOffset::east_opt(0).unwrap();
+    let opened = shift_tick(&runtime);
+    let ResidentShiftKeeperDecision::Opened {
+        task_id: outgoing, ..
+    } = opened
+    else {
+        panic!("expected Opened, got {opened:?}");
+    };
+
+    // The deadline passes and the owner records the ended mandate, but its
+    // assignment is still settling, as when a live cycle defers the handoff to
+    // its finalizer.
+    let next_day = Utc.with_ymd_and_hms(2026, 12, 6, 7, 5, 0).unwrap();
+    let stop = json!({
+        "action": "stop",
+        "state": "ended",
+        "reason": "deadline: the mandate deadline has passed",
+        "by": "system",
+    });
+    orbit_core::test_support::EngineHost::new(&runtime)
+        .apply_task_automation_update(
+            &outgoing,
+            TaskAutomationUpdate {
+                append_history: vec![
+                    TaskHistoryEntry::new(next_day, "system", "resident_control")
+                        .with_note(Some(stop.to_string())),
+                ],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let waiting = format!("between shifts (waiting for shift {outgoing} to hand off)");
+    let status_at = |now: DateTime<Utc>| {
+        resident_seat_status_in_tz_for_test(&core, now, &utc)
+            .unwrap()
+            .expect("seat status")
+    };
+    let pending = status_at(next_day);
+    assert_eq!(pending["status"], "between_shifts");
+    assert!(pending["next_start"].is_null(), "{pending}");
+    assert_eq!(pending["reason"], json!(waiting));
+    assert_eq!(
+        run_resident_shift_keeper_tick_in_tz_for_test(&core, next_day, &utc).unwrap(),
+        Some(ResidentShiftKeeperDecision::Skipped {
+            seat: "alpha".into(),
+            reason: "handoff_pending",
+        })
+    );
+
+    // Once the sweep settles the outgoing assignment, the seat is eligible again.
+    resident::expire_resident_mandates_past_deadline(&runtime, next_day).unwrap();
+    let settled = status_at(next_day);
+    assert!(settled["next_start"].is_null(), "{settled}");
+    assert_eq!(
+        settled["reason"],
+        "between shifts (waiting for next keeper tick)"
+    );
+    assert!(matches!(
+        run_resident_shift_keeper_tick_in_tz_for_test(&core, next_day, &utc)
+            .unwrap()
+            .expect("keeper decision"),
+        ResidentShiftKeeperDecision::Opened { .. }
+    ));
 }
 
 fn set_shift_start(runtime: &OrbitRuntime, start: &str) {
@@ -2354,6 +2426,7 @@ crate::scenario_table!(
     competing_seat_writes_wait_for_admission_and_admit_one_live_mandate,
     stopped_seat_stays_stopped_and_keeper_shift_lifecycle,
     due_empty_seat_reports_keeper_tick_and_future_start,
+    unsettled_outgoing_shift_is_reported_as_the_wait_before_the_next_tick,
     interrupted_opening_is_finished_on_the_next_tick,
     status_is_stable_around_local_midnight,
     interrupted_opening_waits_when_the_witness_is_gone,
