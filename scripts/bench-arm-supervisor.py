@@ -22,8 +22,12 @@ def stop_owned(child):
 
 
 def main():
-    fifo, peak_file, *command = sys.argv[1:]
+    fifo, peak_file, ready_file, *command = sys.argv[1:]
     with open(fifo, "rb", buffering=0) as control:
+        with open(ready_file, "w", encoding="utf-8"):
+            pass
+        if not control.read(1):
+            return 143
         child = subprocess.Popen(command, start_new_session=True)
         peak = 0
         cancelled = False
