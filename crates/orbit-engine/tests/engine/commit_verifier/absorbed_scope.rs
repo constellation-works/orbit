@@ -552,6 +552,81 @@ fn deletion_repo() -> RepairRepo {
     }
 }
 
+/// The covering commit deletes a file named like Git's rename status field
+/// while also renaming an unrelated file. The candidate contains only the
+/// deletion, which the owner should still recognize and record.
+fn status_shaped_deletion_with_unrelated_rename_repo() -> RepairRepo {
+    let temp = tempfile::tempdir().expect("create tempdir");
+    let repo = temp.path();
+    init_git_repo(repo);
+    std::fs::write(repo.join("R100"), "delete this file\n").unwrap();
+    std::fs::write(repo.join("moved-from.txt"), "rename this file\n").unwrap();
+    git_output(repo, &["add", "--", "R100", "moved-from.txt"]);
+    git_output(repo, &["commit", "-q", "-m", "add the files"]);
+
+    let branch = git_output(repo, &["rev-parse", "--abbrev-ref", "HEAD"]);
+    git_output(repo, &["checkout", "-q", "-b", "candidate"]);
+    git_output(repo, &["rm", "-q", "--", "R100"]);
+    git_output(repo, &["commit", "-q", "-m", "candidate deletion"]);
+    let candidate = git_head(repo);
+
+    git_output(repo, &["checkout", "-q", &branch]);
+    git_output(repo, &["rm", "-q", "--", "R100"]);
+    git_output(repo, &["mv", "--", "moved-from.txt", "moved-to.txt"]);
+    git_output(
+        repo,
+        &[
+            "commit",
+            "-q",
+            "-m",
+            &format!("land deletion and unrelated rename [{COVERING_TASK}]"),
+        ],
+    );
+    let covering = git_head(repo);
+    commit_file(repo, "notes.txt", "later\n", "unrelated follow-up");
+    let head = git_head(repo);
+    RepairRepo {
+        temp,
+        head,
+        covering,
+        candidate,
+    }
+}
+
+/// The covering commit renames the candidate's deleted anchor, so the
+/// missing source path is move evidence and must not count as a deletion.
+fn covering_rename_of_anchor_repo() -> RepairRepo {
+    let temp = tempfile::tempdir().expect("create tempdir");
+    let repo = temp.path();
+    init_git_repo(repo);
+    commit_file(repo, GONE_PATH, "to move\n", "add the anchor");
+
+    let branch = git_output(repo, &["rev-parse", "--abbrev-ref", "HEAD"]);
+    git_output(repo, &["checkout", "-q", "-b", "candidate"]);
+    git_output(repo, &["rm", "-q", "--", GONE_PATH]);
+    git_output(repo, &["commit", "-q", "-m", "candidate deletion"]);
+    let candidate = git_head(repo);
+
+    git_output(repo, &["checkout", "-q", &branch]);
+    git_output(repo, &["mv", "--", GONE_PATH, "moved.txt"]);
+    git_output(
+        repo,
+        &[
+            "commit",
+            "-q",
+            "-m",
+            &format!("cover the anchor with a rename [{COVERING_TASK}]"),
+        ],
+    );
+    let covering = git_head(repo);
+    RepairRepo {
+        temp,
+        head: covering.clone(),
+        covering,
+        candidate,
+    }
+}
+
 pub(super) fn absorbed_regular_file_deletion_lands_and_records_its_file() {
     let repair = deletion_repo();
     let task = empty_task();
@@ -573,6 +648,36 @@ pub(super) fn absorbed_regular_file_deletion_lands_and_records_its_file() {
     let recheck = run(&host, repair.path(), &repair.head).expect("recheck after widening");
     assert_eq!(recheck["decision"], "verified_already_landed");
     assert_eq!(context_files(&host), vec![format!("file:{GONE_PATH}")]);
+}
+
+pub(super) fn absorbed_deletion_matching_rename_status_is_recorded() {
+    let repair = status_shaped_deletion_with_unrelated_rename_repo();
+    let task = empty_task();
+    let host = VerifierHost::new(repair.path(), task.clone());
+    remember_resume(&host, &repair.head, &repair.candidate, "already_on_base");
+    attach(&host, repair.path(), &task, &repair.head, &repair.covering);
+
+    let result = run(&host, repair.path(), &repair.head)
+        .expect("the unrelated rename status must not hide the deleted R100 file");
+    assert_eq!(result["decision"], "verified_already_landed");
+    assert_eq!(
+        context_files(&host),
+        vec!["file:R100".to_string()],
+        "the absorbed deletion is recorded as the task's scope anchor"
+    );
+}
+
+pub(super) fn covering_rename_of_absent_anchor_stays_refused() {
+    let repair = covering_rename_of_anchor_repo();
+    let task = empty_task();
+    let host = VerifierHost::new(repair.path(), task.clone());
+    remember_resume(&host, &repair.head, &repair.candidate, "already_on_base");
+    attach(&host, repair.path(), &task, &repair.head, &repair.covering);
+
+    expect_refused(
+        run(&host, repair.path(), &repair.head),
+        "scope anchor is unavailable",
+    );
 }
 
 pub(super) fn deleted_irregular_anchors_stay_refused() {

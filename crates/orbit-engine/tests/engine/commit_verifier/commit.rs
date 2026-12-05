@@ -56,6 +56,14 @@ pub mod already {
                     scope::absorbed_regular_file_deletion_lands_and_records_its_file,
                 ),
                 (
+                    "absorbed deletion matching rename status is recorded",
+                    scope::absorbed_deletion_matching_rename_status_is_recorded,
+                ),
+                (
+                    "covering rename of absent anchor stays refused",
+                    scope::covering_rename_of_absent_anchor_stays_refused,
+                ),
+                (
                     "deleted irregular anchors stay refused",
                     scope::deleted_irregular_anchors_stay_refused,
                 ),

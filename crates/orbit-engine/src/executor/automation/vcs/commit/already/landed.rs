@@ -705,8 +705,10 @@ fn deleted_by_covering(
         return Ok(false);
     }
     // Delete-and-add is how Git reports a move once renames are off, so a
-    // rename source is a move, not a deletion.
-    let renames = git::git_output_exact_paths(
+    // rename source is a move, not a deletion. With `--name-status -z`, Git
+    // emits status, source, destination records; parse the status separately
+    // so a filename such as `R100` cannot be mistaken for a status field.
+    let renames = git::git_output_bytes(
         process_env,
         workspace,
         &[
@@ -726,7 +728,7 @@ fn deleted_by_covering(
             covering,
         ],
     )?;
-    if renames.paths.iter().any(|entry| entry == path) || !renames.unrepresentable.is_empty() {
+    if rename_output_contains_path(&renames, path.as_bytes()) != Some(false) {
         return Ok(false);
     }
     for revision in [covering, head] {
@@ -747,6 +749,42 @@ fn deleted_by_covering(
         }
     }
     Ok(true)
+}
+
+/// Whether a NUL-delimited `diff-tree --name-status -z --diff-filter=R`
+/// response names `path` as either side of a rename. Malformed records are
+/// ambiguous and return `None`, which keeps deletion proof conservative.
+fn rename_output_contains_path(output: &[u8], path: &[u8]) -> Option<bool> {
+    if output.is_empty() {
+        return Some(false);
+    }
+
+    let mut fields = output.split(|byte| *byte == 0).peekable();
+    let mut saw_record = false;
+    let mut found = false;
+    while let Some(status) = fields.next() {
+        if status.is_empty() {
+            return (saw_record && fields.next().is_none()).then_some(found);
+        }
+        saw_record = true;
+
+        let score = status.strip_prefix(b"R")?;
+        if score.is_empty() || score.len() > 3 || !score.iter().all(u8::is_ascii_digit) {
+            return None;
+        }
+        let score = std::str::from_utf8(score).ok()?.parse::<u8>().ok()?;
+        if score > 100 {
+            return None;
+        }
+
+        let source = fields.next()?;
+        let destination = fields.next()?;
+        if source.is_empty() || destination.is_empty() {
+            return None;
+        }
+        found |= source == path || destination == path;
+    }
+    Some(found)
 }
 
 fn covering_path_refused(path: &str, reason: impl std::fmt::Display) -> OrbitError {
