@@ -4602,13 +4602,36 @@ runpy.run_path(sys.argv[1], run_name='__main__')
                 self.git("reset", "-q", "--hard", "HEAD")
 
     def test_regex_in_unbraced_control_body_keeps_visible_label(self):
-        for header in ("if (ready)", "if(ready)", "while (ready)"):
-            with self.subTest(header=header):
+        for body in (
+            "if (ready) /[/*]/.test(input) && showWarning();",
+            "if(ready) /[/*]/.test(input) && showWarning();",
+            "while (ready) /[/*]/.test(input) && showWarning();",
+            "if (ready) hide(); else /[/*]/.test(input) && showWarning();",
+            "do /[/*]/.test(input); while (ready);",
+        ):
+            with self.subTest(body=body):
                 result = self.remove_label_keeping({
-                    "js/other.js": f'{header} /[/*]/.test(input) && showWarning();\n'
+                    "js/other.js": f'{body}\n'
                                    f'node.textContent = "{self.LABEL}";\n',
                 })
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.git("reset", "-q", "--hard", "HEAD")
+
+    def test_division_after_keyword_named_member_or_identifier_keeps_block_comment(self):
+        for expression in (
+            "controls.if(total) / count",
+            "controls?.while(total) / count",
+            "controls.else / count",
+            "controls.do / count",
+            "controls . in / count",
+            "$do / count",
+        ):
+            with self.subTest(expression=expression):
+                result = self.remove_label_keeping({
+                    "js/other.js": f'const ratio = {expression}; /* "{self.LABEL}" */\n',
+                })
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn(f'"{self.LABEL}"', result.stderr)
                 self.git("reset", "-q", "--hard", "HEAD")
 
     def test_division_after_parenthesized_expression_still_reports_comment(self):
