@@ -434,7 +434,7 @@ fn card_cycle_authority(rt: &OrbitRuntime, task_id: &str, shown: &Value) -> Valu
 /// index by tag. On a large workspace the full metadata listing was
 /// most of a resident list read (ORB-26324), and only the mandates are
 /// needed. Callers still keep only the exact tag.
-fn list_resident_task_metadata(rt: &OrbitRuntime) -> Result<Vec<Task>, OrbitError> {
+pub(super) fn list_resident_task_metadata(rt: &OrbitRuntime) -> Result<Vec<Task>, OrbitError> {
     task::list_task_metadata_with_any_tag(rt, &BTreeSet::from([RESIDENT_TAG.to_string()]))
 }
 

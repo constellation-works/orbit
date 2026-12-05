@@ -25,6 +25,18 @@ fn digest_text(value: &Value) -> String {
             }
         );
     }
+    for handoff in value["shift_handoffs"].as_array().into_iter().flatten() {
+        let notes = handoff["notes"].as_str().unwrap_or_default();
+        let _ = writeln!(
+            out,
+            "Shift handoff for {} at {} [{}]{}{}",
+            text(&handoff["seat"]),
+            text(&handoff["at"]),
+            text(&handoff["status"]),
+            if notes.is_empty() { "" } else { " — " },
+            notes,
+        );
+    }
     for (field, label) in [
         ("open_escalations", "Open escalations"),
         ("decisions_awaiting_veto", "Decisions awaiting veto"),

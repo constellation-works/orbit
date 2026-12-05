@@ -33,18 +33,55 @@ pub fn resident_digest(
     let mut escalations = Vec::new();
     let mut escalation_ids = BTreeSet::new();
     let mut decisions = Vec::new();
+    let mut shift_handoffs = Vec::new();
     let cycle_routine_disabled = super::read::resident_cycle_routine_disabled(rt);
-    let mandates = super::read::list_resident_mandates(rt, false)?;
+    let mandates = super::read::list_resident_mandates(rt, true)?;
     for row in mandates["mandates"].as_array().into_iter().flatten() {
         let Some(id) = row["task_id"].as_str() else {
             continue;
         };
+        if row["seat"].is_null()
+            && matches!(
+                row["status"].as_str(),
+                Some("done" | "archived" | "rejected")
+            )
+        {
+            continue;
+        }
         let mut resident = super::read::show_resident_mandate(rt, id)?;
         let comments = task::get_task_comments(rt, id)?;
         let history = task::get_task_history(rt, id)?;
         let task = task::get_task(rt, id)?;
         let view = super::read::resident_view(rt, task, &history)?;
         let checkpoints = checkpoints(id, &comments);
+        let seat_handoff = row["seat"]
+            .as_str()
+            .zip(super::shift_handoff::settlement(&history));
+        if let Some((seat, handoff)) = seat_handoff
+            && handoff.at >= start
+        {
+            let last = checkpoints
+                .iter()
+                .rev()
+                .find(|checkpoint| checkpoint.outcome != "unchanged");
+            let notes = last.and_then(|checkpoint| {
+                checkpoint
+                    .notes
+                    .lines()
+                    .map(str::trim)
+                    .find(|line| !line.is_empty())
+            });
+            shift_handoffs.push((
+                handoff.at,
+                json!({
+                    "seat": seat,
+                    "mandate": id,
+                    "at": handoff.at,
+                    "status": handoff.to_status,
+                    "notes": notes,
+                }),
+            ));
+        }
         let reversed: BTreeSet<String> = comments
             .iter()
             .filter_map(
@@ -54,11 +91,21 @@ pub fn resident_digest(
                 },
             )
             .collect();
-        let requests = if let Ok(mandate) = &view.mandate {
+        let mut requests = if let Ok(mandate) = &view.mandate {
             super::step::resident_open_requests(rt, id, mandate, checkpoints.last(), &comments)?
         } else {
             Vec::new()
         };
+        if seat_handoff.is_some() {
+            for request in super::shift_handoff::ShiftHandoffs(rt).requests(id, &comments)? {
+                if !requests
+                    .iter()
+                    .any(|entry| entry["id"] == request.brief["id"])
+                {
+                    requests.push(request.brief);
+                }
+            }
+        }
         let mut open = Vec::new();
         for mut request in requests
             .into_iter()
@@ -197,10 +244,13 @@ pub fn resident_digest(
         .map(|task| json!({"task_id": task.id, "title": task.title, "status": task.status}))
         .collect();
     let metrics = super::metric::resident_metrics(rt, None, Some(since), None)?;
+    shift_handoffs.sort_by(|(left, _), (right, _)| right.cmp(left));
+    let shift_handoffs: Vec<_> = shift_handoffs.into_iter().map(|(_, row)| row).collect();
     Ok(json!({
         "workspace": rt.workspace_id()?,
         "since": start,
         "residents": residents,
+        "shift_handoffs": shift_handoffs,
         "open_escalations": escalations,
         "decisions_awaiting_veto": decisions,
         "top_pains": pains,

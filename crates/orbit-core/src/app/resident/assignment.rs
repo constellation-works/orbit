@@ -9,12 +9,14 @@
 //! - **Handed off.** A `handoff` checkpoint is the agent's durable request.
 //!   `resident_finalize` settles it by moving the assignment to `review`, which
 //!   ends the cycles; `resident_observe` settles one whose finalize never ran.
+//!   A routine deadline handoff from a seat closes the assignment as archived.
 //! - **Stopped.** `orbit.resident.control stop` moves it to `review` once no
 //!   cycle is live ([`super::control::hand_off_stopped_resident`]).
 //!
 //! `review` is reachable only from `in-progress`, so settling walks an
 //! assignment that is still elsewhere through it.
 
+use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_types::task::{Task, TaskComment, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::{ResidentCheckpoint, ResidentComment};
@@ -32,6 +34,12 @@ const RESIDENT_HANDOFF_OUTCOME: &str = "handoff";
 /// requires one.
 const RESIDENT_ASSIGNMENT_PLAN: &str = "Run bounded resident cycles against this mandate \
      until its exit criteria hold, its deadline passes or an operator stops it.";
+
+/// Where the assignment goes after its mandate ends.
+pub(super) enum AssignmentHandoff {
+    Review,
+    Archive,
+}
 
 /// Apply the effects of a stored mandate and report its workspace's
 /// cycle-routine status. Attachment remains successful when activation
@@ -86,40 +94,48 @@ fn resident_assignment_to_in_progress(rt: &OrbitRuntime, task: &Task) -> Result<
     )
 }
 
-/// Move the assignment to `review` from any open status. `summary` is
-/// written with the move. Returns `review`, `already`, or `refused: <why>`
-/// when the lifecycle does not allow it.
-pub(super) fn move_resident_assignment_to_review(
+/// Apply the settlement under the assignment's lock. A concurrent review or
+/// close wins, and retries leave the existing settlement alone.
+pub(super) fn settle_resident_assignment(
     rt: &OrbitRuntime,
     task_id: &str,
+    handoff: AssignmentHandoff,
     summary: Option<String>,
 ) -> Result<String, OrbitError> {
-    let task = task::get_task(rt, task_id)?;
-    if task.status == TaskStatus::Review || resident_mandate_ended(task.status) {
-        return Ok("already".into());
-    }
-    let walked = if task.status == TaskStatus::InProgress {
-        Ok(task)
-    } else {
-        resident_assignment_to_in_progress(rt, &task)
-    };
-    // Deterministic machinery: the lifecycle table still applies, but the
-    // cycle's own run (finalize runs inside it) must not block the move.
-    let moved = walked.and_then(|_| {
-        task::update_task_as_system(
+    task::with_task_write_locked(rt, task_id, || {
+        let task = task::get_task(rt, task_id)?;
+        if task.status == TaskStatus::Review || resident_mandate_ended(task.status) {
+            return Ok("already".into());
+        }
+        let (status, summary) = match handoff {
+            AssignmentHandoff::Archive => (
+                TaskStatus::Archived,
+                summary.filter(|_| task.execution_summary.trim().is_empty()),
+            ),
+            AssignmentHandoff::Review => {
+                if task.status != TaskStatus::InProgress
+                    && let Err(error) = resident_assignment_to_in_progress(rt, &task)
+                {
+                    return Ok(format!("refused: {error}"));
+                }
+                (TaskStatus::Review, summary)
+            }
+        };
+        // The cycle's own run may still own the assignment during finalize.
+        let moved = task::update_task_as_system(
             rt,
             task_id,
             TaskUpdateParams {
                 execution_summary: summary,
-                status: Some(TaskStatus::Review),
+                status: Some(status),
                 ..Default::default()
             },
             None,
-        )
-    });
-    Ok(match moved {
-        Ok(_) => "review".into(),
-        Err(error) => format!("refused: {error}"),
+        );
+        Ok(match moved {
+            Ok(_) => status.cli_name().into(),
+            Err(error) => format!("refused: {error}"),
+        })
     })
 }
 
@@ -129,9 +145,28 @@ pub(super) fn move_resident_assignment_to_review(
 pub(super) fn settle_resident_handoff(
     rt: &OrbitRuntime,
     task_id: &str,
+    now: DateTime<Utc>,
 ) -> Result<Option<String>, OrbitError> {
-    let comments = task::get_task_comments(rt, task_id)?;
     let history = task::get_task_history(rt, task_id)?;
+    let deadline_stop = super::control::resident_control_from_history(&history)
+        .ok()
+        .and_then(|control| control.last)
+        .is_some_and(|(entry, _)| super::seat::is_deadline_stop(&entry));
+    // A cycle can reach the deadline before the owner sweep records expiry.
+    // Use the same stop and settlement path in that case.
+    if super::resident_mandate_from_artifact(rt, task_id)?.is_ok_and(|mandate| {
+        mandate.seat.is_some()
+            && (deadline_stop || mandate.deadline.is_some_and(|deadline| deadline <= now))
+    }) {
+        if !deadline_stop {
+            super::control::record_resident_deadline_stop(rt, task_id, now)?;
+        }
+        let result = super::control::hand_off_stopped_resident_at(rt, task_id, now)?;
+        if result != "not_stopped" {
+            return Ok(Some(result));
+        }
+    }
+    let comments = task::get_task_comments(rt, task_id)?;
     let Some(checkpoint) = unsettled_resident_handoff(task_id, &comments, &history) else {
         return Ok(None);
     };
@@ -142,7 +177,7 @@ pub(super) fn settle_resident_handoff(
             checkpoint.cycle, checkpoint.notes
         )
     });
-    move_resident_assignment_to_review(rt, task_id, summary).map(Some)
+    settle_resident_assignment(rt, task_id, AssignmentHandoff::Review, summary).map(Some)
 }
 
 /// The latest checkpoint if it asked for a handoff that has not reached

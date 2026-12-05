@@ -151,13 +151,14 @@ tasks the pass filed stay linked to their records.
 `orbit.resident.digest` / `orbit resident digest [--workspace …] [--since …] [--top N] --json`, derived on read (the default window is 14 days):
 
 - residents: state, last outcome, open requests, stalled flag;
+- seat handoffs in the window, newest first, with the seat, settlement time, assignment status and first line of notes;
 - open escalations, oldest first;
 - reversible resident decisions in the window that the human can still veto;
 - top N (default 5) evolution records by summed cost, with occurrence and mandate counts;
 - open evolution proposals (filed by the removed pass) awaiting the human's `proposed → backlog` decision;
 - the metrics headline ([2_design.md §9](../2_design.md#9-metrics-that-gate-widening)).
 
-JSON keys are `residents`, `open_escalations`, `decisions_awaiting_veto`, `top_pains`,
+JSON keys are `residents`, `shift_handoffs`, `open_escalations`, `decisions_awaiting_veto`, `top_pains`,
 `open_proposals`, `metrics`, `workspace` and `since`. Stalled means an active mandate has had no
 checkpoint (or, before its first checkpoint, no checkpoint since task creation) for twice its
 heartbeat, or its last three checkpoints were all `incomplete`, or its workspace's cycle routine
