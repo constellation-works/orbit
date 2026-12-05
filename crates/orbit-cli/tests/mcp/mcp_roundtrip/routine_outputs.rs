@@ -1,4 +1,5 @@
 //! A routine consumer follows a real command's durable result through MCP and CLI.
+
 use super::*;
 
 #[test]

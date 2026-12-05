@@ -1,4 +1,5 @@
 //! Public retirement and the deterministic follower route through real stdio.
+
 use super::*;
 
 const OPERATIONS: &[&str] = &[

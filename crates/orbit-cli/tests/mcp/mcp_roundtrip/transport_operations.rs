@@ -1,4 +1,5 @@
 //! Positive production-stdio proofs with disposable records and deterministic jobs.
+
 use super::*;
 
 /// Cancel a fixture pipeline run on drop, including when an assertion unwinds.

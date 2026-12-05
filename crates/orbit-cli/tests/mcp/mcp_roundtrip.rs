@@ -63,13 +63,17 @@ macro_rules! bool_rows {
 }
 
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(120);
+
 /// Synthetic Claude worker credential for stub providers on macOS [ORB-15154].
 /// Not a real token. The guard refuses `claude` unless this name is both in
 /// `[execution.env] pass` and present on the server that launches the worker.
 const FIXTURE_CLAUDE_WORKER_TOKEN: &str = "fixture-claude-worker-token";
+
 const FIXTURE_CLAUDE_WORKER_TOKEN_ENV: &str = "CLAUDE_CODE_OAUTH_TOKEN";
+
 /// Path of the checked-in `tools/list` snapshot, relative to the crate root.
 const SNAPSHOT_RELATIVE_PATH: &str = "tests/snapshots/mcp_tools_list.json";
+
 /// The SSH session marker every remote-originated scenario presents.
 const SSH_ENV: (&str, &str) = ("SSH_CONNECTION", "192.0.2.8 43100 198.51.100.2 22");
 

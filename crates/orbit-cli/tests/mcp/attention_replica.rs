@@ -14,6 +14,7 @@ fn session(capability: McpCapability) -> ToolSessionContext {
         ..Default::default()
     }
 }
+
 fn call(runtime: &OrbitRuntime, input: Value, session: &ToolSessionContext) -> Value {
     runtime
         .execute_tool_command_dispatch_with_session_context(

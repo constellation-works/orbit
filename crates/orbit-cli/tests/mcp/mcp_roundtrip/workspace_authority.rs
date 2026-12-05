@@ -5,6 +5,7 @@
 //! checkout and whose client is live, and B, an unrelated home that also
 //! registered the checkout. Before any candidate runs, every resolved path is
 //! asserted to sit under its fixture's temp root and outside the real home.
+
 use orbit_common::fs::generation::{
     Access, GenerationGuard, GenerationUpdate, Participant, ParticipantRole, QUIESCE_TIMEOUT_ENV,
     executable_generation,
@@ -13,6 +14,7 @@ use orbit_common::fs::generation::{
 use super::*;
 
 const RECORD: &str = "state/generation-authority.json";
+
 const LEDGER: &str = "state/generation-authorities.json";
 
 struct TwoAuthorities {

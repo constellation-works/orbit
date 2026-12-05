@@ -25,7 +25,9 @@ use super::integrity::{
 };
 
 const COMMIT_B: &str = "b1b2b3b4b5b6b7b8b9b0b1b2b3b4b5b6b7b8b9b0";
+
 const OTHER_COMMIT: &str = "c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00";
+
 const RENDEZVOUS_DEADLINE: Duration = Duration::from_secs(60);
 
 struct LocalInstall {

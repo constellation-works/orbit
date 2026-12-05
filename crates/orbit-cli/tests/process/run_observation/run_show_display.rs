@@ -6,6 +6,7 @@ use orbit_core::app::task;
 use super::*;
 
 const INTERRUPTED: &str = "jrun-20261008-0026";
+
 const STEP_IDS: [&str; 5] = ["worktree", "prepare", "implement_one", "validate", "commit"];
 
 /// An interrupted shipped-pipeline run: 13191607 ms long, a record holding only

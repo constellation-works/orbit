@@ -175,10 +175,13 @@ impl Drop for BoundServer {
 // Readers keep exclusive ownership of their pipe throughout cancellation.
 #[cfg(unix)]
 trait Pipe: Read + std::os::fd::AsRawFd + Send + 'static {}
+
 #[cfg(unix)]
 impl<T: Read + std::os::fd::AsRawFd + Send + 'static> Pipe for T {}
+
 #[cfg(windows)]
 trait Pipe: Read + std::os::windows::io::AsRawHandle + Send + 'static {}
+
 #[cfg(windows)]
 impl<T: Read + std::os::windows::io::AsRawHandle + Send + 'static> Pipe for T {}
 

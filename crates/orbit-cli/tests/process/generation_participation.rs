@@ -25,6 +25,7 @@ use tempfile::{TempDir, tempdir};
 use crate::bound_server::{Announcement, BoundServer};
 
 const STARTUP_DEADLINE: Duration = Duration::from_secs(30);
+
 /// The registration event's tracing target.
 const REGISTRATION_TARGET: &str = "orbit.generation.participant";
 

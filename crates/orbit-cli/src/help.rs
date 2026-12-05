@@ -30,6 +30,7 @@ const MIN_EXPLANATION_WIDTH: usize = 24;
 
 /// Spaces before a grouped row.
 const GROUP_INDENT: usize = 2;
+
 /// Minimum spaces between the longest name and its description.
 const GROUP_GAP: usize = 2;
 

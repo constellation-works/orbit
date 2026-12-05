@@ -1,6 +1,7 @@
 //! Browser-kit CLI reports, onboarding and install recovery in a disposable
 //! HOME. Fixtures lay out the kit and stub external installer commands;
 //! nothing here downloads packages or runs a real browser.
+
 #[cfg(target_os = "linux")]
 mod verification_errors {
     use super::*;
