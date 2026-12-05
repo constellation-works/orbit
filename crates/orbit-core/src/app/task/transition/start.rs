@@ -1,5 +1,8 @@
+use orbit_types::workflow::RESIDENT_TAG;
+
 use super::*;
 use crate::app::task;
+use crate::app::task::TaskResidentPort;
 
 /// What a caller asks of a task start: the status note and comment, the
 /// writing agent and model, the crew and plan, field edits applied with the
@@ -130,191 +133,229 @@ fn start_task_with_actor_label_override(
         )?,
     };
     let append_comments = build_task_comments(comment, effective_label.as_str())?;
-    task::with_task_write_locked(rt, id, || {
-        let task = task::get_task(rt, id)?;
-        if actor_label_override.is_none() && task.status != TaskStatus::InProgress {
-            ensure_status_change_not_run_owned(rt, id, RunOwnershipRecovery::WaitOrAskOperator)?;
-        }
-        #[cfg(test)]
-        super::reject::apply_transition_read_hook(rt, id)?;
-        // Validate status before crew resolution so a misleading
-        // "no crew selected" error can't mask the real problem
-        // (e.g. trying to restart a task that's already in-progress).
-        match task.status {
-            TaskStatus::Proposed
-            | TaskStatus::Backlog
-            | TaskStatus::Someday
-            | TaskStatus::Blocked => {}
-            TaskStatus::InProgress => {
-                return Err(OrbitError::InvalidInput(format!(
-                    "task '{id}' is already in-progress"
-                )));
+    // A start that can make a seated mandate live takes the seat admission
+    // boundary before the task lock, like an ordinary update: the seat check
+    // scans other tasks' bundles and must never wait on a writer that holds
+    // one of them while it waits on this boundary.
+    let needs_seat_admission = task::may_publish_live_mandate(
+        &start_body_field_edits(field_edits.clone(), plan.clone()),
+        || {
+            task::get_task(rt, id)
+                .map(|task| task.tags.iter().any(|tag| tag == RESIDENT_TAG))
+                .unwrap_or(true)
+        },
+    );
+    let start = || {
+        task::with_task_write_locked(rt, id, || {
+            let task = task::get_task(rt, id)?;
+            if actor_label_override.is_none() && task.status != TaskStatus::InProgress {
+                ensure_status_change_not_run_owned(
+                    rt,
+                    id,
+                    RunOwnershipRecovery::WaitOrAskOperator,
+                )?;
             }
-            other => {
-                return Err(OrbitError::InvalidInput(format!(
-                    "task '{id}' is in status '{other}'; start requires 'proposed', 'backlog', 'someday', or 'blocked'"
-                )));
+            #[cfg(test)]
+            super::reject::apply_transition_read_hook(rt, id)?;
+            // Validate status before crew resolution so a misleading
+            // "no crew selected" error can't mask the real problem
+            // (e.g. trying to restart a task that's already in-progress).
+            match task.status {
+                TaskStatus::Proposed
+                | TaskStatus::Backlog
+                | TaskStatus::Someday
+                | TaskStatus::Blocked => {}
+                TaskStatus::InProgress => {
+                    return Err(OrbitError::InvalidInput(format!(
+                        "task '{id}' is already in-progress"
+                    )));
+                }
+                other => {
+                    return Err(OrbitError::InvalidInput(format!(
+                        "task '{id}' is in status '{other}'; start requires 'proposed', 'backlog', 'someday', or 'blocked'"
+                    )));
+                }
             }
-        }
-        let mut start_edits = start_body_field_edits(field_edits.clone(), plan.clone());
-        // A start accepts the same caller-supplied artifacts as an ordinary
-        // update. Admit the whole batch before approval or record writes.
-        for artifact in &mut start_edits.upsert_artifacts {
-            admit_task_artifact(rt, &task, artifact)?;
-        }
-        // A start has no operator-decision grant. An attributed agent or
-        // model, or an agent envelope, still cannot add a light-delivery
-        // tag on the way into `in-progress` [ORB-16872].
-        let writer = crate::app::task::task_field_writer(
-            false,
-            canonical_agent.as_deref(),
-            canonical_model.as_deref(),
-            effective_label.as_str(),
-        );
-        let validated =
-            task::validate_and_normalize_task_field_edits(rt, id, &task, start_edits, writer)?;
-        let crew_assignment = validated.crew_assignment;
-        let crew_source = validated.crew_source;
-        let crew_redraw_history = validated.crew_redraw_history;
-        let start_edits = validated.params;
-        let resolved_crew_override = if start_edits.crew.is_some() {
-            start_edits.crew.clone().flatten()
-        } else {
-            rt.canonical_task_crew_name(crew_override.as_deref())?
-        };
-        // An operator starting a human crew's work has no agent crew to
-        // resolve; the dispatch refusal is for agents only.
-        let starting_crew = resolved_crew_override.as_deref().or(task.crew.as_deref());
-        if !rt.is_human_crew(starting_crew) {
-            rt.resolve_and_log_crew_for_task_start(
+            let mut start_edits = start_body_field_edits(field_edits.clone(), plan.clone());
+            // A start accepts the same caller-supplied artifacts as an ordinary
+            // update. Admit the whole batch before approval or record writes.
+            for artifact in &mut start_edits.upsert_artifacts {
+                admit_task_artifact(rt, &task, artifact)?;
+            }
+            // A start has no operator-decision grant. An attributed agent or
+            // model, or an agent envelope, still cannot add a light-delivery
+            // tag on the way into `in-progress` [ORB-16872].
+            let writer = crate::app::task::task_field_writer(
+                false,
+                canonical_agent.as_deref(),
+                canonical_model.as_deref(),
+                effective_label.as_str(),
+            );
+            let validated =
+                task::validate_and_normalize_task_field_edits(rt, id, &task, start_edits, writer)?;
+            let crew_assignment = validated.crew_assignment;
+            let crew_source = validated.crew_source;
+            let crew_redraw_history = validated.crew_redraw_history;
+            let start_edits = validated.params;
+            // Refuse before any write, so a refused start commits no tag or
+            // status change.
+            task::ensure_seat_admitted(
+                &crate::app::port::TaskResident(rt),
                 id,
-                resolved_crew_override.as_deref(),
-                task.crew.as_deref(),
+                &task,
+                &start_edits,
             )?;
-        }
-        let dependency_status_index = task::dependency_status_index(rt, [&task])?;
-        let unmet_dependencies = unmet_task_dependencies(&task, &dependency_status_index);
-        let effective_plan = start_edits.plan.as_deref().unwrap_or(task.plan.as_str());
-        if in_progress_transition_requires_plan(task.status) {
-            ensure_task_has_execution_plan(id, effective_plan)?;
-        }
-        let unmet_dependency_labels: Vec<String> = unmet_dependencies
-            .iter()
-            .map(|dependency| dependency.label())
-            .collect();
-        let warn_unmet_dependencies = || {
-            if !unmet_dependency_labels.is_empty() {
-                orbit_common::tracing::warn!(
-                    target: "orbit.task.dependencies",
-                    task_id = id,
-                    unmet = unmet_dependency_labels.join(",").as_str(),
-                    "task has unmet dependencies",
-                );
-            }
-        };
-        // Attribute a plan written on this start to the agent family that
-        // wrote it, the way the worker path does, unless the task already
-        // names a planner or the caller sets one explicitly.
-        let attribution = assemble_task_attribution(
-            &task,
-            TaskAttributionInput {
-                default_actor_label: &actor.label,
-                actor_override: actor_label_override.as_deref(),
-                agent: canonical_agent.as_deref(),
-                model: canonical_model.as_deref(),
-                runtime_model_identity: None,
-                plan_changed: start_edits.plan.is_some() && task.planned_by.is_none(),
-                // A start is never implementation evidence, and
-                // `start_edits` already carries any explicit
-                // `implemented_by` straight through to the store.
-                target_status: None,
-                explicit_planned_by: start_edits.planned_by.as_ref(),
-                explicit_implemented_by: None,
-            },
-        )?;
-        let approved_from_proposed = task.status == TaskStatus::Proposed;
-        warn_unmet_dependencies();
-        let start_error = |error: OrbitError| {
-            if !approved_from_proposed {
-                return error;
-            }
-            let state = match task::get_task(rt, id) {
-                Ok(current) if current.status == TaskStatus::Proposed => return error,
-                Ok(current) => format!(
-                    "approval was recorded; fresh task status is '{}'. A backlog task may be selected by a drain; if work must not start, promptly move it to blocked, then resolve the refusal before retrying",
-                    current.status
-                ),
-                Err(read_error) => format!(
-                    "approval may have been recorded, but the fresh task status could not be read ({read_error}); inspect the task before retrying because backlog work may be selected by a drain"
-                ),
+            let resolved_crew_override = if start_edits.crew.is_some() {
+                start_edits.crew.clone().flatten()
+            } else {
+                rt.canonical_task_crew_name(crew_override.as_deref())?
             };
-            error.with_message_suffix(&format!("; {state}"))
-        };
-        // A start from `proposed` is two transitions, and history must
-        // read that way: approve into backlog first, then start from
-        // backlog. Writing them as two record updates under the task
-        // lock lets the store derive each event's `from_status` from
-        // the status it actually left, instead of stamping `started`
-        // with `proposed` after a hand-built approval entry.
-        //
-        // The start write can still be refused after approval, for
-        // example by a concurrent claim. Report that partial outcome.
-        if approved_from_proposed {
-            rt.stores()
+            // An operator starting a human crew's work has no agent crew to
+            // resolve; the dispatch refusal is for agents only.
+            let starting_crew = resolved_crew_override.as_deref().or(task.crew.as_deref());
+            if !rt.is_human_crew(starting_crew) {
+                rt.resolve_and_log_crew_for_task_start(
+                    id,
+                    resolved_crew_override.as_deref(),
+                    task.crew.as_deref(),
+                )?;
+            }
+            let dependency_status_index = task::dependency_status_index(rt, [&task])?;
+            let unmet_dependencies = unmet_task_dependencies(&task, &dependency_status_index);
+            let effective_plan = start_edits.plan.as_deref().unwrap_or(task.plan.as_str());
+            if in_progress_transition_requires_plan(task.status) {
+                ensure_task_has_execution_plan(id, effective_plan)?;
+            }
+            let unmet_dependency_labels: Vec<String> = unmet_dependencies
+                .iter()
+                .map(|dependency| dependency.label())
+                .collect();
+            let warn_unmet_dependencies = || {
+                if !unmet_dependency_labels.is_empty() {
+                    orbit_common::tracing::warn!(
+                        target: "orbit.task.dependencies",
+                        task_id = id,
+                        unmet = unmet_dependency_labels.join(",").as_str(),
+                        "task has unmet dependencies",
+                    );
+                }
+            };
+            // Attribute a plan written on this start to the agent family that
+            // wrote it, the way the worker path does, unless the task already
+            // names a planner or the caller sets one explicitly.
+            let attribution = assemble_task_attribution(
+                &task,
+                TaskAttributionInput {
+                    default_actor_label: &actor.label,
+                    actor_override: actor_label_override.as_deref(),
+                    agent: canonical_agent.as_deref(),
+                    model: canonical_model.as_deref(),
+                    runtime_model_identity: None,
+                    plan_changed: start_edits.plan.is_some() && task.planned_by.is_none(),
+                    // A start is never implementation evidence, and
+                    // `start_edits` already carries any explicit
+                    // `implemented_by` straight through to the store.
+                    target_status: None,
+                    explicit_planned_by: start_edits.planned_by.as_ref(),
+                    explicit_implemented_by: None,
+                },
+            )?;
+            let approved_from_proposed = task.status == TaskStatus::Proposed;
+            warn_unmet_dependencies();
+            let start_error = |error: OrbitError| {
+                if !approved_from_proposed {
+                    return error;
+                }
+                let state = match task::get_task(rt, id) {
+                    Ok(current) if current.status == TaskStatus::Proposed => return error,
+                    Ok(current) => format!(
+                        "approval was recorded; fresh task status is '{}'. A backlog task may be selected by a drain; if work must not start, promptly move it to blocked, then resolve the refusal before retrying",
+                        current.status
+                    ),
+                    Err(read_error) => format!(
+                        "approval may have been recorded, but the fresh task status could not be read ({read_error}); inspect the task before retrying because backlog work may be selected by a drain"
+                    ),
+                };
+                error.with_message_suffix(&format!("; {state}"))
+            };
+            // A start from `proposed` is two transitions, and history must
+            // read that way: approve into backlog first, then start from
+            // backlog. Writing them as two record updates under the task
+            // lock lets the store derive each event's `from_status` from
+            // the status it actually left, instead of stamping `started`
+            // with `proposed` after a hand-built approval entry.
+            //
+            // The start write can still be refused after approval, for
+            // example by a concurrent claim. Report that partial outcome.
+            if approved_from_proposed {
+                rt.stores()
+                    .task_records()
+                    .update(
+                        id,
+                        StoreTaskUpdateParams {
+                            actor: effective_label.clone(),
+                            status_event: Some("proposal_approved".to_string()),
+                            status_note: note.clone(),
+                            expected_status: Some(vec![TaskStatus::Proposed]),
+                            ..StoreTaskUpdateParams::from(TaskUpdateParams {
+                                status: Some(TaskStatus::Backlog),
+                                ..Default::default()
+                            })
+                        },
+                    )
+                    .map_err(start_error)?;
+            }
+            let task = rt
+                .stores()
                 .task_records()
                 .update(
                     id,
                     StoreTaskUpdateParams {
+                        artifact_owner_run_id: artifact_owner.clone(),
                         actor: effective_label.clone(),
-                        status_event: Some("proposal_approved".to_string()),
-                        status_note: note.clone(),
-                        expected_status: Some(vec![TaskStatus::Proposed]),
-                        ..StoreTaskUpdateParams::from(TaskUpdateParams {
-                            status: Some(TaskStatus::Backlog),
-                            ..Default::default()
-                        })
+                        planned_by: attribution.planned_by.clone(),
+                        crew_source: crew_source.clone(),
+                        status_event: Some("started".to_string()),
+                        status_note: (!approved_from_proposed).then(|| note.clone()).flatten(),
+                        append_history: crew_assignment
+                            .as_ref()
+                            .map(|assignment| {
+                                crew_assigned_history(
+                                    orbit_types::task::CrewAssignmentState::new(
+                                        task.crew.clone(),
+                                        task.crew_source.clone(),
+                                    ),
+                                    assignment,
+                                )
+                            })
+                            .into_iter()
+                            .chain(crew_redraw_history.clone())
+                            .collect(),
+                        append_comments: append_comments.clone(),
+                        expected_status: Some(vec![if approved_from_proposed {
+                            TaskStatus::Backlog
+                        } else {
+                            task.status
+                        }]),
+                        ..StoreTaskUpdateParams::from(start_edits.clone())
                     },
                 )
                 .map_err(start_error)?;
+            Ok(task)
+        })
+    };
+    if !needs_seat_admission {
+        return start();
+    }
+    let mut start = Some(start);
+    let mut started = None;
+    crate::app::port::TaskResident(rt).with_seat_admission(&mut || {
+        if let Some(start) = start.take() {
+            started = Some(start()?);
         }
-        let task = rt
-            .stores()
-            .task_records()
-            .update(
-                id,
-                StoreTaskUpdateParams {
-                    artifact_owner_run_id: artifact_owner.clone(),
-                    actor: effective_label.clone(),
-                    planned_by: attribution.planned_by.clone(),
-                    crew_source: crew_source.clone(),
-                    status_event: Some("started".to_string()),
-                    status_note: (!approved_from_proposed).then(|| note.clone()).flatten(),
-                    append_history: crew_assignment
-                        .as_ref()
-                        .map(|assignment| {
-                            crew_assigned_history(
-                                orbit_types::task::CrewAssignmentState::new(
-                                    task.crew.clone(),
-                                    task.crew_source.clone(),
-                                ),
-                                assignment,
-                            )
-                        })
-                        .into_iter()
-                        .chain(crew_redraw_history.clone())
-                        .collect(),
-                    append_comments: append_comments.clone(),
-                    expected_status: Some(vec![if approved_from_proposed {
-                        TaskStatus::Backlog
-                    } else {
-                        task.status
-                    }]),
-                    ..StoreTaskUpdateParams::from(start_edits.clone())
-                },
-            )
-            .map_err(start_error)?;
-        Ok(task)
-    })
+        Ok(())
+    })?;
+    started.ok_or_else(|| OrbitError::Execution("seat admission did not run the task start".into()))
 }
 
 fn start_body_field_edits(

@@ -1114,6 +1114,103 @@ fn resident_handoff_does_not_invert_with_the_keeper_scan() {
     assert_eq!(assignment_status(&runtime, &parked), "review");
 }
 
+/// A guarded start that tags an untagged assignment `resident` is admitted
+/// like an ordinary tag edit: with the seat occupied it is refused and
+/// commits neither the tag nor the status, and with the seat free it starts
+/// and applies its field edits.
+fn guarded_start_checks_the_seat_before_publishing_a_mandate() {
+    let temp = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let runtime = runtime_at(temp.path(), "alpha");
+    config::set_key(
+        &runtime,
+        "resident.seats",
+        &json!({ "alpha": "sol" }),
+        ConfigScope::Workspace,
+        ConfigWriteInit::RequireExisting,
+    )
+    .unwrap();
+    let occupant = attach_mandate(&runtime, Some("alpha"), &["alpha"], "2030-01-02T07:30:00Z")
+        .expect("the seat's first mandate is admitted");
+
+    // An untagged assignment takes a seated mandate through the artifact
+    // tool: the untagged task skips the seat check, as intended.
+    let untagged = |title: &str, deadline: &str| {
+        let task = task::add_task(
+            &runtime,
+            TaskAddParams {
+                title: title.into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let mandate = json!({
+            "schema": "resident.mandate/v1",
+            "seat": "alpha",
+            "goal": "Keep the workspace delivering.",
+            "exit_criteria": ["Hand off open work."],
+            "deadline": deadline,
+            "workspaces": ["alpha"],
+            "crew": "sol",
+            "cadence": {"floor_minutes": 10, "heartbeat_minutes": 60}
+        });
+        let source = temp.path().join("alpha/.orbit/tmp");
+        std::fs::create_dir_all(&source).unwrap();
+        std::fs::write(
+            source.join(format!("{}.json", task.id)),
+            mandate.to_string(),
+        )
+        .unwrap();
+        call(
+            &runtime,
+            "orbit.task.artifact",
+            json!({
+                "action": "put",
+                "id": task.id,
+                "path": RESIDENT_MANDATE_ARTIFACT,
+                "source_path": source.join(format!("{}.json", task.id)),
+            }),
+        )
+        .expect("an untagged task takes the mandate artifact");
+        task.id
+    };
+    let start = |id: &str| {
+        call(
+            &runtime,
+            "orbit.task.update",
+            json!({
+                "id": id,
+                "status": "in-progress",
+                "tags": [RESIDENT_TAG, "seat-start"],
+                "plan": "Keep the workspace delivering.",
+            }),
+        )
+    };
+
+    let blocked = untagged("Seat start refused", "2030-01-03T07:30:00Z");
+    let error = start(&blocked).expect_err("an occupied seat refuses the guarded start");
+    assert!(
+        error.contains("already has a live mandate") && error.contains(&occupant),
+        "{error}"
+    );
+    let unchanged = task::get_task(&runtime, &blocked).unwrap();
+    assert!(unchanged.tags.is_empty(), "{:?}", unchanged.tags);
+    assert_eq!(unchanged.status.cli_name(), "proposed");
+    assert!(unchanged.plan.is_empty());
+
+    // Once the occupant ends, the same start is admitted and keeps its edits.
+    resident::expire_resident_mandates_past_deadline(
+        &runtime,
+        Utc.with_ymd_and_hms(2030, 1, 2, 7, 30, 0).unwrap(),
+    )
+    .unwrap();
+    start(&blocked).expect("a free seat admits the guarded start");
+    let started = task::get_task(&runtime, &blocked).unwrap();
+    assert_eq!(started.status.cli_name(), "in-progress");
+    assert!(started.tags.iter().any(|tag| tag == RESIDENT_TAG));
+    assert!(started.tags.iter().any(|tag| tag == "seat-start"));
+    assert_eq!(started.plan, "Keep the workspace delivering.");
+}
+
 crate::scenario_table!(
     resident_seat,
     one_mandate_per_seat_and_hand_opened_mandate_unchanged,
@@ -1123,4 +1220,5 @@ crate::scenario_table!(
     interrupted_opening_waits_when_the_witness_is_gone,
     seat_pause_and_resume_keep_the_live_mandate_consistent,
     resident_handoff_does_not_invert_with_the_keeper_scan,
+    guarded_start_checks_the_seat_before_publishing_a_mandate,
 );
