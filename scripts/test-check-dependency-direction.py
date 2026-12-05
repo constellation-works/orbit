@@ -22,6 +22,10 @@ import dependency_guard_fixture
 
 SCRIPTS = Path(__file__).resolve().parent
 
+# macOS /bin/bash is Bash 3.2 [ORB-32125]. Cases that must hold there pass it
+# as `shell`; every other case runs the guard under `bash` from PATH.
+SYSTEM_BASH = "/bin/bash"
+
 # Every guard launch goes through `run_guard`, so the summary line reports how
 # many the suite made.
 GUARD_RUNS = [0]
@@ -346,11 +350,11 @@ class RelativeImportTests(unittest.TestCase):
             ("../app/doctor/note.rs", "// crate::bootstrap::browser_kit was the old path.\n"),
         ], rejected=False)
 
-    def run_guard(self, env=None):
+    def run_guard(self, env=None, shell="bash"):
         """Run the public guard script once over the case's fixture tree."""
         with GUARD_RUNS_LOCK:
             GUARD_RUNS[0] += 1
-        return subprocess.run(["bash", str(self.guard)], env=env or self.env,
+        return subprocess.run([shell, str(self.guard)], env=env or self.env,
                               capture_output=True, text=True, check=False)
 
     def defer_batch(self, kind, *details):
@@ -483,7 +487,7 @@ class RelativeImportTests(unittest.TestCase):
                 for relative in files:
                     self.assertNotIn(f"{base / relative}:", result.stdout)
 
-    def check_rejected_exact_rows(self, base, rows, shared=None, rg_single_file=False):
+    def check_rejected_exact_rows(self, base, rows, shared=None, rg_single_file=False, shell="bash"):
         """Assert a diagnostic for each exact-path snippet at its own line.
 
         Rows give the path, snippet, and its diagnostic line (one-based).
@@ -503,7 +507,7 @@ class RelativeImportTests(unittest.TestCase):
         if rg_single_file:
             self.assertEqual(len(next_line), 1)
         with self.fixture_files(base, files):
-            result = self.run_guard()
+            result = self.run_guard(shell=shell)
             self.assertEqual(result.stderr, "", result.stderr)
             self.assertEqual(result.returncode, 1, result.stdout)
             output = set(result.stdout.splitlines())
@@ -1079,34 +1083,68 @@ class RelativeImportTests(unittest.TestCase):
                 "fn enter(rt: &OrbitRuntime) { crate::app::run::submit_probe_run(rt); }\n",
         }, rejected=False)
 
+    # Final recovery's DAG rows: one reverse or sibling import per source,
+    # diagnosed at the line it names.
+    FINAL_RECOVERY_REJECTED_ROWS = [
+        (f"{unit}.rs", source, 1) for unit, sources in (
+            ("requeue_count", ("use super::apply::Probe;\n",
+                               "use super::{mechanical::Probe};\n")),
+            ("publication", ("use super::planning::Probe;\n",
+                             "use super::requeue_count::Probe;\n")),
+            ("mechanical", ("use super::apply::recent_probe;\n",
+                            "use super::planning::unresumable_probe;\n")),
+            ("planning", ("use super::apply::recent_probe;\n",
+                          "use crate::app::task::final_recovery::{apply::Probe};\n")),
+        ) for source in sources
+    ]
+    FINAL_RECOVERY_VALID_FILES = {
+        "requeue_count.rs": "use super::FINAL_RECOVERY_REQUEUED_EVENT;\n",
+        "publication.rs": "use super::plan::Plan;\nuse super::request::Probe;\n",
+        "mechanical.rs":
+            "use super::publication::unresumable_probe;\n"
+            "use super::requeue_count::recent_probe;\n",
+        "planning.rs":
+            "use super::mechanical::plan_probe;\n"
+            "use super::publication::unresumable_probe;\n"
+            "use super::requeue_count::recent_probe;\n",
+        "apply.rs": "use super::planning::{plan, refusal};\n",
+    }
+
     def test_final_recovery_siblings_form_a_dag(self):
         # `requeue_count` and `publication` are leaves, `mechanical` reads only
         # them, `planning` calls `mechanical`, and `apply` calls `planning`.
         recovery = self.root / "crates/orbit-core/src/app/task/final_recovery"
-        self.check_rejected_exact_rows(recovery, [
-            (f"{unit}.rs", source, 1) for unit, sources in (
-                ("requeue_count", ("use super::apply::Probe;\n",
-                                   "use super::{mechanical::Probe};\n")),
-                ("publication", ("use super::planning::Probe;\n",
-                                 "use super::requeue_count::Probe;\n")),
-                ("mechanical", ("use super::apply::recent_probe;\n",
-                                "use super::planning::unresumable_probe;\n")),
-                ("planning", ("use super::apply::recent_probe;\n",
-                              "use crate::app::task::final_recovery::{apply::Probe};\n")),
-            ) for source in sources
-        ])
-        self.check_files({
-            "requeue_count.rs": "use super::FINAL_RECOVERY_REQUEUED_EVENT;\n",
-            "publication.rs": "use super::plan::Plan;\nuse super::request::Probe;\n",
-            "mechanical.rs":
-                "use super::publication::unresumable_probe;\n"
-                "use super::requeue_count::recent_probe;\n",
-            "planning.rs":
-                "use super::mechanical::plan_probe;\n"
-                "use super::publication::unresumable_probe;\n"
-                "use super::requeue_count::recent_probe;\n",
-            "apply.rs": "use super::planning::{plan, refusal};\n",
-        }, rejected=False, base=recovery)
+        self.check_rejected_exact_rows(recovery, self.FINAL_RECOVERY_REJECTED_ROWS)
+        self.check_files(self.FINAL_RECOVERY_VALID_FILES, rejected=False, base=recovery)
+
+    def test_final_recovery_siblings_form_a_dag_under_system_bash(self):
+        # [ORB-32125] macOS /bin/bash is Bash 3.2, which has no associative
+        # arrays and once exited 0 after an unbound variable in the DAG map. Run
+        # the same rows under it: each forbidden edge still exits 1 with its
+        # diagnostic, and the valid DAG exits 0 only after the guard's last check.
+        if not os.path.exists(SYSTEM_BASH):
+            self.skipTest(f"{SYSTEM_BASH} is not installed")
+        recovery = self.root / "crates/orbit-core/src/app/task/final_recovery"
+        self.check_rejected_exact_rows(recovery, self.FINAL_RECOVERY_REJECTED_ROWS,
+                                       shell=SYSTEM_BASH)
+        with self.fixture_files(recovery, self.FINAL_RECOVERY_VALID_FILES):
+            result = self.run_guard(shell=SYSTEM_BASH)
+        self.assertEqual(result.stderr, "", result.stderr)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        # The pass line prints only after the final check, so a run that stops
+        # early fails here even when it exits 0.
+        self.assertIn("dependency direction guard passed", result.stdout)
+        # A missing required scan root still fails closed under Bash 3.2.
+        task = self.root / "crates/orbit-core/src/app/task"
+        parked = self.root / "parked-task"
+        task.rename(parked)
+        try:
+            result = self.run_guard(shell=SYSTEM_BASH)
+            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("dependency scan path missing", result.stderr)
+            self.assertNotIn("dependency direction guard passed", result.stdout)
+        finally:
+            parked.rename(task)
 
     def test_moved_job_pipelines_keep_the_job_rules(self):
         # The job pipelines, pipeline actions and catalog moved to `app::run`
