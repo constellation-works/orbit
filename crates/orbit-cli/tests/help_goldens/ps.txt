@@ -1,0 +1,23 @@
+List the live Orbit processes on this machine, and mark the ones running another executable image than this one.
+
+Reads the same authorities `orbit update` locks: the one this invocation uses, the host-global one and the one of the current directory's workspace. A process is live while it holds its registration. Nothing is removed, changed or stopped.
+
+By default only the processes that stay up are listed: `mcp serve`, `mcp listen`, `dashboard` and `drain`. --all adds one-shot commands and scheduler ticks. IMAGE is `same` when a process runs this executable, `other` when it runs another one, such as before an update takes effect.
+
+Every field except the lock is what the process wrote about itself. A process that cannot write under its authority, such as a sandboxed one, is not listed. A partial list is never presented as the whole: when something could not be read, or when this command runs inside an Orbit-managed activity, where pids are not host pids, the result says it is incomplete and why (`complete` and `reasons` with --json).
+
+Usage: orbit ps [OPTIONS]
+
+Options:
+      --all
+          Also list one-shot commands and clock ticks
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Global options (see 'orbit --help' for descriptions):
+  --root <ROOT>
+  --workspace <SELECTOR>
+  --format <MODE>
+  --json
+  --header

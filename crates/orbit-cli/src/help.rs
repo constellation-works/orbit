@@ -217,6 +217,7 @@ const ROOT_OBSERVE: &[GroupedRow] = &[
         "doctor",
         "Diagnose workspace health, provider CLIs, and filesystem access",
     ),
+    ("ps", "List the live Orbit processes"),
 ];
 
 const ROOT_ANALYTICS: &[GroupedRow] = &[

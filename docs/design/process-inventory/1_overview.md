@@ -5,8 +5,8 @@ created_date: 2026-12-05
 updated_date: 2026-12-05
 last_validated: 2026-12-05
 status: Draft
-stage: designing
-next: "File the slice 1 task (participant read function and `orbit ps`); none is filed yet"
+stage: building
+next: "Slice 2: the endpoint table, with the dashboard server recording its listeners"
 feature: process-inventory
 doc_role: overview
 type: design
@@ -19,8 +19,9 @@ related_artifacts: [ORB-32340, ORB-10594, ORB-10496]
 
 # Process Inventory — Overview
 
-> **Status: proposal.** Nothing here is built, and no build task is filed. The design is
-> in [2_design.md](./2_design.md). The operator settled its six choices on 2026-12-05;
+> **Status: building.** Slice 1 is built: a public read over the participant records and
+> `orbit ps`. The endpoint table and everything after it (slices 2 to 5) is still a
+> proposal. The design is in [2_design.md](./2_design.md). The operator settled its six choices on 2026-12-05;
 > they are listed in [§4](#4-settled-choices).
 
 The process inventory is one place that answers "which Orbit processes are running on
