@@ -351,18 +351,34 @@ impl ResidentSeats<'_> {
         Ok(())
     }
 
+    /// Refuse a seated mandate outside the seat's own workspace. The seat's
+    /// name is its workspace, and only that workspace's admission boundary
+    /// and task store can judge its one live mandate.
+    pub(crate) fn ensure_seat_is_this_workspace(&self, seat: &str) -> Result<(), String> {
+        let seat = seat.trim();
+        if self.matches_current_workspace(seat).unwrap_or(false) {
+            return Ok(());
+        }
+        Err(format!(
+            "mandate `seat` `{seat}` belongs to workspace `{seat}`; open it there, not in `{}`",
+            self.0.workspace_label()
+        ))
+    }
+
     /// Check mandate artifact bytes before attaching to `task_id` on a `resident`-tagged task.
     pub(crate) fn ensure_seat_mandate_bytes_allowed(
         &self,
         task_id: &str,
         content: &[u8],
     ) -> Result<(), OrbitError> {
-        let Ok(mandate) = check_resident_mandate(self.0, content) else {
+        let Ok(mandate) = ResidentMandate::parse(content) else {
             return Ok(());
         };
         let Some(seat) = mandate.seat.as_deref() else {
             return Ok(());
         };
+        self.ensure_seat_is_this_workspace(seat)
+            .map_err(OrbitError::PolicyDenied)?;
         self.ensure_seat_available(seat, Some(task_id))
     }
 
@@ -371,13 +387,12 @@ impl ResidentSeats<'_> {
         &self,
         task_id: &str,
     ) -> Result<(), OrbitError> {
-        let Ok(Ok(mandate)) = super::resident_mandate_from_artifact(self.0, task_id) else {
+        let Ok(Some(artifact)) =
+            task::get_task_artifact(self.0, task_id, RESIDENT_MANDATE_ARTIFACT)
+        else {
             return Ok(());
         };
-        let Some(seat) = mandate.seat.as_deref() else {
-            return Ok(());
-        };
-        self.ensure_seat_available(seat, Some(task_id))
+        self.ensure_seat_mandate_bytes_allowed(task_id, &artifact.content)
     }
 
     /// Status of this workspace's configured seat (if any) at `now` in local time.

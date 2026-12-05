@@ -1211,6 +1211,59 @@ fn guarded_start_checks_the_seat_before_publishing_a_mandate() {
     assert_eq!(started.plan, "Keep the workspace delivering.");
 }
 
+/// The seat's name is its workspace: while the keeper's shift holds seat
+/// `alpha`, another owned workspace cannot open a mandate for that seat
+/// through the dashboard create or an ordinary attachment, and an unseated
+/// mandate there may still cover `alpha`.
+fn seated_mandate_is_refused_outside_its_workspace() {
+    let (temp, alpha) = keeper_shift_fixture();
+    let ResidentShiftKeeperDecision::Opened { task_id: shift, .. } = shift_tick(&alpha) else {
+        panic!("the keeper opens alpha's shift");
+    };
+    let beta = runtime_at(temp.path(), "beta");
+    let draft = json!({
+        "schema": "resident.mandate/v1",
+        "seat": "alpha",
+        "goal": "Keep the workspace delivering.",
+        "exit_criteria": ["Hand off open work."],
+        "deadline": "2030-01-02T07:30:00Z",
+        "workspaces": ["alpha"],
+        "crew": "sol",
+        "cadence": {"floor_minutes": 10, "heartbeat_minutes": 60}
+    });
+
+    let beta_core = orbit_core::composition::core_for_command(beta.clone());
+    let created = create_resident_mandate_for_test(&beta_core, draft)
+        .expect_err("another workspace cannot create the seat's mandate")
+        .to_string();
+    assert!(
+        created.contains("belongs to workspace `alpha`"),
+        "{created}"
+    );
+
+    let attached = attach_mandate(&beta, Some("alpha"), &["alpha"], "2030-01-02T07:30:00Z")
+        .expect_err("another workspace cannot attach the seat's mandate");
+    assert!(
+        attached.contains("belongs to workspace `alpha`"),
+        "{attached}"
+    );
+    for id in resident_ids(&beta) {
+        let shown = resident::show_resident_mandate(&beta, &id).unwrap();
+        assert_ne!(shown["state"], "active", "{shown}");
+    }
+
+    // An unseated mandate in `beta` may still cover `alpha`.
+    let hand_opened = attach_mandate(&beta, None, &["alpha"], "2030-01-02T07:30:00Z")
+        .expect("an unseated mandate covers another workspace");
+    let shown = resident::show_resident_mandate(&beta, &hand_opened).unwrap();
+    assert_eq!(shown["state"], "active", "{shown}");
+
+    // Alpha's own seat still refuses a second live mandate.
+    let second = attach_mandate(&alpha, Some("alpha"), &["alpha"], "2030-01-03T07:30:00Z")
+        .expect_err("alpha's live shift keeps its seat");
+    assert!(second.contains(&shift), "{second}");
+}
+
 crate::scenario_table!(
     resident_seat,
     one_mandate_per_seat_and_hand_opened_mandate_unchanged,
@@ -1221,4 +1274,5 @@ crate::scenario_table!(
     seat_pause_and_resume_keep_the_live_mandate_consistent,
     resident_handoff_does_not_invert_with_the_keeper_scan,
     guarded_start_checks_the_seat_before_publishing_a_mandate,
+    seated_mandate_is_refused_outside_its_workspace,
 );
