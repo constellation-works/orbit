@@ -9,6 +9,7 @@ const GRANTABLE_MUTATION: ToolGrantClassification = ToolGrantClassification {
     grantability: ToolGrantability::Grantable,
     effect: GrantedToolEffect::Mutating,
 };
+
 const OPERATOR_MUTATION: ToolGrantClassification = ToolGrantClassification {
     grantability: ToolGrantability::AlwaysOperatorOnly,
     effect: GrantedToolEffect::Mutating,

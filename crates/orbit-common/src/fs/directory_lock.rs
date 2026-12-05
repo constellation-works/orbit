@@ -13,6 +13,7 @@ use std::time::{Duration, Instant, SystemTime};
 use super::io::{create_private_dir, create_private_dir_all, open_read_only_no_follow};
 
 static DIRECTORY_LOCK_WAIT_OBSERVER: Mutex<Option<DirectoryLockWaitObserver>> = Mutex::new(None);
+
 static DIRECTORY_LOCK_WAIT_ARMED: AtomicBool = AtomicBool::new(false);
 
 /// Timing policy for a proper-lockfile-compatible directory lock.

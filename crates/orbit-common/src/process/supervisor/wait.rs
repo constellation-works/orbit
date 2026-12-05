@@ -16,6 +16,7 @@ use super::{Outcome, ProcessStopCause, Stdin, Stream, Supervision, Termination};
 use crate::OrbitError;
 
 const WAIT_POLL_INTERVAL: Duration = Duration::from_millis(100);
+
 /// How long supervision trusts an extendable deadline's last answer.
 const DEADLINE_REFRESH_INTERVAL: Duration = Duration::from_millis(100);
 
@@ -27,7 +28,9 @@ thread_local! {
 }
 
 type StdinResultReceiver = Receiver<std::io::Result<()>>;
+
 type StdinWorker = (Option<StdinResultReceiver>, Option<JoinHandle<()>>);
+
 type OutputWorker = Option<JoinHandle<std::io::Result<Vec<u8>>>>;
 
 /// A child under supervision, owned from the first setup operation until it

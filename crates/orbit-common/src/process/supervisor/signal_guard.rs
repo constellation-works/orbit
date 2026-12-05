@@ -12,10 +12,12 @@ use crate::OrbitError;
 const MAX_LIVE_PROCESS_GROUPS: usize = 256;
 
 static HANDLER_INSTALL: OnceLock<Mutex<HandlerInstall>> = OnceLock::new();
+
 /// Signal to re-raise after the last waiter restores the previous disposition.
 /// Shared by every waiter, including those starting during termination.
 /// Written only from the async-signal-safe handler; swapped to `0` on last drop.
 static PENDING_FORWARD: AtomicI32 = AtomicI32::new(0);
+
 static LIVE_PGIDS: [AtomicU32; MAX_LIVE_PROCESS_GROUPS] =
     [const { AtomicU32::new(0) }; MAX_LIVE_PROCESS_GROUPS];
 
