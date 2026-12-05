@@ -47,7 +47,35 @@ failed_items=()
 # Branches checked out in the trees that are kept; git refuses to delete them.
 kept_branches=()
 
-while IFS=$'\t' read -r wt_path branch; do
+# Parse the captured listing by line prefix, not by a field separator: a checkout
+# path may contain a literal tab. A record is a `worktree` line, an optional
+# `branch` line and a blank line. Command substitution stripped the final blank
+# line, so the here-string adds one to flush the last record.
+wt_paths=()
+wt_branches=()
+rec_path=""
+rec_branch=""
+while IFS= read -r line; do
+    case "$line" in
+        "worktree "*) rec_path=${line#worktree } ;;
+        "branch "*)
+            rec_branch=${line#branch }
+            rec_branch=${rec_branch#refs/heads/}
+            ;;
+        "")
+            if [[ -n "$rec_path" ]]; then
+                wt_paths+=("$rec_path")
+                wt_branches+=("$rec_branch")
+            fi
+            rec_path=""
+            rec_branch=""
+            ;;
+    esac
+done <<< "$worktree_inventory"$'\n\n'
+
+for ((i = 0; i < ${#wt_paths[@]}; i++)); do
+    wt_path=${wt_paths[i]}
+    branch=${wt_branches[i]}
     # Skip the invoking tree and the primary worktree, and keep their branches
     resolved_path=$(cd "$wt_path" 2>/dev/null && pwd -P || printf '%s' "$wt_path")
     if [[ "$resolved_path" == "$invoking_path" || "$resolved_path" == "$primary_path" ]]; then
@@ -81,12 +109,7 @@ while IFS=$'\t' read -r wt_path branch; do
         failed_items+=("worktree: $wt_path")
         failures=$((failures + 1))
     fi
-done < <(printf '%s\n' "$worktree_inventory" | awk '
-    /^worktree / { path = substr($0, 10) }
-    /^branch / { branch = substr($0, 8); sub(/^refs\/heads\//, "", branch) }
-    /^$/ { print path "\t" branch; path = ""; branch = "" }
-    END { if (path != "") print path "\t" branch }
-')
+done
 
 echo "Removing branches..."
 while read -r branch; do
