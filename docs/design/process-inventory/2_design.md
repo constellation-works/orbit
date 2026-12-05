@@ -157,7 +157,7 @@ CREATE TABLE process_endpoints (
     bind_seq        INTEGER NOT NULL, -- host-wide claim sequence, drawn before the bind (§4)
     run_id          TEXT,            -- the run a broker socket serves
     holder_pid      INTEGER,         -- set only when a child process holds the listener
-    holder_pidns    TEXT,            -- PID namespace inode the spawner stood in; NULL when unreadable
+    holder_pidns    TEXT,            -- holder namespace; NULL if unreadable or changed by a wrapper
     holder_start    TEXT,            -- that child's identity token; NULL when none was readable
     bound_at        TEXT NOT NULL,
     PRIMARY KEY (kind, address)
@@ -188,16 +188,16 @@ CREATE TABLE process_endpoint_seq (  -- one row; never reset, never deleted
   `run_id` and at the process serving it with `registration`. The run worker is not
   copied into a process table, and the broker gets no pid of its own.
 - **`holder_pid` is for listeners a child holds.** An `ssh` tunnel child is not an Orbit
-  participant and can outlive its spawner. Its pid is recorded with `holder_pidns`, the
-  PID namespace the spawner stood in when it started the child, read from the spawner's
-  own `/proc/self/ns/pid`. A child the spawner starts directly shares that namespace,
-  because fork and exec keep it. A child started through a wrapper that makes its own PID
-  namespace, or by a spawner that cannot read its namespace, records `holder_pidns` NULL.
+  participant and can outlive its spawner. For a direct `ssh` child, record its pid with
+  `holder_pidns`, the PID namespace the spawner stood in when it started the child, read
+  from the spawner's own `/proc/self/ns/pid`. The child shares that namespace because
+  fork and exec keep it. If a wrapper changes the child's PID namespace before starting
+  `ssh`, or the spawner cannot read its own namespace, record `holder_pidns` as NULL.
   The token goes in `holder_start` as STD-03 §R14 requires. When no token can be read at
-  spawn, `holder_start` stays NULL, and the holder is judged by §6 without a token.
-  A Linux procfs-derived token is recorded only after verifying that the procfs PID
-  view used to read it matches the spawner's namespace as specified in §6; the
-  existing token probe alone does not establish that view.
+  spawn, `holder_start` stays NULL, and the holder is judged by §6 without a token. A
+  Linux procfs-derived token is recorded only after verifying that the procfs PID
+  view used to read it matches the spawner's namespace as specified in §6; the existing
+  token probe alone does not establish that view.
 - **One visible row per address.** `(kind, address)` holds the latest claim. The
   separate fence retains the highest published sequence and its bind identity even
   after that row is retired or reaped. Readers never display fence rows. Fence rows
@@ -364,7 +364,7 @@ machine. Neither is a recorded need.
 | Dashboard HTTP, private forwarding socket (lease intake socket only if re-enabled) | the `dashboard` participant | — |
 | MCP over TCP | the `mcp listen` participant | — |
 | Plugin broker socket | the participant whose threads serve it | `run_id` |
-| Tunnel to a registered host | the `dashboard` participant, or the `orbit web connect` command | `holder_pid`, `holder_start` of the `ssh` child |
+| Tunnel to a registered host | the `dashboard` participant, or the `orbit web connect` command | `holder_pid`, `holder_pidns`, `holder_start` of the `ssh` child |
 
 - **Per-connection listeners are left out.** The client side of a private forward lives
   for one forwarded connection in a private directory. Recording it would add a write
@@ -383,7 +383,8 @@ an observation. The read surfaces keep the two apart, in text and in JSON.
 |---|---|---|
 | Participant | pid, role, image start, digest | `live`: the record's lock is held |
 | Endpoint | address, purpose, owner, run | owner `live`, `gone`, or `unreadable` when the authority root or a registry lookup cannot be read completely |
-| Child holder, `job_runs` owner | pid, identity token | `matched`, `unresolved`, `inconclusive` or `gone` |
+| Child holder | pid, separate holder namespace (`holder_pidns`), identity token (`holder_start`) | `matched`, `unresolved`, `inconclusive` or `gone` |
+| `job_runs` owner | pid, identity token (its `pidns=` field carries the namespace claim) | `matched`, `unresolved`, `inconclusive` or `gone` |
 
 **Namespace scope comes first.** A recorded holder's PID names a process only in the PID
 namespace the holder was started in. The reader settles the scope before it reads any
