@@ -31,7 +31,9 @@ use tempfile::TempDir;
 use crate::git_repo;
 
 const CHILD_TIMEOUT: Duration = Duration::from_secs(120);
+
 const CHANNEL: &str = "approvals";
+
 const SENDER: &str = "alex@example.com";
 
 /// Runs the callback its tool name selects and leaves the nested `orbit`'s

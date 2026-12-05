@@ -24,6 +24,7 @@ use crate::routine_runs::RoutineRuns;
 
 /// Registered names of the two fixture workspaces.
 const SELECTED: &str = "sweep-selected";
+
 const OTHER: &str = "sweep-other";
 
 /// The seeded routine each fixture workspace enables. Seeding renders one

@@ -306,6 +306,7 @@ fn tool_list_json_all_includes_inactive_tools_with_status() {
             && param["required"] == false
     }));
 }
+
 /// Regression (ORB-21414): array parameters of structured entries advertise
 /// object items, not a bare array an agent can fill with strings.
 #[test]
