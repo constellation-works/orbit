@@ -6,7 +6,15 @@ use orbit_common::OrbitError;
 use serde_json::Value;
 
 use super::envelope::plugin_error;
-use super::mcp::McpExpectedTool;
+
+/// One manifest tool as the server must advertise it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct McpExpectedTool {
+    pub verb: String,
+    /// The manifest's resolved `input_schema`, when it declared one. A tool
+    /// without one accepts whatever the server advertises.
+    pub input_schema: Option<Value>,
+}
 
 /// The first disagreement between the manifest and the server, naming the
 /// tool: a manifest tool the server lacks, a server tool the manifest never

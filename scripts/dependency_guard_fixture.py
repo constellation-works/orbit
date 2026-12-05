@@ -211,6 +211,7 @@ def create_tools_paths(root: Path) -> None:
     src = root / "crates/orbit-tools/src"
     for relative in TOOLS_DIRECTORIES:
         (src / relative).mkdir(parents=True, exist_ok=True)
+    _touch(src / "plugin/mcp_result.rs")
 
 
 def create_mcp_paths(root: Path) -> None:

@@ -37,21 +37,12 @@ use super::backend::PluginBackendSpec;
 use super::callback::PluginCallbackSession;
 use super::envelope::{CallSecrets, apply_secret_updates, call_context};
 use super::line_queue::{LineReceiver, MAX_LINE_BYTES, line_queue};
-use super::mcp_result::{manifest_mismatch, tool_result};
+use super::mcp_result::{McpExpectedTool, manifest_mismatch, tool_result};
 use crate::ToolContext;
 
 /// The MCP revision Orbit's own server speaks, and the one a plugin server
 /// must accept.
 const PROTOCOL_VERSION: &str = "2025-06-18";
-
-/// One manifest tool as the server must advertise it.
-#[derive(Debug, Clone, PartialEq)]
-pub struct McpExpectedTool {
-    pub verb: String,
-    /// The manifest's resolved `input_schema`, when it declared one. A tool
-    /// without one accepts whatever the server advertises.
-    pub input_schema: Option<Value>,
-}
 
 pub struct McpBackend {
     spec: Arc<PluginBackendSpec>,

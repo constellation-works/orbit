@@ -18,7 +18,9 @@ Tool registry and built-in fs/exec/Orbit tool definitions; plugin loading (`plug
 themselves. `registry` derives the canonical MCP definitions and caches one
 catalog of declared routes for `builtin_mcp_rules` and tool names for
 `PluginValidationPolicy::host_default`. The dependency guard prevents
-`mcp` and `plugin` from referencing `registry` or `ToolRegistry`.
+`mcp` and `plugin` from referencing `registry` or `ToolRegistry`. Inside
+`plugin`, `mcp_result` never names `mcp`; the item both need, `McpExpectedTool`,
+lives in `mcp_result`.
 
 Shared mechanisms live in crate-root leaf modules:
 
