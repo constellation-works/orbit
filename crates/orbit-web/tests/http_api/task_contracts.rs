@@ -152,7 +152,10 @@ fn assert_refused(response: Response, fragment: &str) {
 
 fn assert_headers(response: &Response, expected: &[(&str, &str)], label: &str) {
     for (name, value) in expected {
-        let actual = response.headers().get(*name).map(|v| v.to_str().unwrap());
+        let actual = response
+            .headers()
+            .get(*name)
+            .map(|header_value| header_value.to_str().unwrap());
         assert_eq!(actual, Some(*value), "{label}: {name}");
     }
 }
@@ -554,7 +557,7 @@ fn find_artifact_blob(root: &Path, task_id: &str, logical_path: &str) -> Option<
             continue;
         };
         manifest.validate().ok()?;
-        if let Some(artifact) = manifest.files.iter().find(|a| a.path == logical_path) {
+        if let Some(artifact) = manifest.files.iter().find(|file| file.path == logical_path) {
             return Some(artifact_dir.join(&artifact.blob));
         }
     }
@@ -1455,7 +1458,12 @@ fn delivery_attention_flags_failed_review_and_omits_healthy() {
             // The retained ledger is unchanged: admission and push remain,
             // with their original attempt and budget.
             let history = task::get_task_history(runtime, &recovered.id).expect("history");
-            let events = |name: &str| history.iter().filter(|e| e.event == name).count();
+            let events = |name: &str| {
+                history
+                    .iter()
+                    .filter(|history_entry| history_entry.event == name)
+                    .count()
+            };
             assert_eq!(events("pr_auto_fix_admitted"), 1, "{history:?}");
             assert_eq!(events("pr_auto_fix_pushed"), 1, "{history:?}");
             let admitted = history
