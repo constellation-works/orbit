@@ -372,7 +372,7 @@ impl GhTaskPrForge {
     pub fn new(env: &orbit_common::Env) -> Self {
         Self {
             env: env.clone(),
-            review_deliveries: Default::default(),
+            review_deliveries: review_delivery::ReviewDeliveryCache::shared(),
         }
     }
 }

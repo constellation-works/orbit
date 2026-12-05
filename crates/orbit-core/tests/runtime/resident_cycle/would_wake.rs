@@ -18,6 +18,37 @@ use std::sync::Arc;
 
 use super::*;
 
+struct FreshWorkspaces {
+    targets: Vec<FederatedWorkspaceTarget>,
+    global: PathBuf,
+}
+
+impl WorkspaceCatalog for FreshWorkspaces {
+    fn resolve_scope(
+        &self,
+        scope: &WorkspaceScope,
+    ) -> Result<Vec<FederatedWorkspaceTarget>, OrbitError> {
+        Ok(self
+            .targets
+            .iter()
+            .filter(|target| match scope {
+                WorkspaceScope::Selectors(selectors) => selectors
+                    .iter()
+                    .any(|s| s == &target.workspace_id || s == &target.name),
+                _ => true,
+            })
+            .cloned()
+            .collect())
+    }
+
+    fn open(
+        &self,
+        target: &FederatedWorkspaceTarget,
+    ) -> Result<orbit_runtime::RuntimeKernel, OrbitError> {
+        Ok(OrbitRuntime::from_roots(&self.global, &target.repo_root.join(".orbit"))?.into_kernel())
+    }
+}
+
 struct TwoWorkspaces {
     targets: Vec<FederatedWorkspaceTarget>,
     runtimes: Vec<OrbitRuntime>,
@@ -770,9 +801,70 @@ fn would_wake_reads_cached_review_delivery_without_calls() {
         now + Duration::minutes(20),
     )
     .unwrap();
+    let shown = resident::show_resident_mandate(&fx.runtime, &mandate).unwrap();
+    assert_eq!(shown["would_wake"]["count"], 1, "{shown}");
+    assert_eq!(
+        shown["would_wake"]["recent"][0]["items"][0]["refs"]["pr_number"], "42",
+        "{shown}"
+    );
     let cached_calls = std::fs::read_to_string(&calls).unwrap();
     assert!(
         cached_calls.is_empty(),
         "due check must read only cached review delivery and make no provider call: {cached_calls}"
     );
+
+    let other_repo = fx._root.path().join("other-repo");
+    std::fs::create_dir_all(other_repo.join(".orbit")).unwrap();
+    std::fs::write(other_repo.join(".orbit/config.toml"), CONFIG).unwrap();
+    git(&other_repo, &["init"]);
+    git(
+        &other_repo,
+        &["remote", "add", "origin", "git@github.com:acme/orbit.git"],
+    );
+    let other = OrbitRuntime::from_roots(&fx.global, &other_repo.join(".orbit")).unwrap();
+    let other_id = other.workspace_id().unwrap();
+    task::add_task(
+        &other,
+        TaskAddParams {
+            title: "Other stalled review".into(),
+            description: "Review delivery in another workspace".into(),
+            acceptance_criteria: vec!["Delivery progresses".into()],
+            status: Some(TaskStatus::Review),
+            external_refs: vec![orbit_types::task::ExternalRef::github_pr("43").unwrap()],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let catalog = Arc::new(FreshWorkspaces {
+        targets: vec![FederatedWorkspaceTarget {
+            workspace_id: other_id.clone(),
+            name: "other".into(),
+            repo_root: other_repo,
+        }],
+        global: fx.global.clone(),
+    });
+    let scoped = fx.runtime.clone().with_workspace_catalog(catalog.clone());
+    let populated_other = call(
+        &scoped,
+        "orbit.attention",
+        json!({"kind": "review_delivery_stalled", "workspace": ["other"]}),
+        McpCapability::Operator,
+    )
+    .unwrap();
+    assert_eq!(
+        populated_other["items"].as_array().unwrap().len(),
+        1,
+        "{populated_other}"
+    );
+    std::fs::write(&calls, "").unwrap();
+    let separate = fx.automation_runtime().with_workspace_catalog(catalog);
+    let cached_other = orbit_core::app::attention::ResidentDueAttention(&separate)
+        .query(
+            json!({"kind": ["review_delivery_stalled"]}),
+            &BTreeSet::from([other_id]),
+        )
+        .unwrap();
+    assert_eq!(cached_other.len(), 1, "{cached_other:?}");
+    assert_eq!(cached_other[0].refs["pr_number"], "43");
+    assert!(std::fs::read_to_string(&calls).unwrap().is_empty());
 }

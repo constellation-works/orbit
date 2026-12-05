@@ -604,6 +604,7 @@
       "test_function_paths": [
         "base/tests/role.rs::resolves_each_process_role_and_its_accessor_answers",
         "host/forge/tests/pr_forge.rs::held_forge_read_is_refused_typed_and_runs_nothing",
+        "host/forge/tests/pr_forge.rs::live_read_preserves_another_stale_observation",
         "host/forge/tests/pr_forge_rerun.rs::rerun_refuses_after_bounded_wait_and_names_running_workflow",
         "host/forge/tests/pr_forge_rerun.rs::rerun_still_refuses_without_failed_or_running_workflows_on_head",
         "host/forge/tests/pr_forge_rerun.rs::rerun_waits_for_running_workflow_before_requesting_failed_jobs",
