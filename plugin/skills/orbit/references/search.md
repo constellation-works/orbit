@@ -97,10 +97,11 @@ question and recommend the same option. Raise the question all the same: an
 earlier answer is evidence, not a rule, and never answers a request. Read it in
 full with `orbit.decision` action `show`.
 
-`workspaces` or `all_workspaces` can widen search when advertised and authorized.
-Managed runs may only search their own workspace. Federated hits identify their
-workspace; follow up through the owning workspace. Per-workspace results are
-interleaved by rank.
+Inside an Orbit-managed run, `workspaces` and `all_workspaces` are refused: drop
+them and search the run's own workspace index. Outside a run, `workspaces` or
+`all_workspaces` can widen search when advertised and authorized. Federated hits
+identify their workspace; follow up through the owning workspace. Per-workspace
+results are interleaved by rank.
 
 For imports or restored task bundles, an operator can rebuild the index:
 

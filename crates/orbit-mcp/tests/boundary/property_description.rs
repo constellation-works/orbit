@@ -164,6 +164,16 @@ async fn descriptions_cover_brackets_and_enum_lists() {
                     tool.name
                 );
             }
+            if tool.name.as_ref() == "orbit_search"
+                && (field == "workspaces" || field == "all_workspaces")
+            {
+                assert!(
+                    description.contains("managed runs")
+                        && description != "See `orbit tool show` for details.",
+                    "{}.{field}: {description}",
+                    tool.name
+                );
+            }
         }
     }
 }

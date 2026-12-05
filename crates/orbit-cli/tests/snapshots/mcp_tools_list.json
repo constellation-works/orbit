@@ -284,11 +284,11 @@
           "items": {
             "type": "string"
           },
-          "description": "Extra workspace selectors to search."
+          "description": "Extra workspaces; refused in managed runs."
         },
         "all_workspaces": {
           "type": "boolean",
-          "description": "Search all active workspaces (not managed)."
+          "description": "Search all workspaces; refused in managed runs."
         },
         "workspace": {
           "type": "string",

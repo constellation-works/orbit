@@ -211,7 +211,7 @@ pub(super) fn ensure_federated_scope_supported(
 pub(super) fn ensure_federated_scope_permitted(in_managed_run: bool) -> Result<(), OrbitError> {
     if in_managed_run {
         return Err(OrbitError::InvalidInput(
-            "multi-workspace search is not available inside an Orbit-managed run; a run may only read its own workspace index"
+            "multi-workspace search is not available inside an Orbit-managed run: drop `workspaces` and `all_workspaces` and search only this run's own workspace index"
                 .to_string(),
         ));
     }
