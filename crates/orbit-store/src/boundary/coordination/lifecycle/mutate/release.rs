@@ -30,7 +30,9 @@ enum ReleaseBlock {
     PlacementConflict(String),
     /// [ORB-32026] The task's automatic-readmission episode after upgrade
     /// refusals is spent; the note names its attempts and the next action.
-    UpgradeReadmissionExhausted(String),
+    /// `budget_cutoff` is set when this same release also spends the claim
+    /// release budget [ORB-32108], so that window starts after it.
+    UpgradeReadmissionExhausted { note: String, budget_cutoff: bool },
 }
 
 /// What the owner's readmission breaker decides for an upgrade release.
@@ -102,7 +104,21 @@ impl TaskCommitBoundary {
             (_, Some(reason), _) => Some(ReleaseBlock::PlacementConflict(reason)),
             (Some(_), None, _) => None,
             (None, None, Some(UpgradeRelease::Exhausted(note))) => {
-                Some(ReleaseBlock::UpgradeReadmissionExhausted(note.clone()))
+                // [ORB-32108] Three ordinary upgrade releases meet both limits
+                // on this settlement. The episode still blocks the task once,
+                // with its candidate kept. A class hold is stricter and
+                // applies instead. The budget cutoff, when this release is
+                // also the one that spends it, is recorded once on the
+                // release so those spends do not fill the next window.
+                let prior = self.release_block(&decision.claim, failure.as_ref(), released_at)?;
+                if matches!(prior, Some(ReleaseBlock::Class)) {
+                    Some(ReleaseBlock::Class)
+                } else {
+                    Some(ReleaseBlock::UpgradeReadmissionExhausted {
+                        note: note.clone(),
+                        budget_cutoff: matches!(prior, Some(ReleaseBlock::BudgetExhausted(_))),
+                    })
+                }
             }
             (None, None, _) => {
                 self.release_block(&decision.claim, failure.as_ref(), released_at)?
@@ -210,7 +226,14 @@ impl TaskCommitBoundary {
             class: failure.class,
             reason: failure.reason.clone(),
             released_at: released_at.to_rfc3339(),
-            budget_exhausted: matches!(block, Some(ReleaseBlock::BudgetExhausted(_))),
+            budget_exhausted: matches!(
+                block,
+                Some(ReleaseBlock::BudgetExhausted(_))
+                    | Some(ReleaseBlock::UpgradeReadmissionExhausted {
+                        budget_cutoff: true,
+                        ..
+                    })
+            ),
             forge_unavailable: value.forge_hold.is_some(),
             provider_limit: failure.provider_limit,
             owner_busy: failure.owner_busy,
@@ -299,7 +322,7 @@ fn hold_blocked_release(
     } = decision;
     let (exhausted, comment, placement_note) = match block {
         ReleaseBlock::BudgetExhausted(comment) => (true, Some(comment), None),
-        ReleaseBlock::UpgradeReadmissionExhausted(note) => {
+        ReleaseBlock::UpgradeReadmissionExhausted { note, .. } => {
             *evidence = ClaimEvidence {
                 comment: Some(note.clone()),
                 ..ClaimEvidence::default()
