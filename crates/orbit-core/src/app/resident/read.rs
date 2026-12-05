@@ -22,7 +22,9 @@ use crate::app::task;
 use crate::app::task::decision_request_json;
 
 /// Judge mandate bytes the way every mandate read does: the
-/// `resident.mandate/v1` field rules and a configured crew. The error is
+/// `resident.mandate/v1` field rules, a configured crew, and for a seated
+/// mandate, that `rt` is the seat's own workspace (the seat's name is its
+/// workspace, so its one-live-mandate rule is judged there). The error is
 /// the message `orbit resident show` reports as `mandate_error`, so a
 /// form that checks a draft here refuses it with the server's words.
 pub fn check_resident_mandate(rt: &OrbitRuntime, bytes: &[u8]) -> Result<ResidentMandate, String> {
@@ -37,6 +39,9 @@ pub fn check_resident_mandate(rt: &OrbitRuntime, bytes: &[u8]) -> Result<Residen
             "mandate crew `{}` is not a configured crew",
             mandate.crew
         ));
+    }
+    if let Some(seat) = mandate.seat.as_deref() {
+        super::seat::ResidentSeats(rt).ensure_seat_is_this_workspace(seat)?;
     }
     Ok(mandate)
 }

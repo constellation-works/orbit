@@ -37,7 +37,7 @@ default_rights = ["dispatch", "promote", "merge", "refresh", "recover", "promote
 - **The seat's name is its workspace.** It is the seat's identity in every record.
 - **Why a table and not `crew@workspace` strings.** `@` already joins a crew to its effort in every crew reference (`opus@high`), so `opus@orbit` would read as an effort. Keying by workspace also makes two seats on one workspace impossible to write.
 - **One workspace per seat.** A mandate can cover several workspaces, and a seat does not. Nothing in the plan needs it, and a hand-opened mandate still can.
-- **One live mandate per seat.** A second is refused.
+- **One live mandate per seat.** A second is refused. A seated mandate opens only in its seat's workspace; anywhere else it is refused, and reads report it invalid.
 - **A seat is not a mandate.** Rights, the action ledger, checkpoints and the wake baseline stay on the mandate, as today. The seat adds one field to the mandate artifact, `seat`, and a keeper-opened mandate carries it. Its goal is fixed: keep the workspace delivering, and hand off what is open.
 - **A hand-opened mandate is unchanged.** A mandate with no `seat` behaves exactly as it does now, and may run beside the seats.
 - **Cadence is not per seat.** Every seat takes the defaults of §7. A seat that needs its own is a reason to add a longer form later, not now.
