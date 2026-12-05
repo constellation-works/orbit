@@ -63,13 +63,13 @@ Only the lists and their classification are built. The table maps each concern t
 |---|---|---|
 | The three layers and the configuration | [2_design.md §1 and §2](./2_design.md#1-three-layers) | [ORB-32072] |
 | Classifying a call | [2_design.md §3](./2_design.md#3-classifying-a-call) | [ORB-32072] |
-| Holds, requests and their lifecycle | [2_design.md §4](./2_design.md#4-holds-and-requests) | — |
-| The reader and the quorum panel | [2_design.md §5 and §6](./2_design.md#5-the-reader) | — |
-| Decisions and tags | [2_design.md §7](./2_design.md#7-decisions-and-tags) | — |
-| The leader lease, dispute and election | [2_design.md §8 and §9](./2_design.md#8-the-leader-lease) | — |
-| Blind seats | [2_design.md §10](./2_design.md#10-blind-seats) | — |
+| Holds, requests and their lifecycle | [2_design.md §4](./2_design.md#4-holds-and-requests) | [ORB-32073] |
+| The reader and the quorum panel | [2_design.md §5 and §6](./2_design.md#5-the-reader) | [ORB-32078], [ORB-32079] |
+| Decisions and tags | [2_design.md §7](./2_design.md#7-decisions-and-tags) | [ORB-32079] |
+| The leader lease, dispute and election | [2_design.md §8 and §9](./2_design.md#8-the-leader-lease) | [ORB-32078], [ORB-32080] |
+| Blind seats | [2_design.md §10](./2_design.md#10-blind-seats) | [ORB-32077] |
 | The floor, and what the operator reads | [2_design.md §11](./2_design.md#11-the-floor-and-the-operators-view) | [ORB-32072], the floor only |
-| New rights for residents | [2_design.md §12](./2_design.md#12-reach-four-new-rights) | — |
+| New rights for residents | [2_design.md §12](./2_design.md#12-reach-four-new-rights) | [ORB-32074], [ORB-32075], [ORB-32076] |
 | Recorded decisions this changes | [2_design.md §13](./2_design.md#13-recorded-decisions-this-changes) | — |
 | The evidence for hiding models | [3_vision.md §2](./3_vision.md#2-prior-work) | — |
 

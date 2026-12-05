@@ -274,14 +274,14 @@ The subject, the guard, the store, the wake, the queue and the log are all Orbit
 
 | # | Slice | Shows |
 |---|---|---|
-| 1 | **Classify and log.** Default labels in the catalogue, `[consensus]`, `orbit consensus show` and `explain`. Every resident write is logged with its list. Nothing is held | How many calls a day each list would hold |
-| 2 | **Hold, to the operator.** Held calls become requests in the operator's queue. The record, bindings, run-once, `in_doubt` | The lifecycle, with the reader the operator trusts |
-| 3 | **Rights.** `jobs`, `auto_task`, `config`, one slice each | Residents reach the delegated acts |
-| 4 | **Blind seats.** Seat names on consensus surfaces, redaction by caller, the text check | No model name in anything a reader sees |
-| 5 | **Leader, in shadow.** The lease, terms, the addressed wake, `checked` | Agreement between leader and operator, split by `same_family` |
-| 6 | **Live.** `shadow = false` for the leader list | Requests that no longer reach the operator |
-| 7 | **Quorum,** shadow then live. The panel, sealed ballots, decision tags | Agreement on the decisions the operator would have made |
-| 8 | **Dispute and election** | Whether either is ever used |
+| 1 | **Classify and log** ([ORB-32072], built). Default labels in the catalogue, `[consensus]`, `orbit consensus show` and `explain`. Every resident write is logged with its list. Nothing is held | How many calls a day each list would hold |
+| 2 | **Hold, to the operator** ([ORB-32073]). Held calls become requests in the operator's queue. The record, bindings, run-once, `in_doubt` | The lifecycle, with the reader the operator trusts |
+| 3 | **Rights.** `jobs` ([ORB-32074]), `auto_task` ([ORB-32075]), `config` ([ORB-32076]) | Residents reach the delegated acts |
+| 4 | **Blind seats** ([ORB-32077]). Seat names on consensus surfaces, redaction by caller, the text check | No model name in anything a reader sees |
+| 5 | **Leader, in shadow** ([ORB-32078]). The lease, terms, the addressed wake, `checked` | Agreement between leader and operator, split by `same_family` |
+| 6 | **Live** ([ORB-32078]). `shadow = false` for the leader list | Requests that no longer reach the operator |
+| 7 | **Quorum,** shadow then live ([ORB-32079]). The panel, sealed ballots, decision tags | Agreement on the decisions the operator would have made |
+| 8 | **Dispute and election** ([ORB-32080]) | Whether either is ever used |
 
 | Result | Check |
 |---|---|
@@ -319,5 +319,13 @@ The subject, the guard, the store, the wake, the queue and the log are all Orbit
 
 - [ORB-32037] — wrote this design
 - [ORB-32072] — built slice 1: the lists, `orbit consensus show` and `explain`, and the logged classification
+- [ORB-32073] — builds held requests
+- [ORB-32074] — builds the jobs right
+- [ORB-32075] — builds the auto-task right
+- [ORB-32076] — builds the config right
+- [ORB-32077] — builds blind seats
+- [ORB-32078] — builds the leader and reader
+- [ORB-32079] — builds quorum and decision tags
+- [ORB-32080] — builds dispute and election
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
