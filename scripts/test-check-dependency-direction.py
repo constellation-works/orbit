@@ -2,7 +2,9 @@
 """Regress relative use-tree escapes through the public dependency guard."""
 
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stderr
+import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -14,6 +16,7 @@ import threading
 import time
 import unittest
 import zlib
+from unittest import mock
 
 import app_order
 import dependency_guard_batches as batches
@@ -403,7 +406,9 @@ class RelativeImportTests(unittest.TestCase):
         behind an earlier detector's hit is reported in a later wave, without
         the row that hid it. A row left over when a wave reports nothing new fails.
         """
-        deferred = DEFERRED or {"accepted": [], "rejected": []}
+        if DEFERRED is None:
+            self.fail("deferred batch collector requires the default concurrent runner")
+        deferred = DEFERRED
         for files, members in batches.pack_accepted(deferred["accepted"]):
             problems = self.accepted_problems(files)
             if not problems:
@@ -1104,6 +1109,8 @@ class RelativeImportTests(unittest.TestCase):
         # the same rows under it: each forbidden edge still exits 1 with its
         # diagnostic, and the valid DAG exits 0 only after the guard's last check.
         if not os.path.exists(SYSTEM_BASH):
+            if sys.platform == "darwin":
+                self.fail(f"required system Bash {SYSTEM_BASH} is not installed")
             self.skipTest(f"{SYSTEM_BASH} is not installed")
         recovery = self.root / "crates/orbit-core/src/app/task/final_recovery"
         self.check_rejected_exact_rows(recovery, self.FINAL_RECOVERY_REJECTED_ROWS,
@@ -1369,6 +1376,9 @@ class RelativeImportTests(unittest.TestCase):
         ]
         cases = (
             ("#[cfg(all(test, unix))]\n", True, 2),
+            ("#[cfg(all(test,))]\n", True, 2),
+            ("#[cfg(all(test, unix,))]\n", True, 2),
+            ("#[cfg(any(test, unix,))]\n", False, 2),
             ("#[cfg(any(test, unix))]\n", False, 2),
             ("", False, 1),
         )
@@ -2554,6 +2564,44 @@ class RelativeImportTests(unittest.TestCase):
                 missing.write_text("")
 
 
+class RunnerReportingTests(unittest.TestCase):
+    def test_collector_alone_refuses_to_pass_without_batches(self):
+        case = RelativeImportTests("test_deferred_batches_report_as_expected")
+        result = unittest.TestResult()
+        case(result)
+        self.assertEqual(len(result.failures), 1)
+        self.assertIn("requires the default concurrent runner", result.failures[0][1])
+
+    def test_concurrent_runner_discloses_skip_and_reason(self):
+        class SkippedCase(unittest.TestCase):
+            def test_missing_bash(self):
+                self.skipTest("/bin/bash is not installed")
+
+        output = io.StringIO()
+        with mock.patch.object(unittest.defaultTestLoader, "loadTestsFromTestCase",
+                               side_effect=[[SkippedCase("test_missing_bash")], []]), redirect_stderr(output):
+            self.assertEqual(run_cases_concurrently(), 0)
+        self.assertIn("SKIP:", output.getvalue())
+        self.assertIn("/bin/bash is not installed", output.getvalue())
+        self.assertIn("skipped=1", output.getvalue())
+
+    def test_architecture_ratchet_uses_same_cfg_rules(self):
+        spec = importlib.util.spec_from_file_location(
+            "architecture_ratchet", SCRIPTS / "check-architecture-ratchet.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        with tempfile.TemporaryDirectory(dir=SCRIPTS.parent / ".orbit/tmp") as temp:
+            root = Path(temp)
+            path = root / "crates/example/src/lib.rs"
+            path.parent.mkdir(parents=True)
+            for condition, visible in (("all(test,)", False), ("all(test)", False),
+                                       ("any(test, unix,)", True), ("any(test, unix)", True)):
+                with self.subTest(condition=condition):
+                    path.write_text(f"#[cfg({condition})]\nuse crate::edge::Probe;\n")
+                    sources = module.rust_sources(root)
+                    self.assertEqual("crate::edge::Probe" in sources[0].masked, visible)
+
+
 # Each case builds its own fixture tree and spends most of its time in the
 # guard's Python and ripgrep subprocesses, so independent cases run concurrently.
 # Four workers match the hosted 4-vCPU guardrails runner.
@@ -2587,6 +2635,11 @@ def run_cases_concurrently():
         results += [run_case(case) for case in cases if case._testMethodName == DEFERRED_CASE]
     finally:
         DEFERRED = None
+    # These runner checks must run after deferred collection: they exercise
+    # the runner itself and must not share its active batch accumulator.
+    reporting_cases = list(unittest.defaultTestLoader.loadTestsFromTestCase(RunnerReportingTests))
+    cases += reporting_cases
+    results += [run_case(case) for case in reporting_cases]
     elapsed = time.perf_counter() - started
     problems = [("ERROR", case, trace) for result in results for case, trace in result.errors]
     problems += [("FAIL", case, trace) for result in results for case, trace in result.failures]
@@ -2595,6 +2648,9 @@ def run_cases_concurrently():
         print(f"{kind}: {case}", file=sys.stderr)
         print("-" * 70, file=sys.stderr)
         print(trace, file=sys.stderr)
+    skipped = [(case, reason) for result in results for case, reason in result.skipped]
+    for case, reason in skipped:
+        print(f"SKIP: {case}: {reason}", file=sys.stderr)
     ran = sum(result.testsRun for result in results)
     unexpected = sum(len(result.unexpectedSuccesses) for result in results)
     print("-" * 70, file=sys.stderr)
@@ -2605,7 +2661,7 @@ def run_cases_concurrently():
         print(f"FAILED (cases={len(cases)}, ran={ran}, problems={len(problems)}, "
               f"unexpected successes={unexpected})", file=sys.stderr)
         return 1
-    print("OK", file=sys.stderr)
+    print(f"OK (skipped={len(skipped)})" if skipped else "OK", file=sys.stderr)
     return 0
 
 

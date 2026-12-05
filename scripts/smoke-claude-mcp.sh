@@ -42,7 +42,8 @@ trap 'python3 -c "from pathlib import Path; import sys; [Path(name).unlink(missi
 before_id=$(smoke_audit_before_id "$DB")
 echo "baseline audit max id: $before_id (attributing only orbit.task.list rows after it, bound to this invocation)"
 
-prompt='Use the Orbit MCP server to call orbit.task.list with input {"limit": 3}. Use its MCP tool, not Bash or the orbit CLI. After it returns, reply with a one-line summary: "tasks_returned=<N>" where N is the count of items in the result.'
+workspace_input=$(python3 -c 'import json, sys; print(json.dumps({"workspace": sys.argv[1], "limit": 3}))' "$REPO_ROOT")
+prompt="Use the Orbit MCP server to call orbit.task.list with input ${workspace_input}. Use its MCP tool, not Bash or the orbit CLI. After it returns, reply with a one-line summary: tasks_returned=<N> where N is the count of items in the result."
 
 helper="$SCRIPT_DIR/smoke-claude-mcp-invoke.py"
 echo "--- invoking claude (this will hit the API and may take ~30-60s) ---"
