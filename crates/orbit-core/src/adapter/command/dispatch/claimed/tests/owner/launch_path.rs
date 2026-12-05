@@ -9,6 +9,11 @@
 //! the managed binding names), and `proc.spawn`, whose child environment is
 //! the allowlist applied to the caller's. Each hop's nested `orbit` makes the
 //! same bridge call, so each is checked against the same owner record.
+//!
+//! Everything here runs in process, so it needs no process or sandbox of its
+//! own. The real launches, which start a nested `orbit` and a `proc.spawn`
+//! child in the agent sandbox, are `orbit-cli`'s
+//! `claimed_recovery_launch_sandbox`.
 
 use orbit_common::Env;
 use orbit_common::security::child_env::{MCP_MANAGED_BINDING_ENV_VARS, PLUGIN_BROKER_ENV};

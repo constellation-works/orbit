@@ -119,6 +119,13 @@
     "reason": "Helper runs the installed orbit binary (CARGO_BIN_EXE_orbit) and waits with .output() for its CLI result."
   },
   {
+    "path": "crates/orbit-cli/tests/tool/claimed_recovery_launch_sandbox.rs",
+    "function": "orbit",
+    "call": ".output()",
+    "ordinal": 0,
+    "reason": "Helper runs the installed orbit binary (CARGO_BIN_EXE_orbit) and waits with .output() for its CLI result."
+  },
+  {
     "path": "crates/orbit-cli/tests/tool/plugin_broker_sandbox.rs",
     "function": "cli_and_mcp_reach_host_backends_with_authoritative_identity",
     "call": ".output()",

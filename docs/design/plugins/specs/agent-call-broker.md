@@ -638,6 +638,15 @@ service side regardless.
   github.run.list` returns what the unsandboxed host call returns, the agent sees neither
   `~/.config/gh` nor a GitHub token, and the call leaves exactly one row, the broker's. It
   skips where Bubblewrap cannot create a namespace.
+- `crates/orbit-cli/tests/tool/claimed_recovery_launch_sandbox.rs` launches a claimed
+  step-recovery provider through the engine's real provider launch, inside the platform agent
+  sandbox, with the follower's runtime bound to a claim whose owner is another machine and a
+  recording owner route. The host's outer environment names another run's broker. The provider
+  must start with this run's own locator, and the built `orbit` it runs from its shell and
+  through a `proc.spawn` child must each record owner friction during the claimed task. A
+  control launch whose broker did not bind gets no locator and records nothing. The stand-in
+  provider replaces a real one, which CI has no credentials for. It skips where the platform
+  sandbox cannot start, and a skipped run is not evidence.
 
 ## 5. Confinement of a brokered backend
 
