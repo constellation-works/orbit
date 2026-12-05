@@ -172,6 +172,25 @@ def removed_and_added_labels(base):
 # closes any other parenthesized expression is a value, so a slash there
 # divides.
 CONTROL_PAREN_KEYWORDS = frozenset({"if", "for", "while", "with", "switch", "catch"})
+# Keywords after which a slash opens a regex literal.
+REGEX_KEYWORDS = frozenset({
+    "return", "throw", "case", "yield", "await", "typeof", "void", "delete",
+    "instanceof", "in", "of", "else", "do",
+})
+
+
+def trailing_keyword(text, keywords):
+    """The word in `keywords` that ends `text`, or None.
+
+    A word after `.` or `?.` is a property name (`controls.do`), and a word
+    inside a longer identifier (`$do`) is an identifier; neither is a keyword.
+    """
+    match = re.search(r"([A-Za-z_$][\w$]*)\s*$", text)
+    if match is None or match.group(1) not in keywords:
+        return None
+    if re.search(r"\.\s*$", text[:match.start()]):
+        return None
+    return match.group(1)
 
 
 def _closes_control_header(before):
@@ -203,8 +222,7 @@ def _closes_control_header(before):
         cursor += 1
     if match_open is None:
         return False
-    keyword = re.search(r"([A-Za-z_$][\w$]*)\s*$", before[:match_open])
-    return keyword is not None and keyword.group(1) in CONTROL_PAREN_KEYWORDS
+    return trailing_keyword(before[:match_open], CONTROL_PAREN_KEYWORDS) is not None
 
 
 def javascript_regex_end(line, index, prefix):
@@ -221,9 +239,9 @@ def javascript_regex_end(line, index, prefix):
     clause = top_level_clause(before)
     is_asi_break = re.fullmatch(
         r"\s*(?:break|continue)(?:\s+[A-Za-z_$][\w$]*)?\s*", clause) is not None
-    if not is_asi_break and before and before[-1] not in "=(:,[!&|?{};+-*%^~<>" and not re.search(
-            r"\b(?:return|throw|case|yield|await|typeof|void|delete|instanceof|in|of|else|do)\s*$",
-            before) and not _closes_control_header(before):
+    if (not is_asi_break and before and before[-1] not in "=(:,[!&|?{};+-*%^~<>"
+            and trailing_keyword(before, REGEX_KEYWORDS) is None
+            and not _closes_control_header(before)):
         return None
     in_class = False
     cursor = index + 1
