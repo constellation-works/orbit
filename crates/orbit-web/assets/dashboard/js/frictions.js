@@ -5,8 +5,9 @@
 
 import {
   el, enableRovingRows, fetchJson, formatAge, formatBigInt, formatDateTime, getClockZone,
-  isAggregateView, makeRowDisclosure, onWorkspaceNamesChange, positiveIntParam, renderPanelPlaceholder,
-  requestPanel, syncNodes, truncate, workspaceCatalogEntries, workspaceDisplayName,
+  getHost, getWorkspace, getWorkspaceRevision, isAggregateView, makeRowDisclosure, onWorkspaceChange,
+  onWorkspaceNamesChange, positiveIntParam, renderPanelPlaceholder, requestPanel, syncNodes, truncate,
+  workspaceCatalogEntries, workspaceDisplayName,
 } from './common.js';
 import {
   FRICTION_STATUSES, frictionApplicableNames, frictionDisplayId, frictionKey, frictionOriginName,
@@ -234,20 +235,32 @@ function settlePendingFriction(items) {
   pendingFrictionId = null;
 }
 
+// The address read belongs to the visit that started it. A host switch, a
+// workspace switch and All workspaces each bump the workspace revision
+// (`setHost` does too), and All workspaces is also the aggregate view.
+function frictionVisitCurrent(id, revision) {
+  return addressedFrictionId === id
+    && getWorkspaceRevision() === revision
+    && !isAggregateView();
+}
+
 // Resolve the address through the server, in the workspace the visit carries,
 // so an old monthly id reaches the report it named there and a canonical id
 // reaches its report from any workspace. A refusal, including an id that
 // matches several visible reports, leaves nothing selected and says why.
+// A reply for a visit that has ended is dropped: it must not set the addressed
+// record, or the note, on the visit now on screen.
 async function resolveAddressedFriction() {
-  if (!addressedFrictionId) return;
+  if (!addressedFrictionId || isAggregateView()) return;
   const id = addressedFrictionId;
+  const revision = getWorkspaceRevision();
   try {
     const record = await fetchJson(`/api/frictions/${encodeURIComponent(id)}`);
-    if (addressedFrictionId !== id) return;
+    if (!frictionVisitCurrent(id, revision)) return;
     addressedFriction = record && typeof record === "object" ? record : null;
     frictionAddressNote = "";
   } catch (error) {
-    if (addressedFrictionId !== id) return;
+    if (!frictionVisitCurrent(id, revision)) return;
     addressedFriction = null;
     frictionAddressNote = error?.message || "";
   }
@@ -503,6 +516,9 @@ function wireFrictionScopeFilters() {
 
 function wireFrictionResponsiveDetail() {
   frictionAccordionMedia.addEventListener("change", () => {
+    // A visit that has not finished a list read, including one just reset,
+    // has nothing of its own to repaint. The loading placeholder stays.
+    if (frictionListScope === null) return;
     renderFrictions(lastFrictionPayload);
   });
 }
@@ -521,6 +537,71 @@ function wireFrictionPagination() {
     stepFrictionPage(1);
   });
 }
+
+function clearFrictionFigures() {
+  for (const id of ["friction-open-value", "friction-triaged-value", "friction-resolved-month-value"]) {
+    const node = $(id);
+    if (!node) continue;
+    node.textContent = "-";
+    if (node.parentElement) node.parentElement.dataset.state = "unknown";
+  }
+  const count = $("knowledge-count");
+  if (count) {
+    count.textContent = "-";
+    delete count.title;
+  }
+}
+
+// True once Knowledge › Frictions has started a read for a concrete workspace.
+// The route may set an address before the first host and workspace are chosen;
+// that address is what a bookmark opens in. Every later host or workspace
+// change drops it, so a monthly id resolved in one visit is not read again in
+// the next. A revision bump that keeps the same host and workspace (the task
+// workspace filter) is not one of those changes.
+let frictionVisitStarted = false;
+let frictionSeenHost = getHost();
+let frictionSeenWorkspace = getWorkspace();
+
+// Filed in and Applies to hold workspace ids from the host that listed them.
+// A monthly friction id collides across workspaces. `setHost` and
+// `setWorkspace` notify this listener before the next read.
+function resetFrictionsForVisit() {
+  const host = getHost();
+  const workspace = getWorkspace();
+  const hostChanged = host !== frictionSeenHost;
+  const workspaceChanged = workspace !== frictionSeenWorkspace;
+  frictionSeenHost = host;
+  frictionSeenWorkspace = workspace;
+  if (!hostChanged && !workspaceChanged) return;
+
+  const dropAddress = frictionVisitStarted;
+  frictionOrigin = "";
+  frictionAppliesTo = "";
+  lastFrictionPayload = { stats: {}, tags: [], items: [] };
+  frictionListScope = null;
+  frictionPage = 0;
+  paintScopeFilters();
+  clearFrictionFigures();
+  const nav = $("friction-pagination");
+  if (nav) nav.hidden = true;
+  if (dropAddress) {
+    frictionVisitStarted = false;
+    activeFrictionId = null;
+    pendingFrictionId = null;
+    addressedFrictionId = null;
+    addressedFriction = null;
+    frictionAddressNote = "";
+    frictionNoDefault = false;
+    if (typeof ctx.isFrictionsView === "function") syncFrictionAddress();
+  }
+  if (isAggregateView()) {
+    showFrictionAggregate();
+    return;
+  }
+  if (dropAddress) renderFrictionDetail(null);
+}
+
+onWorkspaceChange(resetFrictionsForVisit);
 
 export function initFrictions(context) {
   ctx = context || {};
@@ -543,18 +624,27 @@ function renderKnowledgeDetailPlaceholder(prefix) {
   if (count) count.textContent = "—";
 }
 
+// ORB-00040: /api/frictions and /api/frictions/stats are per-workspace.
+// ORB-00044: also replace the stale detail panel (live resolve/status/tags).
+function showFrictionAggregate() {
+  renderPanelPlaceholder("frictions-body");
+  renderKnowledgeDetailPlaceholder("friction");
+  const nav = $("friction-pagination");
+  if (nav) nav.hidden = true;
+}
+
 export async function fetchAndRenderFrictions() {
-  // ORB-00040: /api/frictions and /api/frictions/stats are per-workspace; skip
-  // both in aggregate mode.
-  // ORB-00044: also replace the stale detail panel (live resolve/status/tags).
   if (isAggregateView()) {
-    renderPanelPlaceholder("frictions-body");
-    renderKnowledgeDetailPlaceholder("friction");
-    const nav = $("friction-pagination");
-    if (nav) nav.hidden = true;
+    showFrictionAggregate();
     return;
   }
+  frictionVisitStarted = true;
+  const revision = getWorkspaceRevision();
   await resolveAddressedFriction();
+  // The address read can outlive the visit. Applying it would widen this
+  // visit's filters, pin another workspace's record, or list frictions in
+  // aggregate mode (the per-workspace route then answers 400).
+  if (getWorkspaceRevision() !== revision || isAggregateView()) return;
   if (pendingFrictionId && addressedFriction) widenFrictionFiltersTo(addressedFriction);
   const statuses = frictionStatusFilter === "active" ? ["open", "triaged"] : [frictionStatusFilter];
   const listRequests = statuses.map((status) => {
