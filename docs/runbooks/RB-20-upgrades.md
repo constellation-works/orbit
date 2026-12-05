@@ -433,7 +433,12 @@ alternating refusal kinds, hosts or builds all count toward the same limit.
 - The third refusal blocks the task with its candidate kept
   (`upgrade_readmission_exhausted`), so no fourth worker starts. Its note names the
   attempts, the candidate, the blocker, the last progress and the next action, and
-  `orbit attention` reports it once as a `blocked` item.
+  `orbit attention` reports it once as a `blocked` item. When that same claimed
+  release also spends the 2-in-24h release budget, the task is still blocked once
+  under that event and the release records the budget cutoff
+  (`budget_exhausted: true`). Those releases do not fill the next claim-release
+  window after the operator reset. A stricter hold on another release — a failure
+  class that blocks or needs an operator, or a placement conflict — still applies.
 
 To continue, confirm the upgrade has settled (`orbit doctor`), then run
 `orbit task requeue <task-id> --reason '<why>'`. The requeue rechecks that no
