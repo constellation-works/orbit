@@ -7,6 +7,7 @@ use orbit_types::task::{
     TaskComment, TaskDecision, TaskHistoryEntry, TaskStatus, push_external_ref_if_missing,
 };
 use orbit_types::workflow::COMPLETION_HELD_EVENT;
+use orbit_types::workflow::handoff::ExternalMergeSettlementEvidence;
 
 use super::answering::decision_comment;
 use crate::OrbitRuntime;
@@ -287,6 +288,13 @@ pub(super) fn land_handoff_decision(
             external_refs: Some(refs.clone()),
             status_event: Some(EXTERNAL_MERGE_SETTLED_EVENT.into()),
             status_note: Some(note.clone()),
+            status_decision: Some(TaskDecision::ExternalMergeSettled(
+                ExternalMergeSettlementEvidence {
+                    pr_number: number,
+                    base_branch: pull.base_branch.clone(),
+                    merge_commit: merge_commit.clone(),
+                },
+            )),
             append_history: history.clone(),
             append_comments: vec![TaskComment {
                 at: resolution.answered_at,
