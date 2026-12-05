@@ -5,6 +5,8 @@
 mod association;
 #[path = "source_repair/base_only_merge.rs"]
 mod base_only_merge;
+#[path = "source_repair/board_decision.rs"]
+mod board_decision;
 #[path = "source_repair/crew_redraw.rs"]
 mod crew_redraw;
 #[path = "source_repair/decision_answer.rs"]

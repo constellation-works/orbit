@@ -151,13 +151,16 @@ impl TaskListProjection {
             .iter()
             .any(|entry| entry.event == orbit_types::task::DECISION_REQUESTED_EVENT)
         {
-            let open = super::observe_open_decisions_json_in(
-                runtime,
-                task,
-                &row.history,
-                &row.comments,
-                &row.artifacts,
-            )?;
+            let open = super::open_decision_summaries_json(
+                &super::observe_local_task_decision_requests_in(
+                    runtime,
+                    task,
+                    &row.history,
+                    &row.comments,
+                    &row.artifacts,
+                    chrono::Utc::now(),
+                )?,
+            );
             if open.as_array().is_some_and(|items| !items.is_empty()) {
                 object.insert("open_decisions".into(), open);
             }

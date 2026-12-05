@@ -238,20 +238,7 @@ impl TaskReviewPort for TaskPort<'_> {
         head: Option<&str>,
         manifest: Option<&[ArtifactManifestFileV2]>,
     ) -> Result<bool, OrbitError> {
-        super::admission::handoff_landing_review_ready_with(
-            self.0, task, head, manifest, false, false,
-        )
-    }
-
-    fn observe_handoff_landing_review_ready(
-        &self,
-        task: &Task,
-        head: Option<&str>,
-        manifest: Option<&[ArtifactManifestFileV2]>,
-    ) -> Result<bool, OrbitError> {
-        super::admission::handoff_landing_review_ready_with(
-            self.0, task, head, manifest, true, false,
-        )
+        super::admission::handoff_landing_review_ready_with(self.0, task, head, manifest, false)
     }
 
     fn accepted_review_candidate(&self, task: &Task) -> Result<Option<String>, OrbitError> {
@@ -269,7 +256,6 @@ impl TaskReviewPort for TaskPort<'_> {
             task,
             Some(&head),
             None,
-            false,
             true,
         )?
         .then_some(head))

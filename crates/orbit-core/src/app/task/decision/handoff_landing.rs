@@ -9,7 +9,10 @@ use orbit_types::task::{
 use orbit_types::workflow::COMPLETION_HELD_EVENT;
 use orbit_types::workflow::handoff::ExternalMergeSettlementEvidence;
 
-use super::answering::decision_comment;
+use super::answering::{
+    DerivedAnswer, admit_derived_answer, decision_comment, with_derived_answer,
+};
+use super::query::{DecisionInputs, local_task_decision_requests};
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::EXTERNAL_MERGE_SETTLED_EVENT;
@@ -34,6 +37,9 @@ pub(super) struct AdmittedHandoffLanding<'rt> {
     head_sha: String,
     branch: String,
     run_id: String,
+    /// The local inputs read under the admitting lock: the pre-merge fence
+    /// admits the derived landing answer again only while they hold.
+    inputs: DecisionInputs,
 }
 
 impl AdmittedHandoffLanding<'_> {
@@ -63,6 +69,7 @@ impl AdmittedHandoffLanding<'_> {
             head_sha,
             branch,
             run_id,
+            inputs,
         } = self;
         let repo = &rt.paths().repo_root;
         let forge = rt.task_pr_forge();
@@ -122,24 +129,36 @@ impl AdmittedHandoffLanding<'_> {
         );
         #[cfg(feature = "test-support")]
         super::answer_checkpoint::notify_landing_merge();
-        // The pre-merge fence: admit the answer again on a fresh read under
-        // the task lock — the request still open and offering it, every
-        // local refusal still clear and the receipt still binding the exact
-        // candidate judged above. Nothing is written, and the lock is
-        // released before the forge call.
+        // The pre-merge fence: admit the answer again on a fresh local read
+        // under the task lock — the request still open, the local inputs
+        // the landing answer was derived from unchanged, every local refusal
+        // still clear and the receipt still binding the exact candidate
+        // judged above. No remote read runs under the lock, nothing is
+        // written, and the lock is released before the forge call.
         rt.stores()
             .tasks()
             .with_task_write_lock(&request.task_id, &mut || {
-                let current = task::get_task_decision_requests(rt, &request.task_id)?
-                    .into_iter()
-                    .find(|candidate| candidate.id == request.id)
-                    .ok_or_else(|| {
-                        handoff_answer_refused(
-                            "the decision request was withdrawn before the merge",
-                        )
-                    })?;
+                let local = local_task_decision_requests(rt, &request.task_id)?;
+                let current_inputs = local.inputs.clone();
+                let derived = landing_answers(&request, &answer_id)
+                    .ok()
+                    .map(|(answer, _)| DerivedAnswer {
+                        inputs: inputs.clone(),
+                        answer: answer.clone(),
+                        request: request.clone(),
+                    });
+                let current = admit_derived_answer(
+                    local,
+                    &request.task_id,
+                    &request.id,
+                    &answer_id,
+                    derived.as_ref(),
+                )?
+                .ok_or_else(|| {
+                    handoff_answer_refused("the decision request was withdrawn before the merge")
+                })?;
                 super::answering::ensure_request_answerable(&current, &answer_id)?;
-                let admitted = admit_handoff_landing(rt, &current, &answer_id)?;
+                let admitted = admit_handoff_landing(rt, &current, &answer_id, current_inputs)?;
                 if (
                     admitted.number,
                     &admitted.head_sha,
@@ -177,15 +196,20 @@ impl AdmittedHandoffLanding<'_> {
         );
         let mut completed = None;
         let written = rt.stores().tasks().with_task_write_lock(&task.id, &mut || {
-            // A fresh read: the request still open and offering the landing
-            // answer, and the task still blocked. Otherwise nothing is
-            // written here and the merge settles below.
-            let Some(request) = task::get_task_decision_requests(rt, &request.task_id)?
+            // A fresh local read: the request still open and offering the
+            // landing answer the merge applied, and the task still blocked.
+            // Otherwise nothing is written here and the merge settles below.
+            let Some(local) = local_task_decision_requests(rt, &request.task_id)?
+                .requests
                 .into_iter()
                 .find(|candidate| candidate.id == request.id)
                 .filter(|current| current.state == DecisionRequestState::Open)
             else {
                 return Ok(());
+            };
+            let request = match landing_answers(&request, &answer_id) {
+                Ok((answer, _)) => with_derived_answer(local, answer, &request),
+                Err(_) => local,
             };
             let current = task::get_task(rt, &request.task_id)?;
             if current.status != TaskStatus::Blocked {
@@ -293,6 +317,22 @@ impl AdmittedHandoffLanding<'_> {
     }
 }
 
+/// Never offer a stored land option around the effective review policy: only
+/// [`add_handoff_landing_answers_with`] derives one, from current evidence.
+pub(in crate::app::task) fn strip_stored_landing_answers(requests: &mut [DecisionRequest]) {
+    for request in requests
+        .iter_mut()
+        .filter(|request| request.gate == DecisionGate::BlockTriage)
+    {
+        request.answers.retain(|answer| {
+            !answer
+                .option
+                .as_ref()
+                .is_some_and(|o| o.action == Some(DecisionAction::Land))
+        });
+    }
+}
+
 /// Derive the answer without changing old stored requests. Eligibility is
 /// rechecked under the task lock when the human applies it.
 pub(in crate::app::task) fn add_handoff_landing_answers_with(
@@ -300,8 +340,8 @@ pub(in crate::app::task) fn add_handoff_landing_answers_with(
     task: &Task,
     requests: &mut [DecisionRequest],
     manifest: Option<&[ArtifactManifestFileV2]>,
-    observational: bool,
 ) -> Result<(), OrbitError> {
+    strip_stored_landing_answers(requests);
     for request in requests {
         if request.gate != DecisionGate::BlockTriage {
             continue;
@@ -310,13 +350,6 @@ pub(in crate::app::task) fn add_handoff_landing_answers_with(
             .resolution
             .as_ref()
             .is_some_and(|r| r.answer_id == "land");
-        // Never offer a stored land option around the effective review policy.
-        request.answers.retain(|answer| {
-            !answer
-                .option
-                .as_ref()
-                .is_some_and(|o| o.action == Some(DecisionAction::Land))
-        });
         if !accepted && request.state != DecisionRequestState::Open {
             continue;
         }
@@ -341,19 +374,11 @@ pub(in crate::app::task) fn add_handoff_landing_answers_with(
             let Some(receipt) = task::handoff_receipt(rt, task)? else {
                 continue;
             };
-            let review_ready = if observational {
-                crate::app::port::TaskReview(rt).observe_handoff_landing_review_ready(
-                    task,
-                    Some(receipt.head_sha.as_str()),
-                    manifest,
-                )?
-            } else {
-                crate::app::port::TaskReview(rt).handoff_landing_review_ready(
-                    task,
-                    Some(receipt.head_sha.as_str()),
-                    manifest,
-                )?
-            };
+            let review_ready = crate::app::port::TaskReview(rt).handoff_landing_review_ready(
+                task,
+                Some(receipt.head_sha.as_str()),
+                manifest,
+            )?;
             if !review_ready {
                 continue;
             }
@@ -382,10 +407,12 @@ pub(in crate::app::task) fn add_handoff_landing_answers_with(
 
 /// Phase 1 of a landing answer. The caller holds the task's write lock; every
 /// local refusal is judged here on that fresh read, and nothing is written.
+/// `inputs` is that read's digest.
 pub(super) fn admit_handoff_landing<'rt>(
     rt: &'rt OrbitRuntime,
     request: &DecisionRequest,
     answer_id: &str,
+    inputs: DecisionInputs,
 ) -> Result<AdmittedHandoffLanding<'rt>, OrbitError> {
     if rt.actor().kind != crate::runtime::context::ActorKind::Human || rt.role().is_worker() {
         return Err(OrbitError::decision_refused(
@@ -437,6 +464,7 @@ pub(super) fn admit_handoff_landing<'rt>(
         head_sha: receipt.head_sha,
         branch: receipt.branch,
         run_id: receipt.run_id,
+        inputs,
     })
 }
 

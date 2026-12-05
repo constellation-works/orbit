@@ -1130,28 +1130,56 @@ fn blocked_open_decisions_are_observational_in_task_detail() {
                     let open = &detail["open_decisions"][0];
                     assert_eq!(open["id"], decision.id, "{detail}");
                     assert_eq!(open["gate"], "block_triage", "{detail}");
-                    let answers = open["answers"].as_array().expect("answers array");
-                    assert!(
-                        answers
-                            .iter()
-                            .any(|answer| answer == ACCEPT_FINDINGS_ANSWER_ID),
-                        "accept_findings offered from observational review report: {detail}"
-                    );
-                    let rewrite_option = open["options"]
-                        .as_array()
-                        .expect("options array")
-                        .iter()
-                        .find(|option| option["id"] == "1")
-                        .expect("rewrite option");
-                    assert!(
-                        rewrite_option["label"]
-                            .as_str()
-                            .is_some_and(|label| label.contains("candidate is discarded")),
-                        "rewrite option discloses candidate discard: {rewrite_option}"
-                    );
+                    // The board's summary defers the answers to the
+                    // request's own read; it derives no eligibility.
+                    assert_eq!(open["options_state"], "deferred", "{detail}");
+                    assert!(open.get("answers").is_none(), "{detail}");
+                    assert!(open.get("options").is_none(), "{detail}");
                 },
             );
             assert_journal_aborted_by_core_read(&fixture, "blocked-open-decisions", &blocked.id);
+            // The "Waiting on you" chip's list is the same summary.
+            let waiting = ok_json(request(&server, "/decisions?projection=board"));
+            let row = waiting["items"]
+                .as_array()
+                .and_then(|items| items.iter().find(|row| row["id"] == decision.id))
+                .unwrap_or_else(|| panic!("board list omits the request: {waiting}"));
+            assert_eq!(row["task_id"], blocked.id, "{waiting}");
+            assert_eq!(row["options_state"], "deferred", "{waiting}");
+            assert!(row.get("answers").is_none(), "{waiting}");
+            // Opening the decision reads its answers at the owner, verifying
+            // the row's task as the lookup hint.
+            let shown = ok_json(request(
+                &server,
+                &format!("/decisions/{}?task_id={}", decision.id, blocked.id),
+            ));
+            assert_eq!(shown["id"], decision.id, "{shown}");
+            assert_eq!(shown["task_id"], blocked.id, "{shown}");
+            let answers = shown["answers"].as_array().expect("answers array");
+            assert!(
+                answers
+                    .iter()
+                    .any(|answer| answer["id"] == ACCEPT_FINDINGS_ANSWER_ID),
+                "accept_findings offered from the review report: {shown}"
+            );
+            let rewrite_option = answers
+                .iter()
+                .find(|answer| answer["id"] == "1")
+                .expect("rewrite option");
+            assert!(
+                rewrite_option["label"]
+                    .as_str()
+                    .is_some_and(|label| label.contains("candidate is discarded")),
+                "rewrite option discloses candidate discard: {rewrite_option}"
+            );
+            // A hint naming another task is verified, not trusted: the owner
+            // finds the request itself.
+            let unrelated = seed_backlog_task(runtime, "Unrelated task");
+            let misdirected = ok_json(request(
+                &server,
+                &format!("/decisions/{}?task_id={}", decision.id, unrelated.id),
+            ));
+            assert_eq!(misdirected["task_id"], blocked.id, "{misdirected}");
         },
     );
 }

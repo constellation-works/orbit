@@ -273,5 +273,10 @@
     "identifier": ".complexity",
     "doc": "docs/design/user-interface/2_design.md",
     "reason": "Names the experiment population complexity data field, not the removed dashboard CSS class."
+  },
+  {
+    "identifier": "observe_open_decisions_json_in",
+    "doc": "docs/design/human-decision-channel/specs/board-decision-eligibility.md",
+    "reason": "Records the board row renderer at the spec's pinned source baseline, before board reads stopped deriving answer eligibility."
   }
 ]

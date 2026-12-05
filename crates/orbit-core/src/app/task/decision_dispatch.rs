@@ -40,7 +40,7 @@ pub(super) fn dispatch(
             super::list_decision_requests_projected(runtime, &query, DecisionListProfile::Tool)
         }
         DecisionVerb::Show => {
-            super::decision_request_shown(runtime, &input.required_string("id")?)
+            super::decision_request_shown(runtime, &input.required_string("id")?, None)
         }
         DecisionVerb::Raise => {
             let options = input
