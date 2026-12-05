@@ -42,9 +42,12 @@ const COMMENT_HEADER: &str = "finding-verification:";
 pub const FINDING_VERIFICATION_SCHEMA_VERSION: u32 = 1;
 
 /// Tags the review and sweep templates stamp on the findings they file. The
-/// task pilot requires each such task to carry its evidence (every cited
-/// source path and the regression-test location) as `context_files`, and
-/// finding verification judges a `bug` carrying one of these tags.
+/// filing templates require each such task to be filed with its evidence
+/// (every cited source path and the regression-test location) as
+/// `context_files`. On a `selectors` assessment the task pilot then retains
+/// every evidence selector that still resolves, and drops one only with an
+/// audited `context_evidence_dropped` reason for verified read-only evidence.
+/// Finding verification judges a `bug` carrying one of these tags.
 pub const REVIEW_FINDING_TAGS: [&str; 5] = [
     "code-review",
     "delivery-code-review",
