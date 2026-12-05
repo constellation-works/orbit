@@ -2403,7 +2403,7 @@ fn install_many_style_page(fixture: &Fixture, namespace: &str) {
         namespace,
         &PluginEnableOptions {
             grants: vec!["unsandboxed".into()],
-            force: false,
+            ..Default::default()
         },
     )
     .unwrap();

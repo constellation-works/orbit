@@ -26,7 +26,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
-use super::backend::{plugin_backend, plugin_tool};
+use super::backend::{installed_plugin_backend, plugin_backend, plugin_tool};
 use super::cache::load_installed_plugin;
 use super::grants::{verify_install_path, verify_recorded_grants};
 use super::paths::read_pin_file;
@@ -415,6 +415,7 @@ fn load_host_plugins_with_audit(
             registry,
             plugin_config,
             &mut active_definition_owners,
+            store,
         );
         if let Some(message) = &registered.diagnostic {
             load.diagnostics.push(PluginDiagnostic {
@@ -576,6 +577,7 @@ fn register_installed_plugin(
     registry: &mut ToolRegistry,
     plugin_config: &BTreeMap<String, Value>,
     active_definition_owners: &mut ActiveDefinitionOwners,
+    store: &Store,
 ) -> RegisteredPlugin {
     let refused = |status: PluginStatus, message: String, loaded: Option<Arc<LoadedPlugin>>| {
         RegisteredPlugin {
@@ -649,7 +651,8 @@ fn register_installed_plugin(
         return refused(PluginStatus::Inactive, message, Some(plugin));
     }
 
-    let backend = plugin_backend(global_root, installed, &plugin, plugin_config);
+    let backend =
+        installed_plugin_backend(global_root, installed, &plugin, plugin_config, Some(store));
     let provenance = backend.spec().provenance.clone();
     let mut tools = Vec::with_capacity(plugin.tools.len());
     for tool in &plugin.tools {

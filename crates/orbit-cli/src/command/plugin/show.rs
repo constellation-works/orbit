@@ -162,10 +162,14 @@ impl ExecuteCore for PluginShowArgs {
             for program in &plugin.programs {
                 programs.add_row(vec![
                     program.name.clone(),
-                    program.path.as_ref().map_or_else(
-                        || "-".to_string(),
-                        |path| path.to_string_lossy().into_owned(),
-                    ),
+                    match (&program.path, &program.follow_link) {
+                        (Some(path), Some(link)) => {
+                            format!("{} (following {})", path.display(), link.display())
+                        }
+                        (None, Some(link)) => format!("following {}", link.display()),
+                        (Some(path), None) => path.to_string_lossy().into_owned(),
+                        (None, None) => "-".to_string(),
+                    },
                     match (&program.problem, &program.resolves_to) {
                         (Some(problem), _) => format!("no ({problem})"),
                         (None, None) => "yes".to_string(),

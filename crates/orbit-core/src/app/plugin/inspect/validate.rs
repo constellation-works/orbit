@@ -82,7 +82,11 @@ pub fn validate_plugin_dir_for_workspace(
             global_root,
             grants,
             config: plugin_config_section(&plugin, &config.plugins),
-            program_paths,
+            program_grants: orbit_tools::plugin::PluginProgramGrants {
+                programs: program_paths,
+                ..Default::default()
+            },
+            program_grant_store: Default::default(),
             // Validation never calls the backend, so nothing is read.
             secrets: None,
         },

@@ -1,4 +1,49 @@
+use serde::{Deserialize, Serialize};
+
 use super::*;
+
+/// Program consent stored in the host-owned plugin witness.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginProgramGrants {
+    /// Declared program name to the last granted canonical executable.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub programs: BTreeMap<String, PathBuf>,
+    /// Declared bare name to the absolute link selected on the enabling PATH.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub followed_programs: BTreeMap<String, PathBuf>,
+}
+
+/// Host persistence for followed grants. The runtime serializes refreshes
+/// with lifecycle changes and audits each new target before publishing it.
+pub trait PluginProgramGrantStore: Send + Sync {
+    fn refresh(
+        &self,
+        spec: &PluginBackendSpec,
+        profile: &PluginSandboxProfile,
+    ) -> Result<BTreeMap<String, PathBuf>, OrbitError>;
+}
+
+/// Host persistence is operational state, outside a backend's declarative identity.
+#[derive(Clone, Default)]
+pub struct ProgramGrantStore(pub Option<Arc<dyn PluginProgramGrantStore>>);
+
+impl fmt::Debug for ProgramGrantStore {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ProgramGrantStore")
+            .finish_non_exhaustive()
+    }
+}
+
+impl PartialEq for ProgramGrantStore {
+    fn eq(&self, other: &Self) -> bool {
+        match (&self.0, &other.0) {
+            (Some(left), Some(right)) => Arc::ptr_eq(left, right),
+            (None, None) => true,
+            _ => false,
+        }
+    }
+}
 
 /// One `requires.programs` entry as the host will treat it on the next call:
 /// the absolute path recorded when the operator enabled the plugin, and why
@@ -10,6 +55,8 @@ pub struct PluginProgramStatus {
     /// The canonical path recorded at enable time, `None` when nothing was
     /// recorded for this name.
     pub path: Option<PathBuf>,
+    /// The original PATH link when the operator consented to follow it.
+    pub follow_link: Option<PathBuf>,
     /// Why the sandbox will not grant this program, `None` when it will.
     pub problem: Option<String>,
     /// The file this bare name resolves to on the inspecting `PATH`, when that
@@ -26,20 +73,21 @@ impl PluginProgramStatus {
 }
 
 impl PluginBackendSpec {
-    /// The host-owned directory of this plugin's program links.
-    fn program_link_dir(&self) -> PathBuf {
-        self.global_root
-            .join(plugin_program_links_relative(&self.provenance.name))
+    /// Reconcile the host links from a validated grant snapshot while the
+    /// runtime still holds the namespace lock that published the snapshot.
+    pub fn publish_program_paths(
+        &self,
+        paths: &BTreeMap<String, PathBuf>,
+    ) -> Result<(), OrbitError> {
+        let mut snapshot = self.clone();
+        snapshot.program_paths.clone_from(paths);
+        snapshot.materialize_program_links().map(|_| ())
     }
 
-    /// Granted bare program names with the recorded file each one links to.
-    /// Absolute declared entries run as written and need no link.
-    fn linkable_programs(&self) -> Vec<(String, PathBuf)> {
-        self.program_statuses()
-            .into_iter()
-            .filter(|status| status.granted() && is_bare_program_name(&status.name))
-            .filter_map(|status| status.path.map(|path| (status.name, path)))
-            .collect()
+    /// The host-owned directory of this plugin's program links.
+    pub(super) fn program_link_dir(&self) -> PathBuf {
+        self.global_root
+            .join(plugin_program_links_relative(&self.provenance.name))
     }
 
     /// The directory the child's `PATH` gets prepended with, when at least one
@@ -86,11 +134,21 @@ impl PluginBackendSpec {
             Ok(Some(dir.clone()))
         })
     }
+
+    /// Granted bare program names with the recorded file each one links to.
+    /// Absolute declared entries run as written and need no link.
+    fn linkable_programs(&self) -> Vec<(String, PathBuf)> {
+        self.program_statuses()
+            .into_iter()
+            .filter(|status| status.granted() && is_bare_program_name(&status.name))
+            .filter_map(|status| status.path.map(|path| (status.name, path)))
+            .collect()
+    }
 }
 
 /// Whether a declared entry is a bare name the child finds on its `PATH`
 /// (`uv`), rather than an absolute path it runs as written.
-fn is_bare_program_name(name: &str) -> bool {
+pub(super) fn is_bare_program_name(name: &str) -> bool {
     !name.is_empty() && !name.contains(['/', '\0']) && name != "." && name != ".."
 }
 
@@ -103,7 +161,7 @@ pub fn mark_resolution_drift(statuses: &mut [PluginProgramStatus], search_path: 
         let Some(recorded) = status.path.as_deref() else {
             continue;
         };
-        if !is_bare_program_name(&status.name) {
+        if status.follow_link.is_some() || !is_bare_program_name(&status.name) {
             continue;
         }
         status.resolves_to = match resolve_declared_program(&status.name, search_path) {
@@ -149,6 +207,15 @@ pub fn resolve_declared_program(
     program: &str,
     search_path: Option<&OsStr>,
 ) -> Result<PathBuf, String> {
+    resolve_program_with_link(program, search_path).map(|(target, _)| target)
+}
+
+/// Resolve a program for consent and retain a symbolic link at the selected
+/// PATH entry, if present. Absolute declarations never return a link.
+pub fn resolve_program_with_link(
+    program: &str,
+    search_path: Option<&OsStr>,
+) -> Result<(PathBuf, Option<PathBuf>), String> {
     let program = program.trim();
     if program.is_empty() {
         return Err("the entry is empty".to_string());
@@ -158,25 +225,25 @@ pub fn resolve_declared_program(
         if !path.is_absolute() {
             return Err(format!(
                 "`{program}` is a relative path; declare a program name looked up on PATH, or \
-                 an absolute path"
+                  an absolute path"
             ));
         }
-        return canonical_executable(path);
+        return canonical_executable(path).map(|target| (target, None));
     }
     let Some(search_path) = search_path else {
         return Err("PATH is not set in the enabling environment".to_string());
     };
-    std::env::split_paths(search_path)
-        // A relative `PATH` entry resolves against whatever directory the
-        // enabling shell happened to be in, which is not a location anyone
-        // consented to.
+    let candidate = std::env::split_paths(search_path)
+        // Relative PATH entries depend on the enabling command's cwd.
         .filter(|dir| dir.is_absolute())
         .map(|dir| dir.join(program))
         .find(|candidate| executable_file_problem(candidate).is_none())
-        .map_or_else(
-            || Err(format!("`{program}` is not an executable file on PATH")),
-            |candidate| canonical_executable(&candidate),
-        )
+        .ok_or_else(|| format!("`{program}` is not an executable file on PATH"))?;
+    let target = canonical_executable(&candidate)?;
+    let link = std::fs::symlink_metadata(&candidate)
+        .is_ok_and(|metadata| metadata.is_symlink())
+        .then_some(candidate);
+    Ok((target, link))
 }
 
 /// The status of every declared program given what was recorded for it.
@@ -195,24 +262,32 @@ pub fn program_statuses(
 ) -> Vec<PluginProgramStatus> {
     declared
         .iter()
-        .map(|name| {
-            let path = recorded.get(name).cloned();
-            let problem = match &path {
-                None => Some(
-                    "no path was recorded for it when the plugin was enabled (it did not resolve \
-                     to an executable on the enabling PATH, or an older Orbit enabled the plugin)"
-                        .to_string(),
-                ),
-                Some(path) => recorded_program_problem(path, global_root, state_dir),
-            };
-            PluginProgramStatus {
-                name: name.clone(),
-                path,
-                problem,
-                resolves_to: None,
-            }
-        })
+        .map(|name| program_status(name, recorded, global_root, state_dir))
         .collect()
+}
+
+pub(super) fn program_status(
+    name: &str,
+    recorded: &BTreeMap<String, PathBuf>,
+    global_root: &Path,
+    state_dir: &Path,
+) -> PluginProgramStatus {
+    let path = recorded.get(name).cloned();
+    let problem = match &path {
+        None => Some(
+            "no path was recorded for it when the plugin was enabled (it did not resolve \
+              to an executable on the enabling PATH, or an older Orbit enabled the plugin)"
+                .to_string(),
+        ),
+        Some(path) => recorded_program_problem(path, global_root, state_dir),
+    };
+    PluginProgramStatus {
+        name: name.to_string(),
+        path,
+        follow_link: None,
+        problem,
+        resolves_to: None,
+    }
 }
 
 fn link_error(path: &Path, error: &std::io::Error) -> OrbitError {
@@ -293,7 +368,11 @@ fn remove_path_if_present(path: &Path) -> std::io::Result<()> {
     }
 }
 
-fn recorded_program_problem(path: &Path, global_root: &Path, state_dir: &Path) -> Option<String> {
+pub(super) fn recorded_program_problem(
+    path: &Path,
+    global_root: &Path,
+    state_dir: &Path,
+) -> Option<String> {
     if !path.is_absolute() {
         return Some(format!(
             "its recorded path {} is not absolute",

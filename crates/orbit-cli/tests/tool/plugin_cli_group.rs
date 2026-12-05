@@ -43,6 +43,116 @@ use std::path::Path;
 
 use fixture::*;
 
+#[cfg(target_os = "linux")]
+#[test]
+fn program_follow_refreshes_witness_links_and_audit() {
+    use std::os::unix::fs::symlink;
+
+    let fixture = Fixture::new();
+    let source = fixture.source("linkfollow");
+    write_status_plugin(
+        &source,
+        "linkfollow",
+        "  requires:\n    programs: [followprog]\n",
+    );
+    write_executable(
+        &source.join(".orbit-plugin/bin/backend.sh"),
+        "#!/bin/sh\nresult=$(followprog) || exit $?\nprintf '{\"ok\":true,\"output\":{\"program\":\"%s\"}}\n' \"$result\"\n",
+    );
+    let bin = fixture.home.join("commands");
+    std::fs::create_dir(&bin).expect("enabling PATH");
+    let link = bin.join("followprog");
+    let first = fixture.home.join("versions/first");
+    let second = fixture.home.join("versions/second");
+    write_executable(&first, "#!/bin/sh\nprintf first\n");
+    write_executable(&second, "#!/bin/sh\nprintf second\n");
+    symlink(&first, &link).expect("original program link");
+    fixture.success(["plugin", "add", source.to_str().expect("source path")]);
+
+    let path = std::env::join_paths([bin.as_path(), Path::new("/usr/bin"), Path::new("/bin")])
+        .expect("enabling PATH");
+    fixture
+        .command(["plugin", "enable", "linkfollow"])
+        .env("PATH", &path)
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "orbit plugin enable linkfollow --follow followprog",
+        ));
+    let witness_path = fixture.home.join(".orbit/plugins/.grants/linkfollow.json");
+    let witness = || -> Value {
+        serde_json::from_str(&std::fs::read_to_string(&witness_path).expect("witness"))
+            .expect("witness JSON")
+    };
+    assert!(witness().get("followed_programs").is_none());
+
+    fixture
+        .command(["plugin", "enable", "linkfollow", "--follow", "followprog"])
+        .env("PATH", &path)
+        .assert()
+        .success();
+    assert_eq!(witness()["followed_programs"]["followprog"], json!(link));
+    assert_eq!(witness()["programs"]["followprog"], json!(first));
+
+    std::fs::remove_file(&link).expect("remove old link");
+    symlink(&second, &link).expect("updated program link");
+    std::fs::remove_file(&first).expect("remove old executable");
+    let show = fixture
+        .command(["plugin", "show", "linkfollow", "--format", "json"])
+        .env("PATH", "/usr/bin:/bin")
+        .assert()
+        .success();
+    let output = stdout_json(show.get_output());
+    assert_eq!(
+        output["programs"][0]["follow_link"],
+        json!(link),
+        "{output}"
+    );
+    assert_eq!(output["programs"][0]["path"], json!(second), "{output}");
+    assert_eq!(output["programs"][0]["granted"], true, "{output}");
+    assert!(output["programs"][0]["resolves_to"].is_null(), "{output}");
+    fixture
+        .command(["plugin", "doctor"])
+        .env("PATH", "/usr/bin:/bin")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("followprog").not());
+    assert_eq!(witness()["programs"]["followprog"], json!(first));
+
+    fixture
+        .op("linkfollow status --format json")
+        .env("PATH", "/usr/bin:/bin")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("second"));
+    assert_eq!(witness()["programs"]["followprog"], json!(second));
+    let host_link = fixture
+        .home
+        .join(".orbit/plugins/.programs/linkfollow/followprog");
+    assert_eq!(
+        std::fs::read_link(host_link).expect("host program link"),
+        second
+    );
+
+    let connection = Connection::open(fixture.home.join(".orbit/orbit.db")).expect("audit store");
+    let arguments: String = connection
+        .query_row(
+            "SELECT arguments_json FROM audit_events WHERE command = 'plugin.program_follow'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("program refresh audit event");
+    assert_eq!(
+        serde_json::from_str::<Value>(&arguments).expect("audit arguments"),
+        json!({
+            "plugin": "linkfollow",
+            "program": "followprog",
+            "old_path": first,
+            "new_path": second,
+        }),
+    );
+}
+
 #[test]
 fn upgrade_refuses_a_tampered_recorded_source_and_accepts_an_explicit_source() {
     let fixture = Fixture::new();

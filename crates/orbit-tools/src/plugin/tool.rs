@@ -147,6 +147,8 @@ impl PluginTool {
         input: Value,
         secrets: &CallSecrets,
     ) -> Result<Value, OrbitError> {
+        let prepared = spec.prepared_program_spec(ctx)?;
+        let spec = prepared.as_ref();
         let cwd = ctx.cwd.clone().ok_or_else(|| {
             OrbitError::InvalidInput(format!(
                 "plugin tool '{}' requires ToolContext.cwd",

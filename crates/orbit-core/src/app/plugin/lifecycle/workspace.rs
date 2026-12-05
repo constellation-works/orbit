@@ -51,6 +51,8 @@ pub fn enable_plugin_in_workspace(
         projection.status,
         &runtime.global_root(),
         runtime.execution_env_policy().process_env(),
+        &runtime.paths().repo_root,
+        &runtime.shared_root(),
     );
     summary.diagnostic = projection.diagnostic;
     summary.workspace_toggle = Some(true);
@@ -82,6 +84,8 @@ pub fn disable_plugin_in_workspace(
         PluginStatus::Disabled,
         &runtime.global_root(),
         runtime.execution_env_policy().process_env(),
+        &runtime.paths().repo_root,
+        &runtime.shared_root(),
     );
     summary.workspace_toggle = Some(false);
     summary.disabled_by = Some(if installed.enabled {

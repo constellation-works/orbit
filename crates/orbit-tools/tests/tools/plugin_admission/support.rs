@@ -142,6 +142,8 @@ pub(super) fn scoped_spec(
         permissions,
         programs: Vec::new(),
         program_paths: Default::default(),
+        followed_programs: Default::default(),
+        program_grant_store: Default::default(),
         config: Default::default(),
         grants,
         secrets: Default::default(),

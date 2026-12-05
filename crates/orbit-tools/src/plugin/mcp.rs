@@ -95,6 +95,7 @@ struct SessionKey {
 /// reading it never waits on the call in flight.
 struct McpSessionHandle {
     pid: u32,
+    program_paths: BTreeMap<String, std::path::PathBuf>,
     session: Mutex<McpSession>,
 }
 
@@ -120,6 +121,27 @@ impl McpBackend {
             }),
             startups: Mutex::new(BTreeMap::new()),
         }
+    }
+
+    /// Spawn one confined child for `cwd`, the working directory the
+    /// session key resolved for this caller's context.
+    fn spawn(
+        spec: &PluginBackendSpec,
+        ctx: &ToolContext,
+        cwd: &str,
+    ) -> Result<McpSession, OrbitError> {
+        let cwd = cwd.to_string();
+        // A piped stdin the session keeps open for its lifetime.
+        let mut launch =
+            spec.prepare_launch(ctx, &cwd, None, None, StdinMode::Bytes(Vec::new()))?;
+        let child = launch.spawn_bound()?;
+        let mut session = McpSession::start(child)?;
+        session.callback = Some(launch.into_callback());
+        session.cancelled = ctx
+            .broker_call
+            .as_ref()
+            .map(|call| Arc::clone(&call.cancelled));
+        Ok(session)
     }
 
     pub(crate) fn for_broker(&self) -> Self {
@@ -221,6 +243,7 @@ impl McpBackend {
     ) -> Result<Value, OrbitError> {
         let timeout = Duration::from_millis(self.spec.timeout_ms());
         let deadline = Instant::now() + timeout;
+        let prepared = self.spec.prepared_program_spec(ctx)?;
         let key = self.session_key(ctx, tool_name)?;
         // A shared child cannot be told in its environment which caller the
         // call is for, so the context an `exec` backend reads from its stdin
@@ -233,7 +256,7 @@ impl McpBackend {
         // that caller's broken wire is not this one's error.
         let mut retried = false;
         loop {
-            let handle = self.ensure_running(&key, ctx, tool_name, deadline)?;
+            let handle = self.ensure_running(&key, ctx, tool_name, deadline, &prepared)?;
             let outcome = {
                 let mut session = lock_for_call(&handle.session, ctx, deadline)?;
                 session.cancelled = ctx
@@ -297,8 +320,9 @@ impl McpBackend {
         ctx: &ToolContext,
         tool_name: &str,
         deadline: Instant,
+        spec: &PluginBackendSpec,
     ) -> Result<Arc<McpSessionHandle>, OrbitError> {
-        if let Some(handle) = self.live_session(key)? {
+        if let Some(handle) = self.live_session(key, spec)? {
             return Ok(handle);
         }
         // Serialize startup only for this key. Concurrent first calls must
@@ -308,10 +332,10 @@ impl McpBackend {
             Arc::clone(startups.entry(key.clone()).or_default())
         };
         let _startup = lock_for_call(&startup, ctx, deadline)?;
-        if let Some(handle) = self.live_session(key)? {
+        if let Some(handle) = self.live_session(key, spec)? {
             return Ok(handle);
         }
-        let mut session = self.spawn(ctx, &key.cwd)?;
+        let mut session = Self::spawn(spec, ctx, &key.cwd)?;
         let pid = session.child.pid();
         if let Err(error) = session.handshake(deadline) {
             return Err(OrbitError::Execution(format!(
@@ -345,6 +369,7 @@ impl McpBackend {
         };
         let handle = Arc::new(McpSessionHandle {
             pid,
+            program_paths: spec.program_paths.clone(),
             session: Mutex::new(session),
         });
         sessions.insert(key.clone(), Arc::clone(&handle));
@@ -353,12 +378,18 @@ impl McpBackend {
 
     /// The published session for `key` when it is still alive, reaping a
     /// child that exited on its own between calls.
-    fn live_session(&self, key: &SessionKey) -> Result<Option<Arc<McpSessionHandle>>, OrbitError> {
+    fn live_session(
+        &self,
+        key: &SessionKey,
+        spec: &PluginBackendSpec,
+    ) -> Result<Option<Arc<McpSessionHandle>>, OrbitError> {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         match &mut *state {
             McpState::Refused(diagnostic) => Err(OrbitError::Execution(diagnostic.clone())),
             McpState::Ready { sessions } => match sessions.get(key) {
-                Some(handle) if handle.is_live() => Ok(Some(Arc::clone(handle))),
+                Some(handle) if handle.program_paths == spec.program_paths && handle.is_live() => {
+                    Ok(Some(Arc::clone(handle)))
+                }
                 Some(_) => {
                     sessions.remove(key);
                     Ok(None)
@@ -391,24 +422,6 @@ impl McpBackend {
         {
             sessions.remove(key);
         }
-    }
-
-    /// Spawn one confined child for `cwd`, the working directory the
-    /// session key resolved for this caller's context.
-    fn spawn(&self, ctx: &ToolContext, cwd: &str) -> Result<McpSession, OrbitError> {
-        let cwd = cwd.to_string();
-        // A piped stdin the session keeps open for its lifetime.
-        let mut launch =
-            self.spec
-                .prepare_launch(ctx, &cwd, None, None, StdinMode::Bytes(Vec::new()))?;
-        let child = launch.spawn_bound()?;
-        let mut session = McpSession::start(child)?;
-        session.callback = Some(launch.into_callback());
-        session.cancelled = ctx
-            .broker_call
-            .as_ref()
-            .map(|call| Arc::clone(&call.cancelled));
-        Ok(session)
     }
 }
 

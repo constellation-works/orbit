@@ -55,7 +55,13 @@ impl PluginBackendSpec {
         timeout_ms: Option<u64>,
         stdin_mode: StdinMode,
     ) -> Result<PreparedPluginLaunch, OrbitError> {
-        let mut environment = self.child_environment(ctx, cwd, tool_name)?;
+        let mut environment = if self.program_grant_store.0.is_some() {
+            // Refresh publishes the links under the namespace lock. Do not
+            // republish this snapshot after a newer refresh may have run.
+            self.diagnostic_child_environment(ctx, cwd, tool_name)?
+        } else {
+            self.child_environment(ctx, cwd, tool_name)?
+        };
         // Minted before the profile is compiled: the child is granted a read
         // rule on this one record, and a Landlock rule binds the inode that
         // exists when it is compiled.

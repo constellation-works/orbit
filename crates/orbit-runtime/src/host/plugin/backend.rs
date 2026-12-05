@@ -3,8 +3,8 @@
 use orbit_common::OrbitError;
 use orbit_tools::plugin::{
     DeliveredPluginSecret, LoadedPlugin, McpBackend, McpExpectedTool, PluginBackend,
-    PluginBackendSpec, PluginConfigSection, PluginSecretDelivery, PluginSecretRotation,
-    PluginSecretSource, PluginTool, PluginToolBinding,
+    PluginBackendSpec, PluginConfigSection, PluginProgramGrants, PluginSecretDelivery,
+    PluginSecretRotation, PluginSecretSource, PluginTool, PluginToolBinding, ProgramGrantStore,
 };
 use orbit_types::plugin::{
     InstalledPlugin, PluginBackendType, PluginGrantSet, PluginProvenance, parse_stored_grants,
@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use super::grants::recorded_program_paths;
+use super::grants::{HostProgramGrants, recorded_program_grants};
 use super::paths::plugin_state_dir;
 use super::secrets::{PluginSecretStore, PluginSecretSwap, PluginSecretValue};
 
@@ -30,7 +30,8 @@ pub struct PluginBackendContext {
     pub global_root: PathBuf,
     pub grants: PluginGrantSet,
     pub config: PluginConfigSection,
-    pub program_paths: BTreeMap<String, PathBuf>,
+    pub program_grants: PluginProgramGrants,
+    pub program_grant_store: ProgramGrantStore,
     pub secrets: Option<Arc<dyn PluginSecretSource>>,
 }
 
@@ -91,6 +92,25 @@ pub fn plugin_backend(
     plugin: &LoadedPlugin,
     plugin_config: &BTreeMap<String, Value>,
 ) -> PluginBackend {
+    installed_plugin_backend(global_root, installed, plugin, plugin_config, None)
+}
+
+pub(super) fn installed_plugin_backend(
+    global_root: &Path,
+    installed: &InstalledPlugin,
+    plugin: &LoadedPlugin,
+    plugin_config: &BTreeMap<String, Value>,
+    store: Option<&orbit_store::Store>,
+) -> PluginBackend {
+    let program_grants = recorded_program_grants(global_root, &installed.name);
+    let mut program_grant_store = ProgramGrantStore::default();
+    if !program_grants.followed_programs.is_empty()
+        && let Some(store) = store
+    {
+        program_grant_store.0 = Some(Arc::new(HostProgramGrants {
+            store: store.clone(),
+        }));
+    }
     // A row reaching this point either parsed cleanly, or is on the
     // register-inactive-tools path where the grant set no longer matters
     // (`unknown_grant_diagnostic` already refused it); either way there is no
@@ -119,7 +139,8 @@ pub fn plugin_backend(
             // The paths the enabling command resolved, never this caller's
             // `PATH`: which process spawns the backend must not change what it
             // may execute (design §4.3).
-            program_paths: recorded_program_paths(global_root, &installed.name),
+            program_grants,
+            program_grant_store,
             // The installed row's name keys the store, so a plugin reads its own
             // file and no other plugin's, whatever its manifest declares.
             secrets: Some(Arc::new(HostPluginSecrets {
@@ -138,7 +159,8 @@ pub fn build_plugin_backend(plugin: &LoadedPlugin, context: PluginBackendContext
         global_root,
         grants,
         config,
-        program_paths,
+        program_grants,
+        program_grant_store,
         secrets,
     } = context;
     let declared = plugin
@@ -167,7 +189,9 @@ pub fn build_plugin_backend(plugin: &LoadedPlugin, context: PluginBackendContext
         sandbox: plugin.manifest.spec.backend.sandbox,
         permissions: plugin.manifest.spec.permissions.clone(),
         programs: plugin.manifest.spec.requires.programs.clone(),
-        program_paths,
+        program_paths: program_grants.programs,
+        followed_programs: program_grants.followed_programs,
+        program_grant_store,
         config,
         grants,
         secrets: secrets

@@ -1,20 +1,23 @@
 //! `orbit plugin enable`: record grant consent and apply what the plugin
 //! contributes.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::collections::BTreeSet;
+use std::path::Path;
 
 use orbit_automation::auto_tasks::loader::AUTO_TASKS_DIR;
 use orbit_automation::routines::loader::ROUTINES_DIR;
 use orbit_common::OrbitError;
 use orbit_engine::activity_job::{load_activity_catalog_asset, validate_catalog_activity_tools};
-use orbit_tools::plugin::{LoadedPlugin, load_plugin_dir, resolve_declared_programs};
+use orbit_tools::plugin::{
+    LoadedPlugin, PluginProgramGrants, load_plugin_dir, resolve_program_with_link,
+};
 use orbit_types::plugin::{parse_stored_grants, resolve_grant_selection};
 
 use crate::OrbitRuntime;
 use crate::app::plugin::install;
+use crate::runtime::plugin::backend::plugin_backend;
 use crate::runtime::plugin::grants::{
-    PageActionConsent, recorded_program_paths, witnessed_program_paths,
+    PageActionConsent, recorded_program_grants, witnessed_program_grants,
 };
 
 use super::super::inspect::PluginSummary;
@@ -32,6 +35,8 @@ pub struct PluginEnableOptions {
     /// `all` or `requested` selects by name instead of listing grants
     /// (see [`resolve_grant_selection`]).
     pub grants: Vec<String>,
+    /// Declared bare names whose PATH symlinks the operator authorizes Orbit to follow.
+    pub follow: Vec<String>,
     /// Overwrite a seeded definition the operator has since edited (§3).
     pub force: bool,
 }
@@ -107,17 +112,20 @@ fn enable_plugin_checked(
         let resolved = resolve_grant_selection(&options.grants, &plugin.manifest)?;
         Some(resolved.to_recorded())
     };
-    // Resolve once: a dashboard comparison must be against the paths this
-    // very enable will record, not against a second PATH lookup after writes.
-    let (programs, program_warnings) = resolve_consented_programs(
+    let env = runtime.execution_env_policy().process_env();
+    let witnessed = preserve_consent
+        .then(|| witnessed_program_grants(&runtime.global_root(), &installed))
+        .flatten();
+    let (mut programs, program_warnings) = resolve_consented_programs(
         &runtime.global_root(),
         &plugin,
-        runtime.execution_env_policy().process_env(),
-    );
+        env,
+        &options.follow,
+        witnessed.as_ref(),
+    )?;
     if preserve_consent {
         let requested =
             resolve_grant_selection(&["requested".to_string()], &plugin.manifest)?.to_recorded();
-        let witnessed = witnessed_program_paths(&runtime.global_root(), &installed);
         let requested_set: BTreeSet<_> = requested.iter().collect();
         let recorded_set: BTreeSet<_> = installed.grants.iter().collect();
         if witnessed.is_none() || requested_set != recorded_set {
@@ -136,12 +144,28 @@ fn enable_plugin_checked(
             )));
         }
         if witnessed.as_ref() != Some(&programs)
-            || (!plugin.manifest.spec.requires.programs.is_empty() && programs.is_empty())
+            || (!plugin.manifest.spec.requires.programs.is_empty() && programs.programs.is_empty())
         {
             return Err(OrbitError::PolicyDenied(format!(
                 "plugin '{name}' program paths differ from recorded consent (or none are recorded): requested {programs:?}, recorded {witnessed:?}; review with `orbit plugin enable {name}`"
             )));
         }
+    }
+    if !options.follow.is_empty() {
+        let config = orbit_config::ResolvedConfig::load(
+            env,
+            &orbit_config::ConfigRoots::new(runtime.global_root(), runtime.shared_root()),
+        )?;
+        let mut proposed = installed.clone();
+        if let Some(grants) = &record_grants {
+            proposed.grants.clone_from(grants);
+        }
+        let backend = plugin_backend(&runtime.global_root(), &proposed, &plugin, &config.plugins);
+        programs.programs = backend.spec().validate_followed_programs(
+            env,
+            Some(&runtime.paths().repo_root),
+            &programs,
+        )?;
     }
     // Only CLI enable can bind page-action consent to this load. A dashboard
     // re-enable carries forward the last recorded binding verbatim.
@@ -180,34 +204,80 @@ pub(in crate::app::plugin) fn resolve_consented_programs(
     global_root: &Path,
     plugin: &LoadedPlugin,
     env: &orbit_common::Env,
-) -> (BTreeMap<String, PathBuf>, Vec<String>) {
-    let (resolved, unresolved) =
-        resolve_declared_programs(&plugin.manifest.spec.requires.programs, env.path());
-    let previous = recorded_program_paths(global_root, plugin.namespace());
-    let mut warnings: Vec<String> = unresolved
-        .into_iter()
-        .map(|(program, reason)| {
-            format!(
-                "plugin '{}' declares program `{program}`, which did not resolve: {reason}; its \
-                 sandboxed backend cannot execute it. Make it resolve on PATH (or declare its \
-                 absolute path), then re-run `orbit plugin enable {}`",
-                plugin.namespace(),
-                plugin.namespace()
-            )
-        })
-        .collect();
-    for (program, path) in &resolved {
-        if let Some(before) = previous.get(program).filter(|before| *before != path) {
+    follow: &[String],
+    preserve: Option<&PluginProgramGrants>,
+) -> Result<(PluginProgramGrants, Vec<String>), OrbitError> {
+    let name = plugin.namespace();
+    let declared = &plugin.manifest.spec.requires.programs;
+    let follow_error = |program: &str, reason: &str| {
+        let program = program.replace(['\r', '\n'], " ");
+        let reason = reason.replace(['\r', '\n'], " ");
+        OrbitError::InvalidInput(format!(
+            "plugin '{name}' cannot follow program '{program}': {reason}; use --follow with a \
+              declared bare name that resolves to an executable symlink on PATH"
+        ))
+    };
+    for program in follow {
+        if program.contains('/') || !declared.contains(program) {
+            return Err(follow_error(
+                program,
+                "it is not a declared bare program name",
+            ));
+        }
+    }
+    let previous = recorded_program_grants(global_root, name);
+    let mut grants = PluginProgramGrants::default();
+    let mut warnings = Vec::new();
+    for program in declared {
+        if let Some(approved) = preserve
+            && let Some(link) = approved.followed_programs.get(program)
+            && let Some(path) = approved.programs.get(program)
+        {
+            grants
+                .followed_programs
+                .insert(program.clone(), link.clone());
+            grants.programs.insert(program.clone(), path.clone());
+            continue;
+        }
+        let follow = follow.contains(program);
+        let (path, link) = match resolve_program_with_link(program, env.path()) {
+            Ok(result) => result,
+            Err(reason) if follow => return Err(follow_error(program, &reason)),
+            Err(reason) => {
+                warnings.push(format!(
+                    "plugin '{name}' declares program `{program}`, which did not resolve: {reason}; its \
+                      sandboxed backend cannot execute it. Make it resolve on PATH (or declare its \
+                      absolute path), then re-run `orbit plugin enable {name}`"
+                ));
+                continue;
+            }
+        };
+        if follow {
+            let link =
+                link.ok_or_else(|| follow_error(program, "the PATH entry is not a symbolic link"))?;
+            grants.followed_programs.insert(program.clone(), link);
+        } else if link.is_some() {
             warnings.push(format!(
-                "plugin '{}' program `{program}` now resolves to {} (previously {}); this \
-                 enable records the new path",
-                plugin.namespace(),
+                "plugin '{name}' pins the current target of `{program}`; the grant stops working \
+                  when a link update removes that target. To follow the link, run \
+                  `orbit plugin enable {name} --follow {program}`"
+            ));
+        }
+        if let Some(before) = previous
+            .programs
+            .get(program)
+            .filter(|before| *before != &path)
+        {
+            warnings.push(format!(
+                "plugin '{name}' program `{program}` now resolves to {} (previously {}); this \
+                  enable records the new path",
                 path.display(),
                 before.display()
             ));
         }
+        grants.programs.insert(program.clone(), path);
     }
-    (resolved, warnings)
+    Ok((grants, warnings))
 }
 
 /// Seed the plugin's schedules and link its skills.
