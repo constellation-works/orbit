@@ -1417,6 +1417,8 @@ fn claimed_complete_no_diff_uses_the_configured_delivery_base() {
     pr_missing_ref_or_remote_is_refused_without_a_fetch();
     local_delivery_uses_the_local_branch_and_does_not_fetch();
     a_moved_failure_revision_is_refused_without_a_fetch();
+    an_absorbed_sync_base_failure_completes_to_review_through_settlement();
+    a_sync_base_conflict_without_a_no_diff_decision_still_releases();
 }
 
 fn pr_evidence_on_the_remote_reaches_review_without_moving_the_local_branch() {
@@ -1713,6 +1715,82 @@ fn a_moved_failure_revision_is_refused_without_a_fetch() {
     assert_checkout_unchanged(&repo, &before);
 }
 
+/// [ORB-32229] A leaf that stopped at `sync_base` because its candidate was
+/// absorbed by the base, with a verified `complete_no_diff` decision, fails its
+/// claim carrying the decision instead of releasing as a `base_conflict`, and
+/// the owner applies it to `review`.
+fn an_absorbed_sync_base_failure_completes_to_review_through_settlement() {
+    let pair = bound_owner(ShipMode::Pr);
+    let repo = pair.owner_repo.clone();
+    let (drain, leaf, task) = admitted(&pair);
+    let stale = seed_local_base(&repo);
+    attach_origin(&repo);
+    let evidence = publish_then_rewind(&repo, &stale);
+
+    let settled = settle_sync_base_through_drain(
+        &pair,
+        &drain,
+        &leaf,
+        &task,
+        Some(&evidence),
+        "[candidate_absorbed] git_rebase: conflict recovery left 'orbit/claimed-candidate' on \
+         base 'main' with no candidate commit",
+    );
+    assert!(!launch_refused(&settled), "{settled}");
+    let settles = pair.wire.calls("orbit.drain.claim.settle");
+    assert_eq!(settles.len(), 1, "{settles:?}");
+    let fail = &settles[0]["settlement"]["Fail"];
+    assert!(
+        settles[0]["settlement"].get("Release").is_none(),
+        "an absorbed candidate is not released: {settles:?}"
+    );
+    assert_eq!(fail["final_recovery"]["run_id"], leaf.as_str(), "{fail}");
+    assert_eq!(
+        fail["final_recovery"]["decision"]["decision"], "complete_no_diff",
+        "{fail}"
+    );
+    assert_eq!(fail["failure"]["class"], "candidate", "{fail}");
+    assert_eq!(pair.owner_claim_for_leaf(&leaf)["claim"]["phase"], "failed");
+    let applied = pair.owner_task(&task);
+    assert_eq!(applied["status"], "review", "{applied:#}");
+    assert!(
+        comment_text(&applied).contains("outcome=completed status=review"),
+        "{applied:#}"
+    );
+}
+
+/// [ORB-32229] A genuine `sync_base` conflict, with no no-diff decision, keeps
+/// releasing as a `base_conflict` back to the backlog.
+fn a_sync_base_conflict_without_a_no_diff_decision_still_releases() {
+    let pair = bound_owner(ShipMode::Pr);
+    let (drain, leaf, task) = admitted(&pair);
+
+    settle_sync_base_through_drain(
+        &pair,
+        &drain,
+        &leaf,
+        &task,
+        None,
+        "sync_base: rebase onto origin/main conflicted in src/f0.rs; conflict recovery could \
+         not resolve it",
+    );
+    // The released task is pulled again, so pick this leaf's settlement.
+    let settles = pair.wire.calls("orbit.drain.claim.settle");
+    let settlement = &settles
+        .iter()
+        .find(|settle| settle["run_id"] == leaf.as_str())
+        .expect("the leaf's settlement")["settlement"];
+    assert_eq!(
+        settlement["Release"]["failure"]["class"], "base_conflict",
+        "{settlement}"
+    );
+    assert!(settlement.get("Fail").is_none(), "{settlement}");
+    assert_eq!(
+        pair.owner_claim_for_leaf(&leaf)["claim"]["phase"],
+        "revoked"
+    );
+}
+
 fn bound_owner(mode: ShipMode) -> Pair {
     let pair = Pair::with_owner_host("", "", &[None], |owner| {
         let repo = owner.paths().repo_root.clone();
@@ -1757,6 +1835,51 @@ fn admitted(pair: &Pair) -> (String, String, String) {
 }
 
 fn settle_through_drain(pair: &Pair, drain: &str, leaf: &str, task: &str, evidence: &str) -> Value {
+    settle_decision_through_drain(pair, drain, leaf, task, Some(evidence), "implement failed")
+}
+
+/// [`settle_through_drain`] for a leaf whose committed candidate stopped at
+/// `sync_base`, failing with `error`; `evidence` is the covering commit of a
+/// `complete_no_diff` decision, or no decision at all.
+fn settle_sync_base_through_drain(
+    pair: &Pair,
+    drain: &str,
+    leaf: &str,
+    task: &str,
+    evidence: Option<&str>,
+    error: &str,
+) -> Value {
+    let mut state = pair
+        .follower_jobs
+        .read_run_state(leaf)
+        .unwrap()
+        .unwrap_or_else(|| {
+            let run = pair
+                .follower_jobs
+                .get_job_run(leaf)
+                .unwrap()
+                .expect("leaf run");
+            PipelineState::new(leaf.to_string(), run.job_id, json!({}))
+        });
+    state.pipeline["commit"] = json!({"commit_sha": "c0ffee0000000000000000000000000000000001"});
+    state.pipeline["prepare_branch"] = json!({
+        "head": "orbit/claimed-candidate",
+        "head_sha": "c0ffee0000000000000000000000000000000001",
+        "base": DELIVERY_BASE,
+        "base_sha": "b0",
+    });
+    orbit_core::app::run::write_run_state(&pair.follower, leaf, &state).unwrap();
+    settle_decision_through_drain(pair, drain, leaf, task, evidence, error)
+}
+
+fn settle_decision_through_drain(
+    pair: &Pair,
+    drain: &str,
+    leaf: &str,
+    task: &str,
+    evidence: Option<&str>,
+    error: &str,
+) -> Value {
     let mut state = pair
         .follower_jobs
         .read_run_state(leaf)
@@ -1782,7 +1905,7 @@ fn settle_through_drain(pair: &Pair, drain: &str, leaf: &str, task: &str, eviden
         resume_context: None,
         base_ref: Some("main".into()),
         admitted_at: Utc::now(),
-        decision: Some(FinalRecoveryDecision::CompleteNoDiff {
+        decision: evidence.map(|evidence| FinalRecoveryDecision::CompleteNoDiff {
             evidence_commit: evidence.to_string(),
             rationale: "the covering commit is already on the delivery base".into(),
         }),
@@ -1791,7 +1914,7 @@ fn settle_through_drain(pair: &Pair, drain: &str, leaf: &str, task: &str, eviden
         }),
     });
     orbit_core::app::run::write_run_state(&pair.follower, leaf, &state).unwrap();
-    pair.leaf_fails_with(leaf, "implement failed");
+    pair.leaf_fails_with(leaf, error);
     pair.pass(drain)
 }
 

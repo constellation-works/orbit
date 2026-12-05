@@ -484,9 +484,17 @@ fn leaf_failure(
             Some(FinalRecoveryDecision::Reject { .. } | FinalRecoveryDecision::Archive { .. })
         ) {
             ClaimFailureClass::TaskInput
-        } else if stopped_at == Some(SYNC_BASE_STEP) {
+        } else if stopped_at == Some(SYNC_BASE_STEP)
+            && !matches!(
+                final_recovery,
+                Some(FinalRecoveryDecision::CompleteNoDiff { .. })
+            )
+        {
             // The committed candidate is intact; only the base moved under
             // it, and the step's conflict recovery could not carry it over.
+            // A verified no-diff settlement is no conflict: the base already
+            // carries the change, so the failure stays blocking and carries
+            // the decision for the owner to apply.
             ClaimFailureClass::BaseConflict
         } else {
             ClaimFailureClass::Candidate
