@@ -45,6 +45,7 @@ macro_rules! scenario_table {
         }
     };
 }
+
 pub(crate) use scenario_table;
 
 // Every top-level module in this directory, declared by hand. The guard test below

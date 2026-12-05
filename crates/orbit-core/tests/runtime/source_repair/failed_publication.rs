@@ -1,4 +1,5 @@
 //! Stopped failed publications receive fresh authority through the public tool.
+
 use orbit_core::app::task;
 use orbit_core::app::task::{FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest};
 use orbit_engine::{Recovery, RunLifecycle};

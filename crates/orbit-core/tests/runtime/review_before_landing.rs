@@ -437,6 +437,7 @@ impl TaskPrForge for MergedForge {
     fn open_pull_requests(&self, _: &Path) -> Result<Vec<ForgePullRequest>, OrbitError> {
         Ok(Vec::new())
     }
+
     fn merged_pull_request(
         &self,
         _: &Path,
@@ -456,9 +457,11 @@ impl TaskPrForge for MergedForge {
             merged_at: Utc::now(),
         }))
     }
+
     fn authenticated_login(&self, _: &Path) -> Result<String, OrbitError> {
         Ok("orbit-bot".into())
     }
+
     fn close_pull_request(&self, _: &Path, _: u64, _: &str) -> Result<(), OrbitError> {
         Ok(())
     }

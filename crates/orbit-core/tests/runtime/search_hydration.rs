@@ -19,9 +19,12 @@ use tracing_subscriber::{Layer, layer::Context};
 
 /// Tasks in the workspace; only [`MATCHING`] of them carry the query term.
 const TASKS: usize = 12;
+
 /// More matching tasks than the ten-hit limit, each carrying a corrupt payload.
 const MATCHING: usize = 11;
+
 const ARTIFACT_BYTES: usize = 1_000_000;
+
 const TERM: &str = "quasarbeacon";
 
 #[test]

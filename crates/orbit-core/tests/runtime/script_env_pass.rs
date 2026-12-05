@@ -21,12 +21,17 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const SCRIPT: &str = "envcheck";
+
 const PASSED: &str = "SCRIPT_FIXTURE_TOKEN";
+
 const UNGRANTED: &str = "SCRIPT_FIXTURE_UNGRANTED";
+
 const MISSING: &str = "SCRIPT_FIXTURE_MISSING";
+
 /// No credential shape, so only the literal redaction of passed values can
 /// hide it.
 const SECRET: &str = "harbor-lantern-4217";
+
 const UNGRANTED_VALUE: &str = "ungranted-value-9931";
 
 /// A passed value with an `sk-…` token inside it. The argv pattern matches only
