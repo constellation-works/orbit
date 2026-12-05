@@ -1062,13 +1062,13 @@ impl ResidentSeats<'_> {
         writer: SeatControlWriter<'_>,
         at: DateTime<Utc>,
     ) -> Result<Value, OrbitError> {
+        let decision =
+            decision::SeatControlDecision::new(&seat.seat, action, task_id, reason, writer, at)?;
+        self.commit_decision(&decision)?;
         #[cfg(feature = "test-support")]
         if let Some(error) = take_injected_mandate_control_failure() {
             return Err(error);
         }
-        let decision =
-            decision::SeatControlDecision::new(&seat.seat, action, task_id, reason, writer, at)?;
-        self.commit_decision(&decision)?;
         self.apply_decision(&decision)?;
         Ok(decision.response_value())
     }
@@ -1388,7 +1388,8 @@ thread_local! {
 }
 
 /// Run `operation` with the next live-mandate control a seat `pause` or
-/// `resume` applies failing once, before a seat-control decision is committed.
+/// `resume` applies failing once, after the seat-control decision is committed
+/// and before its mandate history is written.
 ///
 /// The failure is cleared when `operation` returns, including on panic.
 #[cfg(feature = "test-support")]

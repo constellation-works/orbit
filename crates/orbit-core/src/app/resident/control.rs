@@ -236,6 +236,26 @@ impl super::seat::ResidentSeats<'_> {
                 } else {
                     control.state
                 };
+                // A direct mandate control or task completion can overtake a
+                // committed seat decision before its history is appended. The
+                // seat effect still belongs to the decision, but replay must
+                // not undo or duplicate the newer mandate state.
+                if matches!(
+                    (recorded.action, from),
+                    (
+                        ResidentControlAction::Pause,
+                        ResidentControlState::Paused
+                            | ResidentControlState::Ended
+                            | ResidentControlState::TakenOver
+                    ) | (
+                        ResidentControlAction::Resume,
+                        ResidentControlState::Active
+                            | ResidentControlState::Ended
+                            | ResidentControlState::TakenOver
+                    )
+                ) {
+                    return Ok(());
+                }
                 let to = transition(recorded.action, from).map_err(|reason| {
                     OrbitError::Execution(format!(
                         "resident seat control {} cannot replay: {reason}",
