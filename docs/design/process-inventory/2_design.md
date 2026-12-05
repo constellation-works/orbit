@@ -172,7 +172,8 @@ CREATE TABLE process_endpoint_fence ( -- durable high-water mark, including reti
 
 CREATE TABLE process_endpoint_seq (  -- one row; never reset, never deleted
     id        INTEGER PRIMARY KEY CHECK (id = 1),
-    last_seq  INTEGER NOT NULL
+    last_seq  INTEGER NOT NULL,
+    store_id  TEXT NOT NULL          -- fresh random identity for this store incarnation
 );
 ```
 
@@ -206,8 +207,10 @@ CREATE TABLE process_endpoint_seq (  -- one row; never reset, never deleted
 - **A bind claim has its own sequence.** `bind_seq` is a host-wide counter. The owner
   draws the next value in one transaction on `process_endpoint_seq` before attempting
   the bind
-  (`UPDATE process_endpoint_seq SET last_seq = last_seq + 1 RETURNING last_seq`, seeded
-  by the migration) and keeps it with the listener beside `bind_id`. Values only grow;
+  (`UPDATE process_endpoint_seq SET last_seq = last_seq + 1 RETURNING last_seq, store_id`, seeded
+  by the migration) and keeps both values with the listener beside `bind_id`. Each newly
+  initialized store gets a fresh collision-resistant `store_id`, generated once and
+  persisted with the counter; reopening that store does not change it. Values only grow;
   a value drawn for a bind that then fails is simply unused. The sequence, not identity,
   fences a delayed write (§4 steps 2 and 4). It orders reservations, not successful OS
   binds, so a later successful bind can carry a lower sequence.
@@ -220,8 +223,18 @@ It is written when a listener opens or closes and checked on every read.
 
 1. **Record after the bind succeeds.** The bind is the truth; the row follows it. A
    failed bind writes nothing.
-2. **Publish through a durable address fence.** In one SQLite write transaction,
-   compare `(bind_seq, bind_id)` with the fence for `(kind, address)`. With no fence,
+2. **Publish through a durable address fence.** Each attempt, including a retry on a
+   freshly opened connection, starts a SQLite write transaction and checks that its
+   reserved `store_id` equals the singleton counter row's `store_id` in that same
+   transaction. If the row is missing, unreadable or different, roll back and discard
+   the pending claim: do not publish, read back or reap in that store, and do not draw
+   a new sequence for the existing listener. It keeps serving unlisted. The check and
+   all fence and endpoint writes use the same transaction and connection, so a check
+   against one store cannot authorize a write to another. A connection still attached
+   to an old unlinked database cannot publish to the replacement through that handle.
+
+   After the identity check, compare `(bind_seq, bind_id)` with the fence for
+   `(kind, address)`. With no fence,
    or a strictly greater sequence, advance the fence to this claim and upsert its
    endpoint row in the same transaction. With the same sequence and `bind_id`, a
    retry succeeds only if the matching endpoint row is still present; if it is absent,
@@ -276,6 +289,16 @@ It is written when a listener opens or closes and checked on every read.
 
    If A retires before its retry fires, the retry is cancelled and never runs. In both
    orders A's `a1` never replaces `b2`, and A's retire never removes it.
+
+   **Store recreation before retry.** A reserves `(store_id = old, seq = 7)` and
+   binds `P`, but its record write is delayed. The host store is replaced with a
+   newly initialized store whose identity is `new` and whose counter starts at zero.
+   B reserves `(new, 1)`, binds `P` and records `(b2, 1)` there. A's retry opens the
+   replacement at the same path and starts a write transaction. Its `old` identity
+   does not equal `new`, so it rolls back without comparing sequence numbers, changing
+   either table or reaping B. A stays unlisted; B's row and fence remain `(b2, 1)`.
+   A must not reserve a new sequence for its already bound listener to bypass this
+   rejection.
 
    **Retirement before retry.** Starting again with A open on the unlinked inode,
    B publishes `(b2, 8)`, then closes, unlinks `P` and retires its row (or a reader
@@ -509,10 +532,11 @@ Each slice is usable alone and is one task to file. None is filed yet.
   with distinct addresses and cannot be safely garbage-collected while older writes may
   still arrive. Drawing after the bind would let a delayed writer overtake a newer bind.
 - **Every bind needs the host store once before it binds.** If the draw fails, the
-  listener binds and stays unlisted (§4 step 7). The counter and fences must survive
-  for the lifetime of any outstanding claim.
-  Recreating the store while old processes can still write loses that guarantee; stop
-  those processes before replacing the store.
+  listener binds and stays unlisted (§4 step 7). Recreating the store gives it a new
+  identity, so outstanding claims from the old incarnation cannot publish there; those
+  listeners stay unlisted. The identity fence assumes a freshly initialized store, not
+  restoration or cloning of an old database with the same identity and rolled-back
+  counter or fences. Stop old writers before such a restore or clone is put into use.
 - **The record lock across a re-exec was not traced.** §4 holds whether the new image
   keeps the old registration or takes a new one, because newer binds replace by address.
 - **A forked child can keep a lock.** A file lock belongs to the open file, so a child
