@@ -8,7 +8,7 @@ status: Draft
 feature: process-inventory
 doc_role: design
 type: design
-summary: "Proposed inventory of live Orbit processes and their listeners: the process list is read from the existing generation participant registry, and one new host-store table records the listeners each participant holds"
+summary: "Proposed inventory of live Orbit processes and their listeners: the process list is read from the existing generation participant registry, and three host-store tables hold endpoint rows and bind-order metadata"
 tags: [process-inventory, host-registry, process-supervision]
 paths: ["crates/orbit-common/src/fs/generation/registry.rs", "crates/orbit-common/src/process/identity.rs", "crates/orbit-store/src/driver/sqlite/host/schema/**", "crates/orbit-web/src/serve.rs", "crates/orbit-web/src/ssh_tunnel.rs", "crates/orbit-mcp/src/listener.rs", "crates/orbit-runtime/src/host/plugin/broker/mod.rs"]
 related_features: [process-inventory, state-compatibility, host-registry, process-supervision, remote-access, policy-sandbox]
@@ -116,7 +116,7 @@ returned no earlier task, friction or design for a process or port inventory.
 
 ## 2. Two ways to build it
 
-| | A. Read the participant registry, add an endpoint table | B. A second registry: process rows with pid and identity token |
+| | A. Read the participant registry, add endpoint and ordering tables | B. A second registry: process rows with pid and identity token |
 |---|---|---|
 | Process list | Exists. Needs a public read function | New table, new registration in every process |
 | Liveness | The record lock, released by the kernel when the process ends | A token probe on every read |
@@ -124,7 +124,7 @@ returned no earlier task, friction or design for a process or port inventory.
 | Host that cannot probe | Works wherever the file lock works | Every row is unresolved (§10) |
 | Sandboxed child | Registers nothing, so it is unlisted | Its spawner would write the row |
 | Stale rows | The registry removes them at each registration | Readers must reap |
-| New writes | Endpoint rows only | Process rows and endpoint rows |
+| New writes | Endpoint rows and ordering metadata | Process rows and endpoint rows |
 | Cost | A read-only dependency on upgrade-admission state | A second truth about which processes are alive |
 
 **Settled: A.** The process half of the request is already built and is kept
@@ -142,8 +142,9 @@ registry returns each live record with its registration name and the authority r
 sits in. It reads without collecting, so removal of abandoned records stays with the
 generation code. The participant record is not changed.
 
-**Endpoints: two tables and a counter** in the host store (`~/.orbit/orbit.db`), added by an appended
-migration (STD-03 §R23). A port belongs to the machine, not to a workspace.
+**Endpoints and ordering metadata: three tables** in the host store
+(`~/.orbit/orbit.db`), added by an appended migration (STD-03 §R23). A port belongs
+to the machine, not to a workspace.
 
 ```sql
 CREATE TABLE process_endpoints (
@@ -221,15 +222,21 @@ CREATE TABLE process_endpoint_seq (  -- one row; never reset, never deleted
 
 ## 4. Lifecycle
 
-The table is a cache of operating-system state. No background writer keeps it current.
-It is written when a listener opens or closes and checked on every read.
+The tables are a cache of operating-system state. No background writer keeps them
+current. They are written when a listener reserves and publishes on open or is retired
+on close, and they are checked on every read.
 
-1. **Record after the bind succeeds.** The bind is the truth; the row follows it. A
-   failed bind writes nothing.
+1. **Reserve before bind; record only after success.** Before attempting the OS bind,
+   the owner draws the next `bind_seq` and reads its `store_id` in a committed write
+   transaction on `process_endpoint_seq` (§3). It keeps them with the listener beside
+   `bind_id`. If the reservation fails, the listener may still bind but stays unlisted
+   (§10). If reservation succeeds and the OS bind fails, that sequence is consumed but
+   no endpoint row or fence is published. A successful OS bind is published in the
+   separate transaction in step 2.
 2. **Publish through a durable address fence.** Each attempt, including a retry on a
-   freshly opened connection, starts a SQLite write transaction and checks that its
-   reserved `store_id` equals the singleton counter row's `store_id` in that same
-   transaction. If the row is missing, unreadable or different, roll back and discard
+   freshly opened connection, starts a SQLite write transaction after the OS bind
+   succeeds and checks that its reserved `store_id` equals the singleton counter row's
+   `store_id` in that same transaction. If the row is missing, unreadable or different, roll back and discard
    the pending claim: do not publish, read back or reap in that store, and do not draw
    a new sequence for the existing listener. It keeps serving unlisted. The check and
    all fence and endpoint writes use the same transaction and connection, so a check
@@ -265,9 +272,10 @@ It is written when a listener opens or closes and checked on every read.
    cancels pending retries, waits for any attempt already in flight, and then deletes.
    A retry therefore cannot land after its own retirement, and the delete in step 4
    covers a write that was already in flight.
-3. **Retire on close.** The owner deletes the row when it closes the listener: when a
-   run's broker is dropped, when a tunnel is shut down, before a dashboard handover.
-   This is independent of the process exiting.
+3. **Retire on close.** In a separate short write transaction, the owner deletes the
+   row when it closes the listener: when a run's broker is dropped, when a tunnel is
+   shut down, before a dashboard handover. The guarded delete leaves the fence and
+   sequence counter intact. This is independent of the process exiting.
 4. **Every delete compares the particular row observed or owned.** Retire using the
    listener's `(kind, address, registration, authority_root, bind_id)`; reap using
    those values from the row whose liveness was checked. Match all of them in the
@@ -596,8 +604,14 @@ Each slice is usable alone and is one task to file. None is filed yet.
 - **A forged row is possible.** A local process that can write `orbit.db` can insert a
   row for any address. §8 keeps that harmless by granting nothing from the table, and
   that rule has to survive every later consumer.
-- **One more writer on the host store.** Each bind and close is one short transaction.
-  The contention this adds beside the run and audit writers is not measured.
+- **One more writer on the host store.** A bind that is successfully tracked uses two
+  short write transactions: reserve the host-wide sequence before the OS bind, then
+  publish the endpoint and advance its per-address fence after bind success. A failed
+  OS bind after a successful reservation uses only that reservation transaction; it
+  consumes the sequence without publishing an endpoint row or fence. If reservation
+  fails, a listener may still bind but stays unlisted. Retirement uses one separate
+  guarded delete transaction and retains the fence and sequence counter. Contention
+  beside the run and audit writers is not measured.
 
 ## Task References
 

@@ -10,7 +10,7 @@ next: "File the slice 1 task (participant read function and `orbit ps`); none is
 feature: process-inventory
 doc_role: overview
 type: design
-summary: "Proposal for one answer to which Orbit processes run on a machine and what they listen on: the process list is read from the existing generation participant registry, and a new host-store table records listeners as claims that readers check before believing"
+summary: "Proposal for one answer to which Orbit processes run on a machine and what they listen on: the process list is read from the existing generation participant registry, and three host-store tables hold endpoint rows and bind-order metadata"
 tags: [process-inventory, host-registry, process-supervision, operator-attention]
 paths: ["crates/orbit-common/src/fs/generation/registry.rs", "crates/orbit-common/src/process/identity.rs", "crates/orbit-store/src/driver/sqlite/host/schema/**", "crates/orbit-web/src/serve.rs", "crates/orbit-mcp/src/listener.rs"]
 related_features: [process-inventory, state-compatibility, host-registry, process-supervision, remote-access, policy-sandbox]
@@ -26,10 +26,11 @@ related_artifacts: [ORB-32340, ORB-10594, ORB-10496]
 The process inventory is one place that answers "which Orbit processes are running on
 this machine, and what is each one listening on". Orbit already keeps the first half: a
 registry of live processes, each proven alive by a file lock it holds. The proposal
-reads that registry and adds one table for the second half, the listeners. Every stored
-field is a claim a process made about itself. A reader shows what the host can confirm
-separately from what was claimed. The inventory describes; it never grants or decides
-anything.
+reads that registry and adds three host-store tables for listener claims and their
+ordering metadata: endpoint rows, per-address fences and a host-wide sequence counter.
+Every stored field is a claim a process made about itself. A reader shows what the host
+can confirm separately from what was claimed. The inventory describes; it never grants
+or decides anything.
 
 ## 1. Motivation
 
@@ -94,7 +95,7 @@ Every row is proposed; the file is the existing code the concern builds on.
 |---------|------|------|
 | Live process list, read as is | [generation/registry.rs](../../../crates/orbit-common/src/fs/generation/registry.rs) | — |
 | Identity token for child holders and the `job_runs` join | [process/identity.rs](../../../crates/orbit-common/src/process/identity.rs) | [ORB-10594], [ORB-10496] |
-| One new table in the host store, for endpoints | [host/schema/](../../../crates/orbit-store/src/driver/sqlite/host/schema/) | — |
+| Three host-store tables for endpoint rows and ordering metadata | [host/schema/](../../../crates/orbit-store/src/driver/sqlite/host/schema/) | — |
 | Dashboard server records its TCP listener and its private forwarding socket | [serve.rs](../../../crates/orbit-web/src/serve.rs) | — |
 | TCP MCP server records its listener | [listener.rs](../../../crates/orbit-mcp/src/listener.rs) | — |
 | Plugin broker socket, recorded by the process that serves it | [broker/mod.rs](../../../crates/orbit-runtime/src/host/plugin/broker/mod.rs) | — |
@@ -108,7 +109,10 @@ The operator settled these on 2026-12-05 [ORB-32340].
 1. **The needs that drive this** are the three in [§1](#1-motivation): stopping Orbit
    for a binary update, finding the serving ports, and seeing both on the dashboard.
    Port conflicts are not among them, so the inventory reports none.
-2. **The new table stores only endpoints.** Processes are read from the participant
+2. **The three new tables store endpoint claims and ordering metadata.**
+   `process_endpoints` holds visible endpoint rows, `process_endpoint_fence` retains
+   per-address published order, including retired claims, and `process_endpoint_seq`
+   holds the host-wide reservation counter. Processes are read from the participant
    registry and runs from `job_runs` ([2_design.md §3](./2_design.md#3-records)).
 3. **No heartbeat.** The kernel releases a record lock when its process ends
    ([2_design.md §4](./2_design.md#4-lifecycle)).
