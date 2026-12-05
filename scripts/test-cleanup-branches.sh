@@ -32,6 +32,14 @@ export GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
 mkdir "$TMP/bin"
 cat >"$TMP/bin/git" <<SHIM
 #!/usr/bin/env bash
+if [[ "\${FAIL_INVENTORY:-}" == worktree && "\${1:-}" == worktree && "\${2:-}" == list ]]; then
+  [[ "\${PARTIAL:-0}" == 0 ]] || "$REAL_GIT" "\$@"
+  exit 2
+fi
+if [[ "\${FAIL_INVENTORY:-}" == branch && "\${1:-}" == for-each-ref ]]; then
+  [[ "\${PARTIAL:-0}" == 0 ]] || "$REAL_GIT" "\$@"
+  exit 2
+fi
 # Emit the real listing, then 1 MiB of unrecognised lines, so the producer
 # outlives any early-exiting reader regardless of scheduling.
 if [[ "\${1:-}" == worktree && "\${2:-}" == list && "\${3:-}" == --porcelain ]]; then
@@ -55,6 +63,18 @@ REPO="$TMP/primary"
   "$REAL_GIT" worktree add -q -b invoking "$TMP/invoking"
   "$REAL_GIT" worktree add -q -b doomed "$TMP/doomed"
 )
+
+# Failed inventories, including partial ones, must never reach removals.
+for inventory in worktree branch; do
+  for partial in 0 1; do
+    status=0
+    out="$(cd "$TMP/invoking" && FAIL_INVENTORY="$inventory" PARTIAL="$partial" PATH="$TMP/bin:$PATH" "$SCRIPT" 2>&1)" || status=$?
+    [[ "$status" -ne 0 ]] || fail "$inventory enumeration failure was accepted"
+    [[ "$out" == *"failed to enumerate"* ]] || fail "missing enumeration diagnostic: $out"
+    [[ -d "$TMP/doomed" ]] || fail "worktree removed after failed $inventory inventory"
+    "$REAL_GIT" -C "$REPO" show-ref --verify --quiet refs/heads/stale || fail "branch removed after failed inventory"
+  done
+done
 
 # Invoke from the linked tree; the primary is neither the invoking tree nor main-named by accident.
 status=0

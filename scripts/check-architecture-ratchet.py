@@ -14,7 +14,7 @@ scripts/check-dashboard-css-literals.py:
 A count above its baseline fails and names the count. A count below its
 baseline also fails until the baseline is lowered in the same change, so the
 baseline always states the truth. --write-baseline refuses to raise any count.
-The script reports only: it changes no source, and no count is gated at zero.
+The script reports only: it changes no source. Counts at zero cannot increase.
 
 Scope: every non-test Rust source under crates/*/src. A file is test code when
 a path component is `tests`, or its name is `tests.rs` or ends in `_tests.rs`.

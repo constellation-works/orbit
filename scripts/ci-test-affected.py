@@ -930,9 +930,8 @@ def run_observed(command, environment):
 
     Cargo compile lines and the test harness result are on different streams.
     Both are needed to attribute compile time to a package. Each pipe has its
-    own reader. A blocking line read waits only for that pipe, so a partial
-    line cannot leave the other pipe unread while the child fills it. Lines
-    are appended whole, so one stream's bytes never split a timing line.
+    own reader and bounded capture. Chunks relay even without a newline; the
+    separate captures keep bytes from the other stream out of timing lines.
 
     A relay failure wakes the supervisor before it joins either reader. The
     command owns a session so cleanup can stop descendants holding the pipes,
@@ -961,22 +960,23 @@ def run_observed(command, environment):
                 stopped.append(signum)
 
             previous_sigterm = signal.signal(signal.SIGTERM, interrupted)
-        lines = BoundedCapture(COMMAND_EVIDENCE_BYTES, is_str=False)
+        stdout_capture = BoundedCapture(COMMAND_EVIDENCE_BYTES, is_str=False)
+        stderr_capture = BoundedCapture(COMMAND_EVIDENCE_BYTES, is_str=False)
         errors = []
         failed = threading.Event()
         lock = threading.Lock()
 
-        def drain(pipe, dest):
+        def drain(pipe, dest, capture):
             try:
                 while True:
-                    raw = pipe.readline()
+                    raw = pipe.read1(RELAY_CHUNK_BYTES)
                     if raw == b"":
                         return
                     # Publish the line before relaying it. The relay write can
                     # block on the consumer; holding the lock across it would
                     # stop the other pipe from being drained.
                     with lock:
-                        lines.append(raw)
+                        capture.append(raw)
                     dest.write(raw)
                     dest.flush()
             except BaseException as caught:
@@ -985,8 +985,8 @@ def run_observed(command, environment):
                 failed.set()
 
         threads = (
-            threading.Thread(target=drain, args=(process.stdout, sys.stdout.buffer)),
-            threading.Thread(target=drain, args=(process.stderr, sys.stderr.buffer)),
+            threading.Thread(target=drain, args=(process.stdout, sys.stdout.buffer, stdout_capture)),
+            threading.Thread(target=drain, args=(process.stderr, sys.stderr.buffer, stderr_capture)),
         )
         for thread in threads:
             thread.start()
@@ -1005,7 +1005,7 @@ def run_observed(command, environment):
             except subprocess.TimeoutExpired:
                 check_stopped()
         check_stopped()
-        result = exit_code, lines.text().decode("utf-8", errors="replace")
+        result = exit_code, b"\n".join((stdout_capture.text(), stderr_capture.text())).decode("utf-8", errors="replace")
     except BaseException:
         # Cleanup must not replace the original relay error. Kill the group
         # after the grace, before reaping the leader: a descendant may ignore

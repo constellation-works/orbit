@@ -12,6 +12,12 @@ import self_test_hang
 
 
 class OpenptyPortabilityTests(unittest.TestCase):
+    def test_raw_cfg_and_cfg_attr_match_ordinary_literals(self):
+        call = 'fn f() { libc::openpty(a,b,c,d,&dimensions); }'
+        for literal in ('"linux"', 'r"linux"', 'r#"linux"#'):
+            self.check_tree({"lib.rs": f'#[cfg(target_os = {literal})]\n' + call}, 0)
+            self.check_tree({"lib.rs": f'#[cfg_attr(target_os = {literal}, cfg(unix))]\n' + call}, 1)
+
     def check_tree(self, files, expected):
         scratch = SCRIPTS.parent / ".orbit/tmp"
         scratch.mkdir(parents=True, exist_ok=True)
