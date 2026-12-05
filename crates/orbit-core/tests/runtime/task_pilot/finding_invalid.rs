@@ -72,8 +72,18 @@ impl Workspace {
 }
 
 fn invalid_review_finding_is_rejected_with_the_pilot_evidence() {
+    assert_review_finding_is_rejected(&["code-review"]);
+}
+
+/// A `qa-full-sweep` bug is a review finding: the pilot's invalid judgement
+/// rejects it like any other review-filed bug.
+fn invalid_qa_full_sweep_finding_is_rejected_with_the_pilot_evidence() {
+    assert_review_finding_is_rejected(&["qa-full-sweep"]);
+}
+
+fn assert_review_finding_is_rejected(tags: &[&str]) {
     let workspace = Workspace::new();
-    let task = workspace.finding(&["code-review"]);
+    let task = workspace.finding(tags);
     let prepared = workspace.prepare(&[&task.id]);
     let applied = workspace.judge(&prepared, json!({ "evidence": EVIDENCE }));
     let outcome = &applied["task_outcomes"][0];
@@ -338,6 +348,7 @@ fn implementer_rejection_never_reaches_a_task_outside_its_run() {
 crate::scenario_table!(
     finding_invalid_scenarios,
     invalid_review_finding_is_rejected_with_the_pilot_evidence,
+    invalid_qa_full_sweep_finding_is_rejected_with_the_pilot_evidence,
     finding_invalid_without_a_review_finding_or_evidence_writes_nothing,
     rejection_comment_quotes_the_first_sentence_with_its_citation,
     null_finding_invalid_applies_as_before,

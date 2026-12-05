@@ -690,6 +690,24 @@ fn evidence_that_no_longer_resolves_is_dropped_and_reported() {
     assert_eq!(outcome(&refused)["outcome"], "invalid", "{refused}");
 }
 
+/// A `qa-full-sweep` bug is review-filed: the pilot keeps the evidence it
+/// omitted, as it does for the other review templates.
+fn a_qa_full_sweep_finding_keeps_its_review_evidence() {
+    let workspace = Workspace::new();
+    workspace.commit_files(&FILED);
+    let task = workspace.filed_task("qa sweep finding", &["qa-full-sweep"], &FILED);
+
+    let prepared = workspace.prepare(&[&task.id]);
+    let applied = workspace.assess(&prepared, &NARROWED, "medium");
+    assert_eq!(outcome(&applied)["outcome"], "applied", "{applied}");
+    assert_eq!(
+        applied["tasks"][0]["context_evidence_retained"],
+        json!([DUPLICATES, FILING, CODE_GROUPS]),
+        "{applied}"
+    );
+    assert_eq!(workspace.scope(&task.id), FILED);
+}
+
 fn a_task_no_review_filed_keeps_the_pilot_narrowing() {
     let workspace = Workspace::new();
     workspace.commit_files(&FILED);
@@ -782,6 +800,7 @@ crate::scenario_table!(
     verified_read_only_evidence_can_leave_the_lock_while_change_targets_remain,
     invalid_evidence_drop_records_cannot_narrow_the_scope,
     evidence_that_no_longer_resolves_is_dropped_and_reported,
+    a_qa_full_sweep_finding_keeps_its_review_evidence,
     a_task_no_review_filed_keeps_the_pilot_narrowing,
     a_swept_proposal_is_applied_with_an_over_attachment_finding,
     pilot_supplied_context_audit_fields_are_not_sealed

@@ -265,7 +265,7 @@ pub(crate) use finding_verification::{
     latest_verification,
 };
 pub(crate) use finding_verification::{
-    FindingEvidence, REVIEW_FINDING_TAGS, VerdictConfidence, is_review_finding,
+    FindingEvidence, REVIEW_FINDING_TAGS, VerdictConfidence, is_review_finding, review_filed,
 };
 #[cfg(not(feature = "test-support"))]
 pub(crate) use finding_verification::{FindingVerdict, VerdictSource};

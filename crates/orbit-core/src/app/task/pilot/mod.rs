@@ -87,8 +87,8 @@ use admission::pilot_native_hold_ignoring_pilot_skip;
 use assessment::{
     OwnerMachineCheck, SelectorCheck, ValidatedSelectors, contract_conflicts, criteria_label,
     explicit_owner_host_criteria, normalize_evidence_gaps, require_explicit_owner_machine,
-    required_machine, required_os, retained_review_evidence, review_filed, reviewed_evidence_drops,
-    routing_os, unauthorized_missing_targets, user_facing_ui, validate_after_selectors,
+    required_machine, required_os, retained_review_evidence, reviewed_evidence_drops, routing_os,
+    unauthorized_missing_targets, user_facing_ui, validate_after_selectors,
     validate_recommendations,
 };
 use audit::persist_pilot_audit;

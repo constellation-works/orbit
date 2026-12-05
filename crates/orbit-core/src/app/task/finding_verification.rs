@@ -41,12 +41,16 @@ const COMMENT_HEADER: &str = "finding-verification:";
 /// Version of [`FindingVerification`] persisted in history.
 pub const FINDING_VERIFICATION_SCHEMA_VERSION: u32 = 1;
 
-/// Tags a review job files its findings with.
-pub const REVIEW_FINDING_TAGS: [&str; 4] = [
+/// Tags the review and sweep templates stamp on the findings they file. The
+/// task pilot requires each such task to carry its evidence (every cited
+/// source path and the regression-test location) as `context_files`, and
+/// finding verification judges a `bug` carrying one of these tags.
+pub const REVIEW_FINDING_TAGS: [&str; 5] = [
     "code-review",
     "delivery-code-review",
-    "security-review",
+    "qa-full-sweep",
     "qa-sweep",
+    "security-review",
 ];
 
 /// Statuses in which a finding is verified and held: those before promotion
@@ -537,13 +541,16 @@ pub(crate) fn record_finding_verification(
     })
 }
 
+/// Whether a review or sweep filed a task with one of [`REVIEW_FINDING_TAGS`],
+/// of any task type.
+pub(crate) fn review_filed(tags: &[String]) -> bool {
+    tags.iter()
+        .any(|tag| REVIEW_FINDING_TAGS.contains(&tag.trim()))
+}
+
 /// Whether `task` is a review-filed defect finding.
 pub fn is_review_finding(task: &Task) -> bool {
-    task.task_type == TaskType::Bug
-        && task
-            .tags
-            .iter()
-            .any(|tag| REVIEW_FINDING_TAGS.contains(&tag.trim()))
+    task.task_type == TaskType::Bug && review_filed(&task.tags)
 }
 
 /// What a verdict judges: the finding as filed. A state trigger claims a
