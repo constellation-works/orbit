@@ -6,7 +6,7 @@ tags: [operations, qa, release, automation]
 paths: [".orbit/auto_tasks/qa-full-sweep.yaml", "scripts/qa-full-sweep*", "crates/orbit-core/assets/auto_tasks/qa-full-sweep.yaml"]
 related_features: [auto-tasks, activity-job, dashboard, task-publication]
 related_artifacts: [ORB-12010, ORB-15327, ORB-25434, ORB-25557, F2026-11-348]
-last_validated: 2026-11-18
+last_validated: 2026-12-04
 ---
 
 # Full pre-release QA sweep
@@ -58,6 +58,29 @@ rows; browser rows also need retained proof. Builtin refusal probes must show th
 expected nonzero exit. Anything else leaves the step unavailable.
 A `qa-full-sweep` task that is merely `done`, whatever its message says, is not
 accepted.
+
+### Compact backlog-forecast presentation
+
+The owner-minted supplemental rendered scenario follows the approved Tasks
+compact forecast and Analytics presentation in the [user-interface design,
+§8](../design/user-interface/2_design.md#8-task-count-filters-and-the-taskslog-layout)
+and [Analytics › Forecast, §5b2](../design/user-interface/2_design.md#5b2-analytics--forecast).
+When adjusted totals are unavailable, the Tasks link visibly names
+`Backlog forecast unavailable` and its specific reason; any muted baseline
+figures carry the visible `Pre-regression baseline` label. The tooltip and
+accessible text carry the full reason, freshness, and the qualification that
+the baseline excludes unsupported regression follow-up work. Unknown
+percentiles and metrics stay unknown; baseline figures do not establish that
+the adjusted forecast is supported. With no drawable baseline or after a
+failed read, the link shows the unavailable state without figures. The link
+remains keyboard and touch navigable to Analytics › Forecast.
+
+The workspace-local `.orbit/auto_tasks/qa-full-sweep.yaml` is owner-managed, so
+keep its rendered forecast scenario aligned with this current design authority
+whenever the UI contract changes. Preserve the Analytics explanation,
+uncertainty, baseline qualification, and evidence requirements, including
+dark 1440px and 375px screenshots and keyboard navigation checks. A required
+`FAIL`, `BLOCKED`, or `NOT_RUN` still leaves release sign-off incomplete.
 
 ## Mint and run
 
