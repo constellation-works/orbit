@@ -753,10 +753,15 @@ fn deleted_by_covering(
 
 /// Whether a NUL-delimited `diff-tree --name-status -z --diff-filter=R`
 /// response names `path` as either side of a rename. Malformed records are
-/// ambiguous and return `None`, which keeps deletion proof conservative.
+/// ambiguous and return `None`, which keeps deletion proof conservative. A
+/// non-empty response must end with Git's terminating NUL; a destination
+/// present without that terminator is truncated and returns `None`.
 fn rename_output_contains_path(output: &[u8], path: &[u8]) -> Option<bool> {
     if output.is_empty() {
         return Some(false);
+    }
+    if !output.ends_with(&[0]) {
+        return None;
     }
 
     let mut fields = output.split(|byte| *byte == 0).peekable();
