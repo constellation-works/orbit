@@ -8,7 +8,8 @@
 //! settles that row once output rendering finishes and writes the row of an
 //! invocation that never reached an `exec`.
 //! `agent`, `attention`, `audit`, `auto_task`, `automation`, `codebase`,
-//! `config`, `crew_memory`, `doctor`, `drain`, `evolution`, `experiment`, `friction`, `gc`,
+//! `config`, `consensus_policy`, `crew_memory`, `doctor`, `drain`, `evolution`,
+//! `experiment`, `friction`, `gc`,
 //! `host`, `lease`, `notice`, `plugin`, `remote_command`, `resident`, `review`, `routine`,
 //! `run`, `search`, `skill`, `task`, `tool`, `update` and `workspace` are apps; `host` and `update`
 //! open no workspace, so they have no `exec` and their surfaces call them directly. `drain`
@@ -29,6 +30,8 @@ pub mod automation;
 pub mod codebase;
 
 pub mod config;
+
+pub mod consensus_policy;
 
 pub mod crew_memory;
 

@@ -19,14 +19,15 @@
 use std::collections::BTreeSet;
 
 use chrono::Utc;
+use orbit_common::governance::decision::DecisionVerb;
 use orbit_common::governance::operation::OperationVerb;
 use orbit_common::governance::task::TaskVerb;
 use orbit_common::protocol::tool_input::optional_csv_or_string_list_alias;
 use orbit_common::{NotFoundKind, OrbitError};
 use orbit_types::task::{NO_AUTO_APPROVE_TAG, NO_DRAIN_TAG, Task, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::{
-    RESIDENT_ACTION_EVENT, RESIDENT_CYCLE_JOB, ResidentActionPhase, ResidentActionRow,
-    ResidentCycleGrant, ResidentRight,
+    RESIDENT_ACTION_EVENT, RESIDENT_CYCLE_JOB, ResidentActionConsensus, ResidentActionPhase,
+    ResidentActionRow, ResidentCycleGrant, ResidentRight,
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -96,6 +97,13 @@ pub(crate) enum ResidentCallAdmission {
     Ledgered(ResidentActionTicket),
     /// The dead cycle already did this: answer without running it.
     AlreadyDone(Value),
+}
+
+/// The tool and input of one admitted call.
+#[derive(Clone, Copy)]
+struct ResidentCall<'a> {
+    tool: &'a str,
+    input: &'a Value,
 }
 
 /// One admitted write's ledger entry.
@@ -533,7 +541,31 @@ fn check_resident_cycle_grant_for(
             ));
         }
     }
-    open_resident_action(rt, &task_id, &grant, tool, input, &history, cross_workspace)
+    // Logged with the list it lands in; nothing is held or refused for it.
+    // A decision answer is classified with its request's gate, which the
+    // floor reads.
+    let mut derived = Vec::new();
+    if tool == DecisionVerb::Answer.tool_name()
+        && let Some(id) = input.get("id").and_then(Value::as_str)
+        && let Ok(Some(request)) = task::get_decision_request(rt, id)
+    {
+        derived.push(("gate", request.gate.as_str().to_string()));
+    }
+    let consensus = crate::app::consensus_policy::classify_resident_write(
+        rt.consensus_settings(),
+        tool,
+        input,
+        &derived,
+    );
+    open_resident_action(
+        rt,
+        &task_id,
+        &grant,
+        ResidentCall { tool, input },
+        &history,
+        cross_workspace,
+        consensus,
+    )
 }
 
 /// Check the resident's approval authority on the same locked snapshot
@@ -634,11 +666,12 @@ fn open_resident_action(
     rt: &OrbitRuntime,
     task_id: &str,
     grant: &ResidentCycleGrant,
-    tool: &str,
-    input: &Value,
+    call: ResidentCall<'_>,
     history: &[TaskHistoryEntry],
     cross_workspace: bool,
+    consensus: Option<ResidentActionConsensus>,
 ) -> Result<ResidentCallAdmission, OrbitError> {
+    let ResidentCall { tool, input } = call;
     let digest = input_digest(tool, input);
     if let Some(dead) = grant.recovery_of.as_deref() {
         let legacy_digest = legacy_input_digest(tool, input);
@@ -708,6 +741,7 @@ fn open_resident_action(
         subject: subject_of(input),
         phase: ResidentActionPhase::Started,
         reference: None,
+        consensus,
     };
     // Number under the assignment lock so concurrent calls get distinct keys.
     rt.stores().tasks().with_task_write_lock(task_id, &mut || {

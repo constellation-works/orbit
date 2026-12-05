@@ -32,6 +32,7 @@ Design intent: [docs/design/orbit-core/](../../docs/design/orbit-core/) — this
 
 - `alias`: Read-time translation aliases for deprecated configuration spellings; imports `document`, `crew`, `operation`, and `orbit-common`.
 - `completion_hold`: Parsing and validation for `[[completion.hold]]` rules; imports `orbit-common` and `orbit-types` only.
+- `consensus_policy`: Admission of `[consensus]`, the resident consensus lists and their selectors; imports `document` and `orbit-common`.
 - `crew`: Crew admission, task types, auto-effort policies, and weighted crew pools; imports `orbit-common` and `orbit-types`.
 - `crew_defaults`: Built-in default crew registry leaf; imports `orbit-common` and `orbit-types` only.
 - `document`: Admitted `config.toml` document paths, no-follow I/O, and TOML parsing below layering; imports `orbit-common` only.
@@ -56,4 +57,4 @@ Design intent: [docs/design/orbit-core/](../../docs/design/orbit-core/) — this
 - `seeding`: `seeding.routines` and `seeding.auto_tasks` workspace default policy; imports `roots`, `document`, and `orbit-common`.
 - `store`: Surgical, comment-preserving `config.toml` reads and atomic writes (`ConfigStore`); imports `document`, `layering`, `operation`, `persistence`, `plugin_enablement`, `plugins`, `registry`, `resolved`, `roots`, `orbit-common`, and `orbit-types`.
 - `tag_instructions`: `[workflow.tag_instructions.<tag>]` extra-instruction file mapping; imports `document`, `orbit-common`, and `orbit-types`.
-- `unknown`: Forward-compatible diagnostics for unrecognized `config.toml` keys; imports `document`, `operation`, `registry`, and `tag_instructions`.
+- `unknown`: Forward-compatible diagnostics for unrecognized `config.toml` keys; imports `consensus_policy`, `document`, `operation`, `registry`, and `tag_instructions`.

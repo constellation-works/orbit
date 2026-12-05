@@ -46,6 +46,7 @@ Services:
 
 Advanced:
   application  Consent to scoped application calls and manage credentials
+  consensus    Show which resident writes need a second reader
   decision     List, show and answer human decision requests on held work
   evolution    Record and inspect capability gaps and their measured costs
   experiment   Define, run and conclude experiments over agent treatments

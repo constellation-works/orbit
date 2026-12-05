@@ -1,0 +1,34 @@
+//! The list a resident cycle's write lands in, logged with the write.
+
+use orbit_common::governance::consensus_policy::call_inputs;
+use orbit_config::ConsensusSettings;
+use orbit_types::workflow::ResidentActionConsensus;
+use serde_json::Value;
+
+/// Classify a resident cycle's admitted write and log the list it landed
+/// in. `derived` adds inputs core read from the record the call names, such
+/// as a decision request's `gate`. Logging only: the caller holds and
+/// refuses nothing because of the answer.
+pub(crate) fn classify_resident_write(
+    settings: &ConsensusSettings,
+    tool: &str,
+    input: &Value,
+    derived: &[(&str, String)],
+) -> Option<ResidentActionConsensus> {
+    let mut inputs = call_inputs(tool, input);
+    inputs.extend(
+        derived
+            .iter()
+            .map(|(name, value)| ((*name).to_string(), value.clone())),
+    );
+    let classification = settings.table().classify(tool, &inputs);
+    let list = classification.list?;
+    let decided_by = classification.decided_by.to_string();
+    tracing::info!(
+        tool,
+        list = list.as_str(),
+        decided_by = decided_by.as_str(),
+        "resident write classified"
+    );
+    Some(ResidentActionConsensus { list, decided_by })
+}

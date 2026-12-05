@@ -39,6 +39,7 @@ Names lists, in declared order, every app an app or frame module names today in 
 | `skill` | leaf | — |
 | `tool` | leaf | — |
 | `update` | leaf | — |
+| `consensus_policy` | leaf | — |
 | `task` | core | — |
 | `unit::crew_pool` | unit | chain rules |
 | `run` | core | `task` |
@@ -55,7 +56,7 @@ Names lists, in declared order, every app an app or frame module names today in 
 | `notice` | composing | `task`, `automation` |
 | `evolution` | composing | `task` |
 | `codebase` | composing | `task`, `run`, `review` |
-| `resident` | composing | `task`, `run`, `automation`, `notice`, `evolution` |
+| `resident` | composing | `consensus_policy`, `task`, `run`, `automation`, `notice`, `evolution` |
 | `gc` | composing | `run` |
 | `agent` | composing | `task`, `codebase` |
 | `search` | composing | `task` |
@@ -75,7 +76,7 @@ Names lists, in declared order, every app an app or frame module names today in 
 
 ## Main modules and types
 
-`application` (`contracts`, `task_bundle`, `tag_instructions` and other modules awaiting their move), `unit` (admission, backlog_forecast, crew_pool, distributed, landing, managed_asset, pull_drain, sweep_filing, workspace_auto), `app` (`agent`, `attention`, `audit`, `auto_task`, `automation`, `codebase`, `config`, `crew_memory`, `doctor`, `drain`, `evolution`, `experiment`, `friction`, `gc`, `host`, `lease`, `notice`, `plugin`, `remote_command`, `resident`, `review`, `routine`, `run`, `search`, `skill`, `task`, `tool`, `update`, `workspace`), `adapter`, `fan_out` (bounded ordered workspace reads), `composition` (`Core` in `crates/orbit-core/src/composition/core.rs`), `bootstrap`, `runtime` (`OrbitRuntime` in `crates/orbit-core/src/runtime/mod.rs`). See ``crates/orbit-core/src/lib.rs``.
+`application` (`contracts`, `task_bundle`, `tag_instructions` and other modules awaiting their move), `unit` (admission, backlog_forecast, crew_pool, distributed, landing, managed_asset, pull_drain, sweep_filing, workspace_auto), `app` (`agent`, `attention`, `audit`, `auto_task`, `automation`, `codebase`, `config`, `consensus_policy`, `crew_memory`, `doctor`, `drain`, `evolution`, `experiment`, `friction`, `gc`, `host`, `lease`, `notice`, `plugin`, `remote_command`, `resident`, `review`, `routine`, `run`, `search`, `skill`, `task`, `tool`, `update`, `workspace`), `adapter`, `fan_out` (bounded ordered workspace reads), `composition` (`Core` in `crates/orbit-core/src/composition/core.rs`), `bootstrap`, `runtime` (`OrbitRuntime` in `crates/orbit-core/src/runtime/mod.rs`). See ``crates/orbit-core/src/lib.rs``.
 
 ## Public face
 

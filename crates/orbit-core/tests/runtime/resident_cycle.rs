@@ -2247,6 +2247,7 @@ fn legacy_rows_never_replay_uncertain_writes() {
             subject: Some(watched.clone()),
             phase: ResidentActionPhase::Ok,
             reference: None,
+            consensus: None,
         },
     );
     fx.stop_run(&dead_run, JobRunState::Failed);

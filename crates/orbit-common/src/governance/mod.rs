@@ -5,6 +5,7 @@ pub mod authorization;
 pub mod auto_task;
 pub mod automation;
 pub mod codebase;
+pub mod consensus_policy;
 pub mod decision;
 pub mod drain;
 pub mod evolution;
