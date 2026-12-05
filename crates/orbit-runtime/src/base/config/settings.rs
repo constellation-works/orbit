@@ -311,11 +311,11 @@ impl OrbitRuntimeSettings {
         self.decision_channel_notice_after
     }
 
-    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn consensus(&self) -> &orbit_config::ConsensusSettings {
         &self.consensus
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn set_machine_labels(&mut self, labels: Vec<String>) {
         self.machine_labels = labels;
     }
