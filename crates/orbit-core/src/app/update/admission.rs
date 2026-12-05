@@ -268,15 +268,11 @@ pub fn observed_admission_authorities(
         workspace_root.map(|root| Ok(root.to_path_buf())),
     ];
     let mut roots = Vec::with_capacity(3);
-    let mut identities = Vec::with_capacity(3);
     let mut errors = Vec::new();
     for candidate in candidates.into_iter().flatten() {
         match candidate {
             Ok(root) => match observed_authority_root(&root) {
-                Ok(identity) if !identities.contains(&identity) => {
-                    identities.push(identity);
-                    roots.push(root);
-                }
+                Ok(identity) if !roots.contains(&identity) => roots.push(identity),
                 Ok(_) => {}
                 Err(error) => errors.push(format!(
                     "generation authority '{}' cannot be read: {error}",
@@ -289,9 +285,9 @@ pub fn observed_admission_authorities(
     (roots, errors)
 }
 
-// Inventory retains the identity observed for each root. Revalidating a prior
-// root here could reject an unrelated candidate; the inventory reader reports
-// a root that becomes unreadable when it reads that root's registrations.
+// Inventory reads the validated identity itself, so retargeting an alias cannot
+// redirect a deduplicated observation. Revalidating a prior root here could
+// instead reject an unrelated candidate that remains readable.
 fn observed_authority_root(root: &Path) -> Result<PathBuf, OrbitError> {
     let result = authority_root(root);
     #[cfg(test)]
