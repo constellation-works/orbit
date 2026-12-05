@@ -177,15 +177,19 @@ abs_path() {
 # Each arm clears its extract and target before rebuilding them, so neither may
 # be, or contain, the source checkout: that cleanup would delete it, with its
 # uncommitted and untracked data. A workdir may legitimately be an ancestor of
-# the source; only the derived arm paths are checked. A path already present is
-# also resolved, so a symlink standing in for an arm path is judged by its target.
+# the source; only the derived arm paths are checked. A directory already
+# present is also resolved, so a symlink standing in for an arm path is judged
+# by its target. A non-directory occupant (regular file, dangling symlink, or
+# other special file) cannot contain the checkout and is cleared by run_arm's
+# rm -rf, so it is left for that cleanup instead of being resolved here:
+# abs_path refuses existing non-directories.
 refuse_source_in_arm_paths() {
   local workdir="${1%/}" arm name arm_path resolved
   for arm in baseline candidate; do
     for name in "$arm" "$arm-target"; do
       arm_path="$workdir/$name"
       resolved="$arm_path"
-      if [[ -e "$arm_path" || -L "$arm_path" ]]; then
+      if [[ -d "$arm_path" ]]; then
         resolved="$(abs_path "$arm_path")"
       fi
       case "$REPO/" in
