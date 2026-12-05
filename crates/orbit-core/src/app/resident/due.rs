@@ -483,7 +483,8 @@ pub(crate) fn resident_due(
         reasons.push("heartbeat".into());
     }
     if let Some(sweep) = mandate.cadence.sweep_minutes {
-        let model_since = last_model_cycle_at(&cycles, &checkpoints).unwrap_or(task.created_at);
+        let model_since =
+            last_model_cycle_at(&cycles, &checkpoints, history).unwrap_or(task.created_at);
         if now - model_since >= Duration::minutes(i64::from(sweep)) {
             reasons.push("sweep".into());
         }
@@ -549,22 +550,38 @@ pub(crate) fn started_cycles(history: &[TaskHistoryEntry]) -> Vec<StartedCycle> 
         .collect()
 }
 
-/// When the last cycle that started a model began: a cycle whose checkpoint
-/// is an `unchanged` heartbeat skip started none. `None` before any model
-/// cycle.
+/// Use explicit launch records for new cycles; older cycles retain their
+/// historical checkpoint-based interpretation for persisted compatibility.
 fn last_model_cycle_at(
     cycles: &[StartedCycle],
     checkpoints: &[ResidentCheckpoint],
+    history: &[TaskHistoryEntry],
 ) -> Option<DateTime<Utc>> {
     cycles
         .iter()
-        .rev()
-        .find(|cycle| {
-            !checkpoints.iter().any(|checkpoint| {
+        .filter_map(|cycle| {
+            let matches =
+                |entry: &&TaskHistoryEntry| entry.note.as_deref() == Some(&cycle.live.cycle);
+            if history
+                .iter()
+                .filter(|entry| entry.event == "resident_model_launch_tracked")
+                .any(|entry| matches(&entry))
+            {
+                history
+                    .iter()
+                    .filter(|entry| entry.event == "resident_model_launched")
+                    .filter(matches)
+                    .map(|entry| entry.at)
+                    .max()
+            } else if checkpoints.iter().any(|checkpoint| {
                 checkpoint.cycle == cycle.live.cycle && checkpoint.outcome == "unchanged"
-            })
+            }) {
+                None
+            } else {
+                Some(cycle.at)
+            }
         })
-        .map(|cycle| cycle.at)
+        .max()
 }
 
 /// The grant recorded for `cycle`, if observe recorded one.

@@ -436,18 +436,26 @@ pub(crate) fn crew_supports_continuity(rt: &OrbitRuntime, crew_name: &str) -> bo
         })
 }
 
-/// Record that `run_id`'s resident cycle fell back from an expired or
-/// unresumable conversation reference to `continuity: rebuilt`.
-pub fn record_resident_continuity_rebuilt_for_run(
+/// Record either a provider launch or a continuity rebuild for a resident run.
+pub fn record_resident_cycle_event_for_run(
     rt: &OrbitRuntime,
     run_id: &str,
+    launched: bool,
 ) -> Result<(), OrbitError> {
-    let Ok(task_id) = resident_cycle_mandate_of_run(rt, run_id) else {
-        return Ok(());
+    let task_id = match resident_cycle_mandate_of_run(rt, run_id) {
+        Ok(task_id) => task_id,
+        Err(error) if launched => return Err(error),
+        Err(_) => return Ok(()),
     };
     let history = task::get_task_history(rt, &task_id)?;
-    let cycle = live_cycle_from_history(&history)?
-        .filter(|live| live.run_id == run_id)
+    let live = live_cycle_from_history(&history)?.filter(|live| live.run_id == run_id);
+    if launched {
+        let live = live.ok_or_else(|| {
+            OrbitError::Execution("resident cycle no longer holds its lease".into())
+        })?;
+        return append_resident_history(rt, &task_id, "resident_model_launched", live.cycle);
+    }
+    let cycle = live
         .map(|live| live.cycle)
         .unwrap_or_else(|| resident_cycle_id(run_id));
     if !super::due::continuity_rebuilt(&history, &cycle) {

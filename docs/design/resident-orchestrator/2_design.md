@@ -423,7 +423,7 @@ any other size). Each tick it reads every `resident`-tagged task in `proposed`, 
   [ORB-25105], compares the digests instead); `heartbeat` (since the last cycle *start*, or task creation);
   `next_wake` (the last checkpoint's `next_wake.not_before`, clamped between floor and heartbeat
   after the last cycle start, ignored when that checkpoint is not the last cycle's or ended
-  `incomplete`); `sweep` (the mandate sets `cadence.sweep_minutes` and no model cycle started for that long: a cycle whose checkpoint is an `unchanged` heartbeat skip started none; ORB-32067); `deadline` (once, when the deadline passed after the last cycle started) and
+  `incomplete`); `sweep` (the mandate sets `cadence.sweep_minutes` and no model cycle started for that long: lease publication alone does not start a model; the provider launch advances the clock, while an `unchanged` heartbeat skip does not); `deadline` (once, when the deadline passed after the last cycle started) and
   `recovery:<cycle>` (a dead live cycle);
 - **withheld**: `cycle_live` (a live cycle that is not dead) or `cadence_floor` (the floor since the
   last cycle start has not elapsed).

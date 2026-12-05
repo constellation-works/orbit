@@ -570,6 +570,10 @@ impl Fixture {
 
     // Seed historical state in the isolated fixture through the coordinated store.
     fn append_history(&self, id: &str, event: &str, note: String) {
+        self.append_history_at(id, event, note, Utc::now());
+    }
+
+    fn append_history_at(&self, id: &str, event: &str, note: String, at: DateTime<Utc>) {
         let registry = orbit_store::maintenance::task_registry::TaskRegistryStore::open(
             &orbit_store::maintenance::task_registry::task_registry_path(
                 &self.runtime.global_root(),
@@ -590,7 +594,7 @@ impl Fixture {
                 orbit_store::contract::TaskHistoryUpdateParams {
                     actor: "system".into(),
                     append_history: vec![orbit_types::task::TaskHistoryEntry {
-                        at: Utc::now(),
+                        at,
                         by: "system".into(),
                         event: event.into(),
                         note: Some(note),
