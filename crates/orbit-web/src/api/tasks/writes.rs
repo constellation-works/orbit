@@ -4,7 +4,7 @@ use axum::extract::Path;
 use axum::response::{IntoResponse, Json, Response};
 use orbit_core::Core;
 use orbit_core::app::task::{self, Command, DashboardAction, DashboardWrite, Outcome};
-use orbit_core::app::task::{TaskAddParams, TaskUpdateAuthority, TaskUpdateParams};
+use orbit_core::app::task::{TaskCreateInput, TaskUpdateAuthority, TaskUpdateParams};
 use orbit_types::identity::{
     agent_family_from_cli, all_agent_families, infer_agent_family_from_model,
 };
@@ -156,28 +156,15 @@ pub(in crate::api) async fn create_task_action(
     ) {
         return response;
     }
-    if body.comment.is_some() {
-        tracing::warn!(
-            target: "orbit.dashboard.tasks",
-            field = "comment",
-            "ignored retired POST /api/tasks field; comment with POST /api/tasks/:id/comments"
-        );
-    }
-    let complexity = match body.complexity.require_assessed() {
-        Ok(complexity) => complexity,
-        Err(error) => return bad_request(error.to_string()),
-    };
     let model = body.model.as_deref().and_then(non_empty_string);
     let allow_missing_context = body.allow_missing_context;
+    let ignored_legacy_comment = body.comment.is_some();
     let hold = match parse_web_hold(body.hold) {
-        Ok(Some(TaskHoldInput::Set(text))) => Some(text),
-        Ok(None) => None,
-        Ok(Some(TaskHoldInput::Release)) => {
-            return bad_request("hold release is only valid on update".to_string());
-        }
+        Ok(hold) => hold,
         Err(error) => return bad_request(error),
     };
-    let params = TaskAddParams {
+    let status = body.status;
+    let input = TaskCreateInput {
         parent_id: body.parent_id,
         title: body.title,
         description: body.description,
@@ -187,39 +174,29 @@ pub(in crate::api) async fn create_task_action(
         tags: body.tags,
         hold,
         required_tools: body.required_tools,
-        // The dashboard has no operator grant path; `orbit.task.add` and
-        // `orbit.task.update` under operator authority are the only writers.
-        granted_tools: Vec::new(),
-        requires_labels: Vec::new(),
+        not_before: body.not_before,
         plan: body.plan,
-        comment: None,
         context_files: body.context_files,
         priority: body.priority,
-        complexity,
+        complexity: body.complexity,
         task_type: body.task_type,
-        status: body.status.map(Into::into),
-        system_created: false,
+        status,
         external_refs: body.external_refs,
         source_task_id: body.source_task_id,
         crew: body.crew,
-        crew_source: None,
         orchestrator: body.orchestrator,
         orchestrator_model: body.orchestrator_model,
         origin: body.origin,
-        rule_fingerprint: None,
-        context_creation: Default::default(),
-        creation_decision: None,
-        not_before: None,
     };
-    let mut meta =
-        WebTaskMutationMeta::new(caller, "add", None, json!({ "status": params.status }));
+    let mut meta = WebTaskMutationMeta::new(caller, "add", None, json!({ "status": status }));
     meta.model = model;
     task_mutation_response(
         core,
         "task creation",
         meta,
         DashboardAction::Add {
-            params: Box::new(params),
+            input: Box::new(input),
+            ignored_legacy_comment,
             allow_missing_context,
         },
     )

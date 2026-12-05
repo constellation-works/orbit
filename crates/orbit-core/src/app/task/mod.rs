@@ -25,6 +25,7 @@
 
 mod add;
 mod audit;
+mod create;
 mod mutation_audit;
 mod mutation_proposal;
 mod screened;
@@ -184,6 +185,7 @@ pub(crate) use context_repair::{
     plan_context_file_restore, restore_pruned_context_files, sweep_context_repairs,
 };
 pub(crate) use context_widening::widen_context_files_for_paths;
+pub(crate) use create::{TaskCreateCaller, assemble_task_add_params, parse_task_create_status};
 pub use decision::DecisionListQuery;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use decision::raise::AgentDecisionRaise;
@@ -512,6 +514,7 @@ pub use crate::application::task_bundle::publication::{
 };
 pub use artifact_export::TaskArtifactRead;
 pub use contention::LockContentionReport;
+pub use create::TaskCreateInput;
 pub use external_merge::{ExternalMergeSettlement, ExternalMergeSettlementProfile};
 pub use list_result::{TaskListResultPolicy, TaskListResultProfile};
 pub use params::{TaskAddParams, TaskUpdateParams};
@@ -1012,8 +1015,10 @@ pub struct DashboardWrite {
 pub enum DashboardAction {
     /// Create a task.
     Add {
-        /// The task's fields.
-        params: Box<TaskAddParams>,
+        /// The task's creation fields.
+        input: Box<TaskCreateInput>,
+        /// Whether the request carried the retired `comment` field to ignore with a warning.
+        ignored_legacy_comment: bool,
         /// Store context selectors whose targets do not exist yet.
         allow_missing_context: bool,
     },

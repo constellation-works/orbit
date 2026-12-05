@@ -419,6 +419,76 @@ fn claimed_worker_reads_owner_records_and_preserves_workspace_routing() {
             .is_some_and(|m| m.contains("worker workspace binding mismatch")),
         "must deny as binding mismatch: {denied}"
     );
+
+    // Routed `orbit_task_add` through the claimed worker reaches the owner's
+    // shared creation path: valid hold appends `no-drain` without dropping
+    // explicit tags, RFC 3339 `not_before` persists in UTC, claim provenance
+    // is recorded, and invalid inputs / unauthorized grants write nothing.
+    let routed = client.call_tool_ok(
+        "orbit_task_add",
+        json!({
+            "title": "Routed held and scheduled task",
+            "description": "Created from a claimed worker.",
+            "complexity": "low",
+            "tags": ["docs"],
+            "hold": { "reason": "Waiting on parent", "until": "Parent merges" },
+            "not_before": "2099-01-01T11:00:00+02:00",
+            "relations": [{ "type": "spawned_from", "target": task_id }],
+        }),
+    );
+    let routed_id = routed["id"].as_str().expect("routed id").to_string();
+    let shown = client.call_tool_ok("orbit_task_show", json!({ "id": routed_id }));
+    let tags: Vec<&str> = shown["tags"]
+        .as_array()
+        .expect("tags")
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert!(tags.contains(&"docs"), "{shown}");
+    assert!(tags.contains(&"no-drain"), "{shown}");
+    assert_eq!(shown["hold"]["reason"], "Waiting on parent", "{shown}");
+    assert_eq!(shown["hold"]["until"], "Parent merges", "{shown}");
+    assert_eq!(shown["not_before"], "2099-01-01T09:00:00Z", "{shown}");
+    assert!(
+        shown["comments"].as_array().is_some_and(|comments| {
+            comments.iter().any(|comment| {
+                comment["message"]
+                    .as_str()
+                    .is_some_and(|msg| msg.contains(claim_id) && msg.contains("run-test-1"))
+            })
+        }),
+        "routed create must record claim provenance: {shown}"
+    );
+
+    let owner_count_before = client.call_tool_ok("orbit_task_list", json!({}))["total"]
+        .as_u64()
+        .expect("owner task count");
+    for (extra, expected_code) in [
+        (json!({ "hold": {} }), "invalid_input"),
+        (json!({ "not_before": "tomorrow" }), "invalid_input"),
+        (
+            json!({ "granted_tools": ["orbit.decision:list"] }),
+            "capability_denied",
+        ),
+    ] {
+        let mut args = json!({
+            "title": "Refused routed create",
+            "description": "Must not persist.",
+            "complexity": "low",
+            "relations": [{ "type": "spawned_from", "target": task_id }],
+        });
+        for (key, value) in extra.as_object().expect("extra object") {
+            args[key] = value.clone();
+        }
+        client.assert_tool_error("orbit_task_add", args, expected_code);
+    }
+    let owner_count_after = client.call_tool_ok("orbit_task_list", json!({}))["total"]
+        .as_u64()
+        .expect("owner task count");
+    assert_eq!(
+        owner_count_after, owner_count_before,
+        "refused routed creates must not persist tasks on the owner"
+    );
 }
 
 #[test]

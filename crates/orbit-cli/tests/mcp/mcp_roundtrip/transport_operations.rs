@@ -1749,6 +1749,137 @@ fn stdio_task_add_accepts_source_task_id_at_creation() {
     );
 }
 
+fn stdio_task_add_shares_hold_tags_schedule_defaults_and_refusals() {
+    let workspace = McpWorkspace::init();
+    let mut client = workspace.serve();
+
+    // Valid hold plus an unrelated explicit tag appends `no-drain` while keeping the tag.
+    let held = client.call_tool_ok(
+        "orbit_task_add",
+        json!({
+            "title": "Held MCP task",
+            "description": "Created with hold and unrelated tag.",
+            "complexity": "low",
+            "model": "codex",
+            "tags": ["docs"],
+            "hold": { "reason": "Waiting on upstream", "until": "Upstream merges" },
+        }),
+    );
+    let held_id = held["id"].as_str().expect("held id").to_string();
+    let shown = client.show_task(&held_id);
+    let tags: Vec<&str> = shown["tags"]
+        .as_array()
+        .expect("tags array")
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert!(tags.contains(&"docs"), "{shown}");
+    assert!(tags.contains(&"no-drain"), "{shown}");
+    assert_eq!(shown["hold"]["reason"], "Waiting on upstream", "{shown}");
+    assert_eq!(shown["hold"]["until"], "Upstream merges", "{shown}");
+    assert_eq!(shown["priority"], "medium", "{shown}");
+    assert_eq!(shown["status"], "proposed", "{shown}");
+
+    // Update still requires explicit `no-drain` when paired with `hold`, and `{}` still releases.
+    client.assert_tool_error(
+        "orbit_task_update",
+        json!({
+            "id": held_id,
+            "model": "codex",
+            "tags": ["docs"],
+            "hold": { "reason": "Still waiting", "until": "Later" },
+        }),
+        "invalid_input",
+    );
+    let released = client.update_task(&held_id, json!({ "hold": {}, "model": "codex" }));
+    assert!(released.get("hold").is_none(), "{released}");
+    let after_release = client.show_task(&held_id);
+    let release_tags: Vec<&str> = after_release["tags"]
+        .as_array()
+        .expect("tags array")
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert_eq!(release_tags, vec!["docs"], "{after_release}");
+
+    // RFC 3339 offset persists in UTC; null and absent stay unscheduled.
+    let scheduled = client.call_tool_ok(
+        "orbit_task_add",
+        json!({
+            "title": "Scheduled MCP task",
+            "description": "Scheduled with offset.",
+            "complexity": "low",
+            "model": "codex",
+            "not_before": "2099-01-01T11:00:00+02:00",
+        }),
+    );
+    assert_eq!(
+        scheduled["not_before"], "2099-01-01T09:00:00Z",
+        "{scheduled}"
+    );
+    let null_scheduled = client.call_tool_ok(
+        "orbit_task_add",
+        json!({
+            "title": "Null schedule MCP task",
+            "description": "Explicit null means unscheduled.",
+            "complexity": "low",
+            "model": "codex",
+            "not_before": null,
+        }),
+    );
+    assert!(
+        null_scheduled.get("not_before").is_none(),
+        "{null_scheduled}"
+    );
+
+    let count_before = client.call_tool_ok("orbit_task_list", json!({}))["total"]
+        .as_u64()
+        .expect("total");
+
+    // Invalid holds, malformed/local schedules, and retired status are refused without writes.
+    for extra in [
+        json!({ "hold": {} }),
+        json!({ "hold": { "reason": "only reason" } }),
+        json!({ "hold": { "reason": " ", "until": "tomorrow" } }),
+        json!({ "hold": { "reason": "ok", "until": "tomorrow", "extra": true } }),
+        json!({ "not_before": "tomorrow" }),
+        json!({ "not_before": "2099-01-01T18:00" }),
+        json!({ "status": "backlog" }),
+    ] {
+        let mut args = json!({
+            "title": "Refused MCP create",
+            "description": "Must not persist.",
+            "complexity": "low",
+            "model": "codex",
+        });
+        for (key, value) in extra.as_object().expect("extra object") {
+            args[key] = value.clone();
+        }
+        client.assert_tool_error("orbit_task_add", args, "invalid_input");
+    }
+
+    // Non-operator session cannot supply `granted_tools`.
+    client.assert_tool_error(
+        "orbit_task_add",
+        json!({
+            "title": "Unauthorized MCP grant",
+            "description": "Must not persist.",
+            "complexity": "low",
+            "model": "codex",
+            "granted_tools": ["orbit.decision:list"],
+        }),
+        "capability_denied",
+    );
+
+    let count_after = client.call_tool_ok("orbit_task_list", json!({}))["total"]
+        .as_u64()
+        .expect("total");
+    assert_eq!(
+        count_after, count_before,
+        "refused MCP creates must not persist any task"
+    );
+}
+
 #[test]
 fn artifact_and_auto_task_stdio_contracts() {
     for (name, check) in [
@@ -1775,6 +1906,10 @@ fn artifact_and_auto_task_stdio_contracts() {
         (
             "stdio_task_add_accepts_source_task_id_at_creation",
             stdio_task_add_accepts_source_task_id_at_creation as fn(),
+        ),
+        (
+            "stdio_task_add_shares_hold_tags_schedule_defaults_and_refusals",
+            stdio_task_add_shares_hold_tags_schedule_defaults_and_refusals as fn(),
         ),
     ] {
         tracing::info!(case = name, "MCP contract row");

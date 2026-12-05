@@ -2573,3 +2573,143 @@ fn task_hold_validation_over_http() {
         assert!(body_json(released)["hold"].is_null());
     });
 }
+
+#[test]
+fn task_creation_shares_hold_tags_schedule_defaults_and_refusals_over_http() {
+    isolated(
+        "task_contracts::task_creation_shares_hold_tags_schedule_defaults_and_refusals_over_http",
+        || {
+            let fixture = Fixture::new();
+            let server = fixture.server(true);
+            let post =
+                |body: Value| server.send("POST", "/api/tasks?workspace=ws_http_fixture", body);
+
+            // Valid hold (object or 2-element array) plus an unrelated explicit tag
+            // appends `no-drain` without discarding the explicit tag.
+            for hold in [
+                json!({"reason": "waiting", "until": "tomorrow"}),
+                json!(["waiting", "tomorrow"]),
+            ] {
+                let response = post(json!({
+                    "title": "Held HTTP task",
+                    "description": "Created with hold and unrelated tag.",
+                    "complexity": "low",
+                    "tags": ["docs"],
+                    "hold": hold,
+                }));
+                assert_eq!(response.status(), StatusCode::OK);
+                let created = body_json(response);
+                let tags: Vec<&str> = created["tags"]
+                    .as_array()
+                    .expect("tags")
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .collect();
+                assert!(tags.contains(&"docs"), "{created}");
+                assert!(tags.contains(&"no-drain"), "{created}");
+                assert_eq!(created["hold"]["reason"], "waiting", "{created}");
+                assert_eq!(created["hold"]["until"], "tomorrow", "{created}");
+                assert_eq!(created["priority"], "medium", "{created}");
+                assert_eq!(created["status"], "proposed", "{created}");
+            }
+
+            // RFC 3339 offset persists in UTC; null and absent stay unscheduled.
+            let scheduled = post(json!({
+                "title": "Scheduled HTTP task",
+                "description": "Created with RFC 3339 offset.",
+                "complexity": "low",
+                "not_before": "2099-01-01T11:00:00+02:00",
+                "status": "backlog",
+            }));
+            assert_eq!(scheduled.status(), StatusCode::OK);
+            let scheduled_body = body_json(scheduled);
+            assert_eq!(
+                scheduled_body["not_before"], "2099-01-01T09:00:00Z",
+                "{scheduled_body}"
+            );
+            assert_eq!(scheduled_body["status"], "backlog", "{scheduled_body}");
+            let scheduled_id = scheduled_body["id"].as_str().expect("id");
+            let fetched = body_json(request(&server, &format!("/tasks/{scheduled_id}")));
+            assert_eq!(fetched["not_before"], "2099-01-01T09:00:00Z", "{fetched}");
+
+            // Null `not_before`, null `priority`, `someday` status, and retired `comment` ignored.
+            let unscheduled = post(json!({
+                "title": "Null fields and retired comment",
+                "description": "Exercises defaults and legacy comment handling.",
+                "complexity": "low",
+                "priority": null,
+                "not_before": null,
+                "status": "someday",
+                "comment": "retired comment should be ignored",
+            }));
+            assert_eq!(unscheduled.status(), StatusCode::OK);
+            let unscheduled_body = body_json(unscheduled);
+            assert!(
+                unscheduled_body["not_before"].is_null(),
+                "{unscheduled_body}"
+            );
+            assert_eq!(unscheduled_body["priority"], "medium", "{unscheduled_body}");
+            assert_eq!(unscheduled_body["status"], "someday", "{unscheduled_body}");
+            assert_eq!(
+                unscheduled_body["comments"].as_array().map(Vec::len),
+                Some(0),
+                "retired POST comment must be ignored: {unscheduled_body}"
+            );
+
+            let count_before = task::list_tasks(&fixture.runtime).expect("tasks").len();
+
+            // Invalid holds, malformed/local schedules, invalid status/complexity,
+            // body workspace, and unauthorized operator-only fields write nothing.
+            let invalid_cases = [
+                ("Release hold", json!({"hold": {}})),
+                ("Missing until", json!({"hold": {"reason": "waiting"}})),
+                (
+                    "Extra hold key",
+                    json!({"hold": {"reason": "waiting", "until": "tomorrow", "extra": true}}),
+                ),
+                (
+                    "Non-string hold",
+                    json!({"hold": {"reason": 1, "until": "tomorrow"}}),
+                ),
+                ("Short array hold", json!({"hold": ["waiting"]})),
+                (
+                    "Blank hold",
+                    json!({"hold": {"reason": " ", "until": "tomorrow"}}),
+                ),
+                (
+                    "Newline hold",
+                    json!({"hold": {"reason": "waiting\nnow", "until": "tomorrow"}}),
+                ),
+                ("Bad schedule", json!({"not_before": "tomorrow"})),
+                ("Local schedule", json!({"not_before": "2099-01-01T18:00"})),
+                ("Invalid status", json!({"status": "done"})),
+                ("Unassessed", json!({"complexity": "unassessed"})),
+                ("Body workspace", json!({"workspace": "ws_http_fixture"})),
+                ("HTTP grant", json!({"granted_tools": ["orbit.task.show"]})),
+                ("HTTP labels", json!({"requires_labels": ["gpu"]})),
+            ];
+            for (title, extra) in invalid_cases {
+                let mut body = json!({
+                    "title": title,
+                    "description": "x",
+                    "complexity": "low",
+                });
+                for (key, value) in extra.as_object().expect("extra object") {
+                    body[key] = value.clone();
+                }
+                let response = post(body.clone());
+                assert!(
+                    response.status().is_client_error(),
+                    "expected 4xx for {body}, got {}",
+                    response.status()
+                );
+            }
+
+            let count_after = task::list_tasks(&fixture.runtime).expect("tasks").len();
+            assert_eq!(
+                count_after, count_before,
+                "refused HTTP creates must not write tasks"
+            );
+        },
+    );
+}
