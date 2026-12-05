@@ -31,6 +31,15 @@ primary_path=$(cd "$primary_path" 2>/dev/null && pwd -P || printf '%s' "$primary
 echo "Pruning unreachable worktrees..."
 git worktree prune
 
+# Prune keeps the record of a locked checkout even when its directory is gone.
+# Re-list after prune: a missing checkout is a failure only while Git still
+# registers it. No removal has started, so a failed listing stops here.
+if ! remaining_worktrees=$(git worktree list --porcelain); then
+    echo "cleanup-branches: failed to enumerate worktrees after prune" >&2
+    exit 1
+fi
+newline=$'\n'
+
 echo "Removing worktrees..."
 
 failures=0
@@ -53,10 +62,16 @@ while IFS=$'\t' read -r wt_path branch; do
         continue
     fi
 
-    # The inventory was captured before `git worktree prune`; skip entries
-    # the prune step already removed (their directory is gone). Branch
-    # deletion still runs from the branch inventory below.
+    # The inventory was captured before `git worktree prune`. A missing checkout
+    # that prune removed is done. One that Git still registers (for example,
+    # locked) is a failure and its registration is left alone. Branch deletion
+    # still runs from the branch inventory below.
     if [[ ! -e "$wt_path" ]]; then
+        if [[ "$newline$remaining_worktrees$newline" == *"${newline}worktree ${wt_path}${newline}"* ]]; then
+            echo "cleanup-branches: missing worktree still registered after prune (it may be locked): $wt_path" >&2
+            failed_items+=("worktree: $wt_path")
+            failures=$((failures + 1))
+        fi
         continue
     fi
 

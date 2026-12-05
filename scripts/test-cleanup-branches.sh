@@ -40,6 +40,15 @@ if [[ "\${FAIL_INVENTORY:-}" == branch && "\${1:-}" == for-each-ref ]]; then
   [[ "\${PARTIAL:-0}" == 0 ]] || "$REAL_GIT" "\$@"
   exit 2
 fi
+# With FAIL_RELIST_AFTER_PRUNE, prune runs for real and the next listing fails.
+if [[ -n "\${FAIL_RELIST_AFTER_PRUNE:-}" && "\${1:-}" == worktree && "\${2:-}" == prune ]]; then
+  "$REAL_GIT" "\$@" || exit \$?
+  : >"$TMP/pruned-marker"
+  exit 0
+fi
+if [[ -n "\${FAIL_RELIST_AFTER_PRUNE:-}" && -e "$TMP/pruned-marker" && "\${1:-}" == worktree && "\${2:-}" == list ]]; then
+  exit 2
+fi
 # Emit the real listing, then 1 MiB of unrecognised lines, so the producer
 # outlives any early-exiting reader regardless of scheduling.
 if [[ "\${1:-}" == worktree && "\${2:-}" == list && "\${3:-}" == --porcelain ]]; then
@@ -62,9 +71,20 @@ REPO="$TMP/primary"
   "$REAL_GIT" branch other
   "$REAL_GIT" worktree add -q -b invoking "$TMP/invoking"
   "$REAL_GIT" worktree add -q -b doomed "$TMP/doomed"
+  # Detached, then moved aside: an unlocked record that prune removes.
+  "$REAL_GIT" worktree add -q --detach "$TMP/prunable" HEAD
+  mv "$TMP/prunable" "$TMP/prunable.aside"
 )
 
-# Failed inventories, including partial ones, must never reach removals.
+# Exit 0 when Git's porcelain listing registers a worktree at exactly this path.
+# Matching stays in-shell: piping into grep -q can SIGPIPE the producer.
+registered() {
+  local newline=$'\n' listing
+  listing="$("$REAL_GIT" -C "$REPO" worktree list --porcelain)"
+  [[ "$newline$listing$newline" == *"${newline}worktree $1${newline}"* ]]
+}
+
+# Failed inventories, including partial ones, must never reach removals or prune.
 for inventory in worktree branch; do
   for partial in 0 1; do
     status=0
@@ -73,6 +93,7 @@ for inventory in worktree branch; do
     [[ "$out" == *"failed to enumerate"* ]] || fail "missing enumeration diagnostic: $out"
     [[ -d "$TMP/doomed" ]] || fail "worktree removed after failed $inventory inventory"
     "$REAL_GIT" -C "$REPO" show-ref --verify --quiet refs/heads/stale || fail "branch removed after failed inventory"
+    registered "$TMP/prunable" || fail "prune ran after failed $inventory inventory"
   done
 done
 
@@ -85,9 +106,19 @@ out="$(cd "$TMP/invoking" && PATH="$TMP/bin:$PATH" "$SCRIPT" 2>&1)" || status=$?
 [[ -d "$REPO/.git" ]] || fail "primary checkout was removed"
 [[ -d "$TMP/invoking" ]] || fail "invoking checkout was removed"
 [[ ! -e "$TMP/doomed" ]] || fail "other linked worktree was not removed"
+registered "$TMP/prunable" && fail "genuinely pruned checkout kept its registration"
 
 branches="$("$REAL_GIT" -C "$REPO" for-each-ref --format '%(refname:short)' refs/heads/ | sort | tr '\n' ' ')"
 [[ "$branches" == "agent-main invoking main " ]] || fail "unexpected surviving branches: $branches"
+
+# A listing that fails after prune must stop before any removal or branch deletion.
+"$REAL_GIT" -C "$REPO" worktree add -q -b doomed2 "$TMP/doomed2"
+status=0
+out="$(cd "$TMP/invoking" && FAIL_RELIST_AFTER_PRUNE=1 PATH="$TMP/bin:$PATH" "$SCRIPT" 2>&1)" || status=$?
+[[ "$status" -ne 0 ]] || fail "post-prune listing failure was accepted: $out"
+[[ "$out" == *"failed to enumerate worktrees after prune"* ]] || fail "missing post-prune diagnostic: $out"
+[[ -d "$TMP/doomed2" ]] || fail "worktree removed after failed post-prune listing"
+"$REAL_GIT" -C "$REPO" show-ref --verify --quiet refs/heads/doomed2 || fail "branch removed after failed post-prune listing"
 
 # Both kept trees may be detached. Bash 3.2 treats an empty array as unset
 # under set -u, so exercise the script with the system shell on macOS too.
@@ -99,5 +130,25 @@ out="$(cd "$TMP/invoking" && PATH="$TMP/bin:$PATH" /bin/bash "$SCRIPT" 2>&1)" ||
 [[ "$status" -eq 0 ]] || fail "detached kept trees: script exited $status: $out"
 [[ "$out" == *"Cleanup complete."* ]] || fail "detached cleanup did not finish: $out"
 "$REAL_GIT" -C "$REPO" show-ref --verify --quiet refs/heads/disposable && fail "detached cleanup kept disposable branch"
+
+# Git keeps a locked checkout's registration after prune, even when its directory
+# is gone. The run must fail and name it, leaving the lock and registration intact.
+# An unlocked missing checkout beside it is genuinely pruned and must not be reported.
+"$REAL_GIT" -C "$REPO" worktree add -q --detach "$TMP/locked" HEAD
+"$REAL_GIT" -C "$REPO" worktree lock --reason 'offline checkout' "$TMP/locked"
+mv "$TMP/locked" "$TMP/locked.aside"
+"$REAL_GIT" -C "$REPO" worktree add -q --detach "$TMP/pruned" HEAD
+mv "$TMP/pruned" "$TMP/pruned.aside"
+
+status=0
+out="$(cd "$TMP/invoking" && PATH="$TMP/bin:$PATH" "$SCRIPT" 2>&1)" || status=$?
+[[ "$status" -ne 0 ]] || fail "missing locked detached worktree was accepted: $out"
+[[ "$out" == *"$TMP/locked"* ]] || fail "diagnostic does not name the locked worktree: $out"
+[[ "$out" != *"Cleanup complete."* ]] || fail "missing locked worktree reported as complete: $out"
+[[ "$out" != *"$TMP/pruned"* ]] || fail "genuinely pruned checkout reported as a failure: $out"
+registered "$TMP/locked" || fail "locked worktree registration was removed"
+listing="$("$REAL_GIT" -C "$REPO" worktree list --porcelain)"
+[[ "$listing" == *"worktree $TMP/locked"$'\n'*"locked offline checkout"* ]] || fail "locked worktree lost its lock"
+registered "$TMP/pruned" && fail "genuinely pruned checkout kept its registration"
 
 printf 'test-cleanup-branches: ok\n'
