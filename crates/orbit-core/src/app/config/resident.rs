@@ -3,7 +3,7 @@
 use orbit_common::OrbitError;
 use serde_json::{Value, json};
 
-use super::write::{ConfigWriteInit, set_key_for_caller};
+use super::write::{ConfigWriteInit, set_key_bound_for_caller};
 use super::{ConfigScope, caller_for_core};
 use crate::Core;
 use crate::app::resident::ResidentConfigCalls;
@@ -11,13 +11,16 @@ use crate::app::resident::ResidentConfigCalls;
 /// Set the key in the workspace's own file once the old value still holds.
 pub(super) fn set(core: &Core, input: &Value) -> Result<Value, OrbitError> {
     let call = ResidentConfigCalls(core.runtime()).validate(input)?;
-    let outcome = set_key_for_caller(
+    #[cfg(feature = "test-support")]
+    super::write::write_gate::wait(core.runtime().env(), "resident-after-validation");
+    let outcome = set_key_bound_for_caller(
         core,
         &caller_for_core(core),
         &call.key,
         &call.value,
         ConfigScope::Workspace,
         ConfigWriteInit::RequireExisting,
+        Some(&call.old_value),
     )?;
     Ok(json!({
         "key": call.key,
