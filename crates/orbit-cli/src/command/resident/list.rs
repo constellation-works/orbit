@@ -32,6 +32,14 @@ fn list_table(value: &Value) -> Table {
 /// failure read together even while the mandate itself is not stalled.
 pub(super) fn list_rows(value: &Value) -> Vec<Vec<String>> {
     let seats: &[Value] = value["seats"].as_array().map_or(&[], Vec::as_slice);
+    let mandate_task_ids: Vec<&Value> = value["mandates"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|row| &row["task_id"])
+        .collect();
+    let shown_by_mandate =
+        |task_id: &Value| !task_id.is_null() && mandate_task_ids.contains(&task_id);
     let attached_failure = |task_id: &Value| {
         seats.iter().position(|seat| {
             seat["status"] == "fill_failed" && !task_id.is_null() && seat["task_id"] == *task_id
@@ -72,7 +80,7 @@ pub(super) fn list_rows(value: &Value) -> Vec<Vec<String>> {
     }
     for (index, seat) in seats.iter().enumerate() {
         let attached = !seat["task_id"].is_null();
-        if folded.contains(&index) || (attached && seat["status"] != "fill_failed") {
+        if folded.contains(&index) || shown_by_mandate(&seat["task_id"]) {
             continue;
         }
         let state_label = match seat["status"].as_str() {
