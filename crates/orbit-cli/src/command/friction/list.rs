@@ -6,7 +6,8 @@ use crate::command::{CommandOut, Payload};
 use crate::output::common::payload::Block;
 
 pub(super) fn prepare(input: &mut Map<String, Value>) -> Result<(), orbit_core::Error> {
-    // The table renderer shows the tool's guidance notes.
+    // Request the notes envelope so a shared read over an unimported legacy corpus
+    // reports incomplete coverage (as a stderr notice) instead of being refused.
     input.insert(
         "response_mode".to_string(),
         Value::String(FRICTION_LIST_RESPONSE_MODE_WITH_NOTES.to_string()),
@@ -60,7 +61,7 @@ pub(super) fn render(value: &Value) -> CommandOut {
     }
     let mut blocks: Vec<Block> = notes
         .iter()
-        .map(|note| Block::text(format!("note: {note}")))
+        .map(|note| Block::notice(format!("note: {note}")))
         .collect();
     blocks.push(Block::table(table));
     Ok(Payload::blocks(Value::Array(records), blocks).into())
