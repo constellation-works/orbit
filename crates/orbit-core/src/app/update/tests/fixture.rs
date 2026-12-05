@@ -18,7 +18,7 @@ use orbit_common::OrbitError;
 use orbit_common::security::release::{
     RELEASE_CHECKSUMS_FILENAME, RELEASE_CHECKSUMS_SIGNATURE_FILENAME, TrustedReleaseKey,
 };
-use rsa::RsaPrivateKey;
+use rsa::PrivateKey;
 use rsa::pkcs1v15::SigningKey;
 use rsa::pkcs8::DecodePrivateKey;
 use rsa::signature::{SignatureEncoding, Signer};
@@ -276,7 +276,7 @@ fn test_trusted_keys() -> &'static [TrustedReleaseKey] {
 }
 
 fn sign(message: &[u8]) -> Vec<u8> {
-    let key = RsaPrivateKey::from_pkcs8_pem(TEST_PRIVATE_KEY_PEM).expect("test private key");
+    let key = PrivateKey::from_pkcs8_pem(TEST_PRIVATE_KEY_PEM).expect("test private key");
     SigningKey::<Sha256>::new(key).sign(message).to_vec()
 }
 

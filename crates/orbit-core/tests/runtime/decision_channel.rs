@@ -21,7 +21,7 @@ use orbit_types::task::{
     TaskHistoryEntry, TaskStatus,
 };
 use orbit_types::workflow::{CANDIDATE_HELD_EVENT, HeldCandidate};
-use rsa::RsaPrivateKey;
+use rsa::PrivateKey;
 use rsa::pkcs1v15::SigningKey;
 use rsa::pkcs8::{DecodePrivateKey, EncodePublicKey};
 use rsa::signature::{SignatureEncoding, Signer};
@@ -1490,7 +1490,7 @@ impl DkimTxtResolver for FixtureResolver {
         if name != "test1._domainkey.example.com" {
             return Ok(Vec::new());
         }
-        let key = RsaPrivateKey::from_pkcs8_pem(DKIM_TEST_PRIVATE_KEY_PEM)
+        let key = PrivateKey::from_pkcs8_pem(DKIM_TEST_PRIVATE_KEY_PEM)
             .map_err(|error| error.to_string())?;
         let der = key
             .to_public_key()
@@ -1540,7 +1540,7 @@ fn dkim_signing_input(canonicalization: &str, signed_value: &str) -> String {
 
 /// Signs `input` with the fixture key, returning the base64 signature.
 fn dkim_sign(input: &str) -> String {
-    let key = RsaPrivateKey::from_pkcs8_pem(DKIM_TEST_PRIVATE_KEY_PEM).unwrap();
+    let key = PrivateKey::from_pkcs8_pem(DKIM_TEST_PRIVATE_KEY_PEM).unwrap();
     let signature: rsa::pkcs1v15::Signature = SigningKey::<Sha256>::new(key).sign(input.as_bytes());
     STANDARD.encode(signature.to_bytes())
 }
