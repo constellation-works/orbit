@@ -199,6 +199,75 @@ fn ps_keeps_readable_authority_when_global_root_is_invalid() {
     );
 }
 
+/// A canonical authority path with a non-UTF-8 byte keeps the document
+/// [ORB-32558]. Only Linux creates such a name: macOS refuses it.
+#[cfg(target_os = "linux")]
+#[test]
+fn ps_json_survives_non_utf8_authority_path() {
+    use orbit_common::fs::generation::{Access, GenerationGuard, Participant, ParticipantRole};
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt;
+
+    let temp = tempdir().expect("tempdir");
+    let home = temp.path().join("home");
+    fs::create_dir(&home).expect("create home");
+    let root = temp
+        .path()
+        .join(OsString::from_vec(b"authority-\xff".to_vec()));
+    fs::create_dir(&root).expect("create authority");
+    std::os::unix::fs::symlink(&root, home.join(".orbit")).expect("link global authority");
+    let identity = orbit_core::composition::compiled_compatibility();
+    let digest = "a".repeat(64);
+    let _record = GenerationGuard::acquire(&orbit_common::Env::capture(), &root, &digest)
+        .expect("record generation");
+    let _participant = GenerationGuard::join(
+        &root,
+        &Participant {
+            digest: &digest,
+            identity: &identity,
+            role: ParticipantRole::Dashboard,
+            access: Access::Write,
+            handover: None,
+            in_activity: false,
+        },
+        Duration::ZERO,
+        || Ok(identity.store_schema.version),
+    )
+    .expect("hold participant");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_orbit"));
+    test_env::clear_inherited_authority(|name| {
+        command.env_remove(name);
+    });
+    command
+        .current_dir(temp.path())
+        .env("HOME", &home)
+        .env("USERPROFILE", &home)
+        .args(["ps", "--all", "--json"]);
+    let output = test_env::run_child_test(
+        &mut command,
+        "ps_json_survives_non_utf8_authority_path",
+        temp.path(),
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let list: Value = serde_json::from_slice(&output.stdout).expect("ps JSON");
+    assert!(list["complete"].is_boolean(), "{list}");
+    assert!(
+        list["processes"]
+            .as_array()
+            .expect("processes")
+            .iter()
+            .any(|row| row["claimed"]["pid"] == std::process::id()
+                && row["authority_root"]
+                    .as_str()
+                    .is_some_and(|path| path.ends_with("authority-\u{fffd}"))),
+        "{list}"
+    );
+}
+
 #[test]
 fn routine_list_registers_once_across_every_registered_checkout() {
     let host = Host::new();

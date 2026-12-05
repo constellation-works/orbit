@@ -62,6 +62,6 @@ impl PsCommand {
         );
         list.reasons.extend(errors);
         list.complete = list.reasons.is_empty();
-        Ok(payload(&list).into())
+        Ok(payload(&list)?.into())
     }
 }
