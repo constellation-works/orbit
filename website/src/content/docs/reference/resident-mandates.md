@@ -123,10 +123,11 @@ orbit resident show <seat name>
 
 `list` prints each mandate's task ID, seat when the mandate names one, state,
 effective rights and workspaces, open grant requests and goal. It also prints
-each configured standing seat. Mandates whose assignment is done, archived or
-rejected appear only with `--all`. `show` reports one mandate in full, or one
-standing seat. A seat name with a live mandate is that mandate. A seat with
-none is the empty-seat state below.
+the selected workspace's configured standing seat, if present, even when it is
+empty. Mandates whose assignment is done, archived or rejected appear only
+with `--all`; this filter does not change the workspace scope. `show` reports
+one mandate in full, or one standing seat. A seat name with a live mandate is
+that mandate. A seat with none is the empty-seat state below.
 
 | State | Meaning |
 |---|---|
@@ -155,9 +156,9 @@ seats. `show <seat name> --json` for a seat with no live mandate has null
 
 A standing seat is a workspace name in
 [`resident.seats`](/reference/config/#settable-keys), mapped to the crew that
-works that shift. `orbit resident show` takes that name in place of a mandate task id, and
-`orbit resident list` returns every configured seat whether or not a mandate
-is live.
+works that shift. `orbit resident show` takes that name in place of a mandate
+task id. `orbit resident list` includes the selected workspace's seat, if
+configured, whether or not a mandate is live.
 
 | Empty-seat state | Meaning |
 |---|---|
@@ -419,7 +420,7 @@ with operator capability. See [MCP integration](/how-to/mcp-integration/#toolset
 | `orbit.resident.relay` | `task_id`, `quote`, `source`, `request_id`, `reverses` |
 | `orbit.resident.control` | `task_id` (a mandate task, or a seat name for `pause` and `resume`), `action`, `reason`, `status_request`, `by_session` |
 | `orbit.resident.show` | `task_id` (a mandate task or a configured seat name) |
-| `orbit.resident.list` | `include_ended` (`--all`). The reply includes mandates and configured seats. |
+| `orbit.resident.list` | Lists mandates and the selected workspace's configured seat, if present, even when empty. `include_ended` (`--all`) includes assignments in done, archived or rejected status without changing workspace scope. |
 
 The toolset also carries `orbit.resident.checkpoint`,
 `orbit.resident.metrics`, `orbit.resident.digest`, `orbit.evolution.add`,
