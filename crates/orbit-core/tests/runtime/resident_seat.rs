@@ -1362,6 +1362,73 @@ fn failed_seat_publication_keeps_seat_and_mandate_together() {
     );
 }
 
+fn seat_control_with_session(
+    runtime: &OrbitRuntime,
+    target: &str,
+    action: &str,
+    session: &str,
+) -> Result<Value, String> {
+    call(
+        runtime,
+        "orbit.resident.control",
+        json!({"task_id": target, "action": action, "reason": "testing", "by_session": session}),
+    )
+}
+
+fn persisted_seat_session(runtime: &OrbitRuntime, field: &str) -> Option<String> {
+    let path = runtime
+        .shared_root()
+        .join("state")
+        .join("resident-seats.json");
+    let raw = std::fs::read_to_string(path).ok()?;
+    let doc: Value = serde_json::from_str(&raw).ok()?;
+    doc["seats"]["alpha"][field].as_str().map(str::to_string)
+}
+
+/// A seat pause or resume records the session that acted: on the live
+/// mandate's control entry while a mandate is live, on the seat record when
+/// none is, and a session-less control clears the seat's earlier session.
+/// A mandate-ID control keeps recording its session as before.
+fn seat_control_records_the_session_that_acted() {
+    let (_temp, runtime) = keeper_shift_fixture();
+    let ResidentShiftKeeperDecision::Opened { task_id, .. } = shift_tick(&runtime) else {
+        panic!("expected an opened shift");
+    };
+
+    seat_control_with_session(&runtime, "alpha", "pause", "sess-pause").unwrap();
+    let paused = control_actions(&control_notes(&runtime, &task_id), "pause");
+    assert_eq!(paused.len(), 1, "{paused:?}");
+    assert_eq!(paused[0]["by_session"], "sess-pause");
+
+    seat_control_with_session(&runtime, "alpha", "resume", "sess-resume").unwrap();
+    let resumed = control_actions(&control_notes(&runtime, &task_id), "resume");
+    assert_eq!(resumed.len(), 1, "{resumed:?}");
+    assert_eq!(resumed[0]["by_session"], "sess-resume");
+
+    // The stopped seat has no live mandate: the session lands on the seat.
+    stop_handoff(&runtime, &task_id).unwrap();
+    seat_control_with_session(&runtime, "alpha", "pause", "sess-idle").unwrap();
+    assert_eq!(
+        persisted_seat_session(&runtime, "paused_by_session").as_deref(),
+        Some("sess-idle")
+    );
+    // A session-less resume clears the session an earlier resume recorded.
+    seat_control(&runtime, "resume").unwrap();
+    assert_eq!(persisted_seat_session(&runtime, "resumed_by_session"), None);
+
+    let hand_opened = attach_mandate(&runtime, None, &["alpha"], "2030-01-03T07:30:00Z").unwrap();
+    let pause = json!({
+        "task_id": hand_opened,
+        "action": "pause",
+        "reason": "testing",
+        "by_session": "sess-mandate",
+    });
+    call(&runtime, "orbit.resident.control", pause).unwrap();
+    let mandate_paused = control_actions(&control_notes(&runtime, &hand_opened), "pause");
+    assert_eq!(mandate_paused.len(), 1, "{mandate_paused:?}");
+    assert_eq!(mandate_paused[0]["by_session"], "sess-mandate");
+}
+
 fn stop_handoff(runtime: &OrbitRuntime, task_id: &str) -> Result<Value, String> {
     call(
         runtime,
@@ -1615,6 +1682,7 @@ crate::scenario_table!(
     opening_audit_failure_is_retried_without_another_grant,
     seat_pause_and_resume_keep_the_live_mandate_consistent,
     failed_seat_publication_keeps_seat_and_mandate_together,
+    seat_control_records_the_session_that_acted,
     resident_handoff_does_not_invert_with_the_keeper_scan,
     guarded_start_checks_the_seat_before_publishing_a_mandate,
     seated_mandate_is_refused_outside_its_workspace,

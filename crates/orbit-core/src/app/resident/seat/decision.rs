@@ -27,6 +27,17 @@ const DECISION_SCHEMA: &str = "resident.seat-control/v1";
 /// one, so a single record is the commit point.
 const DECISION_FILE: &str = "resident-seat-control.json";
 
+/// Who writes one seat control, as the seat layer resolved it.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct SeatControlWriter<'a> {
+    /// The write label the decision and its history entry carry.
+    pub(super) by: &'a str,
+    /// Whether a person typed the control rather than an automation actor.
+    pub(super) human_actor: bool,
+    /// The session that acted, when the caller named one.
+    pub(super) by_session: Option<&'a str>,
+}
+
 /// The committed pause or resume that both stores replay.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub(crate) struct SeatControlDecision {
@@ -39,6 +50,8 @@ pub(crate) struct SeatControlDecision {
     pub(super) by: String,
     #[serde(default)]
     pub(super) human_actor: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) by_session: Option<String>,
     pub(super) at: DateTime<Utc>,
 }
 
@@ -48,8 +61,7 @@ impl SeatControlDecision {
         action: ResidentControlAction,
         task_id: &str,
         reason: &str,
-        by: &str,
-        human_actor: bool,
+        writer: SeatControlWriter<'_>,
         at: DateTime<Utc>,
     ) -> Result<Self, OrbitError> {
         let nonce = getrandom::u64()
@@ -61,8 +73,9 @@ impl SeatControlDecision {
             action,
             task_id: task_id.to_string(),
             reason: reason.to_string(),
-            by: by.to_string(),
-            human_actor,
+            by: writer.by.to_string(),
+            human_actor: writer.human_actor,
+            by_session: writer.by_session.map(str::to_string),
             at,
         })
     }
@@ -139,6 +152,7 @@ impl ResidentSeats<'_> {
             reason: decision.reason.clone(),
             writer: decision.by.clone(),
             human_actor: decision.human_actor,
+            by_session: decision.by_session.clone(),
             decision_id: decision.id.clone(),
             at: decision.at,
         })?;
@@ -149,6 +163,7 @@ impl ResidentSeats<'_> {
                 record.paused = true;
                 record.paused_at = Some(decision.at);
                 record.paused_by = Some(decision.by.clone());
+                record.paused_by_session = decision.by_session.clone();
                 record.paused_reason = Some(decision.reason.clone());
                 record.last_fill_error = None;
             }
@@ -156,6 +171,7 @@ impl ResidentSeats<'_> {
                 record.paused = false;
                 record.resumed_at = Some(decision.at);
                 record.resumed_by = Some(decision.by.clone());
+                record.resumed_by_session = decision.by_session.clone();
                 record.resumed_reason = Some(decision.reason.clone());
             }
             other => {

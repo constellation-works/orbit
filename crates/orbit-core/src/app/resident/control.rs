@@ -204,6 +204,7 @@ pub(crate) struct RecordedMandateControl {
     pub(crate) reason: String,
     pub(crate) writer: String,
     pub(crate) human_actor: bool,
+    pub(crate) by_session: Option<String>,
     pub(crate) decision_id: String,
     pub(crate) at: DateTime<Utc>,
 }
@@ -248,7 +249,7 @@ impl super::seat::ResidentSeats<'_> {
                     by: recorded.writer.clone(),
                     human_actor: recorded.human_actor,
                     status_request: false,
-                    by_session: None,
+                    by_session: recorded.by_session.clone(),
                     decision_id: Some(recorded.decision_id.clone()),
                 };
                 let note = serde_json::to_string(&entry).map_err(|error| {
@@ -277,6 +278,13 @@ impl super::seat::ResidentSeats<'_> {
         }
         Ok(())
     }
+}
+
+/// The session a control records: the id trimmed, or none when blank.
+fn recorded_session(by_session: Option<&str>) -> Option<&str> {
+    by_session
+        .map(str::trim)
+        .filter(|session| !session.is_empty())
 }
 
 /// Read current manager control, rather than the admitted cycle's
@@ -313,12 +321,13 @@ pub fn control_resident(
     ) && let Some((seat_rt, seat, _settings)) =
         super::seat::ResidentSeats(rt).resolve_seat_target(&task_id)?
     {
+        let by_session = recorded_session(params.by_session.as_deref());
         return match params.action {
             ResidentControlAction::Pause => {
-                super::seat::ResidentSeats(&seat_rt).pause_seat(caller, &seat, &reason)
+                super::seat::ResidentSeats(&seat_rt).pause_seat(caller, &seat, &reason, by_session)
             }
             ResidentControlAction::Resume => {
-                super::seat::ResidentSeats(&seat_rt).resume_seat(caller, &seat, &reason)
+                super::seat::ResidentSeats(&seat_rt).resume_seat(caller, &seat, &reason, by_session)
             }
             other => Err(invalid(format!(
                 "only `pause` and `resume` accept a seat (`{}`); pass a mandate task id for `{}`",
@@ -370,11 +379,7 @@ pub fn control_resident(
                     human_actor: rt.actor().kind == crate::runtime::context::ActorKind::Human
                         && !orbit_types::identity::is_automation_actor(&writer),
                     status_request: params.status_request,
-                    by_session: params
-                        .by_session
-                        .as_deref()
-                        .map(str::trim)
-                        .filter(|session| !session.is_empty())
+                    by_session: recorded_session(params.by_session.as_deref())
                         .map(str::to_string),
                     decision_id: None,
                 };
