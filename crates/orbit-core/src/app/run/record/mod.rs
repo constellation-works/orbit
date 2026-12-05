@@ -164,8 +164,13 @@ pub use window_extension::{
 pub(crate) use window_extension::{close_pull_window, drain_deadline, pull_window_closed};
 pub(crate) use worker_exit::lifecycle::{WorkerLifetime, record_worker_reap};
 pub(crate) use worker_exit::{
-    NO_EXIT_OBSERVED, SIGNAL_SENDER_MARKER, STOP_EVIDENCE_HEADER, ScopeEvidence, SignalSender,
-    StopEvidenceHeader, WORKER_CLAIM_AUDIT, WORKER_EXIT_AUDIT, WorkerExit, stop_evidence_path,
+    NO_EXIT_OBSERVED, ScopeEvidence, SignalSender, WORKER_CLAIM_AUDIT, WORKER_EXIT_AUDIT,
+    WorkerExit,
+};
+// Linux workers write stop evidence and unix tests read it back; no other build uses these names.
+#[cfg(any(target_os = "linux", all(unix, test)))]
+pub(crate) use worker_exit::{
+    SIGNAL_SENDER_MARKER, STOP_EVIDENCE_HEADER, StopEvidenceHeader, stop_evidence_path,
 };
 pub use worker_limit::{
     DrainWorkerLimitChange, DrainWorkerLimitChangeProfile, DrainWorkerLimitOutcome,

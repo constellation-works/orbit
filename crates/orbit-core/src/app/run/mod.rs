@@ -274,10 +274,9 @@ pub use record::{
 pub(crate) use record::{CANCELLATION_WORKER_EXIT_AUDIT, active_cancellation_request};
 pub(crate) use record::{
     CodebaseDeliveryScan, DrainAdmissionWindow, NO_EXIT_OBSERVED, PipelineAuditRow,
-    RunOwnerLiveness, SCOPE_UNIT_PREFIX, SCOPE_UNIT_SUFFIX, SIGNAL_SENDER_MARKER,
-    STOP_EVIDENCE_HEADER, ScopeEvidence, SignalSender, StopEvidenceHeader, SupervisedRuns,
-    WORKER_CLAIM_AUDIT, WORKER_EXIT_AUDIT, WORKER_TERMINATED_ERROR_CODE, WorkerExit,
-    WorkerLifetime, WorkerScopeCgroup, cancel_timed_out_child, close_pull_window,
+    RunOwnerLiveness, SCOPE_UNIT_PREFIX, SCOPE_UNIT_SUFFIX, ScopeEvidence, SignalSender,
+    SupervisedRuns, WORKER_CLAIM_AUDIT, WORKER_EXIT_AUDIT, WORKER_TERMINATED_ERROR_CODE,
+    WorkerExit, WorkerLifetime, WorkerScopeCgroup, cancel_timed_out_child, close_pull_window,
     complete_graceful_drain_cancel, diagnostic_step, drain_admission_windows_since,
     drain_admissions_stopped, drain_deadline, drain_intent_json, event_count, find_task_delivery,
     get_job_run_backend, get_job_run_state_backend, job_run_query, keep_rescue_candidate,
@@ -290,7 +289,12 @@ pub(crate) use record::{
     record_run_root_cause, record_worker_reap, record_workspace_pipeline_audit,
     recovery_run_descends_from, resolve_run_definition, run_definition_snapshot_path,
     run_outcome_reason, run_owner_liveness, running_run_has_verified_owner,
-    running_run_owner_is_stale, stat_value, stop_evidence_path, validate_step_recovery_mutation,
+    running_run_owner_is_stale, stat_value, validate_step_recovery_mutation,
+};
+// Linux workers write stop evidence and unix tests read it back; no other build uses these names.
+#[cfg(any(target_os = "linux", all(unix, test)))]
+pub(crate) use record::{
+    SIGNAL_SENDER_MARKER, STOP_EVIDENCE_HEADER, StopEvidenceHeader, stop_evidence_path,
 };
 #[cfg(not(feature = "test-support"))]
 pub(crate) use resume::submit_resume_run;
