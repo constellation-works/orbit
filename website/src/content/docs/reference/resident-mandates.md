@@ -153,6 +153,7 @@ flag.
 | `recover` | Start a recovery leaf for a blocked task’s preserved delivery, or for a review task whose failed or held delivery run left a published pull request that conflicts with its base. It also resumes a quota-held review task’s original run, reads the workspace's drain claims and recovers an abandoned claim. |
 | `promote_held` | Move eligible `no-auto-approve` proposals to `backlog` after a current pilot with no holds or warnings. |
 | `answer_triage` | Choose the recommended answer to an eligible final-recovery block-triage request with only routine or reversible options. |
+| `jobs` | Invoke a catalog job with `orbit.pipeline.invoke`, or cancel a run with `orbit.pipeline.cancel`, in a covered workspace. Resident cycle and drain jobs stay out of reach. |
 
 The effective authority is what the resident can act on now: the granted
 rights, in the granted workspaces that the mandate also lists. It is empty for
@@ -263,6 +264,16 @@ refused as `resident_scope_refused`, and any update carrying `rehome_to` (or
 `move`) is refused as `resident_tool_refused` regardless of granted rights;
 moving friction records between workspaces stays with the operator and the
 curation pass.
+
+With `jobs`, a cycle can invoke a catalog job or cancel a run, but only in a
+covered workspace. `orbit.pipeline.invoke` takes an `input` object, or
+`default_input: true` to run the job with its defaults. `orbit.pipeline.cancel`
+takes the `run_id` with `confirm: true`. A cycle cannot invoke a resident cycle
+or drain job, or cancel a run of one. The default-input form also refuses a
+subroutine, a disabled job, a task-delivery job and a `workspace_`, `epic_` or
+`task_` job other than the task pilot; those need their ordinary route. Under
+the shipped consensus, a `store_gc_pipeline` invocation needs approval first;
+see [Decision channels](/how-to/decision-channels/).
 
 | Caller | Widen | Narrow |
 |---|---|---|
