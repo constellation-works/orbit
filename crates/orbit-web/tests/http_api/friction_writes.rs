@@ -701,3 +701,171 @@ fn origin_filtered_shared_reads_ignore_unrelated_unavailable_checkout() {
         },
     );
 }
+
+#[test]
+fn date_filtered_stats_observes_settled_history_and_surfaces_pending_coverage() {
+    isolated(
+        "friction_writes::date_filtered_stats_observes_settled_history_and_surfaces_pending_coverage",
+        || {
+            use orbit_core::app::task::{self, TaskAddParams, TaskUpdateParams};
+            use orbit_core::test_support::fixture_store::maintenance::task_registry::{
+                TaskRegistryStore, task_registry_path,
+            };
+            use orbit_types::task::TaskStatus;
+
+            let fixture = Fixture::new();
+            let done_task = task::add_task(
+                &fixture.runtime,
+                TaskAddParams {
+                    title: "HTTP settled completion".into(),
+                    description: "Counted in period.".into(),
+                    status: Some(TaskStatus::Backlog),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            task::force_update_task_with_identity(
+                &fixture.runtime,
+                &done_task.id,
+                TaskUpdateParams {
+                    status: Some(TaskStatus::Done),
+                    implemented_by: Some(Some("codex".into())),
+                    ..Default::default()
+                },
+                None,
+                None,
+            )
+            .unwrap();
+
+            let archived_only = task::add_task(
+                &fixture.runtime,
+                TaskAddParams {
+                    title: "HTTP archived without Done".into(),
+                    description: "Excluded from period Done count.".into(),
+                    status: Some(TaskStatus::Backlog),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            task::force_update_task_with_identity(
+                &fixture.runtime,
+                &archived_only.id,
+                TaskUpdateParams {
+                    status: Some(TaskStatus::Archived),
+                    implemented_by: Some(Some("codex".into())),
+                    ..Default::default()
+                },
+                None,
+                None,
+            )
+            .unwrap();
+
+            fixture
+                .runtime
+                .run_tool(
+                    "orbit.friction.add",
+                    json!({"body": "HTTP period report", "model": "codex"}),
+                )
+                .unwrap();
+
+            let month = chrono::Utc::now().format("%Y-%m").to_string();
+            let stats_url = format!("/api/frictions/stats{WORKSPACE}&month={month}");
+            let server = fixture.server(true);
+            let settled = json_ok(server.get(&stats_url));
+            assert!(settled.get("notes").is_none(), "{settled}");
+            assert_eq!(
+                settled["by_family"]["codex"],
+                json!({"frictions": 1, "tasks_done": 1, "frictions_per_10_tasks": 10.0}),
+                "{settled}"
+            );
+
+            // While the server holds the opened workspace, a task commit
+            // becomes pending; date-filtered stats must leave the bundle and
+            // journal untouched and surface incomplete period coverage.
+            let registry = TaskRegistryStore::open(&task_registry_path(&fixture.global)).unwrap();
+            let binding = registry.find_task_binding(&done_task.id).unwrap().unwrap();
+            let events_before = std::fs::read(binding.canonical_path.join("events.jsonl")).unwrap();
+            let lease = binding
+                .canonical_path
+                .parent()
+                .unwrap()
+                .join(".task-commit-applying")
+                .join(&done_task.id);
+            std::fs::create_dir_all(lease.parent().unwrap()).unwrap();
+            std::fs::File::create(&lease).unwrap();
+            let db_path = fixture.global.join("orbit.db");
+            let workspace_id = fixture.runtime.workspace_id().unwrap();
+            let journal_id = "http-friction-pending-1";
+            {
+                let db = rusqlite::Connection::open(&db_path).unwrap();
+                db.execute(
+                    "INSERT INTO task_commit_journal \
+                     (journal_id, workspace_id, task_id, state, intent_json, created_at) \
+                     VALUES (?1, ?2, ?3, 'prepared', '{}', ?4)",
+                    rusqlite::params![
+                        journal_id,
+                        workspace_id,
+                        done_task.id,
+                        chrono::Utc::now().to_rfc3339()
+                    ],
+                )
+                .unwrap();
+            }
+
+            let pending = json_ok(server.get(&stats_url));
+            drop(server);
+
+            assert_eq!(
+                pending["by_family"]["codex"],
+                json!({"frictions": 1}),
+                "{pending}"
+            );
+            assert!(
+                pending["notes"]
+                    .as_array()
+                    .is_some_and(|notes| notes.iter().any(|note| {
+                        note.as_str()
+                            .is_some_and(|text| text.contains("incomplete period coverage"))
+                    })),
+                "{pending}"
+            );
+            assert!(lease.exists(), "dead commit lease must remain untouched");
+            assert_eq!(
+                std::fs::read(binding.canonical_path.join("events.jsonl")).unwrap(),
+                events_before,
+                "task events log must remain unchanged"
+            );
+            let state: String = rusqlite::Connection::open(&db_path)
+                .unwrap()
+                .query_row(
+                    "SELECT state FROM task_commit_journal WHERE journal_id = ?1",
+                    [journal_id],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(state, "prepared");
+
+            // Ordinary coordinated reads continue to recover the pending commit.
+            task::get_task_history(&fixture.runtime, &done_task.id).unwrap();
+            let state: String = rusqlite::Connection::open(&db_path)
+                .unwrap()
+                .query_row(
+                    "SELECT state FROM task_commit_journal WHERE journal_id = ?1",
+                    [journal_id],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(state, "aborted");
+            assert!(!lease.exists());
+
+            let server = fixture.server(true);
+            let recovered = json_ok(server.get(&stats_url));
+            assert!(recovered.get("notes").is_none(), "{recovered}");
+            assert_eq!(
+                recovered["by_family"]["codex"],
+                json!({"frictions": 1, "tasks_done": 1, "frictions_per_10_tasks": 10.0}),
+                "{recovered}"
+            );
+        },
+    );
+}

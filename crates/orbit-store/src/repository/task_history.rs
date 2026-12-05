@@ -32,6 +32,19 @@ impl TaskHistoryRepository {
         self.store.read_task_histories(ids)
     }
 
+    /// Observe the event history of each listed task without entering the
+    /// commit boundary or recovering an interrupted commit or incomplete write.
+    ///
+    /// Returns [`crate::contract::ObservedTaskHistories::Pending`] if the
+    /// partition or any listed bundle awaits recovery, leaving every bundle and
+    /// the commit journal untouched.
+    pub fn observe_task_histories(
+        &self,
+        ids: &[String],
+    ) -> Result<crate::contract::ObservedTaskHistories, OrbitError> {
+        self.store.observe_task_histories(ids)
+    }
+
     /// Evidence that one task's history and comments are unchanged. Kept as
     /// a compatibility wrapper over the batch operation; aggregate readers
     /// should use [`Self::task_history_stamps`] to avoid a check per task.

@@ -80,7 +80,50 @@ impl TaskV2Store {
         if !matches!(self.coordination.has_nothing_to_recover(), Ok(true)) {
             return ids.iter().map(|id| self.read_task_history(id)).collect();
         }
-        let slots = if !self.coordination.is_active_on_current_thread() {
+        let slots = self.settled_events_slots(ids);
+
+        ids.iter()
+            .zip(slots)
+            .map(|(id, result)| result.unwrap_or_else(|| self.read_task_history(id)))
+            .collect()
+    }
+
+    /// Observational counterpart of [`Self::read_task_histories`]: reads
+    /// settled event logs without entering the commit boundary or recovering an
+    /// interrupted commit or incomplete bundle write.
+    ///
+    /// Returns [`crate::contract::ObservedTaskHistories::Pending`] when the
+    /// partition or any listed bundle awaits recovery, leaving every bundle and
+    /// the commit journal untouched.
+    pub(crate) fn observe_task_histories(
+        &self,
+        ids: &[String],
+    ) -> Result<crate::contract::ObservedTaskHistories, OrbitError> {
+        if !self.coordination.has_nothing_to_recover()? {
+            return Ok(crate::contract::ObservedTaskHistories::Pending);
+        }
+        if ids.is_empty() {
+            return Ok(crate::contract::ObservedTaskHistories::Settled(Vec::new()));
+        }
+        let slots = self.settled_events_slots(ids);
+        if slots.iter().any(Option::is_none) || !self.coordination.has_nothing_to_recover()? {
+            return Ok(crate::contract::ObservedTaskHistories::Pending);
+        }
+        let mut histories = Vec::with_capacity(slots.len());
+        for slot in slots {
+            match slot {
+                Some(outcome) => histories.push(outcome?),
+                None => return Ok(crate::contract::ObservedTaskHistories::Pending),
+            }
+        }
+        Ok(crate::contract::ObservedTaskHistories::Settled(histories))
+    }
+
+    fn settled_events_slots(
+        &self,
+        ids: &[String],
+    ) -> Vec<Option<crate::contract::TaskHistoryReadOutcome>> {
+        if !self.coordination.is_active_on_current_thread() {
             parallel_chunks(
                 ids,
                 PARALLEL_HISTORY_READ_MIN_TASKS,
@@ -93,12 +136,7 @@ impl TaskV2Store {
             .collect::<Vec<_>>()
         } else {
             self.read_settled_events_slice(ids)
-        };
-
-        ids.iter()
-            .zip(slots)
-            .map(|(id, result)| result.unwrap_or_else(|| self.read_task_history(id)))
-            .collect()
+        }
     }
 
     fn read_settled_events_slice(
