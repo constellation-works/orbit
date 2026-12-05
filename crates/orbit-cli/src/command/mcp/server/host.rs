@@ -14,7 +14,7 @@ use orbit_core::app::tool::{
     GlobalAuditStoreCache, GlobalToolCall, ToolEntryPoint,
     execute_global_in_process_tool_dispatch_with_audit_writer,
 };
-use orbit_core::app::{agent, plugin, tool};
+use orbit_core::app::{agent, plugin, tool, workspace};
 use orbit_mcp::federated;
 use orbit_mcp::{McpHost, McpSessionAuthority};
 use orbit_types::tool::{
@@ -313,14 +313,9 @@ impl ServerMcpHost {
 
     fn list_workspaces(&self, input: &Value) -> Result<Value, OrbitError> {
         let include_crews = orbit_mcp::workspace_list_includes_crews(input)?;
-        let registry_path =
-            orbit_registry::workspace_registry::registry_path_for(&self.global_root);
-        let registry = orbit_registry::workspace_registry::load_validated_registry_from(
-            &registry_path,
-            orbit_registry::workspace_registry::WorkspaceValidationMode::InMemory,
-        )?;
+        let rows = self.locally_bound_workspaces()?;
         let mut listing =
-            orbit_mcp::execute_discovery_tool("orbit.workspace.list", &registry, &self.host_facts)?;
+            orbit_mcp::execute_discovery_tool("orbit.workspace.list", &rows, &self.host_facts)?;
         if include_crews {
             self.attach_crews(&mut listing);
         }
@@ -329,18 +324,21 @@ impl ServerMcpHost {
 
     fn list_federated_workspaces(&self, input: &Value) -> Result<Value, OrbitError> {
         let include_crews = orbit_mcp::workspace_list_includes_crews(input)?;
-        let registry_path =
-            orbit_registry::workspace_registry::registry_path_for(&self.global_root);
-        let registry = orbit_registry::workspace_registry::load_validated_registry_from(
-            &registry_path,
-            orbit_registry::workspace_registry::WorkspaceValidationMode::InMemory,
-        )?;
-        let mut listing =
-            orbit_mcp::execute_federated_workspace_discovery(&registry, &self.host_facts);
+        let rows = self.locally_bound_workspaces()?;
+        let mut listing = orbit_mcp::execute_federated_workspace_discovery(&rows, &self.host_facts);
         if include_crews {
             self.attach_crews(&mut listing);
         }
         Ok(listing)
+    }
+
+    /// This machine's workspaces with a local checkout, read without
+    /// persisting any registry maintenance.
+    fn locally_bound_workspaces(&self) -> Result<Vec<workspace::WorkspaceListRow>, OrbitError> {
+        let registry_path =
+            orbit_registry::workspace_registry::registry_path_for(&self.global_root);
+        let selection = workspace::WorkspaceListSelection::LocallyBound;
+        Ok(workspace::list_host_workspaces(&registry_path, selection)?.rows)
     }
 
     /// Add each listed workspace's effective crews, read from its own

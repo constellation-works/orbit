@@ -32,6 +32,8 @@ mod worker_routing;
 
 mod permalink_url;
 
+mod workspace_listing;
+
 use orbit_common::test_env;
 use orbit_core::app::task;
 use orbit_types::workflow::ResidentRight;

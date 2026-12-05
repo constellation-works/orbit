@@ -613,7 +613,7 @@ fn restore_permissions_guard_restores_the_mode_when_the_test_panics() {
 }
 
 #[cfg(unix)]
-fn workspace_list_skips_unchanged_registry_lock_and_refuses_unpersisted_validation() {
+fn workspace_list_reads_without_the_registry_lock_or_persisting_validation() {
     let fixture = Fixture::seeded("repo");
     let home = fixture.home.as_path();
     let repo = fixture.repo.as_path();
@@ -643,18 +643,19 @@ fn workspace_list_skips_unchanged_registry_lock_and_refuses_unpersisted_validati
         .args(["workspace", "list", "--format", "json"]);
     clear_inherited_authority_env(&mut command);
     set_orbit_root_env(&mut command, None);
-    let failed = command.assert().failure();
-    let stderr = stderr_of(failed.get_output());
-    assert!(
-        stderr.contains("Read-only file system") || stderr.contains("Permission denied"),
-        "validation write must fail closed: {stderr}"
+    let validated = command.assert().success();
+    let validated: Value =
+        serde_json::from_slice(&validated.get_output().stdout).expect("workspace list JSON");
+    assert_eq!(
+        validated[0]["status"], "invalid",
+        "the listing reports the validated status without saving it"
     );
     assert_eq!(
-        fs::read(&registry).expect("registry after failure"),
+        fs::read(&registry).expect("registry after listing"),
         before,
-        "failed validation must not drop or partially persist the edit"
+        "a listing never persists validation"
     );
-    not_exists(&lock, "failed validation must not leave a lock file");
+    not_exists(&lock, "a listing never takes the registry lock");
     drop(_restore_global);
     write(&lock, b"");
     let _restore_global = RestorePermissions::set_mode(&global, 0o555);
@@ -2535,7 +2536,7 @@ fn checkout_routing_contracts_1() {
         #[cfg(unix)]
         linked_worktree_gitfile_fallback_checks_the_common_directory,
         #[cfg(unix)]
-        workspace_list_skips_unchanged_registry_lock_and_refuses_unpersisted_validation,
+        workspace_list_reads_without_the_registry_lock_or_persisting_validation,
         auto_task_show_keeps_alternate_extension_candidates_local,
         auto_task_show_reports_and_honors_the_selected_definition_source,
     }
