@@ -112,6 +112,14 @@ pub(crate) trait TaskResidentPort {
     /// The crew of a valid supplied mandate, if the contents pass resident validation.
     fn resident_crew_from_mandate(&self, content: &[u8]) -> Option<String>;
 
+    /// Run `op` under the seat admission boundary every live-mandate
+    /// publication takes before any task lock, so the seat check made under
+    /// the task lock cannot wait on another writer's task lock.
+    fn with_seat_admission(
+        &self,
+        op: &mut dyn FnMut() -> Result<(), OrbitError>,
+    ) -> Result<(), OrbitError>;
+
     /// Refuse attaching mandate artifact bytes whose `seat` already has another live mandate.
     fn ensure_seat_mandate_bytes_allowed(
         &self,
