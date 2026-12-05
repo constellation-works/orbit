@@ -453,6 +453,7 @@ pub(super) fn absorbed_candidate_anchors(
 }
 
 /// Check the exact path in the first-parent tree before accepting a deletion.
+/// A parentless commit has no first-parent tree, so it holds no preimage.
 pub(super) fn regular_preimage(
     process_env: &orbit_common::Env,
     workspace: &Path,
@@ -460,6 +461,19 @@ pub(super) fn regular_preimage(
     path: &str,
 ) -> Result<bool, OrbitError> {
     let parent = format!("{commit}^1");
+    if !git_command_success(
+        process_env,
+        workspace,
+        &[
+            "--no-replace-objects",
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &parent,
+        ],
+    )? {
+        return Ok(false);
+    }
     let entry = git_output(
         process_env,
         workspace,

@@ -775,3 +775,38 @@ pub(super) fn deleted_anchor_outside_workspace_stays_refused() {
         );
     }
 }
+
+pub(super) fn parentless_covering_absent_anchor_stays_refused() {
+    // `init_git_repo` commits README.md as the root. Re-marking that root
+    // makes the covering commit parentless while it still contains the
+    // anchor; a later commit removes the anchor from the workspace.
+    let temp = tempfile::tempdir().expect("create tempdir");
+    let repo = temp.path();
+    init_git_repo(repo);
+    git_output(
+        repo,
+        &[
+            "commit",
+            "-q",
+            "--amend",
+            "-m",
+            &format!("land the anchor [{COVERING_TASK}]"),
+        ],
+    );
+    let covering = git_head(repo);
+    assert_eq!(
+        git_output(repo, &["show", "-s", "--format=%P", &covering]),
+        "",
+        "the covering commit must be parentless"
+    );
+    git_output(repo, &["rm", "-q", "--", "README.md"]);
+    git_output(repo, &["commit", "-q", "-m", "remove the anchor"]);
+    let head = git_head(repo);
+
+    let mut task = empty_task();
+    task.context_files = vec!["file:README.md".to_string()];
+    let host = VerifierHost::new(repo, task.clone());
+    attach(&host, repo, &task, &head, &covering);
+    expect_refused(run(&host, repo, &head), "scope anchor is unavailable");
+    assert_eq!(context_files(&host), vec!["file:README.md".to_string()]);
+}

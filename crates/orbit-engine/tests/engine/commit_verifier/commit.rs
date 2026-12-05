@@ -75,6 +75,10 @@ pub mod already {
                     "deleted anchor outside workspace stays refused",
                     scope::deleted_anchor_outside_workspace_stays_refused,
                 ),
+                (
+                    "absent anchor of a parentless covering commit stays refused",
+                    scope::parentless_covering_absent_anchor_stays_refused,
+                ),
             ]);
         });
     }
