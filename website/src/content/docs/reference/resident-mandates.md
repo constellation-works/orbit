@@ -168,10 +168,23 @@ configured, whether or not a mandate is live.
 | `between_shifts` | No live mandate. The keeper is off, waiting for the next shift, or waiting for its next tick. |
 | `paused` | The seat is paused. The keeper does not open the next shift. |
 | `stopped` | An operator stopped the seat's mandate. The seat stays empty until `resume` names the seat. |
-| `fill_failed` | The keeper could not open the shift. Attention reports this as `resident_stalled` with `seat_unfilled`. |
+| `fill_failed` | The keeper could not open the shift, and no mandate is live. Attention reports this as `resident_stalled` with `seat_unfilled`, while `resident.keeper.enabled` is on. |
 
-A seat that has a live mandate is `filled`. `show` then returns that mandate,
-not the empty-seat object.
+A seat with a live mandate is not empty. `show` returns that mandate, not the
+empty-seat object, and the seat's `task_id` is the mandate's ID. Its seat status
+is `filled` once the keeper's opening has finished, meaning a keeper success audit
+exists for the mandate. That holds even when the seat record lacks the opening
+marker, which the keeper writes on a later tick.
+
+While the opening is unfinished, the seat is `fill_failed`, not `filled`. This
+covers a shift the keeper attached with no success audit yet, and a shift whose
+last keeper fill attempt recorded an error. `show` returns the mandate with a
+nested `seat_status` whose `status` is `fill_failed`, whose `stalled` is true
+and whose `reason` says why. `list` keeps the task ID on the seat row. With
+`resident.keeper.enabled` off, the seat still reports `fill_failed` with the
+same task ID, but attention does not raise it. A paused seat reports its live
+mandate as `filled` with `seat_status.paused` set, even while the opening is
+unfinished.
 
 `pause` and `resume` are the controls that take a seat name. `stop`, `wake`,
 `takeover` and `release` still need the mandate's task id. Pausing the seat
@@ -533,10 +546,12 @@ An `active` mandate is stalled when any of these holds:
 `orbit resident control <task id> wake --status-request`. With the routine
 disabled, `wake` cannot start a cycle: enable the routine or stop the mandate.
 
-A standing seat the keeper could not fill is the same attention kind, with
-`seat_unfilled`, and it is not a stalled mandate. It names the seat, not a
-task. Inspect it with `orbit resident show <seat name>`. To hold it until the
-configuration is fixed, pause the seat:
+A standing seat the keeper could not fill, including an attached shift whose
+opening is unfinished, is the same attention kind, with `seat_unfilled`, and it
+is not a stalled mandate. Attention raises it only while
+`resident.keeper.enabled` is on. It names the seat, not a task. Inspect it with
+`orbit resident show <seat name>`. To hold it until the configuration is fixed,
+pause the seat:
 `orbit resident control <seat name> pause --reason "..."`. Waking a mandate
 does not fill the seat, and the seat pause is not the action for a stalled
 mandate.
