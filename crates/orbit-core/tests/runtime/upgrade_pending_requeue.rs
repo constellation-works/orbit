@@ -109,7 +109,7 @@ fn pending_switch(fx: &Fixture) -> std::fs::File {
         role: ParticipantRole::Command,
         digest: "test-digest".into(),
         target: CompatibilityIdentity {
-            store_schema: compatibility.clone(),
+            store_schema: compatibility,
             task_registry: LedgerCompatibility::default(),
             workspace_layout: compatibility,
             features: BTreeMap::new(),
