@@ -5,6 +5,7 @@ use orbit_engine::ci_log_signature::{
     LineKind, classify_log_lines, declared_infrastructure_signature, log_payload,
 };
 use orbit_tools::github_cli::strip_ansi_sequences;
+use orbit_types::workflow::CiDependencyEvidenceRecord;
 use serde_json::{Value, json};
 
 use super::evidence::{CapturedFailure, selected_diagnostic};
@@ -88,7 +89,7 @@ fn dependency_fold_signature(
     log: &str,
     infra_by_job: &std::collections::BTreeMap<u64, String>,
 ) -> Option<(String, Vec<u64>)> {
-    let mut record: Option<Value> = None;
+    let mut record = None;
     let mut ci_await_lines: Vec<&str> = Vec::new();
     for (kind, line) in classify_log_lines(log) {
         // Sweep logs carry job/step columns; the payload follows them.
@@ -103,7 +104,7 @@ fn dependency_fold_signature(
             if echo || record.is_some() {
                 return None;
             }
-            record = Some(serde_json::from_str(body.trim()).ok()?);
+            record = Some(CiDependencyEvidenceRecord::parse(body.trim()).ok()?);
             continue;
         }
         if echo || payload.is_empty() {
@@ -122,25 +123,23 @@ fn dependency_fold_signature(
         return None;
     }
     let record = record?;
-    if record.get("kind").and_then(Value::as_str) != Some("dependency_failed")
-        || record.get("schema_version").and_then(Value::as_u64) != Some(1)
-    {
+    if !record.is_dependency_failure_v1() {
         return None;
     }
     if let (Some(record_run), Some(failure_run)) = (
-        record.get("run_id").and_then(Value::as_u64),
+        record.run_id.value().copied(),
         failure.get("run_id").and_then(Value::as_u64),
     ) && record_run != failure_run
     {
         return None;
     }
-    let dependencies = record.get("dependencies")?.as_array()?;
+    let dependencies = record.dependencies?;
     if dependencies.is_empty() {
         return None;
     }
     let names: Vec<&str> = dependencies
         .iter()
-        .filter_map(|dependency| dependency.get("job_name")?.as_str())
+        .filter_map(|dependency| dependency.job_name.as_str())
         .collect();
     if !ci_await_lines
         .iter()
@@ -151,7 +150,7 @@ fn dependency_fold_signature(
     let mut ids = Vec::new();
     let mut signature: Option<String> = None;
     for dependency in dependencies {
-        let id = dependency.get("job_id")?.as_u64()?;
+        let id = dependency.job_id?;
         let matched = infra_by_job.get(&id)?;
         signature.get_or_insert_with(|| matched.clone());
         ids.push(id);
