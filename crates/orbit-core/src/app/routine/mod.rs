@@ -69,8 +69,9 @@ pub(crate) use seed::{DEFAULT_ROUTINE_FILES, RETIRED_ROUTINE_FILES};
 pub use seed::{RoutineNameCollision, RoutineSeedIdentity, default_routine_name_collisions};
 pub use status::{
     FireField, RoutineBreakerAction, RoutineBreakerOutcome, RoutineField, RoutineStatus,
-    RoutineStatusReport, control_listed_routine_breaker, pause_routine, project_fire, recent_fires,
-    resume_routine, routine_breaker_events, routine_statuses_with_providers,
+    RoutineStatusReport, control_listed_routine_breaker, merge_recent_fires, pause_routine,
+    project_fire, recent_fires, resume_routine, routine_breaker_events,
+    routine_statuses_with_providers,
 };
 pub(crate) use status::{
     checkout_edit_report, checkout_routine_statuses, set_routine_enabled, toggle_checkout_routine,

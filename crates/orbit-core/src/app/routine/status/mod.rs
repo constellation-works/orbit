@@ -26,7 +26,7 @@ pub(crate) use checkout::{
 use chrono::{DateTime, Local, Utc};
 use display::RoutineFailureStreak;
 pub use display::{FireField, RoutineField, RoutineStatus, project_fire};
-pub use fires::recent_fires;
+pub use fires::{merge_recent_fires, recent_fires};
 pub use orbit_automation::routines::breaker::{BreakerTrialPhase, breaker_trial_status};
 use orbit_automation::routines::due::{next_occurrence, parse_cron};
 use orbit_automation::routines::sweep::duplicate_ownership_skipped;

@@ -4,7 +4,9 @@
 use assert_cmd::cargo::cargo_bin_cmd;
 use chrono::{DateTime, Utc};
 use orbit_common::test_env;
-use serde_json::Value;
+use orbit_core::runtime::OrbitRuntime;
+use orbit_types::workflow::{JobRunTrigger, PipelineState};
+use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -1422,6 +1424,341 @@ fn run_failure(cwd: &Path, home: &Path, args: &[&str], orbit_root: Option<&Path>
     }
     let output = command.args(args).assert().failure().get_output().clone();
     String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+#[test]
+fn routine_show_includes_automation_admitted_runs_and_cron_retries() {
+    if crate::isolated_test::run_in_child(
+        "routine_root::routine_show_includes_automation_admitted_runs_and_cron_retries",
+    ) {
+        return;
+    }
+    let temp = tempdir().expect("tempdir");
+    let home = temp.path().join("home");
+    let repo = temp.path().join("repo");
+    fs::create_dir_all(&home).expect("create home");
+    fs::create_dir_all(&repo).expect("create repo");
+    crate::git_repo::SeededRepo::new(&repo)
+        .readme("# routine show test\n")
+        .build();
+    run_success(
+        &repo,
+        &home,
+        &[
+            "init",
+            "--non-interactive",
+            "--machine-name",
+            "routine-show-host",
+            "--task-prefix",
+            "RS",
+        ],
+        None,
+    );
+    run_success(
+        &repo,
+        &home,
+        &["workspace", "init", "--name", "routine-show"],
+        None,
+    );
+    let list = run_json(&repo, &home, &["routine", "list", "--format", "json"], None);
+    let cron_routine = list["routines"]
+        .as_array()
+        .and_then(|routines| {
+            routines
+                .iter()
+                .find(|routine| routine["next_due"].is_string())
+        })
+        .and_then(|routine| routine["name"].as_str())
+        .unwrap_or_else(|| panic!("seeded cron routine in list: {list}"))
+        .to_string();
+
+    let workspace = workspace_id(&repo);
+    let global_root = home.join(".orbit");
+    let runtime = OrbitRuntime::from_roots(&global_root, &repo.join(".orbit")).expect("runtime");
+    let database = rusqlite::Connection::open(global_root.join("orbit.db")).expect("host db");
+
+    let seed_run = |run_id: &str, job_id: &str, state: &str, created_at: &str, trigger| {
+        database
+            .execute(
+                "INSERT INTO job_runs (run_id, workspace_id, job_id, attempt, state, scheduled_at, started_at, finished_at, created_at) \
+                 VALUES (?1, ?2, ?3, 1, ?4, ?5, ?5, ?5, ?5)",
+                rusqlite::params![run_id, &workspace, job_id, state, created_at],
+            )
+            .expect("insert automation job run");
+        let mut pipeline = PipelineState::new(run_id.to_string(), job_id.to_string(), json!({}));
+        pipeline.trigger = Some(trigger);
+        orbit_core::app::run::write_run_state(&runtime, run_id, &pipeline)
+            .expect("write automation run trigger");
+    };
+
+    // 1. State-triggered routine with automation-admitted runs and no cron fires.
+    let state_routine = "task-pilot-routine-show";
+    seed_run(
+        "jrun-state-older",
+        "task_pilot_pipeline",
+        "failed",
+        "2026-12-03T10:00:00+00:00",
+        JobRunTrigger::state_routine(state_routine, "state-consumer"),
+    );
+    seed_run(
+        "jrun-state-newer",
+        "task_pilot_pipeline",
+        "success",
+        "2026-12-04T04:35:10.835243948+00:00",
+        JobRunTrigger::state_routine(state_routine, "state-consumer"),
+    );
+    let state_list = run_json(&repo, &home, &["routine", "list", "--format", "json"], None);
+    let listed_state = state_list["routines"]
+        .as_array()
+        .and_then(|rows| rows.iter().find(|row| row["name"] == state_routine))
+        .unwrap_or_else(|| panic!("state routine in list: {state_list}"));
+    let state_json = run_json(
+        &repo,
+        &home,
+        &["routine", "show", state_routine, "--format", "json"],
+        None,
+    );
+    let state_fires = state_json["recent_fires"]
+        .as_array()
+        .expect("state recent_fires");
+    assert_eq!(state_fires.len(), 2, "{state_json}");
+    assert_eq!(state_fires[0]["run_id"], "jrun-state-newer");
+    assert_eq!(
+        state_fires[0]["slot"],
+        "2026-12-04T04:35:10.835243948+00:00"
+    );
+    assert_eq!(state_fires[0]["state"], "succeeded");
+    assert_eq!(state_fires[1]["run_id"], "jrun-state-older");
+    assert_eq!(state_fires[1]["state"], "failed");
+    assert_eq!(
+        state_fires[0]["run_id"], listed_state["last_fire"]["run_id"],
+        "show matches list last_fire"
+    );
+    let (state_text, state_clock) =
+        timed(|| run_text(&repo, &home, &["routine", "show", state_routine], None));
+    assert!(!state_text.contains("Recent fires: none"), "{state_text}");
+    let newer_pos = state_text
+        .find("run jrun-state-newer")
+        .unwrap_or_else(|| panic!("newer state run in text:\n{state_text}"));
+    let older_pos = state_text
+        .find("run jrun-state-older")
+        .unwrap_or_else(|| panic!("older state run in text:\n{state_text}"));
+    assert!(
+        newer_pos < older_pos,
+        "text lists newest automation fire first:\n{state_text}"
+    );
+    assert!(
+        short_utc_forms("2026-12-04T04:35:10.835243948+00:00", state_clock)
+            .iter()
+            .any(|short| state_text.contains(&format!(
+                "  [succeeded] slot {short} attempt 1 run jrun-state-newer"
+            ))),
+        "automation fire formats in short UTC:\n{state_text}"
+    );
+
+    // 2. Delivery-triggered routine with older cron-era retry attempts plus newer automation runs.
+    let routines_dir = repo.join(".orbit/routines");
+    let delivery_routine = "delivery-show";
+    fs::write(
+        routines_dir.join("delivery-show.yaml"),
+        "schemaVersion: 1\nname: delivery-show\nenabled: true\ntarget: job:store_gc_pipeline\n\
+         trigger:\n  deliveries_landed: {branch: main, threshold: 1, max_wait_minutes: 10, \
+         coverage: landed_code_review_v1, max_items: 20, retries: 0}\n",
+    )
+    .expect("write delivery routine");
+    for (attempt, state, run_id) in [
+        (1, "failed", "jrun-delivery-cron-1"),
+        (2, "succeeded", "jrun-delivery-cron-2"),
+    ] {
+        database
+            .execute(
+                "INSERT INTO routine_fires (routine_name, slot, attempt, state, run_id, source_workspace, created_at, updated_at) \
+                 VALUES (?1, '2026-09-20T23:00:00+00:00', ?2, ?3, ?4, 'routine-show', \
+                         '2026-09-20T23:00:01+00:00', '2026-09-20T23:01:00+00:00')",
+                rusqlite::params![delivery_routine, attempt, state, run_id],
+            )
+            .expect("insert cron-era fire");
+    }
+    seed_run(
+        "jrun-delivery-auto-1",
+        "store_gc_pipeline",
+        "failed",
+        "2026-12-04T01:00:00+00:00",
+        JobRunTrigger::state_routine(delivery_routine, "delivery-consumer"),
+    );
+    seed_run(
+        "jrun-delivery-auto-2",
+        "store_gc_pipeline",
+        "success",
+        "2026-12-04T02:00:00+00:00",
+        JobRunTrigger::state_routine(delivery_routine, "delivery-consumer"),
+    );
+    let delivery_json = run_json(
+        &repo,
+        &home,
+        &["routine", "show", delivery_routine, "--format", "json"],
+        None,
+    );
+    let delivery_fires = delivery_json["recent_fires"]
+        .as_array()
+        .expect("delivery recent_fires");
+    let delivery_ids: Vec<_> = delivery_fires
+        .iter()
+        .map(|fire| (fire["run_id"].as_str(), fire["attempt"].as_u64()))
+        .collect();
+    assert_eq!(
+        delivery_ids,
+        [
+            (Some("jrun-delivery-auto-2"), Some(1)),
+            (Some("jrun-delivery-auto-1"), Some(1)),
+            (Some("jrun-delivery-cron-2"), Some(2)),
+            (Some("jrun-delivery-cron-1"), Some(1)),
+        ],
+        "newer automation runs precede older cron attempts with retries preserved: {delivery_json}"
+    );
+    let delivery_text = run_text(&repo, &home, &["routine", "show", delivery_routine], None);
+    let auto_pos = delivery_text.find("run jrun-delivery-auto-2").unwrap();
+    let cron_retry_pos = delivery_text.find("run jrun-delivery-cron-2").unwrap();
+    let cron_first_pos = delivery_text.find("run jrun-delivery-cron-1").unwrap();
+    assert!(auto_pos < cron_retry_pos && cron_retry_pos < cron_first_pos);
+
+    // When 10+ newer automation runs exist, stale cron-era fires drop out of the 10-entry window.
+    for index in 3..=10 {
+        seed_run(
+            &format!("jrun-delivery-auto-{index}"),
+            "store_gc_pipeline",
+            "success",
+            &format!("2026-12-04T{index:02}:00:00+00:00"),
+            JobRunTrigger::state_routine(delivery_routine, "delivery-consumer"),
+        );
+    }
+    let saturated_json = run_json(
+        &repo,
+        &home,
+        &["routine", "show", delivery_routine, "--format", "json"],
+        None,
+    );
+    let saturated_fires = saturated_json["recent_fires"]
+        .as_array()
+        .expect("saturated recent_fires");
+    assert_eq!(saturated_fires.len(), 10, "{saturated_json}");
+    assert_eq!(saturated_fires[0]["run_id"], "jrun-delivery-auto-10");
+    assert_eq!(saturated_fires[9]["run_id"], "jrun-delivery-auto-1");
+
+    // 3. Condition-triggered routine with an admitted run.
+    let cond_routine = "cond-show";
+    fs::write(
+        routines_dir.join("cond-show.yaml"),
+        "schemaVersion: 1\nname: cond-show\nenabled: true\ntarget: job:store_gc_pipeline\n\
+         trigger:\n  condition:\n    scope: task\n    when: \"task.status == 'done'\"\n",
+    )
+    .expect("write condition routine");
+    seed_run(
+        "jrun-cond-1",
+        "store_gc_pipeline",
+        "success",
+        "2026-12-04T06:00:00+00:00",
+        JobRunTrigger::condition_routine(cond_routine, "cond-consumer", "fire-1"),
+    );
+    let cond_json = run_json(
+        &repo,
+        &home,
+        &["routine", "show", cond_routine, "--format", "json"],
+        None,
+    );
+    assert_eq!(
+        cond_json["recent_fires"][0]["run_id"], "jrun-cond-1",
+        "{cond_json}"
+    );
+    let cond_text = run_text(&repo, &home, &["routine", "show", cond_routine], None);
+    assert!(cond_text.contains("run jrun-cond-1"), "{cond_text}");
+
+    // 4. Cron-only routine preserves retry attempts and non-time slots.
+    for (slot, attempt, state, run_id, created_at) in [
+        (
+            "2026-11-10T08:00:00+00:00",
+            1,
+            "failed",
+            "jrun-cron-retry-1",
+            "2026-11-10T08:00:01+00:00",
+        ),
+        (
+            "2026-11-10T08:00:00+00:00",
+            2,
+            "succeeded",
+            "jrun-cron-retry-2",
+            "2026-11-10T08:05:01+00:00",
+        ),
+        (
+            "manual-token",
+            1,
+            "succeeded",
+            "jrun-cron-manual",
+            "2026-11-09T08:00:00+00:00",
+        ),
+    ] {
+        database
+            .execute(
+                "INSERT INTO routine_fires (routine_name, slot, attempt, state, run_id, source_workspace, created_at, updated_at) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, 'routine-show', ?6, ?6)",
+                rusqlite::params![&cron_routine, slot, attempt, state, run_id, created_at],
+            )
+            .expect("insert cron retry fire");
+    }
+    let cron_json = run_json(
+        &repo,
+        &home,
+        &["routine", "show", &cron_routine, "--format", "json"],
+        None,
+    );
+    let cron_fires = cron_json["recent_fires"]
+        .as_array()
+        .expect("cron recent_fires");
+    let cron_ids: Vec<_> = cron_fires
+        .iter()
+        .map(|fire| {
+            (
+                fire["slot"].as_str(),
+                fire["attempt"].as_u64(),
+                fire["run_id"].as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        cron_ids,
+        [
+            (
+                Some("2026-11-10T08:00:00+00:00"),
+                Some(2),
+                Some("jrun-cron-retry-2")
+            ),
+            (
+                Some("2026-11-10T08:00:00+00:00"),
+                Some(1),
+                Some("jrun-cron-retry-1")
+            ),
+            (Some("manual-token"), Some(1), Some("jrun-cron-manual")),
+        ],
+        "{cron_json}"
+    );
+    let (cron_text, cron_clock) =
+        timed(|| run_text(&repo, &home, &["routine", "show", &cron_routine], None));
+    assert!(
+        short_utc_forms("2026-11-10T08:00:00+00:00", cron_clock)
+            .iter()
+            .any(|short| {
+                cron_text.contains(&format!(
+                    "[succeeded] slot {short} attempt 2 run jrun-cron-retry-2"
+                )) && cron_text.contains(&format!(
+                    "[failed] slot {short} attempt 1 run jrun-cron-retry-1"
+                ))
+            }),
+        "cron retries format in short UTC:\n{cron_text}"
+    );
+    assert!(
+        cron_text.contains("[succeeded] slot manual-token attempt 1 run jrun-cron-manual"),
+        "non-time slot preserved in text:\n{cron_text}"
+    );
 }
 
 #[test]
