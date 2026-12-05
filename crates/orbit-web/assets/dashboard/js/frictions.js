@@ -42,6 +42,10 @@ let frictionAppliesTo = "";
 // the fetched page is still on screen and still writable.
 let addressedFrictionId = null;
 let addressedFriction = null;
+// The addressed record the fetched page did not hold, which the list shows ahead
+// of its own rows. Releasing the address removes this row and no other: a record
+// the server returned stays in the list.
+let pinnedFrictionRow = null;
 // Why the address named no friction, shown in the empty detail pane.
 let frictionAddressNote = "";
 // A friction the address names, until the list that may hold it has loaded:
@@ -288,8 +292,16 @@ function widenFrictionFiltersTo(record) {
 }
 
 // Forget the address's friction, its refusal and its pinned record, so no later
-// poll or write reads that id again.
+// poll or write reads that id again. The pinned row leaves the list with it, so
+// the next render draws, counts and pages the list without it.
 function clearAddressedFriction() {
+  if (pinnedFrictionRow) {
+    lastFrictionPayload = {
+      ...lastFrictionPayload,
+      items: lastFrictionPayload.items.filter((item) => item !== pinnedFrictionRow),
+    };
+    pinnedFrictionRow = null;
+  }
   addressedFrictionId = null;
   addressedFriction = null;
   frictionAddressNote = "";
@@ -634,6 +646,7 @@ function resetFrictionsForVisit() {
   frictionOrigin = "";
   frictionAppliesTo = "";
   lastFrictionPayload = { stats: {}, tags: [], items: [] };
+  pinnedFrictionRow = null;
   frictionListScope = null;
   frictionPage = 0;
   paintScopeFilters();
@@ -729,7 +742,11 @@ export async function fetchAndRenderFrictions() {
       .sort(compareFrictionsNewest)
       .slice(0, FRICTION_LIMIT);
     // A report older than the fetched page stays reachable through its address.
-    if (addressedFriction && !items.some(frictionIsAddressed)) items.unshift(addressedFriction);
+    pinnedFrictionRow = null;
+    if (addressedFriction && !items.some(frictionIsAddressed)) {
+      pinnedFrictionRow = addressedFriction;
+      items.unshift(pinnedFrictionRow);
+    }
     const tags = [...new Set(payloads.flatMap((payload) => Array.isArray(payload && payload.tags) ? payload.tags : []))].sort();
     settlePendingFriction(items);
     lastFrictionPayload = { stats: stats || {}, tags, items };

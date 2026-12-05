@@ -425,7 +425,7 @@ token fingerprint.
   existing human path and supersedes the email token.
 - Built ([ORB-30028]): the bounded read contract of
   [specs/decision-history.md §2](./specs/decision-history.md#2-the-read-contract).
-  `list` takes repeatable `state` and `gate`, `q`, `projection` (`full` or `summary`),
+  `list` takes repeatable `state` and `gate`, `q`, `projection` (`full` or `summary`; the dashboard also takes `board`, §14),
   `limit` and `offset` on the CLI, the MCP tool and `GET /api/decisions`; a listing that
   includes a closed state is newest first and pages at 50 by default, reporting `total`
   and `truncated`. The closed projection carries each request's summary row and
@@ -1897,9 +1897,12 @@ and whether such a notice waits `notice_after` or is sent at once.
 
 ORB-32134 specifies the approved [decision read and apply contract](./specs/board-decision-eligibility.md) for the task board. Board reads derive pending requests from local records. Opening a decision resolves its eligible answers. Submission checks the selected answer on the owner before applying it. The spec records the baseline and the dependencies among remote reads.
 
+Built: board reads fold each request from local records only. Task list rows, grouped and paginated pages, selected-task detail embedded in a list, the panel refresh and the aggregate list carry each open request as a summary (`id`, `gate`, `binding`, `category`, `expires_at`, `summary`, `human_action`, `topic`) with `options_state: "deferred"` and no `answers` or `options`. `GET /api/decisions?projection=board` serves the "Waiting on you" chip from the same local scan and records no closed-history projection. `GET /api/decisions/{id}?task_id=<owner>` resolves one request at its owner, including closed and older records, and derives its eligible answers there; a misdirected `task_id` falls back to the request index. When the owner's evidence cannot be read, the dashboard, `orbit decision show` and `orbit.decision` action `show` return the request with its stored answers and `derived_answers: {"state": "unavailable", "reason": …}`; answering an answer that needs that evidence is still refused. Every answer surface evaluates a chosen answer that is not stored (`accept-findings`, `land`) from fresh owner evidence before taking the task's write lock; under the lock the request is folded again from local records and the answer is admitted only while a digest of the task, its history and its artifact manifest is unchanged, otherwise it is refused as not applicable and nothing is written. A handoff landing applies the same check at its pre-merge fence. The admitted answer's effect keeps its existing candidate, review, protection and identity checks.
+
 ## Task References
 
 - ORB-32134 — specifies local board decision summaries and fresh detail and apply eligibility.
+- ORB-32136 — builds local board decision summaries, owner-resolved detail and the apply-time recheck.
 
 - [ORB-30028] — builds the decision-history read contract: list filters, paging, the summary projection and `GET /api/decisions/{id}`.
 - [ORB-30030] — builds the `decision` kind of `orbit.search`.

@@ -1,4 +1,9 @@
-//! The resident consensus operation catalogue, lists and call classification.
+//! Resident consensus operation catalogue, lists, and call classification.
+//!
+//! Orbit checks the mandate's rights before classifying a write. A write classified as
+//! `leader_approval`, `quorum_approval` or `operator_only` is refused with
+//! `consensus_held` and opens a `consensus_call` request. `no_approval` calls
+//! and `orbit.resident.checkpoint` are not held.
 
 mod catalog;
 mod floor;

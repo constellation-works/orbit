@@ -217,6 +217,79 @@ for arm in baseline candidate; do
     || fail "$arm target retained an artifact from the prior invocation"
 done
 
+# --- 2a. An unowned non-directory arm occupant is preserved ------------------
+# A regular file or dangling symlink at an arm slot is caller data. The helper
+# must refuse before any arm log or producer and leave that entry in place.
+
+for occupant in file dangling; do
+  for slot in baseline baseline-target candidate candidate-target; do
+    work="$TMP/work-occupant-$occupant-$slot"
+    mkdir -p "$work"
+    case "$occupant" in
+      file) printf 'distinctive-bytes-%s\n' "$slot" >"$work/$slot" ;;
+      dangling) ln -s "missing-$slot" "$work/$slot" ;;
+    esac
+    out="$TMP/occupant-$occupant-$slot.out"
+    status="$(run_helper "$out" --workdir "$work" -- ./probe.sh)"
+    assert_eq "$status" "1" "a $occupant at $slot must be refused"
+    assert_contains "$out" \
+      "refusing to remove an unowned arm path; left in place: $work/$slot" \
+      "the refusal must name the preserved $slot path"
+    assert_absent "$out" "==> " "no arm may run when $slot is an unowned $occupant"
+    [[ ! -e "$work/baseline.log" && ! -L "$work/baseline.log" \
+      && ! -e "$work/candidate.log" && ! -L "$work/candidate.log" ]] \
+      || fail "a refused $occupant at $slot must not write an arm log"
+    case "$occupant" in
+      file)
+        [[ -f "$work/$slot" && ! -L "$work/$slot" ]] \
+          || fail "a regular file at $slot must stay a regular file"
+        assert_eq "$(cat "$work/$slot")" "distinctive-bytes-$slot" \
+          "a regular file at $slot must keep its bytes"
+        ;;
+      dangling)
+        [[ -L "$work/$slot" && ! -e "$work/$slot" ]] \
+          || fail "a dangling symlink at $slot must be left in place"
+        assert_eq "$(readlink "$work/$slot")" "missing-$slot" \
+          "a dangling symlink at $slot must keep its relative target"
+        ;;
+    esac
+    for other in baseline baseline-target candidate candidate-target; do
+      [[ "$other" == "$slot" ]] && continue
+      [[ ! -e "$work/$other" && ! -L "$work/$other" ]] \
+        || fail "refusing $slot must not create $other"
+    done
+  done
+done
+
+# The reported layout pairs both shapes at once: a regular file at one arm and
+# a relative dangling symlink at another. Neither may be replaced, and the
+# file bytes must survive only at the caller's path.
+work="$TMP/work-occupant-combined"
+mkdir -p "$work"
+printf 'distinctive-baseline-bytes\n' >"$work/baseline"
+ln -s "missing-target" "$work/candidate-target"
+out="$TMP/occupant-combined.out"
+status="$(run_helper "$out" --workdir "$work" -- ./probe.sh)"
+assert_eq "$status" "1" "a file and a dangling symlink at arm paths must be refused"
+assert_contains "$out" \
+  "refusing to remove an unowned arm path; left in place: $work/baseline" \
+  "the combined refusal must name the preserved file"
+assert_absent "$out" "==> " "no arm may run when an unowned file occupies a slot"
+[[ ! -e "$work/baseline.log" && ! -L "$work/baseline.log" \
+  && ! -e "$work/candidate.log" && ! -L "$work/candidate.log" ]] \
+  || fail "the combined refusal must not write an arm log"
+[[ -f "$work/baseline" && ! -L "$work/baseline" ]] \
+  || fail "the combined case must leave the caller file in place"
+assert_eq "$(cat "$work/baseline")" "distinctive-baseline-bytes" \
+  "the combined case must preserve the caller file bytes"
+[[ -L "$work/candidate-target" && ! -e "$work/candidate-target" ]] \
+  || fail "the combined case must leave the dangling link in place"
+assert_eq "$(readlink "$work/candidate-target")" "missing-target" \
+  "the combined case must keep the relative dangling link"
+entries="$(cd "$work" && find . -mindepth 1 -print | sort)"
+assert_eq "$entries" "$(printf './baseline\n./candidate-target')" \
+  "the combined refusal must leave only the caller entries"
+
 # --- 2b. An arm writes only a log it owns ------------------------------------
 # A reused workdir's earlier logs are replaced, never appended to.
 
@@ -487,6 +560,76 @@ for temp_root in "$managed/.orbit/state" "$SRC/.orbit/tmp"; do
   snapshot "$temp_root" >"$after"
   diff -u "$before" "$after" || fail "refused automatic workdirs must not mutate their TMPDIR"
 done
+
+# A workdir that is an ancestor of the source is fine until an arm's extract or
+# target would equal or contain it: those are cleared before each rebuild. Every
+# case uses its own disposable clone with uncommitted and untracked data, so a
+# regression deletes the clone, not the shared fixture, and is still detected.
+make_overlap_clone() {
+  local dest="$1"
+  mkdir -p "$(dirname "$dest")"
+  fixture_git clone -q "$SRC" "$dest"
+  printf 'uncommitted\n' >"$dest/untracked.txt"
+  printf 'dirty\n' >>"$dest/marker.txt"
+}
+
+assert_overlap_refused() {
+  local label="$1" work="$2" clone="$3" out="$TMP/overlap.out" snap_before snap_after status
+  snap_before="$TMP/overlap-before"
+  snap_after="$TMP/overlap-after"
+  snapshot "$clone" >"$snap_before"
+  status=0
+  "$HELPER" --repo "$clone" --baseline "$BASELINE_SHA" --candidate "$CANDIDATE_SHA" \
+    --workdir "$work" -- sh -c 'touch "$0"' "$TMP/producer-ran" >"$out" 2>&1 || status=$?
+  assert_eq "$status" "1" "$label: an arm path overlapping the source must be refused"
+  assert_contains "$out" "would clear the source checkout" "$label: the refusal should explain itself"
+  assert_absent "$out" "==> " "$label: no arm may run"
+  [[ -f "$clone/untracked.txt" && -d "$clone/.git" ]] || fail "$label: the source checkout was damaged"
+  snapshot "$clone" >"$snap_after"
+  diff -u "$snap_before" "$snap_after" || fail "$label: the source checkout changed"
+  [[ ! -e "$work/baseline.log" && ! -e "$work/candidate.log" && ! -e "$TMP/producer-ran" ]] || fail "$label: a refused run must not run or log an arm"
+}
+
+for arm in baseline candidate baseline-target candidate-target; do
+  # The source is exactly an arm path.
+  work="$TMP/overlap-equal-$arm"
+  make_overlap_clone "$work/$arm"
+  assert_overlap_refused "source equals $arm" "$work" "$work/$arm"
+
+  # The source lives inside an arm path.
+  work="$TMP/overlap-inside-$arm"
+  make_overlap_clone "$work/$arm/nested/src"
+  assert_overlap_refused "source inside $arm" "$work" "$work/$arm/nested/src"
+done
+
+# An existing symlink standing in for an arm path is judged by its target.
+work="$TMP/overlap-link"
+make_overlap_clone "$TMP/overlap-link-source"
+mkdir -p "$work"
+ln -s "$TMP/overlap-link-source" "$work/candidate-target"
+assert_overlap_refused "arm path symlinked to the source" "$work" "$TMP/overlap-link-source"
+
+# The automatic scratch path shares the guard: a TMPDIR that is the source's
+# ancestor is fine, because its fresh child never contains the source.
+auto_tmp="$TMP/overlap-auto-tmp"
+make_overlap_clone "$auto_tmp/src"
+out="$TMP/overlap-auto.out"
+status=0
+TMPDIR="$auto_tmp" "$HELPER" --repo "$auto_tmp/src" --baseline "$BASELINE_SHA" \
+  --candidate "$CANDIDATE_SHA" -- ./probe.sh >"$out" 2>&1 || status=$?
+assert_eq "$status" "0" "an automatic workdir beneath the source's ancestor must succeed"
+[[ -f "$auto_tmp/src/untracked.txt" ]] || fail "the automatic run must leave the source intact"
+
+# An explicit workdir that merely contains the source beside its arm paths is
+# allowed, and the source survives the run.
+work="$TMP/overlap-ancestor"
+make_overlap_clone "$work/src"
+out="$TMP/overlap-ancestor.out"
+status=0
+"$HELPER" --repo "$work/src" --baseline "$BASELINE_SHA" --candidate "$CANDIDATE_SHA" \
+  --workdir "$work" -- ./probe.sh >"$out" 2>&1 || status=$?
+assert_eq "$status" "0" "a workdir that is an ancestor of the source must still be usable"
+[[ -f "$work/src/untracked.txt" && -d "$work/src/.git" ]] || fail "the ancestor run must leave the source intact"
 
 # A failed run with an auto-created workdir must retain its logs for diagnosis.
 auto_tmp="$TMP/auto-tmp"

@@ -13,7 +13,11 @@ A resident owns coordination for one mandate: an `[orchestration]` assignment
 task tagged `resident`, with a `resident/mandate.json` artifact and an
 authority record. It holds no process, worktree or state between cycles. Core
 owns the assignment's status: `in-progress` while the mandate is active, then
-`review` on a `handoff` checkpoint or a stop.
+`review` on a `handoff` checkpoint or a stop. One exception: a routine shift of
+a standing seat that reaches its deadline is archived, not moved to review. Its
+notes, open requests and planned wake carry into the next shift, which the
+keeper opens once the archive settles. A blocking request still open, an
+`incomplete` last checkpoint or an operator stop still moves it to review.
 
 The clock fires one bounded cycle when the mandate is due; each cycle reads its
 brief from Orbit, does one unit of coordination, and writes exactly one accepted

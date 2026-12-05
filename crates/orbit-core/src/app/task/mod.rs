@@ -203,8 +203,9 @@ pub(crate) use decision::{
 };
 pub(crate) use decision::{
     answer_decision_request_as_human_with_commit_hook, answer_final_recovery_triage_as_resident,
-    has_open_plugin_decision, list_decision_requests_with_warnings, observe_open_decisions_json_in,
-    open_decisions_json_in, raise_plugin_decision, search_decision_history,
+    has_open_plugin_decision, list_decision_requests_with_warnings,
+    observe_local_task_decision_requests_in, open_decision_summaries_json,
+    open_decisions_compact_json, raise_plugin_decision, search_decision_history,
     task_decision_requests_in,
 };
 pub(crate) use decision_channel::ApplyToolAllowlist;
@@ -369,8 +370,8 @@ pub(crate) use query::{
 };
 pub(crate) use query::{
     dependency_task_is_readable, get_task_artifact_inline, get_task_histories,
-    in_task_read_section, observe_run_tasks, observe_task, observe_task_artifact,
-    search_tasks_visit, task_bundle_stamps, task_history_stamps, task_lifecycle_stamps_matching,
+    in_task_read_section, observe_task, observe_task_artifact, search_tasks_visit,
+    task_bundle_stamps, task_history_stamps, task_lifecycle_stamps_matching,
     with_task_comment_write_locked, with_task_write_locked,
 };
 pub(crate) use readiness_waiver::{
@@ -414,7 +415,7 @@ pub(crate) use resolve::{append_system_history, record_resolves_side_effects};
 pub(crate) use resolve::{pending_resolves_history, pull_request_delivery};
 pub(crate) use retained_candidate::RetainedCandidate;
 pub(crate) use retained_candidate::{retained_candidate, retained_patch};
-pub(crate) use review_port::{OwnerQuestionEvidence, TaskReviewPort};
+pub(crate) use review_port::{HandoffLandingReview, OwnerQuestionEvidence, TaskReviewPort};
 pub(crate) use riskiness_port::TASK_RISKINESS_ESTIMATOR_VERSION;
 pub(crate) use row::task_bundle_scan_result;
 #[cfg(not(feature = "test-support"))]
@@ -481,9 +482,10 @@ pub(crate) use transition::{
     start_task_with_identity_and_crew,
 };
 pub(crate) use update::{
-    TaskFieldWriter, admit_agent_artifact, task_field_writer, update_task,
-    update_task_as_application, update_task_as_decision_automation, update_task_as_precedent,
-    update_task_as_system, update_task_with_owner, validate_and_normalize_task_field_edits,
+    TaskFieldWriter, admit_agent_artifact, ensure_seat_admitted, may_publish_live_mandate,
+    task_field_writer, update_task, update_task_as_application, update_task_as_decision_automation,
+    update_task_as_precedent, update_task_as_system, update_task_with_owner,
+    validate_and_normalize_task_field_edits,
 };
 #[cfg(not(feature = "test-support"))]
 pub(crate) use update::{
@@ -541,7 +543,8 @@ pub use blocked_recovery::{
 pub use candidate_checkpoint::install_candidate_selection_checkpoint;
 #[cfg(feature = "test-support")]
 pub use decision::answer_checkpoint::{
-    with_decision_answer_checkpoint, with_handoff_landing_merge_checkpoint,
+    with_decision_answer_checkpoint, with_handoff_landing_lock_probe,
+    with_handoff_landing_merge_checkpoint,
 };
 #[cfg(feature = "test-support")]
 pub use decision::raise::AgentDecisionRaise;
@@ -1151,6 +1154,8 @@ pub enum Read {
         riskiness: Option<Arc<dyn TaskRiskinessEstimator>>,
         /// Whether the detail reports a published candidate.
         include_candidate: bool,
+        /// Whether open decisions use deferred board summaries.
+        defer_decision_options: bool,
     },
     /// The dashboard's summary rows of this workspace's tasks, in order.
     Rows(Box<RowsRead>),

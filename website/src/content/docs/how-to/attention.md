@@ -28,7 +28,10 @@ workspace's drain intent has been paused for over 12 hours while work waits)
 so it submits no drain until a person starts one) and `held_ready` (a backlog
 task that only its `no-drain` tag has kept out of every drain for two hours;
 low when the hold states a reason, medium and rising with age when it does
-not). An open decision may be
+not), and `provider_limit_wait` (a backlog task that has been ready for at
+least an hour, for which current provider limits prevent every eligible
+executor from taking it, and whose earliest usable reset is more than an hour
+away). An open decision may be
 folded into its hold, block or review.
 
 `review_delivery_stalled` names a review task's PR when owner landing

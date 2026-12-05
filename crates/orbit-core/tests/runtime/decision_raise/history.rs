@@ -212,7 +212,7 @@ fn closed_listing_is_bounded_filtered_and_summarised() {
     }
 
     // The single-request read serves the show form and refuses unknown ids.
-    let shown = task::decision_request_shown(&fx.runtime, &cache_id).unwrap();
+    let shown = task::decision_request_shown(&fx.runtime, &cache_id, None).unwrap();
     assert_eq!(shown["state"], "answered");
     assert_eq!(shown["resolution"]["answer_id"], "2", "{shown}");
     assert_eq!(
@@ -222,7 +222,7 @@ fn closed_listing_is_bounded_filtered_and_summarised() {
             .unwrap()
     );
     assert!(matches!(
-        task::decision_request_shown(&fx.runtime, "dr-missing"),
+        task::decision_request_shown(&fx.runtime, "dr-missing", None),
         Err(OrbitError::DecisionRefused {
             code: DecisionRefusalCode::RequestNotFound,
             ..

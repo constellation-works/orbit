@@ -5,12 +5,18 @@
 //!   `resident.keeper.open` audit, stopped seat staying stopped until resumed,
 //!   seat `pause`/`resume`, `list`/`show` reporting, and `resident_stalled`
 //!   attention for an unfilled seat.
+//! - an opening interrupted after the mandate is attached is finished on the
+//!   next tick, or stays stalled when the authorization witness is gone,
+//!   without a second mandate.
 
-use chrono::{FixedOffset, TimeZone, Utc};
+use chrono::{DateTime, Duration, FixedOffset, Local, TimeZone, Timelike, Utc};
 use orbit_core::adapter::command::ToolEntryPoint;
 use orbit_core::app::config::{self, ConfigScope, ConfigWriteInit};
 use orbit_core::app::resident::{
-    self, ResidentShiftKeeperDecision, run_resident_shift_keeper_tick_in_tz_for_test,
+    self, ResidentShiftKeeperDecision, create_resident_mandate_for_test,
+    run_resident_shift_keeper_tick_in_tz_for_test, with_next_keeper_rights_grant_failure,
+    with_next_seat_mandate_control_failure, with_resident_activation_signal_for_test,
+    with_seat_admission_for_test,
 };
 use orbit_core::app::task::{self, TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::OrbitRuntime;
@@ -373,6 +379,89 @@ fn one_mandate_per_seat_and_hand_opened_mandate_unchanged() {
     assert_ne!(replacement, first);
 }
 
+/// A create and an attach that arrive while another writer holds the seat's
+/// admission boundary (as a keeper tick does between its scan and its
+/// publication) wait for it, then see the mandate it published and are
+/// refused, instead of both observing an empty seat.
+fn competing_seat_writes_wait_for_admission_and_admit_one_live_mandate() {
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let temp = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let runtime = runtime_at(temp.path(), "alpha");
+    config::set_key(
+        &runtime,
+        "resident.seats",
+        &json!({ "alpha": "sol" }),
+        ConfigScope::Workspace,
+        ConfigWriteInit::RequireExisting,
+    )
+    .unwrap();
+    let draft = json!({
+        "schema": "resident.mandate/v1",
+        "seat": "alpha",
+        "goal": "Keep the workspace delivering.",
+        "exit_criteria": ["Hand off open work."],
+        "deadline": "2030-01-02T07:30:00Z",
+        "workspaces": ["alpha"],
+        "crew": "sol",
+        "cadence": {"floor_minutes": 10, "heartbeat_minutes": 60}
+    });
+
+    let core = orbit_core::composition::core_for_command(runtime.clone());
+    let (created_tx, created_rx) = mpsc::channel();
+    let (attached_tx, attached_rx) = mpsc::channel();
+    let holder_id = std::thread::scope(|scope| {
+        with_seat_admission_for_test(&core, || {
+            let runtime = &runtime;
+            let core = &core;
+            let draft = draft.clone();
+            scope.spawn(move || {
+                created_tx
+                    .send(create_resident_mandate_for_test(core, draft).map_err(|e| e.to_string()))
+                    .unwrap();
+            });
+            scope.spawn(move || {
+                attached_tx
+                    .send(attach_mandate(
+                        runtime,
+                        Some("alpha"),
+                        &["alpha"],
+                        "2030-01-03T07:30:00Z",
+                    ))
+                    .unwrap();
+            });
+            // Neither competitor can decide while the boundary is held.
+            assert!(created_rx.recv_timeout(Duration::from_millis(300)).is_err());
+            assert!(
+                attached_rx
+                    .recv_timeout(Duration::from_millis(300))
+                    .is_err()
+            );
+            // The holder publishes its mandate under the same boundary.
+            Ok(
+                attach_mandate(runtime, Some("alpha"), &["alpha"], "2030-01-04T07:30:00Z")
+                    .expect("holder publishes the seat's mandate"),
+            )
+        })
+        .unwrap()
+    });
+
+    for outcome in [
+        created_rx
+            .recv_timeout(Duration::from_secs(60))
+            .unwrap()
+            .map(|created| created.to_string()),
+        attached_rx.recv_timeout(Duration::from_secs(60)).unwrap(),
+    ] {
+        let error = outcome.expect_err("a competitor must see the published mandate");
+        assert!(
+            error.contains("already has a live mandate") && error.contains(&holder_id),
+            "{error}"
+        );
+    }
+}
+
 fn stopped_seat_stays_stopped_and_keeper_shift_lifecycle() {
     let temp = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
     let runtime = runtime_at(temp.path(), "alpha");
@@ -602,8 +691,931 @@ fn stopped_seat_stays_stopped_and_keeper_shift_lifecycle() {
     );
 }
 
+fn keeper_shift_fixture() -> (tempfile::TempDir, OrbitRuntime) {
+    let temp = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let runtime = runtime_at(temp.path(), "alpha");
+    for (key, value) in [
+        ("resident.seats", json!({ "alpha": "sol@high" })),
+        ("resident.shift_start", json!("07:00")),
+        ("resident.default_rights", json!(["dispatch", "recover"])),
+        ("resident.keeper.enabled", json!(true)),
+    ] {
+        config::set_key(
+            &runtime,
+            key,
+            &value,
+            ConfigScope::Workspace,
+            ConfigWriteInit::RequireExisting,
+        )
+        .unwrap();
+    }
+    (temp, runtime)
+}
+
+fn due_empty_seat_reports_keeper_tick_and_future_start() {
+    let (_temp, runtime) = keeper_shift_fixture();
+    let due_start = (Local::now() - Duration::minutes(2))
+        .format("%H:%M")
+        .to_string();
+    config::set_key(
+        &runtime,
+        "resident.shift_start",
+        &json!(due_start),
+        ConfigScope::Workspace,
+        ConfigWriteInit::RequireExisting,
+    )
+    .unwrap();
+
+    let listed_due = seat_list_row(&runtime);
+    assert_eq!(listed_due["status"], "between_shifts");
+    assert!(listed_due["next_start"].is_null(), "{listed_due}");
+    assert_eq!(
+        listed_due["reason"],
+        "between shifts (waiting for next keeper tick)"
+    );
+    let shown_due = call(&runtime, "orbit.resident.show", json!({"task_id": "alpha"})).unwrap();
+    assert_eq!(shown_due["state"], "between_shifts");
+    assert!(shown_due["next_start"].is_null(), "{shown_due}");
+    assert_eq!(
+        shown_due["state_reason"],
+        "between shifts (waiting for next keeper tick)"
+    );
+
+    let scheduled = Local::now() + Duration::hours(2);
+    let scheduled = scheduled
+        .with_second(0)
+        .unwrap()
+        .with_nanosecond(0)
+        .unwrap();
+    let future_start = scheduled.format("%H:%M").to_string();
+    config::set_key(
+        &runtime,
+        "resident.shift_start",
+        &json!(future_start),
+        ConfigScope::Workspace,
+        ConfigWriteInit::RequireExisting,
+    )
+    .unwrap();
+
+    let listed_future = seat_list_row(&runtime);
+    let shown_future = call(&runtime, "orbit.resident.show", json!({"task_id": "alpha"})).unwrap();
+    let expected = scheduled.with_timezone(&Utc);
+    for next_start in [
+        listed_future["next_start"]
+            .as_str()
+            .expect("listed future start"),
+        shown_future["next_start"]
+            .as_str()
+            .expect("shown future start"),
+    ] {
+        assert_eq!(
+            next_start.parse::<chrono::DateTime<Utc>>().unwrap(),
+            expected
+        );
+    }
+}
+
+fn shift_tick(runtime: &OrbitRuntime) -> ResidentShiftKeeperDecision {
+    let core = orbit_core::composition::core_for_command(runtime.clone());
+    let at_start = Utc.with_ymd_and_hms(2026, 12, 5, 7, 5, 0).unwrap();
+    run_resident_shift_keeper_tick_in_tz_for_test(
+        &core,
+        at_start,
+        &FixedOffset::east_opt(0).unwrap(),
+    )
+    .unwrap()
+    .expect("keeper decision")
+}
+
+fn shift_tick_at(runtime: &OrbitRuntime, now: DateTime<Utc>) -> ResidentShiftKeeperDecision {
+    let core = orbit_core::composition::core_for_command(runtime.clone());
+    run_resident_shift_keeper_tick_in_tz_for_test(&core, now, &Local)
+        .unwrap()
+        .expect("keeper decision")
+}
+
+fn resident_ids(runtime: &OrbitRuntime) -> Vec<String> {
+    task::list_tasks_by_tags(runtime, &[RESIDENT_TAG.to_string()])
+        .unwrap()
+        .into_iter()
+        .map(|task| task.id)
+        .collect()
+}
+
+fn assert_no_default_rights(runtime: &OrbitRuntime, task_id: &str) {
+    let shown = call(runtime, "orbit.resident.show", json!({"task_id": task_id})).unwrap();
+    assert_eq!(shown["effective_authority"]["rights"], json!([]), "{shown}");
+    assert_eq!(shown["authority"]["granted"], json!([]), "{shown}");
+}
+
+fn assert_granted_default_rights(runtime: &OrbitRuntime, task_id: &str) {
+    let shown = call(runtime, "orbit.resident.show", json!({"task_id": task_id})).unwrap();
+    assert_eq!(
+        shown["effective_authority"]["rights"],
+        json!(["dispatch", "recover"]),
+        "{shown}"
+    );
+    assert_eq!(
+        shown["authority"]["granted"].as_array().map(Vec::len),
+        Some(1),
+        "{shown}"
+    );
+    assert_eq!(shown["authority"]["granted"][0]["via"], "default_rights");
+}
+
+fn seat_list_row(runtime: &OrbitRuntime) -> Value {
+    call(runtime, "orbit.resident.list", json!({})).unwrap()["seats"][0].clone()
+}
+
+fn unfilled_stalls(runtime: &OrbitRuntime) -> Vec<Value> {
+    let attention = call(
+        runtime,
+        "orbit.attention",
+        json!({"kind": ["resident_stalled"]}),
+    )
+    .unwrap();
+    attention["items"]
+        .as_array()
+        .expect("attention items")
+        .iter()
+        .filter(|item| {
+            item["kind"] == "resident_stalled"
+                && item["refs"]["seat"] == "alpha"
+                && item["detail"]["kind"] == "seat_unfilled"
+        })
+        .cloned()
+        .collect()
+}
+
+fn successful_open_audits(runtime: &OrbitRuntime, task_id: &str) -> Vec<Value> {
+    runtime
+        .stores()
+        .host_store()
+        .read()
+        .unwrap()
+        .audit_event()
+        .list(&AuditEventFilter {
+            tool_name: Some("resident.keeper.open".into()),
+            target_id: Some(task_id.to_string()),
+            limit: 20,
+            ..Default::default()
+        })
+        .unwrap()
+        .into_iter()
+        .filter(|row| row.error_message.is_none())
+        .filter_map(|row| {
+            let args: Value = serde_json::from_str(row.arguments_json.as_deref()?).ok()?;
+            (args["mandate"] == task_id).then_some(args)
+        })
+        .collect()
+}
+
+/// The grant fails after the mandate is attached. The next tick finishes that
+/// same opening, and a later tick does not publish another mandate or audit.
+fn interrupted_opening_is_finished_on_the_next_tick() {
+    let (_temp, runtime) = keeper_shift_fixture();
+    let now = Utc::now();
+    let due_start = (now.with_timezone(&Local) - Duration::minutes(2))
+        .format("%H:%M")
+        .to_string();
+    config::set_key(
+        &runtime,
+        "resident.shift_start",
+        &json!(due_start),
+        ConfigScope::Workspace,
+        ConfigWriteInit::RequireExisting,
+    )
+    .unwrap();
+    let failed = with_next_keeper_rights_grant_failure(|| shift_tick_at(&runtime, now));
+    let ResidentShiftKeeperDecision::Failed { seat, error } = failed else {
+        panic!("expected Failed, got {failed:?}");
+    };
+    assert_eq!(seat, "alpha");
+    assert!(error.contains("injected failure"), "{error}");
+
+    let ids = resident_ids(&runtime);
+    assert_eq!(ids.len(), 1, "{ids:?}");
+    let task_id = ids[0].clone();
+    assert_no_default_rights(&runtime, &task_id);
+    let listed = seat_list_row(&runtime);
+    assert_eq!(listed["status"], "fill_failed");
+    assert_eq!(listed["stalled"], json!(true));
+    assert!(listed["next_start"].is_null(), "{listed}");
+    assert!(
+        listed["reason"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("retry pending next keeper tick"),
+        "{listed}"
+    );
+    let shown = call(&runtime, "orbit.resident.show", json!({"task_id": task_id})).unwrap();
+    assert_eq!(shown["seat_status"]["status"], "fill_failed");
+    assert!(shown["seat_status"]["next_start"].is_null(), "{shown}");
+    assert!(
+        shown["seat_status"]["reason"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("retry pending next keeper tick"),
+        "{shown}"
+    );
+    let stalls = unfilled_stalls(&runtime);
+    assert_eq!(stalls.len(), 1, "{stalls:?}");
+    assert!(
+        stalls[0]["detail"]["stall"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("injected failure"),
+        "{stalls:?}"
+    );
+
+    let opened = shift_tick_at(&runtime, now);
+    let ResidentShiftKeeperDecision::Opened {
+        seat,
+        task_id: opened_id,
+        rights,
+    } = opened
+    else {
+        panic!("expected the same opening to finish, got {opened:?}");
+    };
+    assert_eq!(seat, "alpha");
+    assert_eq!(opened_id, task_id);
+    assert_eq!(
+        rights,
+        vec![ResidentRight::Dispatch, ResidentRight::Recover]
+    );
+    assert_eq!(resident_ids(&runtime), vec![task_id.clone()]);
+    assert_granted_default_rights(&runtime, &task_id);
+    let audits = successful_open_audits(&runtime, &task_id);
+    assert_eq!(audits.len(), 1, "{audits:?}");
+    assert_eq!(audits[0]["rights"], json!(["dispatch", "recover"]));
+    assert_eq!(audits[0]["seat"], "alpha");
+
+    assert_eq!(
+        shift_tick_at(&runtime, now),
+        ResidentShiftKeeperDecision::Skipped {
+            seat: "alpha".into(),
+            reason: "seat_filled",
+        }
+    );
+    assert_eq!(resident_ids(&runtime), vec![task_id.clone()]);
+    assert_eq!(successful_open_audits(&runtime, &task_id).len(), 1);
+    assert!(unfilled_stalls(&runtime).is_empty());
+    let filled = seat_list_row(&runtime);
+    assert_eq!(filled["status"], "filled");
+    assert_eq!(filled["stalled"], json!(false));
+}
+
+/// The same interruption stays incomplete while the witness is gone, and the
+/// restored witness grants the original mandate rather than a second one.
+fn interrupted_opening_waits_when_the_witness_is_gone() {
+    let (_temp, runtime) = keeper_shift_fixture();
+    let failed = with_next_keeper_rights_grant_failure(|| shift_tick(&runtime));
+    assert!(
+        matches!(failed, ResidentShiftKeeperDecision::Failed { .. }),
+        "expected Failed, got {failed:?}"
+    );
+    let ids = resident_ids(&runtime);
+    assert_eq!(ids.len(), 1, "{ids:?}");
+    let task_id = ids[0].clone();
+
+    let witness = runtime.shared_root().join("resident-default-rights.json");
+    let witness_bytes = std::fs::read(&witness).unwrap();
+    std::fs::remove_file(&witness).unwrap();
+
+    let refused = shift_tick(&runtime);
+    let ResidentShiftKeeperDecision::Failed { error, .. } = refused else {
+        panic!("expected the retry to refuse the grant, got {refused:?}");
+    };
+    assert!(error.contains("resident.default_rights"), "{error}");
+    assert_eq!(resident_ids(&runtime), vec![task_id.clone()]);
+    assert_no_default_rights(&runtime, &task_id);
+    let listed = seat_list_row(&runtime);
+    assert_eq!(listed["status"], "fill_failed");
+    assert_eq!(listed["stalled"], json!(true));
+    let stalls = unfilled_stalls(&runtime);
+    assert_eq!(stalls.len(), 1, "{stalls:?}");
+    assert!(
+        stalls[0]["detail"]["stall"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("resident.default_rights"),
+        "{stalls:?}"
+    );
+    assert!(successful_open_audits(&runtime, &task_id).is_empty());
+
+    std::fs::write(&witness, witness_bytes).unwrap();
+    let opened = shift_tick(&runtime);
+    let ResidentShiftKeeperDecision::Opened {
+        task_id: opened_id,
+        rights,
+        ..
+    } = opened
+    else {
+        panic!("expected the restored witness to finish the opening, got {opened:?}");
+    };
+    assert_eq!(opened_id, task_id);
+    assert_eq!(
+        rights,
+        vec![ResidentRight::Dispatch, ResidentRight::Recover]
+    );
+    assert_eq!(resident_ids(&runtime), vec![task_id.clone()]);
+    assert_granted_default_rights(&runtime, &task_id);
+    let audits = successful_open_audits(&runtime, &task_id);
+    assert_eq!(audits.len(), 1, "{audits:?}");
+    assert_eq!(audits[0]["mandate"], task_id);
+    assert_eq!(audits[0]["rights"], json!(["dispatch", "recover"]));
+}
+
+/// A failed success-audit insert leaves both fresh and recovered openings
+/// stalled until the same mandate's audit can be written.
+fn opening_audit_failure_is_retried_without_another_grant() {
+    for interrupted in [false, true] {
+        let (temp, runtime) = keeper_shift_fixture();
+        if interrupted {
+            assert!(matches!(
+                with_next_keeper_rights_grant_failure(|| shift_tick(&runtime)),
+                ResidentShiftKeeperDecision::Failed { .. }
+            ));
+        }
+        let database = orbit_config::resolved_audit_db_path(
+            &orbit_common::Env::capture(),
+            &orbit_config::ConfigRoots::new(
+                temp.path().join("home/.orbit"),
+                temp.path().join("alpha/.orbit"),
+            ),
+        )
+        .unwrap();
+        let connection = rusqlite::Connection::open(database).unwrap();
+        connection
+            .execute_batch(
+                "CREATE TRIGGER fail_keeper_open_audit BEFORE INSERT ON audit_events
+             WHEN NEW.tool_name = 'resident.keeper.open' AND NEW.status = 'success'
+             BEGIN SELECT RAISE(ABORT, 'injected opening audit failure'); END;",
+            )
+            .unwrap();
+
+        let ResidentShiftKeeperDecision::Failed { error, .. } = shift_tick(&runtime) else {
+            panic!("the opening audit failure must leave the opening incomplete");
+        };
+        assert!(error.contains("opening audit"), "{error}");
+        let ids = resident_ids(&runtime);
+        assert_eq!(ids.len(), 1);
+        let task_id = &ids[0];
+        assert_granted_default_rights(&runtime, task_id);
+        assert_eq!(seat_list_row(&runtime)["status"], "fill_failed");
+        assert!(
+            unfilled_stalls(&runtime)[0]["detail"]["stall"]
+                .as_str()
+                .unwrap()
+                .contains("opening audit")
+        );
+        assert!(successful_open_audits(&runtime, task_id).is_empty());
+
+        connection
+            .execute_batch("DROP TRIGGER fail_keeper_open_audit;")
+            .unwrap();
+        std::fs::remove_file(runtime.shared_root().join("resident-default-rights.json")).unwrap();
+        let ResidentShiftKeeperDecision::Opened { task_id: id, .. } = shift_tick(&runtime) else {
+            panic!("the same opening must finish after audit recovery");
+        };
+        assert_eq!(&id, task_id);
+        assert_eq!(resident_ids(&runtime), ids);
+        assert_granted_default_rights(&runtime, task_id);
+        assert_eq!(successful_open_audits(&runtime, task_id).len(), 1);
+        assert!(matches!(
+            shift_tick(&runtime),
+            ResidentShiftKeeperDecision::Skipped { .. }
+        ));
+        assert_eq!(successful_open_audits(&runtime, task_id).len(), 1);
+        assert!(unfilled_stalls(&runtime).is_empty());
+    }
+}
+
+fn seat_control(runtime: &OrbitRuntime, action: &str) -> Result<Value, String> {
+    call(
+        runtime,
+        "orbit.resident.control",
+        json!({"task_id": "alpha", "action": action, "reason": "testing"}),
+    )
+}
+
+/// The seat row and the live mandate's state, which a seat control must keep
+/// agreeing: a paused seat pairs with a paused mandate, an unpaused one with
+/// an active mandate.
+fn seat_and_mandate_state(runtime: &OrbitRuntime, task_id: &str) -> (bool, String) {
+    let row = seat_list_row(runtime);
+    let shown = call(runtime, "orbit.resident.show", json!({"task_id": task_id})).unwrap();
+    let mandate = shown["state"].as_str().unwrap_or_default().to_string();
+    (row["paused"] == json!(true), mandate)
+}
+
+fn assert_seat_and_mandate_agree(runtime: &OrbitRuntime, task_id: &str) -> bool {
+    let (seat_paused, mandate) = seat_and_mandate_state(runtime, task_id);
+    assert_eq!(
+        seat_paused,
+        mandate == "paused",
+        "seat paused={seat_paused} but mandate is {mandate}"
+    );
+    seat_paused
+}
+
+/// With a live mandate, pausing and resuming the seat moves the seat record
+/// and the mandate together, concurrent controls never leave them split, and
+/// a mandate write that fails leaves the seat unchanged so a retry completes.
+fn seat_pause_and_resume_keep_the_live_mandate_consistent() {
+    use std::sync::Barrier;
+
+    let (_temp, runtime) = keeper_shift_fixture();
+    let ResidentShiftKeeperDecision::Opened { task_id, .. } = shift_tick(&runtime) else {
+        panic!("expected an opened shift");
+    };
+    assert!(!assert_seat_and_mandate_agree(&runtime, &task_id));
+
+    // Pause then resume, in order.
+    seat_control(&runtime, "pause").unwrap();
+    assert!(assert_seat_and_mandate_agree(&runtime, &task_id));
+    seat_control(&runtime, "resume").unwrap();
+    assert!(!assert_seat_and_mandate_agree(&runtime, &task_id));
+
+    // Concurrent pause and resume: whichever order wins, the records agree and
+    // match one serial ordering of the successful operations.
+    for _ in 0..8 {
+        let paused_before = assert_seat_and_mandate_agree(&runtime, &task_id);
+        let barrier = Barrier::new(2);
+        let (pause, resume) = std::thread::scope(|scope| {
+            let pause = scope.spawn(|| {
+                barrier.wait();
+                seat_control(&runtime, "pause")
+            });
+            let resume = scope.spawn(|| {
+                barrier.wait();
+                seat_control(&runtime, "resume")
+            });
+            (pause.join().unwrap(), resume.join().unwrap())
+        });
+        let paused_after = assert_seat_and_mandate_agree(&runtime, &task_id);
+        match (paused_before, pause.is_ok(), resume.is_ok()) {
+            // Unpaused: resume alone is refused; pause then resume succeeds
+            // twice and ends unpaused, resume then pause is refused first.
+            (false, true, true) => assert!(!paused_after),
+            (false, true, false) => assert!(paused_after),
+            // Paused: pause alone is refused when it runs first on a paused
+            // seat; resume then pause succeeds twice and ends paused.
+            (true, true, true) => assert!(paused_after),
+            (true, false, true) => assert!(!paused_after),
+            other => panic!("not a serial ordering: {other:?}, pause={pause:?} resume={resume:?}"),
+        }
+        if paused_after {
+            seat_control(&runtime, "resume").unwrap();
+        }
+    }
+    assert!(!assert_seat_and_mandate_agree(&runtime, &task_id));
+
+    // A mandate write that fails during pause leaves the seat unpaused; the
+    // retry pauses both.
+    let refused = with_next_seat_mandate_control_failure(|| seat_control(&runtime, "pause"));
+    assert!(refused.unwrap_err().contains("injected failure"));
+    assert!(!assert_seat_and_mandate_agree(&runtime, &task_id));
+    seat_control(&runtime, "pause").unwrap();
+    assert!(assert_seat_and_mandate_agree(&runtime, &task_id));
+
+    // The same for resume: a failed mandate write keeps the seat paused.
+    let refused = with_next_seat_mandate_control_failure(|| seat_control(&runtime, "resume"));
+    assert!(refused.unwrap_err().contains("injected failure"));
+    assert!(assert_seat_and_mandate_agree(&runtime, &task_id));
+    seat_control(&runtime, "resume").unwrap();
+    assert!(!assert_seat_and_mandate_agree(&runtime, &task_id));
+}
+
+fn arm_seat_publication_failure(runtime: &OrbitRuntime) {
+    let path = runtime
+        .shared_root()
+        .join("state")
+        .join("resident-seats.json");
+    let parent = path.parent().expect("seat state parent");
+    std::fs::create_dir_all(parent).unwrap();
+    let canonical = std::fs::canonicalize(parent)
+        .unwrap()
+        .join(path.file_name().expect("seat state file name"));
+    orbit_common::fs::io::fail_next_staged_commit(canonical, false);
+}
+
+fn persisted_seat_paused(runtime: &OrbitRuntime) -> bool {
+    let path = runtime
+        .shared_root()
+        .join("state")
+        .join("resident-seats.json");
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return false;
+    };
+    let doc: Value = serde_json::from_str(&raw).unwrap_or_else(|_| json!({}));
+    doc["seats"]["alpha"]["paused"].as_bool().unwrap_or(false)
+}
+
+fn seat_control_decision_exists(runtime: &OrbitRuntime) -> bool {
+    runtime
+        .shared_root()
+        .join("state")
+        .join("resident-seat-control.json")
+        .is_file()
+}
+
+fn control_notes(runtime: &OrbitRuntime, task_id: &str) -> Vec<Value> {
+    task::get_task_history(runtime, task_id)
+        .unwrap()
+        .into_iter()
+        .filter(|entry| entry.event == "resident_control")
+        .map(|entry| serde_json::from_str(entry.note.as_deref().unwrap_or_default()).unwrap())
+        .collect()
+}
+
+fn control_actions(notes: &[Value], action: &str) -> Vec<Value> {
+    notes
+        .iter()
+        .filter(|note| note["action"] == action)
+        .cloned()
+        .collect()
+}
+
+/// Failing `resident-seats.json` after the mandate stage must not leave a
+/// readable split. Pause completes on retry. Resume stays paused for a due
+/// cycle until a read finishes the same decision once.
+fn failed_seat_publication_keeps_seat_and_mandate_together() {
+    use orbit_store::contract::KeyedJobRunAdmission;
+    use orbit_types::workflow::RESIDENT_CYCLE_GRANTED_EVENT;
+
+    let (_temp, runtime) = keeper_shift_fixture();
+    let ResidentShiftKeeperDecision::Opened { task_id, .. } = shift_tick(&runtime) else {
+        panic!("expected an opened shift");
+    };
+    assert!(!assert_seat_and_mandate_agree(&runtime, &task_id));
+
+    arm_seat_publication_failure(&runtime);
+    let refused = seat_control(&runtime, "pause").unwrap_err();
+    assert!(
+        refused.contains("injected staged publication failure"),
+        "{refused}"
+    );
+    assert!(
+        !persisted_seat_paused(&runtime),
+        "the seat file is unpublished"
+    );
+    assert!(
+        seat_control_decision_exists(&runtime),
+        "the pause decision stays committed"
+    );
+    let paused_once = control_actions(&control_notes(&runtime, &task_id), "pause");
+    assert_eq!(paused_once.len(), 1, "{paused_once:?}");
+    let decision_id = paused_once[0]["decision_id"]
+        .as_str()
+        .expect("pause records its decision")
+        .to_string();
+    assert!(decision_id.starts_with("scd-"), "{decision_id}");
+
+    // No status read yet: the retry finishes the committed pause once.
+    seat_control(&runtime, "pause").expect("retry completes the pause");
+    assert!(persisted_seat_paused(&runtime));
+    assert!(!seat_control_decision_exists(&runtime));
+    let paused_after_retry = control_actions(&control_notes(&runtime, &task_id), "pause");
+    assert_eq!(paused_after_retry.len(), 1, "{paused_after_retry:?}");
+    assert_eq!(paused_after_retry[0]["decision_id"], decision_id);
+    assert!(assert_seat_and_mandate_agree(&runtime, &task_id));
+
+    arm_seat_publication_failure(&runtime);
+    let refused = seat_control(&runtime, "resume").unwrap_err();
+    assert!(
+        refused.contains("injected staged publication failure"),
+        "{refused}"
+    );
+    assert!(
+        persisted_seat_paused(&runtime),
+        "the seat file stays paused when its publication fails"
+    );
+    assert!(seat_control_decision_exists(&runtime));
+    let resumed_once = control_actions(&control_notes(&runtime, &task_id), "resume");
+    assert_eq!(resumed_once.len(), 1, "{resumed_once:?}");
+    let resume_decision = resumed_once[0]["decision_id"]
+        .as_str()
+        .expect("resume records its decision")
+        .to_string();
+
+    // The mandate history already says active. A due cycle must not start
+    // while publishing the seat record still fails.
+    arm_seat_publication_failure(&runtime);
+    let KeyedJobRunAdmission::Admitted(run) = runtime
+        .stores()
+        .jobs()
+        .insert_automation_job_run(
+            "resident_cycle_pipeline",
+            json!({"task_ids": [task_id]}),
+            "failed-seat-resume",
+        )
+        .unwrap()
+    else {
+        panic!("a fresh cycle run is admitted");
+    };
+    let blocked = resident::begin_resident_cycle(&runtime, &run.run_id, Utc::now()).unwrap_err();
+    assert!(
+        blocked
+            .to_string()
+            .contains("injected staged publication failure"),
+        "{blocked}"
+    );
+    assert!(persisted_seat_paused(&runtime));
+    assert_eq!(
+        control_actions(&control_notes(&runtime, &task_id), "resume").len(),
+        1
+    );
+    assert!(
+        task::get_task_history(&runtime, &task_id)
+            .unwrap()
+            .iter()
+            .all(|entry| entry.event != RESIDENT_CYCLE_GRANTED_EVENT),
+        "a paused seat must not grant a cycle"
+    );
+
+    // A read finishes the same resume. The cycle can then start, and a
+    // repeated resume does not append another mandate transition.
+    assert!(!assert_seat_and_mandate_agree(&runtime, &task_id));
+    assert!(!persisted_seat_paused(&runtime));
+    assert!(!seat_control_decision_exists(&runtime));
+    let resumed_after_read = control_actions(&control_notes(&runtime, &task_id), "resume");
+    assert_eq!(resumed_after_read.len(), 1, "{resumed_after_read:?}");
+    assert_eq!(resumed_after_read[0]["decision_id"], resume_decision);
+
+    let repeated = seat_control(&runtime, "resume").unwrap_err();
+    assert!(repeated.contains("paused or stopped"), "{repeated}");
+    assert_eq!(
+        control_actions(&control_notes(&runtime, &task_id), "resume").len(),
+        1
+    );
+
+    let started = resident::begin_resident_cycle(&runtime, &run.run_id, Utc::now()).unwrap();
+    assert_eq!(started["cycle_count"], 1, "{started}");
+    assert_eq!(
+        task::get_task_history(&runtime, &task_id)
+            .unwrap()
+            .iter()
+            .filter(|entry| entry.event == RESIDENT_CYCLE_GRANTED_EVENT)
+            .count(),
+        1
+    );
+}
+
+fn stop_handoff(runtime: &OrbitRuntime, task_id: &str) -> Result<Value, String> {
+    call(
+        runtime,
+        "orbit.resident.control",
+        json!({"task_id": task_id, "action": "stop", "reason": "testing"}),
+    )
+}
+
+fn assignment_status(runtime: &OrbitRuntime, task_id: &str) -> String {
+    task::get_task(runtime, task_id)
+        .unwrap()
+        .status
+        .cli_name()
+        .to_string()
+}
+
+/// A resident stop settles the assignment while a keeper tick holds the seat
+/// admission boundary and scans the bundle: an in-progress assignment moves to
+/// review without needing admission, and a proposed one is walked to
+/// in-progress before the bundle lock, so the scan's read is never held up by
+/// a settlement that waits on admission.
+fn resident_handoff_does_not_invert_with_the_keeper_scan() {
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let temp = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let runtime = runtime_at(temp.path(), "alpha");
+    let core = orbit_core::composition::core_for_command(runtime.clone());
+    let bound = Duration::from_secs(60);
+
+    // In progress: the review write completes while admission is held.
+    let live = attach_mandate(&runtime, None, &["alpha"], "2030-01-02T07:30:00Z").unwrap();
+    task::update_task_as_human(
+        &runtime,
+        &live,
+        TaskUpdateParams {
+            plan: Some("Keep the workspace delivering.".into()),
+            status: Some(orbit_types::task::TaskStatus::InProgress),
+            ..Default::default()
+        },
+        "human:daniel".into(),
+    )
+    .unwrap();
+    assert_eq!(assignment_status(&runtime, &live), "in-progress");
+    let (done_tx, done_rx) = mpsc::channel();
+    std::thread::scope(|scope| {
+        with_seat_admission_for_test(&core, || {
+            let runtime = &runtime;
+            let live = &live;
+            scope.spawn(move || done_tx.send(stop_handoff(runtime, live)).unwrap());
+            let stopped = done_rx
+                .recv_timeout(bound)
+                .expect("the handoff must not wait on seat admission")
+                .expect("stop settles");
+            assert_eq!(stopped["handoff"], "review");
+            Ok(())
+        })
+        .unwrap();
+    });
+    assert_eq!(assignment_status(&runtime, &live), "review");
+
+    // Proposed: the walk to in-progress waits on admission, not under the
+    // assignment's lock, so the keeper's read of that bundle completes.
+    let parked = attach_mandate(&runtime, None, &["alpha"], "2030-01-03T07:30:00Z").unwrap();
+    assert_eq!(assignment_status(&runtime, &parked), "proposed");
+    let (reached_tx, reached_rx) = mpsc::channel();
+    let (done_tx, done_rx) = mpsc::channel();
+    std::thread::scope(|scope| {
+        with_resident_activation_signal_for_test(reached_tx, || {
+            with_seat_admission_for_test(&core, || {
+                let runtime = &runtime;
+                let parked = &parked;
+                scope.spawn(move || done_tx.send(stop_handoff(runtime, parked)).unwrap());
+                reached_rx
+                    .recv_timeout(bound)
+                    .expect("the settlement reaches its walk to in-progress");
+                let shown = call(runtime, "orbit.resident.show", json!({"task_id": parked}))
+                    .expect("the keeper's bundle read must not wait on the handoff");
+                assert_eq!(shown["task_id"], json!(parked));
+                Ok(())
+            })
+            .unwrap();
+        });
+    });
+    let stopped = done_rx
+        .recv_timeout(bound)
+        .unwrap()
+        .expect("stop settles once admission is free");
+    assert_eq!(stopped["handoff"], "review");
+    assert_eq!(assignment_status(&runtime, &parked), "review");
+}
+
+/// A guarded start that tags an untagged assignment `resident` is admitted
+/// like an ordinary tag edit: with the seat occupied it is refused and
+/// commits neither the tag nor the status, and with the seat free it starts
+/// and applies its field edits.
+fn guarded_start_checks_the_seat_before_publishing_a_mandate() {
+    let temp = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let runtime = runtime_at(temp.path(), "alpha");
+    config::set_key(
+        &runtime,
+        "resident.seats",
+        &json!({ "alpha": "sol" }),
+        ConfigScope::Workspace,
+        ConfigWriteInit::RequireExisting,
+    )
+    .unwrap();
+    let occupant = attach_mandate(&runtime, Some("alpha"), &["alpha"], "2030-01-02T07:30:00Z")
+        .expect("the seat's first mandate is admitted");
+
+    // An untagged assignment takes a seated mandate through the artifact
+    // tool: the untagged task skips the seat check, as intended.
+    let untagged = |title: &str, deadline: &str| {
+        let task = task::add_task(
+            &runtime,
+            TaskAddParams {
+                title: title.into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let mandate = json!({
+            "schema": "resident.mandate/v1",
+            "seat": "alpha",
+            "goal": "Keep the workspace delivering.",
+            "exit_criteria": ["Hand off open work."],
+            "deadline": deadline,
+            "workspaces": ["alpha"],
+            "crew": "sol",
+            "cadence": {"floor_minutes": 10, "heartbeat_minutes": 60}
+        });
+        let source = temp.path().join("alpha/.orbit/tmp");
+        std::fs::create_dir_all(&source).unwrap();
+        std::fs::write(
+            source.join(format!("{}.json", task.id)),
+            mandate.to_string(),
+        )
+        .unwrap();
+        call(
+            &runtime,
+            "orbit.task.artifact",
+            json!({
+                "action": "put",
+                "id": task.id,
+                "path": RESIDENT_MANDATE_ARTIFACT,
+                "source_path": source.join(format!("{}.json", task.id)),
+            }),
+        )
+        .expect("an untagged task takes the mandate artifact");
+        task.id
+    };
+    let start = |id: &str| {
+        call(
+            &runtime,
+            "orbit.task.update",
+            json!({
+                "id": id,
+                "status": "in-progress",
+                "tags": [RESIDENT_TAG, "seat-start"],
+                "plan": "Keep the workspace delivering.",
+            }),
+        )
+    };
+
+    let blocked = untagged("Seat start refused", "2030-01-03T07:30:00Z");
+    let error = start(&blocked).expect_err("an occupied seat refuses the guarded start");
+    assert!(
+        error.contains("already has a live mandate") && error.contains(&occupant),
+        "{error}"
+    );
+    let unchanged = task::get_task(&runtime, &blocked).unwrap();
+    assert!(unchanged.tags.is_empty(), "{:?}", unchanged.tags);
+    assert_eq!(unchanged.status.cli_name(), "proposed");
+    assert!(unchanged.plan.is_empty());
+
+    // Once the occupant ends, the same start is admitted and keeps its edits.
+    resident::expire_resident_mandates_past_deadline(
+        &runtime,
+        Utc.with_ymd_and_hms(2030, 1, 2, 7, 30, 0).unwrap(),
+    )
+    .unwrap();
+    start(&blocked).expect("a free seat admits the guarded start");
+    let started = task::get_task(&runtime, &blocked).unwrap();
+    assert_eq!(started.status.cli_name(), "in-progress");
+    assert!(started.tags.iter().any(|tag| tag == RESIDENT_TAG));
+    assert!(started.tags.iter().any(|tag| tag == "seat-start"));
+    assert_eq!(started.plan, "Keep the workspace delivering.");
+}
+
+/// The seat's name is its workspace: while the keeper's shift holds seat
+/// `alpha`, another owned workspace cannot open a mandate for that seat
+/// through the dashboard create or an ordinary attachment, and an unseated
+/// mandate there may still cover `alpha`.
+fn seated_mandate_is_refused_outside_its_workspace() {
+    let (temp, alpha) = keeper_shift_fixture();
+    let ResidentShiftKeeperDecision::Opened { task_id: shift, .. } = shift_tick(&alpha) else {
+        panic!("the keeper opens alpha's shift");
+    };
+    let beta = runtime_at(temp.path(), "beta");
+    let draft = json!({
+        "schema": "resident.mandate/v1",
+        "seat": "alpha",
+        "goal": "Keep the workspace delivering.",
+        "exit_criteria": ["Hand off open work."],
+        "deadline": "2030-01-02T07:30:00Z",
+        "workspaces": ["alpha"],
+        "crew": "sol",
+        "cadence": {"floor_minutes": 10, "heartbeat_minutes": 60}
+    });
+
+    let beta_core = orbit_core::composition::core_for_command(beta.clone());
+    let created = create_resident_mandate_for_test(&beta_core, draft)
+        .expect_err("another workspace cannot create the seat's mandate")
+        .to_string();
+    assert!(
+        created.contains("belongs to workspace `alpha`"),
+        "{created}"
+    );
+
+    let attached = attach_mandate(&beta, Some("alpha"), &["alpha"], "2030-01-02T07:30:00Z")
+        .expect_err("another workspace cannot attach the seat's mandate");
+    assert!(
+        attached.contains("belongs to workspace `alpha`"),
+        "{attached}"
+    );
+    for id in resident_ids(&beta) {
+        let shown = resident::show_resident_mandate(&beta, &id).unwrap();
+        assert_ne!(shown["state"], "active", "{shown}");
+    }
+
+    // An unseated mandate in `beta` may still cover `alpha`.
+    let hand_opened = attach_mandate(&beta, None, &["alpha"], "2030-01-02T07:30:00Z")
+        .expect("an unseated mandate covers another workspace");
+    let shown = resident::show_resident_mandate(&beta, &hand_opened).unwrap();
+    assert_eq!(shown["state"], "active", "{shown}");
+
+    // Alpha's own seat still refuses a second live mandate.
+    let second = attach_mandate(&alpha, Some("alpha"), &["alpha"], "2030-01-03T07:30:00Z")
+        .expect_err("alpha's live shift keeps its seat");
+    assert!(second.contains(&shift), "{second}");
+}
+
 crate::scenario_table!(
     resident_seat,
     one_mandate_per_seat_and_hand_opened_mandate_unchanged,
+    competing_seat_writes_wait_for_admission_and_admit_one_live_mandate,
     stopped_seat_stays_stopped_and_keeper_shift_lifecycle,
+    due_empty_seat_reports_keeper_tick_and_future_start,
+    interrupted_opening_is_finished_on_the_next_tick,
+    interrupted_opening_waits_when_the_witness_is_gone,
+    opening_audit_failure_is_retried_without_another_grant,
+    seat_pause_and_resume_keep_the_live_mandate_consistent,
+    failed_seat_publication_keeps_seat_and_mandate_together,
+    resident_handoff_does_not_invert_with_the_keeper_scan,
+    guarded_start_checks_the_seat_before_publishing_a_mandate,
+    seated_mandate_is_refused_outside_its_workspace,
 );

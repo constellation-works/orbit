@@ -1,7 +1,7 @@
 ---
 type: context
 summary: "Architecture map for orbit-mcp: what it owns, main modules, dependencies and entry points."
-last_validated: 2026-11-29
+last_validated: 2026-12-05
 tags: [architecture, orbit-mcp]
 ---
 
@@ -36,8 +36,8 @@ Design intent: [docs/design/mcp-bridge/](../../docs/design/mcp-bridge/) — this
 - `internal_drain`: Deterministic owner/follower drain RPC protocol enabled only on the server launch path; imports `orbit-common` only.
 - `listener`: TCP listener transport (`McpListener`) for serving the MCP kernel over sockets; imports `orbit-common`, `orbit-types`, `rmcp`, and `tokio` only.
 - `listener_peer`: Local user-ID lookup for accepted TCP peers on the MCP listener; imports `listener` and `orbit-common`.
-- `name_map`: Canonical-to-advertised tool-name mapping and collision checks shared by `adapter` and `error`; imports `orbit-types` and `serde_json`.
-- `presentation_definition`: Adapter-owned read-only presentation tool schema and actions; imports `rmcp` and `serde_json` only.
+- `name_map`: Canonical-to-advertised tool-name mapping and collision checks shared by `adapter` and `error`; production imports `orbit-types`, while tests use `rmcp` and `serde_json`.
+- `presentation_definition`: Adapter-owned names and action metadata for the read-only presentation tool, consumed by `adapter/presentation`; declares no crate imports.
 - `remote`: Thin SSH stdio proxy transport and remote-machine MCP metadata; imports `orbit-common`, `orbit-registry`, `orbit-tools`, and `orbit-types`.
 - `stdio_session`: Upgrade-resilient stdio MCP session driver over `OrbitToolServer`; imports `adapter` and `orbit-common`.
 - `toolset`: `orbit mcp serve` toolset and role filtering over any `McpHost`; imports `presentation_definition`, `orbit-common`, and `orbit-types`.

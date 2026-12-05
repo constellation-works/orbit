@@ -12,18 +12,18 @@ type: design
 summary: "A seat per workspace filled by a daily resident mandate that a keeper opens, and a wake rule that starts a cycle when attention the resident can act on appears, with a short floor and a long sweep"
 tags: [standing-residents, resident-orchestrator, standing-drain, operator-attention, routines]
 related_features: [resident-orchestrator, standing-drain, operator-attention, resident-consensus, routines]
-related_artifacts: [ORB-32037, ORB-32065, ORB-32067, ORB-32068, ORB-32069]
+related_artifacts: [ORB-32037, ORB-32065, ORB-32067, ORB-32068, ORB-32069, ORB-32070, ORB-32071]
 ---
 
 # Standing Residents — Overview
 
-A standing resident is a [resident orchestrator](../resident-orchestrator/1_overview.md) that a workspace always has. The workspace holds a **seat**. A **shift**, one resident mandate lasting a day, fills it, and a keeper opens the next shift when the last one ends. A resident on a seat is woken when something it has the right to act on appears in its workspaces, not on a fixed hour. This is the design deliverable of [ORB-32037]. Its decisions are settled ([§4](#4-decisions)); the would-wake log ([ORB-32065]), `cadence.sweep_minutes` ([ORB-32067]), default rights ([ORB-32068]), and seats and the shift keeper ([ORB-32069]) are built, while condition wakes, the hold, shift handoff, and the dashboard seats view remain to be built.
+A standing resident is a [resident orchestrator](../resident-orchestrator/1_overview.md) that a workspace always has. The workspace holds a **seat**. A **shift**, one resident mandate lasting a day, fills it, and a keeper opens the next shift when the last one ends. A resident on a seat is woken when something it has the right to act on appears in its workspaces, not on a fixed hour. This is the design deliverable of [ORB-32037]. Its decisions are settled ([§4](#4-decisions)); the would-wake log ([ORB-32065]), `cadence.sweep_minutes` ([ORB-32067]), default rights ([ORB-32068]), seats and the shift keeper ([ORB-32069]), shift handoff ([ORB-32070]), and the dashboard seats view ([ORB-32071]) are built. Condition wakes and the hold remain to be built.
 
 ## 1. Motivation
 
 The operator's plan (2026-12-05) is a standing drain and a standing resident in three to five workspaces of one owner host, with each resident replaced every 24 hours. Residents today were built for one supervised night at a time. Three things do not carry over.
 
-**Each mandate is opened and closed by hand.** A person or a managing session opens it ([resident-orchestrator/2_design.md §4.1](../resident-orchestrator/2_design.md#41-creation)). Its rights arrive through one recorded decision. It ends in a handoff that moves the assignment to `review` and waits for the human ([§4.5](../resident-orchestrator/2_design.md#45-handoff-to-the-human)). Five seats that change daily would put five openings, five grants and five reviews in front of the operator every day.
+**Hand-opened mandates wait for review.** A person or a managing session opens it ([resident-orchestrator/2_design.md §4.1](../resident-orchestrator/2_design.md#41-creation)). Its rights arrive through one recorded decision. It ends in a handoff that moves the assignment to `review` and waits for the human ([§4.5](../resident-orchestrator/2_design.md#45-handoff-to-the-human)). The shift keeper and routine handoff remove those daily actions for a configured seat.
 
 **The hourly wake reacts late and looks blind.** Read from the run store on the owner host:
 
@@ -52,11 +52,11 @@ The hour did two jobs under one number. As the cadence floor it capped reaction:
 
 ## 3. At a Glance
 
-Slice 1 ([ORB-32065]), the sweep field ([ORB-32067]), default rights ([ORB-32068]), and seats and the shift keeper ([ORB-32069]) are built; the remaining slices are filed as tasks. The table maps each concern to where it is designed.
+Slice 1 ([ORB-32065]), the sweep field ([ORB-32067]), default rights ([ORB-32068]), seats and the shift keeper ([ORB-32069]), shift handoff ([ORB-32070]), and the dashboard seats view ([ORB-32071]) are built; the remaining slices are filed as tasks. The table maps each concern to where it is designed.
 
 | Concern | Designed in | Task |
 |---|---|---|
-| Seats, the keeper and succession | [2_design.md §1 to §3](./2_design.md#1-seats) | [ORB-32069] (built), [ORB-32070], [ORB-32071] |
+| Seats, the keeper and succession | [2_design.md §1 to §3](./2_design.md#1-seats) | [ORB-32069] (built), [ORB-32070] (built), [ORB-32071] (built) |
 | Default rights | [2_design.md §4](./2_design.md#4-default-rights) | [ORB-32068] (built) |
 | Condition wakes, the hold and the cursor | [2_design.md §5 and §6](./2_design.md#5-what-wakes-a-resident-today) | [ORB-32066] |
 | Heartbeat and sweep | [2_design.md §7](./2_design.md#7-floor-heartbeat-and-sweep) | [ORB-32067] (built) |
@@ -82,8 +82,8 @@ Settled 2026-12-05 [ORB-32037]. The operator delegated these decisions to the de
 - [ORB-32067] — builds the sweep
 - [ORB-32068] — built `resident.default_rights`
 - [ORB-32069] — built seats and the shift keeper
-- [ORB-32070] — builds the handoff to the next shift
-- [ORB-32071] — builds the dashboard's seats view
+- [ORB-32070] — built the handoff to the next shift
+- [ORB-32071] — built the dashboard's seats view
 - [ORB-31616] — the resident mandate of 2026-12-04 whose cycles are counted above
 - [ORB-29871] — a resident mandate of 2026-11-28 whose cycles are counted above
 - [ORB-29874] — a resident mandate of 2026-11-28 whose cycles are counted above

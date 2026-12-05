@@ -25,6 +25,7 @@ mod launch;
 mod promote_held;
 mod recover;
 mod refresh;
+mod shift_handoff;
 mod wake_scope;
 mod would_wake;
 

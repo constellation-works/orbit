@@ -534,17 +534,18 @@ fn linked_worktree_root_from_gitfile(
     GitfileResolution::NoGitAncestor
 }
 
-/// Whether `ceiling` names `ancestor` the way Git matches it: as a string, so a
-/// verbatim entry holding a `.`, `..` or doubled-separator component never
-/// matches, while trailing separators are ignored. `Path` equality would treat
-/// those spellings as the same directory.
+/// Whether `ceiling` names `ancestor` the way Git matches it: as native path
+/// bytes, so a verbatim entry holding a `.`, `..` or doubled-separator
+/// component never matches, while trailing separators are ignored. Lossy text
+/// would treat a non-UTF-8 path and a distinct replacement-character spelling
+/// as the same directory. `Path` equality would fold the verbatim spellings.
 fn ceiling_names(ceiling: &Path, ancestor: &Path) -> bool {
-    fn trimmed(path: &Path) -> String {
-        let text = path.to_string_lossy();
-        match text.trim_end_matches('/') {
-            "" => "/".to_string(),
-            trimmed => trimmed.to_string(),
+    fn trimmed(path: &Path) -> &[u8] {
+        let mut bytes = path.as_os_str().as_encoded_bytes();
+        while let Some(stripped) = bytes.strip_suffix(b"/") {
+            bytes = stripped;
         }
+        if bytes.is_empty() { b"/" } else { bytes }
     }
     trimmed(ceiling) == trimmed(ancestor)
 }

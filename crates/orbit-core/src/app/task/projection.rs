@@ -108,6 +108,7 @@ impl TaskListProjection {
     /// it itself otherwise.
     pub(super) fn detail_page_reads(&self) -> DashboardPageReads<'_> {
         DashboardPageReads {
+            defer_decision_options: true,
             pull_request_links: Some(&self.pull_request_links),
             active_triage: self.active_triage.get().and_then(|read| read.as_ref().ok()),
             preparing: Some(&self.preparing),
@@ -151,13 +152,16 @@ impl TaskListProjection {
             .iter()
             .any(|entry| entry.event == orbit_types::task::DECISION_REQUESTED_EVENT)
         {
-            let open = super::observe_open_decisions_json_in(
-                runtime,
-                task,
-                &row.history,
-                &row.comments,
-                &row.artifacts,
-            )?;
+            let open = super::open_decision_summaries_json(
+                &super::observe_local_task_decision_requests_in(
+                    runtime,
+                    task,
+                    &row.history,
+                    &row.comments,
+                    &row.artifacts,
+                    chrono::Utc::now(),
+                )?,
+            );
             if open.as_array().is_some_and(|items| !items.is_empty()) {
                 object.insert("open_decisions".into(), open);
             }

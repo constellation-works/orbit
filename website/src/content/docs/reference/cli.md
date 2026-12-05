@@ -279,7 +279,7 @@ With `decision_channel.enabled` on, work held on a human decision raises a
 | `orbit resident control <task> <pause\|resume\|stop\|wake\|takeover\|release> --reason <why>` | Change whether a resident fires. `stop` ends the mandate. |
 | `orbit resident checkpoint <task> --record <json>` | Append the live cycle's checkpoint record. |
 | `orbit resident metrics\|digest` | Report the resident [metrics or digest](/reference/resident-mandates/#digest-and-metrics): interventions, escalations, reversals, top pains and open proposals. |
-| `orbit consensus show` | Print the consensus list each resident write lands in, marking each line `default` or `override` (`[consensus]` in `config.toml`). Lists are logged with each write; nothing is held yet. |
+| `orbit consensus show` | Print the consensus list each resident write lands in, marking each line `default` or `override` (`[consensus]` in `config.toml`). A resident write classified as `leader_approval`, `quorum_approval` or `operator_only` is refused with `consensus_held` and opens a `consensus_call` request. `no_approval` calls and `orbit.resident.checkpoint` are not held. |
 | `orbit consensus explain <operation> [name=value...]` | Print the list one call lands in and the selector or floor rule that decided it. A read is never classified: the text output says `only reads, never classified`, and JSON has `list: null` and `decided_by: "read"`. |
 | `orbit evolution add --event <json>` \| `list` \| `show <id>` | Record an interactive cost event, list evolution signatures with summed costs, or show one record with its occurrences. |
 | `orbit evolution decline <id> [--days <n>]` | Operator only: suppress proposals for a signature. |

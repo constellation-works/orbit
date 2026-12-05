@@ -7,6 +7,7 @@ use crate::runtime::{AgentRuntime, AgentRuntimeFactory};
 use crate::types::{AgentConfig, AgentInvocationSpec, AgentRequest, ProviderOptions};
 
 const RUNTIME_KEY: &str = "ollama";
+
 const REQUIRED_ENV_VARS: &[&str] = &[env_vars::HOME, env_vars::PATH];
 
 pub(crate) struct OllamaRuntime {

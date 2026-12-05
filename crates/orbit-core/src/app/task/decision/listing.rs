@@ -3,8 +3,7 @@
 use orbit_common::{DecisionRefusalCode, NotFoundKind, OrbitError};
 use orbit_store::contract::TaskDecisionSnapshot;
 use orbit_types::task::{
-    ArtifactManifestFileV2, DecisionGate, DecisionHistoryProjection, DecisionRequest,
-    DecisionRequestState, Task, TaskComment, TaskHistoryEntry,
+    DecisionGate, DecisionHistoryProjection, DecisionRequest, DecisionRequestState,
 };
 use serde_json::{Value, json};
 
@@ -62,7 +61,9 @@ pub struct DecisionListQuery {
     pub topic: Option<String>,
     /// Every whitespace-separated term must appear in the searchable text.
     pub q: Option<String>,
-    /// `full` (default) or `summary`.
+    /// `full` (default), `summary`, or `board`: the dashboard's local
+    /// pending summaries, with answer options deferred to the request's
+    /// own read.
     pub projection: Option<String>,
     /// Page size, 1 to `MAX_DECISION_LIMIT`.
     pub limit: Option<usize>,
@@ -85,6 +86,7 @@ pub(crate) struct DecisionHistoryMatches {
 enum DecisionListProjection {
     Full,
     Summary,
+    Board,
 }
 
 /// A validated [`DecisionListQuery`].
@@ -133,9 +135,10 @@ impl DecisionListPlan {
         let projection = match query.projection.as_deref() {
             None | Some("full") => DecisionListProjection::Full,
             Some("summary") => DecisionListProjection::Summary,
+            Some("board") => DecisionListProjection::Board,
             Some(other) => {
                 return Err(OrbitError::InvalidInput(format!(
-                    "unknown decision projection `{other}`; expected full or summary"
+                    "unknown decision projection `{other}`; expected full, summary or board"
                 )));
             }
         };
@@ -154,6 +157,17 @@ impl DecisionListPlan {
             offset: query.offset,
         })
     }
+}
+
+/// Which requests a workspace scan reads, and how.
+#[derive(Clone, Copy)]
+struct DecisionScan {
+    include_closed: bool,
+    tolerate_corrupt: bool,
+    /// Derive evidence-dependent answers. A scan without them reads local
+    /// records only, and records no snapshot: cached snapshots hold the
+    /// derived projection.
+    derive: bool,
 }
 
 /// One scanned request with its history projection.
@@ -220,13 +234,12 @@ pub fn list_decision_requests_projected(
         .iter()
         .any(|state| *state != DecisionRequestState::Open);
     let tolerate_corrupt = query.task_id.is_none();
-    let mut scanned = scan_decision_projections(
-        rt,
-        &plan.gates,
-        query.task_id.as_deref(),
+    let scan = DecisionScan {
         include_closed,
         tolerate_corrupt,
-    )?;
+        derive: plan.projection != DecisionListProjection::Board,
+    };
+    let mut scanned = scan_decision_projections(rt, &plan.gates, query.task_id.as_deref(), scan)?;
     scanned.requests.retain(|scanned| {
         plan.states.contains(&scanned.request.state)
             && query
@@ -265,6 +278,14 @@ pub fn list_decision_requests_projected(
         DecisionListProjection::Summary => page
             .map(|scanned| serde_json::to_value(&scanned.history.row).unwrap_or(Value::Null))
             .collect::<Vec<_>>(),
+        DecisionListProjection::Board => page
+            .map(|scanned| {
+                let mut entry = board_decision_json(&scanned.request);
+                entry["task_id"] = json!(scanned.request.task_id);
+                entry["state"] = json!(scanned.request.state.as_str());
+                entry
+            })
+            .collect::<Vec<_>>(),
     };
     let count = rows.len();
     let truncated = offset.saturating_add(count) < total;
@@ -297,7 +318,16 @@ pub(crate) fn search_decision_history(
     let include_closed = states
         .iter()
         .any(|state| *state != DecisionRequestState::Open);
-    let mut scanned = scan_decision_projections(rt, &[], None, include_closed, true)?;
+    let mut scanned = scan_decision_projections(
+        rt,
+        &[],
+        None,
+        DecisionScan {
+            include_closed,
+            tolerate_corrupt: true,
+            derive: true,
+        },
+    )?;
     scanned.requests.retain(|scanned| {
         states.contains(&scanned.request.state) && scanned.history.matches(query)
     });
@@ -319,20 +349,60 @@ pub(crate) fn search_decision_history(
     })
 }
 
-/// One request as `orbit.decision` action `show` and
-/// `GET /api/decisions/{id}` serve it, refused as not found when no task
-/// in the workspace carries it.
-pub fn decision_request_shown(rt: &OrbitRuntime, request_id: &str) -> Result<Value, OrbitError> {
-    let request = get_decision_request(rt, request_id)?.ok_or_else(|| {
-        OrbitError::decision_refused(
-            DecisionRefusalCode::RequestNotFound,
-            format!(
-                "no decision request `{request_id}` in this workspace; see {}",
-                "`orbit decision list --all` or `orbit.decision` with action `list` and `include_closed: true` for valid request IDs"
-            ),
-        )
-    })?;
-    Ok(decision_request_json(&request))
+/// One request as `orbit.decision` action `show` and the dashboard serve it,
+/// refused as not found when no task in the workspace carries it.
+/// `task_hint` names the task a caller saw it on (the dashboard's board
+/// row); it is verified on that task's local records, and a hint naming a
+/// task that does not carry the request falls back to the owner lookup.
+/// Only the owner's requests have their answer eligibility derived. When
+/// that evidence cannot be read (a forge outage), the request is served
+/// from local records with its stored answers and `derived_answers: {state:
+/// "unavailable", reason}`, so the prompt and the answers that need no such
+/// evidence stay available.
+pub fn decision_request_shown(
+    rt: &OrbitRuntime,
+    request_id: &str,
+    task_hint: Option<&str>,
+) -> Result<Value, OrbitError> {
+    let (owner, local) = find_decision_request(rt, request_id, task_hint, false)?
+        .ok_or_else(|| decision_request_not_found(request_id))?;
+    match super::query::get_task_decision_requests(rt, &owner) {
+        Ok(requests) => requests
+            .into_iter()
+            .find(|request| request.id == request_id)
+            .map(|request| decision_request_json(&request))
+            .ok_or_else(|| decision_request_not_found(request_id)),
+        Err(
+            error @ OrbitError::NotFound {
+                kind: NotFoundKind::Task,
+                ..
+            },
+        ) => Err(error),
+        Err(error) => {
+            tracing::warn!(
+                %error,
+                request_id,
+                task_id = %owner,
+                "decision answer evidence unavailable"
+            );
+            let mut value = decision_request_json(&local);
+            value["derived_answers"] = json!({
+                "state": "unavailable",
+                "reason": error.to_string(),
+            });
+            Ok(value)
+        }
+    }
+}
+
+fn decision_request_not_found(request_id: &str) -> OrbitError {
+    OrbitError::decision_refused(
+        DecisionRefusalCode::RequestNotFound,
+        format!(
+            "no decision request `{request_id}` in this workspace; see {}",
+            "`orbit decision list --all` or `orbit.decision` with action `list` and `include_closed: true` for valid request IDs"
+        ),
+    )
 }
 
 /// Projection inputs outside the bundle. A different tool registry or
@@ -357,17 +427,18 @@ pub(crate) fn record_decision_snapshots(rt: &OrbitRuntime, records: &[TaskDecisi
     }
 }
 
-/// Observational [`open_decisions_json_in`]: resolves pilot audits
-/// and block-triage decisions from already-loaded records and settled
-/// bundles without entering the task-commit boundary.
-pub(crate) fn observe_open_decisions_json_in(
-    rt: &OrbitRuntime,
-    task: &Task,
-    history: &[TaskHistoryEntry],
-    comments: &[TaskComment],
-    artifacts: &[ArtifactManifestFileV2],
-) -> Result<Value, OrbitError> {
-    open_decisions_json_with(rt, task, history, comments, Some(artifacts), true)
+/// The board's `open_decisions`: each open request as a
+/// [`board_decision_json`] summary. `requests` is the local fold of the
+/// already-loaded records, which derives no answer eligibility, so a board
+/// read never runs remote Git or a forge client.
+pub(crate) fn open_decision_summaries_json(requests: &[DecisionRequest]) -> Value {
+    Value::Array(
+        requests
+            .iter()
+            .filter(|request| request.state == DecisionRequestState::Open)
+            .map(board_decision_json)
+            .collect(),
+    )
 }
 
 fn scan_decision_requests(
@@ -378,7 +449,16 @@ fn scan_decision_requests(
     tolerate_corrupt: bool,
 ) -> Result<DecisionRequestListing, OrbitError> {
     let gates: Vec<DecisionGate> = gate.into_iter().collect();
-    let scanned = scan_decision_projections(rt, &gates, task_id, include_closed, tolerate_corrupt)?;
+    let scanned = scan_decision_projections(
+        rt,
+        &gates,
+        task_id,
+        DecisionScan {
+            include_closed,
+            tolerate_corrupt,
+            derive: true,
+        },
+    )?;
     Ok(DecisionRequestListing {
         requests: scanned
             .requests
@@ -395,9 +475,13 @@ fn scan_decision_projections(
     rt: &OrbitRuntime,
     gates: &[DecisionGate],
     task_id: Option<&str>,
-    include_closed: bool,
-    tolerate_corrupt: bool,
+    scan: DecisionScan,
 ) -> Result<ScannedDecisions, OrbitError> {
+    let DecisionScan {
+        include_closed,
+        tolerate_corrupt,
+        derive,
+    } = scan;
     let ids: Vec<String> = match task_id {
         Some(task_id) => vec![task_id.to_string()],
         None => decision_scan_task_ids(rt)?,
@@ -454,7 +538,7 @@ fn scan_decision_projections(
                 (snapshot.requests, history)
             }
             None => {
-                let read = super::query::get_task_decision_requests_for_scan(rt, &id);
+                let read = super::query::get_task_decision_requests_for_scan(rt, &id, derive);
                 let (requests, observed_at) = if tolerate_corrupt {
                     let Some(requests) =
                         crate::app::task::task_bundle_scan_result(read, &mut listing.warnings)?
@@ -467,7 +551,7 @@ fn scan_decision_projections(
                 };
                 let history: Vec<DecisionHistoryProjection> =
                     requests.iter().map(DecisionHistoryProjection::of).collect();
-                if let Some(stamp) = stamp {
+                if let Some(stamp) = stamp.filter(|_| derive) {
                     observed.push(TaskDecisionSnapshot {
                         task_id: id,
                         stamp: stamp.clone(),
@@ -524,90 +608,93 @@ pub fn get_decision_request(
     rt: &OrbitRuntime,
     request_id: &str,
 ) -> Result<Option<DecisionRequest>, OrbitError> {
-    if !rt.stored().task().held_by_owner() && rt.stored().task().reads_visible() {
-        let owner = rt
-            .stores()
+    Ok(find_decision_request(rt, request_id, None, true)?.map(|(_, request)| request))
+}
+
+/// The task that carries `request_id` and the request as read there.
+/// Candidates are `task_hint`, then the owner index, each verified on its
+/// own requests; otherwise a local scan of the workspace finds the owner.
+/// IDs are opaque hashes: older bundles or a lost opportunistic index write
+/// need discovery once; later lookups read the owner. Discovery reads local
+/// records only. With `derive`, the request is read with the answers its
+/// owner's candidate, review and forge evidence makes eligible; without it,
+/// no remote read runs.
+pub(crate) fn find_decision_request(
+    rt: &OrbitRuntime,
+    request_id: &str,
+    task_hint: Option<&str>,
+    derive: bool,
+) -> Result<Option<(String, DecisionRequest)>, OrbitError> {
+    let read = |task_id: &str| {
+        let requests = if derive {
+            super::query::get_task_decision_requests(rt, task_id)
+        } else {
+            super::query::get_task_decision_requests_for_scan(rt, task_id, false)
+                .map(|(requests, _)| requests)
+        };
+        match requests {
+            Ok(requests) => Ok(requests
+                .into_iter()
+                .find(|request| request.id == request_id)),
+            Err(OrbitError::NotFound {
+                kind: NotFoundKind::Task,
+                ..
+            }) => Ok(None),
+            Err(error) => Err(error),
+        }
+    };
+    let indexed = if rt.stored().task().held_by_owner() || !rt.stored().task().reads_visible() {
+        None
+    } else {
+        rt.stores()
             .tasks()
             .decision_request_task_id(request_id)
             .unwrap_or_else(|error| {
                 tracing::debug!(%error, "decision request owner unavailable");
                 None
-            });
-        if let Some(owner) = owner {
-            match super::query::get_task_decision_requests(rt, &owner) {
-                Ok(requests) => {
-                    if let Some(request) = requests
-                        .into_iter()
-                        .find(|request| request.id == request_id)
-                    {
-                        return Ok(Some(request));
-                    }
-                }
-                Err(OrbitError::NotFound {
-                    kind: NotFoundKind::Task,
-                    ..
-                }) => {}
-                Err(error) => return Err(error),
-            }
+            })
+    };
+    for task_id in task_hint.map(str::to_string).into_iter().chain(indexed) {
+        if let Some(request) = read(&task_id)? {
+            return Ok(Some((task_id, request)));
         }
     }
-    // IDs are opaque hashes. Older bundles or a lost opportunistic
-    // cache write need discovery once; subsequent lookups read the owner.
-    Ok(list_decision_requests(rt, None, None, true)?
+    let scan = DecisionScan {
+        include_closed: true,
+        tolerate_corrupt: false,
+        derive: false,
+    };
+    let Some(scanned) = scan_decision_projections(rt, &[], None, scan)?
+        .requests
         .into_iter()
-        .find(|request| request.id == request_id))
+        .find(|scanned| scanned.request.id == request_id)
+    else {
+        return Ok(None);
+    };
+    let owner = scanned.request.task_id.clone();
+    if !derive {
+        return Ok(Some((owner, scanned.request)));
+    }
+    Ok(read(&owner)?.map(|request| (owner, request)))
 }
 
 /// The task's open decision requests in the compact show form: id,
 /// gate, answer ids and expiry per request.
 pub fn open_decisions_json(rt: &OrbitRuntime, task_id: &str) -> Result<Value, OrbitError> {
-    Ok(Value::Array(
-        super::query::get_task_decision_requests(rt, task_id)?
-            .iter()
-            .filter(|request| request.state == DecisionRequestState::Open)
-            .map(open_decision_json)
-            .collect(),
+    Ok(open_decisions_compact_json(
+        &super::query::get_task_decision_requests(rt, task_id)?,
     ))
 }
 
-/// [`open_decisions_json`] over records the caller already loaded.
-pub fn open_decisions_json_in(
-    rt: &OrbitRuntime,
-    task: &Task,
-    history: &[TaskHistoryEntry],
-    comments: &[TaskComment],
-) -> Result<Value, OrbitError> {
-    open_decisions_json_with(rt, task, history, comments, None, false)
-}
-
-fn open_decisions_json_with(
-    rt: &OrbitRuntime,
-    task: &Task,
-    history: &[TaskHistoryEntry],
-    comments: &[TaskComment],
-    artifacts: Option<&[ArtifactManifestFileV2]>,
-    observational: bool,
-) -> Result<Value, OrbitError> {
-    let now = chrono::Utc::now();
-    let requests = if observational {
-        super::query::observe_task_decision_requests_in(
-            rt,
-            task,
-            history,
-            comments,
-            artifacts.unwrap_or_default(),
-            now,
-        )?
-    } else {
-        super::query::task_decision_requests_in(rt, task, history, comments, now)?
-    };
-    Ok(Value::Array(
+/// [`open_decisions_json`] over requests the caller already read.
+pub(crate) fn open_decisions_compact_json(requests: &[DecisionRequest]) -> Value {
+    Value::Array(
         requests
             .iter()
             .filter(|request| request.state == DecisionRequestState::Open)
             .map(open_decision_json)
             .collect(),
-    ))
+    )
 }
 
 /// JSON for one request as the decision surfaces serve it: the stored
@@ -635,6 +722,31 @@ pub(crate) fn decision_request_json(request: &DecisionRequest) -> Value {
         }
     }
     value
+}
+
+/// The board's summary of one open request: its identity, gate, binding,
+/// prompt, human action and expiry, with `options_state: "deferred"` in
+/// place of answers. The answers, their eligibility and the risk tier they
+/// set come from the request's own read (`GET /api/decisions/{id}`).
+pub(crate) fn board_decision_json(request: &DecisionRequest) -> Value {
+    let mut entry = json!({
+        "id": request.id,
+        "gate": request.gate.as_str(),
+        "binding": request.binding,
+        "category": request.category,
+        "expires_at": request.expires_at.to_rfc3339(),
+        "options_state": "deferred",
+    });
+    if let Some(summary) = &request.summary {
+        entry["summary"] = json!(summary);
+    }
+    if let Some(action) = &request.human_action {
+        entry["human_action"] = json!(action);
+    }
+    if let Some(topic) = &request.topic {
+        entry["topic"] = json!(topic);
+    }
+    entry
 }
 
 /// The compact `open_decisions[]` entry `orbit.task.show` carries: the

@@ -32,11 +32,18 @@ pub(super) fn cards(runtime: &OrbitRuntime, include_ended: bool) -> Result<Cards
             workspace_id,
             orbit_dir: runtime.paths().orbit_dir.clone(),
         });
+    // One seat per workspace. An empty list means this workspace has none.
+    let seats = super::seat::ResidentSeats(runtime)
+        .workspace_seat_status(chrono::Utc::now())?
+        .into_iter()
+        .map(|seat| json!(seat))
+        .collect();
     Ok(Cards {
         workspace: runtime.workspace_label(),
         mandates,
         crews,
         cycle_routine,
+        seats,
     })
 }
 

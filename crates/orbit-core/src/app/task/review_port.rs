@@ -29,6 +29,25 @@ pub(crate) enum OwnerQuestionEvidence {
     Ready,
 }
 
+/// A landing review judged before the task write lock.
+///
+/// `certificate_identity` is the certificate's attempt id and final commit.
+/// `digest` is the task-meaning digest that certificate carried. Both are
+/// empty when the check did not read a certificate. Under the lock, a
+/// refreshed head is accepted only while the receipt head and these two
+/// still match.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct HandoffLandingReview {
+    /// The handoff receipt head the unlocked check judged.
+    pub(crate) receipt_head: String,
+    /// Attempt id and final candidate commit of the certificate that check read.
+    pub(crate) certificate_identity: String,
+    /// Task-meaning digest stored on that certificate.
+    pub(crate) digest: String,
+    /// Whether the full review check, including a refreshed-head fetch, accepted.
+    pub(crate) accepted: bool,
+}
+
 /// The review-evidence operations task code calls, implemented by `review`.
 pub(crate) trait TaskReviewPort {
     /// Reset a task's review through the task tool.
@@ -76,14 +95,24 @@ pub(crate) trait TaskReviewPort {
         manifest: Option<&[ArtifactManifestFileV2]>,
     ) -> Result<bool, OrbitError>;
 
-    /// Observational counterpart of [`Self::handoff_landing_review_ready`]:
-    /// uses the already-loaded manifest and settled bundle reads without
-    /// entering the task-commit boundary.
-    fn observe_handoff_landing_review_ready(
+    /// Judge the landing review before the task write lock. A refreshed head
+    /// may fetch the base branch here. [`TaskReviewPort::confirm_handoff_landing_review`]
+    /// accepts that judgement under the lock only while its local inputs match.
+    fn prepare_handoff_landing_review(
         &self,
         task: &Task,
         head: Option<&str>,
-        manifest: Option<&[ArtifactManifestFileV2]>,
+    ) -> Result<HandoffLandingReview, OrbitError>;
+
+    /// Re-check a prepared landing review from local records. No git fetch and
+    /// no other remote read. A head that differs from the reviewed commit is
+    /// accepted only when `review` already accepted this receipt head,
+    /// certificate identity and digest.
+    fn confirm_handoff_landing_review(
+        &self,
+        task: &Task,
+        head: Option<&str>,
+        review: &HandoffLandingReview,
     ) -> Result<bool, OrbitError>;
 
     /// The review gate evidence for `task`, read from the certificate its

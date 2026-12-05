@@ -138,7 +138,7 @@ def _cfg_expression(masked):
                     break
                 position += 1
                 if position < len(tokens) and tokens[position] == ")":
-                    raise ValueError("trailing cfg comma")
+                    break
         if position >= len(tokens) or tokens[position] != ")":
             raise ValueError("unclosed cfg expression")
         position += 1

@@ -4,6 +4,13 @@
 
 ## 0.57.0 — 2026-12-04
 
+### Security
+
+This release fixes two low-severity issues. Upgrade to 0.57.0 or later.
+
+- **Sandbox write boundaries on Linux and macOS.** Depending on the workspace policy and host permissions, a sandboxed agent could be granted filesystem write access beyond the intended workspace policy. [GHSA-p258-65g4-55pj](https://github.com/constellation-works/orbit/security/advisories/GHSA-p258-65g4-55pj)
+- **Dashboard write attribution.** Dashboard write history on an operator server could record an unverified originating session. [GHSA-5q3g-fh3q-mppm](https://github.com/constellation-works/orbit/security/advisories/GHSA-5q3g-fh3q-mppm)
+
 ### Breaking Changes
 
 - **Operation floor records**: Rust consumers of `INPUT_DEPENDENT_OPERATION_FLOORS` now receive typed records. ([ORB-30754])

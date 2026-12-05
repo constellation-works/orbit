@@ -92,6 +92,8 @@ spec:
     (`brief.authority`), your latest checkpoint in full and up to four earlier summaries (both
     skipping heartbeat `unchanged` records), open requests,
     comments since your last cycle, why you woke and the notices in scope.
+    On a seat's first cycle, `brief.shift_handoff` can carry the previous
+    shift's notes, decisions, planned wake and carried watched tasks.
     Nothing else carries over between cycles.
 
     Hard rules:

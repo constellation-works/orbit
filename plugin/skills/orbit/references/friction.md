@@ -139,6 +139,9 @@ cannot see.
 `orbit_friction` action `stats` accepts the same scope and workspace filters.
 Use `month`, `from`, or `to` to bound the report and completion period.
 Applicability filters return counts without rates.
+With a date filter, pending task completion history in any selected origin
+leaves friction counts available but omits task totals and rates. The report
+includes an `incomplete period coverage` note.
 
 The human `orbit friction list` command and the dashboard show search guidance
 notes. `orbit friction list --json` remains a bare record array for

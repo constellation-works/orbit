@@ -60,6 +60,10 @@ canonical .orbit/tmp directory. Only descendants of that root are allowed;
 the source checkout and nested .orbit state remain protected. This contract
 applies to both --workdir and automatic workdirs under TMPDIR.
 
+Each arm's extract and target is rebuilt when that slot is missing or is
+already a directory. A regular file or other non-directory already there is
+left in place and the run stops.
+
 When both markers are given, each arm's log must contain its own marker and must
 not contain the other arm's. That is how a stale binary or a reused fixture path
 from the sibling revision is detected rather than assumed absent.
@@ -174,6 +178,45 @@ abs_path() {
   printf '%s%s\n' "$(cd "$path" && pwd -P)" "$suffix"
 }
 
+# The helper only creates directories at an arm slot. A regular file, a dangling
+# symlink, a symlink to a non-directory, or any other special file already there
+# is caller data. Deleting it would discard those bytes with no recoverable
+# copy. Refuse before any arm log or producer, and leave the occupant in place.
+# A directory, including a symlink to one, is not handled here.
+refuse_unowned_arm_slot() {
+  local slot="$1"
+  if [[ -e "$slot" || -L "$slot" ]] && [[ ! -d "$slot" ]]; then
+    die "refusing to remove an unowned arm path; left in place: $slot"
+  fi
+}
+
+# Each arm clears its extract and target before rebuilding them, so neither may
+# be, or contain, the source checkout: that cleanup would delete it, with its
+# uncommitted and untracked data. A workdir may legitimately be an ancestor of
+# the source; only the derived arm paths are checked. A directory already
+# present is also resolved, so a symlink standing in for an arm path is judged
+# by its target. A non-directory cannot contain the checkout and is not helper
+# scratch, so it is refused in place instead of being resolved or deleted.
+# abs_path refuses existing non-directories, and those occupants never reach it.
+refuse_source_in_arm_paths() {
+  local workdir="${1%/}" arm name arm_path resolved
+  for arm in baseline candidate; do
+    for name in "$arm" "$arm-target"; do
+      arm_path="$workdir/$name"
+      refuse_unowned_arm_slot "$arm_path"
+      resolved="$arm_path"
+      if [[ -d "$arm_path" ]]; then
+        resolved="$(abs_path "$arm_path")"
+      fi
+      case "$REPO/" in
+        "$arm_path"/* | "$resolved"/*)
+          die "--workdir would clear the source checkout: $REPO is or is inside $name ($arm_path)"
+          ;;
+      esac
+    done
+  done
+}
+
 validate_workdir() {
   local workdir="$1" scratch checkout git_root relative
   # The source is immutable even if a caller declares its own scratch there.
@@ -205,6 +248,7 @@ validate_workdir() {
       esac
       ;;
   esac
+  refuse_source_in_arm_paths "$workdir"
 }
 
 if [[ -n "$WORKDIR" ]]; then
@@ -270,10 +314,12 @@ run_arm() {
   ARM_TARGET="$WORKDIR/$arm-target"
   ARM_LOG="$WORKDIR/$arm.log"
 
-  # A caller may intentionally reuse --workdir to retain logs. The extract and
-  # target are per-invocation state, so clear both arm-specific paths before
-  # rebuilding them; otherwise files and build artifacts from an older
-  # revision can survive into this arm.
+  # A caller may intentionally reuse --workdir to retain logs. Directory extract
+  # and target slots are this helper's per-invocation scratch, so clear them
+  # before rebuilding; otherwise files from an older revision can survive.
+  # A non-directory at either path is caller data and is left in place.
+  refuse_unowned_arm_slot "$ARM_TREE"
+  refuse_unowned_arm_slot "$ARM_TARGET"
   rm -rf -- "$ARM_TREE" "$ARM_TARGET"
 
   extract_revision "$sha" "$ARM_TREE"

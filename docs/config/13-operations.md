@@ -101,7 +101,9 @@ The sweep defers an uncovered alert in `awaiting_post_fix_scan` when its exact r
 
 ### `[consensus]` — resident consensus lists
 
-Every write a resident cycle makes lands in one list: `no_approval`, `leader_approval`, `quorum_approval` or `operator_only`. Orbit checks the mandate's rights first, then holds calls that require approval and routes the request to the operator. Each action row records its list. `orbit consensus show` prints the table in effect and marks each line `default` or `override`; `orbit consensus explain <operation> [name=value...]` prints the list one call lands in and the selector that decided it. A read is never classified, so `explain` reports it with no list: the text output says `only reads, never classified`, and JSON has `"list": null` and `"decided_by": "read"`. See [resident consensus](../design/resident-consensus/2_design.md).
+Orbit checks the mandate's rights before classifying a resident write as `no_approval`, `leader_approval`, `quorum_approval` or `operator_only`. The cycle's action row (`consensus`) and the log record the classification. A write classified as `leader_approval`, `quorum_approval` or `operator_only` returns `consensus_held` and opens a `consensus_call` request for the operator. `no_approval` calls and `orbit.resident.checkpoint` proceed without a consensus hold.
+
+`orbit consensus show` prints the table in effect and marks each line `default` or `override`. `orbit consensus explain <operation> [name=value...]` prints the list for a call and the selector that decided it. Reads do not have a list. For a read, the text output says `only reads, never classified`, and JSON has `"list": null` and `"decided_by": "read"`. See [resident consensus](../design/resident-consensus/2_design.md).
 
 ```toml
 [consensus]

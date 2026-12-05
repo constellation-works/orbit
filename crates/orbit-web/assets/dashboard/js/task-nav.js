@@ -81,6 +81,22 @@ onDecisionAnswered(invalidateWaitingDecisions);
 function sameIds(a, b) {
   return Boolean(a) && Boolean(b) && a.size === b.size && [...a].every((id) => b.has(id));
 }
+// The open decisions as board summaries: read from local records, so the
+// chip never waits on candidate or forge evidence. A server that predates the
+// board projection refuses it (400); that host answers the full listing.
+let waitingBoardProjection = true;
+async function fetchWaitingDecisions(visit) {
+  if (waitingBoardProjection) {
+    try {
+      return await fetchJson(visit.path("/api/decisions?projection=board"));
+    } catch (error) {
+      if (error?.status !== 400) throw error;
+      waitingBoardProjection = false;
+    }
+  }
+  return fetchJson(visit.path("/api/decisions"));
+}
+onWorkspaceChange(() => { waitingBoardProjection = true; });
 // Throttled: callers on every chip refresh may call it freely.
 async function refreshWaitingCount(context) {
   if (!isWorkspaceListReady() || (!getWorkspace() && !isAggregateView())) return;
@@ -94,7 +110,7 @@ async function refreshWaitingCount(context) {
   let changed = false;
   try {
     const visit = captureWorkspaceVisit();
-    const payload = await fetchJson(visit.path("/api/decisions"));
+    const payload = await fetchWaitingDecisions(visit);
     if (!visit.isCurrent() || generation !== waitingGeneration) { redo = true; return; }
     const items = Array.isArray(payload?.items) ? payload.items : [];
     const ids = new Set(items.map((r) => r && r.task_id).filter(Boolean));

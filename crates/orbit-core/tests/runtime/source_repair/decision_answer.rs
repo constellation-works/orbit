@@ -555,7 +555,7 @@ fn a_conflicting_held_pull_request_is_repaired_through_source_repair() {
     );
 }
 
-fn plant_open_low_finding(f: &Fixture) {
+pub(super) fn plant_open_low_finding(f: &Fixture) {
     let settlement = RecordedReviewSettlement {
         gate: ReviewSettlementGate::BeforeLanding,
         attempt_id: "attempt-open-low".into(),

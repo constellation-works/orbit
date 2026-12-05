@@ -4,20 +4,25 @@
 //! default), reads and writes nothing. When enabled, opens a seat's next shift
 //! on the next tick at or after its staggered local start time when the seat
 //! has no live mandate, is not paused, and its last mandate did not end by a
-//! human stop.
+//! human stop. A keeper mandate that was attached and then stopped before its
+//! rights grant or opening audit is the same opening: the next tick finishes
+//! it, or leaves the shift stalled, and does not publish a second mandate.
 
 use chrono::{DateTime, Local, TimeZone, Utc};
 use orbit_common::OrbitError;
+use orbit_store::contract::AuditEventFilter;
 use orbit_types::task::{TaskArtifact, TaskComplexity, TaskOrigin};
 use orbit_types::telemetry::AuditEventStatus;
 use orbit_types::workflow::{
-    RESIDENT_MANDATE_ARTIFACT, RESIDENT_MANDATE_SCHEMA, RESIDENT_TAG, ResidentCadence,
-    ResidentContinuity, ResidentMandate, ResidentRight, ResidentWatch,
+    RESIDENT_MANDATE_ARTIFACT, RESIDENT_MANDATE_SCHEMA, RESIDENT_TAG, RESIDENT_VIA_DEFAULT_RIGHTS,
+    ResidentAuthority, ResidentCadence, ResidentContinuity, ResidentMandate, ResidentRight,
+    ResidentWatch,
 };
 use serde_json::{Value, json};
 
 use super::{
-    ConfiguredSeat, ResidentSeats, SeatFillError, active_human_stop, covered_by_ended_shift,
+    ConfiguredSeat, ResidentSeats, SeatFillError, SeatMandateEntry, SeatStateDocument,
+    active_human_stop, covered_by_ended_shift,
 };
 use crate::app::resident::default_right::DefaultRightsGrant;
 use crate::app::task::{self, TaskAddParams, TaskRecordUpdateParams, TaskRecords};
@@ -92,27 +97,42 @@ impl ResidentSeats<'_> {
         now: DateTime<Utc>,
         tz: &Tz,
     ) -> Result<ResidentKeeperDecision, OrbitError> {
+        // A committed pause or resume finishes before this tick treats the
+        // seat as paused or free. The seat lock is already held.
+        self.finish_pending_while_locked()?;
         let mut doc = self.load_state_doc()?;
         let scan = self.scan_seat_mandates(&seat.seat, None)?;
-        let record = doc.seats.entry(seat.seat.clone()).or_default();
+        let stored = doc.seats.get(&seat.seat).cloned().unwrap_or_default();
 
-        if scan.live.is_some() {
-            if record.last_fill_error.is_some() {
-                record.last_fill_error = None;
-                self.save_state_doc(&doc)?;
+        if let Some(live) = scan.live.clone() {
+            if super::keeper_opening_unfinished(&live, &stored) {
+                if stored.paused {
+                    return Ok(ResidentKeeperDecision::Skipped {
+                        seat: seat.seat.clone(),
+                        reason: "seat_paused",
+                    });
+                }
+                return self.finish_interrupted_opening(seat, &live, &mut doc, now);
             }
+            return self.skip_filled_seat(&mut doc, seat);
+        }
+        if scan
+            .latest
+            .as_ref()
+            .is_some_and(|entry| entry.handoff_pending)
+        {
             return Ok(ResidentKeeperDecision::Skipped {
                 seat: seat.seat.clone(),
-                reason: "seat_filled",
+                reason: "handoff_pending",
             });
         }
-        if record.paused {
+        if stored.paused {
             return Ok(ResidentKeeperDecision::Skipped {
                 seat: seat.seat.clone(),
                 reason: "seat_paused",
             });
         }
-        if active_human_stop(&scan.latest, record).is_some() {
+        if active_human_stop(&scan.latest, &stored).is_some() {
             return Ok(ResidentKeeperDecision::Skipped {
                 seat: seat.seat.clone(),
                 reason: "seat_stopped",
@@ -125,7 +145,7 @@ impl ResidentSeats<'_> {
                 reason: "before_shift_start",
             });
         }
-        if covered_by_ended_shift(&scan.latest, record, now).is_some() {
+        if covered_by_ended_shift(&scan.latest, &stored, now).is_some() {
             return Ok(ResidentKeeperDecision::Skipped {
                 seat: seat.seat.clone(),
                 reason: "between_shifts",
@@ -134,65 +154,218 @@ impl ResidentSeats<'_> {
 
         match self.open_seat_shift(seat, tomorrow_start, now, tz) {
             Ok((task_id, rights, authority_revision)) => {
-                if record.last_fill_error.is_some() {
-                    record.last_fill_error = None;
-                    self.save_state_doc(&doc)?;
+                if let Err(error) = self.record_opening_success(
+                    seat,
+                    &task_id,
+                    tomorrow_start,
+                    &rights,
+                    authority_revision,
+                ) {
+                    return self.record_open_failure(seat, &mut doc, now, tomorrow_start, error);
                 }
-                let right_names: Vec<&str> = rights.iter().map(|r| r.as_str()).collect();
-                self.record_keeper_open_audit(
-                    Some(&task_id),
-                    AuditEventStatus::Success,
-                    json!({
-                        "seat": seat.seat,
-                        "mandate": task_id,
-                        "crew": seat.crew,
-                        "deadline": tomorrow_start,
-                        "rights": right_names,
-                        "authority_revision": authority_revision,
-                    }),
-                    None,
-                );
+                self.mark_opening_finished(&mut doc, seat, &task_id)?;
                 Ok(ResidentKeeperDecision::Opened {
                     seat: seat.seat.clone(),
                     task_id,
                     rights,
                 })
             }
-            Err(error) => {
-                let message = error.to_string();
-                let changed = record
-                    .last_fill_error
-                    .as_ref()
-                    .is_none_or(|previous| previous.reason != message);
-                let since = record
-                    .last_fill_error
-                    .as_ref()
-                    .map_or(now, |previous| previous.since);
-                record.last_fill_error = Some(SeatFillError {
-                    since,
-                    last_attempt_at: now,
-                    reason: message.clone(),
-                    crew: seat.crew.clone(),
-                });
-                self.save_state_doc(&doc)?;
-                if changed {
-                    self.record_keeper_open_audit(
-                        None,
-                        AuditEventStatus::Failure,
-                        json!({
-                            "seat": seat.seat,
-                            "crew": seat.crew,
-                            "deadline": tomorrow_start,
-                        }),
-                        Some(message.clone()),
-                    );
-                }
-                Ok(ResidentKeeperDecision::Failed {
-                    seat: seat.seat.clone(),
-                    error: message,
-                })
-            }
+            Err(error) => self.record_open_failure(seat, &mut doc, now, tomorrow_start, error),
         }
+    }
+
+    /// Drop a stale fill error once the seat's live mandate is a finished opening.
+    fn skip_filled_seat(
+        &self,
+        doc: &mut SeatStateDocument,
+        seat: &ConfiguredSeat,
+    ) -> Result<ResidentKeeperDecision, OrbitError> {
+        let clear = doc
+            .seats
+            .get(&seat.seat)
+            .is_some_and(|record| record.last_fill_error.is_some());
+        if clear {
+            doc.seats
+                .entry(seat.seat.clone())
+                .or_default()
+                .last_fill_error = None;
+            self.save_state_doc(doc)?;
+        }
+        Ok(ResidentKeeperDecision::Skipped {
+            seat: seat.seat.clone(),
+            reason: "seat_filled",
+        })
+    }
+
+    /// Finish a keeper opening that stopped before its grant or audit. The
+    /// same task is completed or reported; nothing new is published.
+    fn finish_interrupted_opening(
+        &self,
+        seat: &ConfiguredSeat,
+        live: &SeatMandateEntry,
+        doc: &mut SeatStateDocument,
+        now: DateTime<Utc>,
+    ) -> Result<ResidentKeeperDecision, OrbitError> {
+        let task_id = live.task_id.clone();
+        let deadline = live.mandate.deadline.unwrap_or(now);
+        if self.keeper_open_succeeded(&task_id)? {
+            // The opening already recorded its audit. Remember that and do
+            // not grant or audit again.
+            self.mark_opening_finished(doc, seat, &task_id)?;
+            return Ok(ResidentKeeperDecision::Skipped {
+                seat: seat.seat.clone(),
+                reason: "seat_filled",
+            });
+        }
+        let (rights, authority_revision) =
+            if let Some(landed) = self.landed_default_rights(&task_id)? {
+                // The grant already landed. Do not call it again: a later
+                // missing witness must not fail the opening or write a second grant.
+                landed
+            } else {
+                match DefaultRightsGrant(self.0).grant(&task_id) {
+                    Ok(grant) => (grant.authority.rights, grant.authority.revision),
+                    Err(error) => {
+                        return self.record_open_failure(seat, doc, now, deadline, error);
+                    }
+                }
+            };
+        if let Err(error) =
+            self.record_opening_success(seat, &task_id, deadline, &rights, authority_revision)
+        {
+            return self.record_open_failure(seat, doc, now, deadline, error);
+        }
+        self.mark_opening_finished(doc, seat, &task_id)?;
+        Ok(ResidentKeeperDecision::Opened {
+            seat: seat.seat.clone(),
+            task_id,
+            rights,
+        })
+    }
+
+    /// Rights already written with `via: default_rights`, when the opening's
+    /// grant landed and its audit did not.
+    fn landed_default_rights(
+        &self,
+        task_id: &str,
+    ) -> Result<Option<(Vec<ResidentRight>, u64)>, OrbitError> {
+        let history = task::get_task_history(self.0, task_id)?;
+        let authority = ResidentAuthority::from_history(&history).map_err(|error| {
+            OrbitError::Execution(format!(
+                "the mandate's authority record is unreadable, so it cannot change: {error}"
+            ))
+        })?;
+        if authority
+            .granted
+            .iter()
+            .any(|entry| entry.via == RESIDENT_VIA_DEFAULT_RIGHTS)
+        {
+            Ok(Some((authority.rights, authority.revision)))
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// Whether this task already has a successful `resident.keeper.open` audit.
+    fn keeper_open_succeeded(&self, task_id: &str) -> Result<bool, OrbitError> {
+        let snapshot = self.0.stores().host_store().read()?;
+        let rows = snapshot.audit_event().list(&AuditEventFilter {
+            tool_name: Some(RESIDENT_KEEPER_OPEN_AUDIT.to_string()),
+            target_id: Some(task_id.to_string()),
+            status: Some(AuditEventStatus::Success),
+            limit: 1,
+            ..Default::default()
+        })?;
+        Ok(!rows.is_empty())
+    }
+
+    fn record_opening_success(
+        &self,
+        seat: &ConfiguredSeat,
+        task_id: &str,
+        deadline: DateTime<Utc>,
+        rights: &[ResidentRight],
+        authority_revision: u64,
+    ) -> Result<(), OrbitError> {
+        let right_names: Vec<&str> = rights.iter().map(|right| right.as_str()).collect();
+        self.record_keeper_open_audit(
+            Some(task_id),
+            AuditEventStatus::Success,
+            json!({
+                "seat": seat.seat,
+                "mandate": task_id,
+                "crew": seat.crew,
+                "deadline": deadline,
+                "rights": right_names,
+                "authority_revision": authority_revision,
+            }),
+            None,
+        )
+        .map_err(|error| {
+            OrbitError::Execution(format!("opening audit for {task_id} failed: {error}"))
+        })
+    }
+
+    fn mark_opening_finished(
+        &self,
+        doc: &mut SeatStateDocument,
+        seat: &ConfiguredSeat,
+        task_id: &str,
+    ) -> Result<(), OrbitError> {
+        {
+            let record = doc.seats.entry(seat.seat.clone()).or_default();
+            record.opened_task_id = Some(task_id.to_string());
+            record.last_fill_error = None;
+        }
+        self.save_state_doc(doc)
+    }
+
+    fn record_open_failure(
+        &self,
+        seat: &ConfiguredSeat,
+        doc: &mut SeatStateDocument,
+        now: DateTime<Utc>,
+        deadline: DateTime<Utc>,
+        error: OrbitError,
+    ) -> Result<ResidentKeeperDecision, OrbitError> {
+        let message = error.to_string();
+        let changed = {
+            let record = doc.seats.entry(seat.seat.clone()).or_default();
+            let changed = record
+                .last_fill_error
+                .as_ref()
+                .is_none_or(|previous| previous.reason != message);
+            let since = record
+                .last_fill_error
+                .as_ref()
+                .map_or(now, |previous| previous.since);
+            record.last_fill_error = Some(SeatFillError {
+                since,
+                last_attempt_at: now,
+                reason: message.clone(),
+                crew: seat.crew.clone(),
+            });
+            changed
+        };
+        self.save_state_doc(doc)?;
+        if changed
+            && let Err(error) = self.record_keeper_open_audit(
+                None,
+                AuditEventStatus::Failure,
+                json!({
+                    "seat": seat.seat,
+                    "crew": seat.crew,
+                    "deadline": deadline,
+                }),
+                Some(message.clone()),
+            )
+        {
+            tracing::warn!(%error, "failed to record resident.keeper.open failure audit event");
+        }
+        Ok(ResidentKeeperDecision::Failed {
+            seat: seat.seat.clone(),
+            error: message,
+        })
     }
 
     /// Perform the three writes of a shift opening: tagged assignment,
@@ -289,6 +462,10 @@ impl ResidentSeats<'_> {
                 ))
             })?;
         let _ = crate::app::resident::assignment::finish_resident_mandate_attachment(rt, &task.id);
+        #[cfg(feature = "test-support")]
+        if let Some(error) = take_injected_keeper_grant_failure() {
+            return Err(error);
+        }
         let grant = DefaultRightsGrant(rt).grant(&task.id)?;
         Ok((task.id, grant.authority.rights, grant.authority.revision))
     }
@@ -299,9 +476,9 @@ impl ResidentSeats<'_> {
         status: AuditEventStatus,
         arguments: Value,
         error_message: Option<String>,
-    ) {
+    ) -> Result<(), OrbitError> {
         let workspace_id = self.0.workspace_id().ok();
-        let result = record_system_audit_event(
+        record_system_audit_event(
             self.0,
             SystemAuditEvent {
                 execution_id_prefix: "audit-resident-keeper",
@@ -318,13 +495,42 @@ impl ResidentSeats<'_> {
                 task_id,
                 attribution: AuditRunAttribution::Run(None),
             },
-        );
-        if let Err(error) = result {
-            tracing::warn!(
-                task = ?task_id,
-                %error,
-                "failed to record resident.keeper.open audit event"
-            );
+        )
+    }
+}
+
+#[cfg(feature = "test-support")]
+thread_local! {
+    static FAIL_NEXT_KEEPER_RIGHTS_GRANT: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}
+
+/// Run `operation` with the next keeper rights grant failing once, after the
+/// mandate is attached and before the default-rights grant.
+///
+/// The failure is cleared when `operation` returns, including on panic, so a
+/// tick that never reaches the grant cannot arm a later test on this thread.
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub fn with_next_keeper_rights_grant_failure<T>(operation: impl FnOnce() -> T) -> T {
+    FAIL_NEXT_KEEPER_RIGHTS_GRANT.with(|flag| flag.set(true));
+    struct Clear;
+    impl Drop for Clear {
+        fn drop(&mut self) {
+            FAIL_NEXT_KEEPER_RIGHTS_GRANT.with(|flag| flag.set(false));
         }
     }
+    let _clear = Clear;
+    operation()
+}
+
+#[cfg(feature = "test-support")]
+fn take_injected_keeper_grant_failure() -> Option<OrbitError> {
+    FAIL_NEXT_KEEPER_RIGHTS_GRANT.with(|flag| {
+        flag.replace(false).then(|| {
+            OrbitError::Execution(
+                "injected failure after mandate attachment, before the rights grant".into(),
+            )
+        })
+    })
 }

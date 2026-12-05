@@ -65,6 +65,8 @@ mod routine_status_port;
 
 mod seat;
 
+mod shift_handoff;
+
 mod step;
 
 mod task_port;
@@ -138,6 +140,9 @@ pub use orbit_runtime::authorization::route_resident_workspace_write_to_broker;
 
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
+pub use assignment::with_resident_activation_signal_for_test;
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
 pub use comment::append_resident_checkpoint;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
@@ -145,6 +150,9 @@ pub use control::{
     ResidentChannelCaller, ResidentControlAction, ResidentControlParams, control_resident,
     expire_resident_mandates_past_deadline,
 };
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use create::create_resident_mandate_for_test;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use cycle::{set_resident_live_cycle, with_resident_cycle_admission_checkpoint};
@@ -168,6 +176,8 @@ pub use read::{list_resident_mandate_cards, show_resident_mandate};
 pub use seat::{
     ResidentKeeperDecision as ResidentShiftKeeperDecision,
     run_resident_shift_keeper_tick_in_tz_for_test, validate_resident_seats_owned_for_test,
+    with_next_keeper_rights_grant_failure, with_next_seat_mandate_control_failure,
+    with_seat_admission_for_test,
 };
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
@@ -227,6 +237,9 @@ pub struct Cards {
     /// Where the workspace's resident cycle routine is defined, when the
     /// workspace has an identity.
     pub cycle_routine: Option<CycleRoutineScope>,
+    /// This workspace's configured seat, when one is configured. The same
+    /// `SeatStatus` object `orbit resident list` reports.
+    pub seats: Vec<Value>,
 }
 
 /// The workspace whose routine definitions hold its resident cycle routine.

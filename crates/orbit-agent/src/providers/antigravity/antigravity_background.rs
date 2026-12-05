@@ -10,15 +10,20 @@ use super::antigravity_output::antigravity_terminal_response;
 
 /// Only the newest lines can say what a task was doing when the turn ended.
 const TAIL_LINES: usize = 200;
+
 /// Longest slice of one line read for a status report.
 const LINE_CHAR_LIMIT: usize = 16 * 1024;
+
 /// Longest task id copied into a diagnostic; ids come from agent output.
 const TASK_ID_LIMIT_CHARS: usize = 64;
+
 /// Most running tasks a diagnostic names.
 const NAMED_TASK_LIMIT: usize = 5;
 
 const TASK_PREFIX: &str = "task-";
+
 const RUNNING_WORDS: &[&str] = &["running", "in_progress", "in progress", "active"];
+
 const FINISHED_WORDS: &[&str] = &[
     "completed",
     "complete",

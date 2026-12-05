@@ -22,7 +22,9 @@ use crate::app::task;
 use crate::app::task::decision_request_json;
 
 /// Judge mandate bytes the way every mandate read does: the
-/// `resident.mandate/v1` field rules and a configured crew. The error is
+/// `resident.mandate/v1` field rules, a configured crew, and for a seated
+/// mandate, that `rt` is the seat's own workspace (the seat's name is its
+/// workspace, so its one-live-mandate rule is judged there). The error is
 /// the message `orbit resident show` reports as `mandate_error`, so a
 /// form that checks a draft here refuses it with the server's words.
 pub fn check_resident_mandate(rt: &OrbitRuntime, bytes: &[u8]) -> Result<ResidentMandate, String> {
@@ -37,6 +39,9 @@ pub fn check_resident_mandate(rt: &OrbitRuntime, bytes: &[u8]) -> Result<Residen
             "mandate crew `{}` is not a configured crew",
             mandate.crew
         ));
+    }
+    if let Some(seat) = mandate.seat.as_deref() {
+        super::seat::ResidentSeats(rt).ensure_seat_is_this_workspace(seat)?;
     }
     Ok(mandate)
 }
@@ -183,6 +188,7 @@ fn resident_status_line_json(rt: &OrbitRuntime, task_id: &str) -> Value {
 /// cycle, latest parsed checkpoint and the mandate's state. Accepts either
 /// a mandate task id or a configured seat name.
 pub fn show_resident_mandate(rt: &OrbitRuntime, task_id: &str) -> Result<Value, OrbitError> {
+    super::seat::ResidentSeats(rt).finish_pending_seat_control()?;
     let target = task_id.trim();
     let now = chrono::Utc::now();
     let row = match task::get_task_row(rt, target) {
@@ -253,6 +259,7 @@ pub fn list_resident_mandate_cards(
     rt: &OrbitRuntime,
     include_ended: bool,
 ) -> Result<Vec<Value>, OrbitError> {
+    super::seat::ResidentSeats(rt).finish_pending_seat_control()?;
     let now = chrono::Utc::now();
     let cycle_routine_disabled = ResidentRoutineStatus(rt).disabled_resident_cycle_for_cards();
     let mut tasks: Vec<Task> = Vec::new();
@@ -434,7 +441,7 @@ fn card_cycle_authority(rt: &OrbitRuntime, task_id: &str, shown: &Value) -> Valu
 /// index by tag. On a large workspace the full metadata listing was
 /// most of a resident list read (ORB-26324), and only the mandates are
 /// needed. Callers still keep only the exact tag.
-fn list_resident_task_metadata(rt: &OrbitRuntime) -> Result<Vec<Task>, OrbitError> {
+pub(super) fn list_resident_task_metadata(rt: &OrbitRuntime) -> Result<Vec<Task>, OrbitError> {
     task::list_task_metadata_with_any_tag(rt, &BTreeSet::from([RESIDENT_TAG.to_string()]))
 }
 
@@ -442,6 +449,7 @@ fn list_resident_task_metadata(rt: &OrbitRuntime) -> Result<Vec<Task>, OrbitErro
 /// `resident/mandate.json` artifact, ended ones only with `include_ended`,
 /// plus this workspace's configured seat status when present.
 pub fn list_resident_mandates(rt: &OrbitRuntime, include_ended: bool) -> Result<Value, OrbitError> {
+    super::seat::ResidentSeats(rt).finish_pending_seat_control()?;
     let now = chrono::Utc::now();
     let cycle_routine_disabled = resident_cycle_routine_disabled(rt);
     let mut rows = Vec::new();

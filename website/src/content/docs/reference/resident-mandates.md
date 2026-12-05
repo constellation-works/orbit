@@ -6,8 +6,10 @@ description: "Start a resident under a mandate, grant and narrow its authority, 
 A resident is an orchestrator agent that Orbit wakes in bounded cycles to work
 toward a goal. Its mandate is an assignment task tagged `resident` with a
 `resident/mandate.json` artifact. Its authority, the rights and workspaces it
-may use, is a separate record that starts empty: a human widens it, and anyone
-who can write the assignment task can narrow it.
+may use, is a separate record. For a manually created mandate it starts empty:
+a human widens it, and anyone who can write the assignment task can narrow it.
+Keeper-opened shifts can instead inherit the configured
+[`resident.default_rights`](/reference/config/#settable-keys).
 
 ## Start a resident
 
@@ -67,7 +69,7 @@ The crew must be a name from your `[crews]` table in
 | `cadence.heartbeat_minutes` | Yes | An integer of at least 5 and at least `floor_minutes`: the most minutes between heartbeat checks. |
 | `cadence.floor_minutes` | No | An integer of at least 5: the fewest minutes between two cycles. Defaults to `heartbeat_minutes`. Set it lower only when the mandate must react to a change faster than its heartbeat. |
 | `cadence.sweep_minutes` | No | An integer of at least `floor_minutes`. When no model cycle has started for this long, the mandate is due with reason `sweep` and a model cycle starts even if nothing changed. It is independent of the heartbeat and of changes, and waits for the floor and for no live cycle like any other wake. A heartbeat due in the same check also starts a model cycle. An unchanged heartbeat check starts no model and does not reset this clock. Unset means no sweep. |
-| `deadline` | No | An RFC 3339 instant. When it passes, the mandate ends with reason `deadline` and the assignment moves to review, whether or not the cycle routine runs. |
+| `deadline` | No | An RFC 3339 instant. When it passes, the mandate ends with reason `deadline`, whether or not the cycle routine runs. The assignment moves to review, except a routine shift of a standing seat (`resident.seats`): that assignment is archived, and its notes, open requests and planned wake carry into the next shift. Review is still required when a blocking request is open, the last checkpoint is `incomplete`, or an operator stops the mandate. |
 | `watch` | No | `tasks` (task IDs) and `tags` whose changes wake the resident: any change to these tasks counts. Both default to empty. |
 | `continuity` | No | `prefer` (default) resumes the provider conversation when the adapter can. `off` starts every cycle fresh. |
 | `probe` | No | Boolean, default `false`: whether the mandate runs interactively as a probe. |
@@ -150,6 +152,7 @@ flag.
 | `refresh` | Merge the base branch tip into a held or review delivery pull request head (conflict-free) and re-run its required checks. |
 | `recover` | Start a recovery leaf for a blocked task’s preserved delivery, or for a review task whose failed or held delivery run left a published pull request that conflicts with its base. It also resumes a quota-held review task’s original run, reads the workspace's drain claims and recovers an abandoned claim. |
 | `promote_held` | Move eligible `no-auto-approve` proposals to `backlog` after a current pilot with no holds or warnings. |
+| `answer_triage` | Choose the recommended answer to an eligible final-recovery block-triage request with only routine or reversible options. |
 
 The effective authority is what the resident can act on now: the granted
 rights, in the granted workspaces that the mandate also lists. It is empty for
@@ -230,7 +233,8 @@ decision allows source recovery only when it is a block-triage request raised
 by final recovery, has at least one answer, requires no human action, and both
 the request and every answer have routine or reversible risk. No answer may
 have an archive, reject or land action, even if its risk is reversible.
-Decision answers stay with the operator.
+With `answer_triage`, a cycle may choose the recommended answer to such a
+request; other decision answers stay with the operator.
 
 `recover` also frees a task whose drain claim was abandoned. The cycle reads
 `orbit.drain.claims` for the mandate's own workspace, then calls

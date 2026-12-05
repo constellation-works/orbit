@@ -2,6 +2,7 @@
 //! per-seat state (`paused`, `resumed`, fill failures), one-live-mandate
 //! enforcement, and seat control/status projections.
 
+mod decision;
 mod keeper;
 
 use chrono::{DateTime, Local, LocalResult, NaiveDate, NaiveTime, TimeDelta, TimeZone, Utc};
@@ -15,7 +16,8 @@ use orbit_registry::workspace_registry::{
     find_checkout_by_id, find_workspace, find_workspace_by_id, load_registry_from_read_only,
     registry_path_for,
 };
-use orbit_types::workflow::{RESIDENT_TAG, ResidentMandate};
+use orbit_types::task::TaskStatus;
+use orbit_types::workflow::{RESIDENT_MANDATE_ARTIFACT, RESIDENT_TAG, ResidentMandate};
 use orbit_types::workspace::WorkspaceCheckoutRole;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -23,10 +25,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use super::control::{
-    ResidentChannelCaller, ResidentControlAction, ResidentControlEntry, ResidentControlParams,
-    control_resident,
-};
+use super::control::{ResidentChannelCaller, ResidentControlAction, ResidentControlEntry};
 use super::mandate::ResidentMandateState;
 use super::read::check_resident_mandate;
 use crate::OrbitRuntime;
@@ -34,6 +33,9 @@ use crate::app::task;
 use crate::runtime::workspace::catalog::WorkspaceScope;
 
 pub use keeper::ResidentKeeperDecision;
+
+#[cfg(feature = "test-support")]
+pub use keeper::with_next_keeper_rights_grant_failure;
 
 /// Configuration key naming standing resident seats.
 pub(crate) const RESIDENT_SEATS_KEY: &str = "resident.seats";
@@ -43,6 +45,30 @@ const SEAT_STATE_SCHEMA: &str = "resident.seats/v1";
 
 /// Per-workspace durable seat control and fill-error state.
 const SEAT_STATE_FILE: &str = "resident-seats.json";
+
+thread_local! {
+    /// Seat state files this thread holds the admission lock on.
+    static HELD_SEAT_STATE: std::cell::RefCell<Vec<PathBuf>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Records a held seat state lock for this thread until dropped.
+struct HeldSeatLock;
+
+impl HeldSeatLock {
+    fn enter(path: PathBuf) -> Self {
+        HELD_SEAT_STATE.with(|held| held.borrow_mut().push(path));
+        Self
+    }
+}
+
+impl Drop for HeldSeatLock {
+    fn drop(&mut self) {
+        HELD_SEAT_STATE.with(|held| {
+            held.borrow_mut().pop();
+        });
+    }
+}
 
 /// One configured seat in workspace-name order with its staggered start time.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -105,6 +131,14 @@ pub(crate) struct SeatControlRecord {
     pub(crate) resumed_after_mandate_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) last_fill_error: Option<SeatFillError>,
+    /// Keeper opening whose grant and opening audit finished. A live keeper
+    /// mandate with another id still needs recovery.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) opened_task_id: Option<String>,
+    /// Seat-control decision already published into this record. A decision
+    /// file with the same id is complete and is only removed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) control_decision_id: Option<String>,
 }
 
 /// Recorded keeper failure when trying to open a shift for a seat.
@@ -124,6 +158,9 @@ pub(super) struct SeatMandateEntry {
     pub(super) state: ResidentMandateState,
     pub(super) mandate: ResidentMandate,
     pub(super) human_stop: Option<(ResidentControlEntry, DateTime<Utc>)>,
+    pub(super) handoff_pending: bool,
+    /// The shift keeper wrote this mandate's artifact.
+    pub(super) keeper_opened: bool,
 }
 
 /// Scanned mandates for one seat in the workspace task store.
@@ -293,6 +330,13 @@ impl ResidentSeats<'_> {
         exclude_task_id: Option<&str>,
     ) -> Result<(), OrbitError> {
         let seat = seat.trim();
+        if !self.admission_held() {
+            // The scan reads other tasks' bundles; under a bundle lock that
+            // would invert the admission order, so refuse rather than wait.
+            return Err(OrbitError::Execution(format!(
+                "seat `{seat}` admission was not held for this write; retry it"
+            )));
+        }
         let scan = self.scan_seat_mandates(seat, exclude_task_id)?;
         if let Some(live) = scan.live {
             return Err(OrbitError::PolicyDenied(format!(
@@ -300,7 +344,27 @@ impl ResidentSeats<'_> {
                 live.task_id
             )));
         }
+        if let Some(previous) = scan.latest.filter(|entry| entry.handoff_pending) {
+            return Err(OrbitError::PolicyDenied(format!(
+                "seat `{seat}` is waiting for shift {} to hand off",
+                previous.task_id
+            )));
+        }
         Ok(())
+    }
+
+    /// Refuse a seated mandate outside the seat's own workspace. The seat's
+    /// name is its workspace, and only that workspace's admission boundary
+    /// and task store can judge its one live mandate.
+    pub(crate) fn ensure_seat_is_this_workspace(&self, seat: &str) -> Result<(), String> {
+        let seat = seat.trim();
+        if self.matches_current_workspace(seat).unwrap_or(false) {
+            return Ok(());
+        }
+        Err(format!(
+            "mandate `seat` `{seat}` belongs to workspace `{seat}`; open it there, not in `{}`",
+            self.0.workspace_label()
+        ))
     }
 
     /// Check mandate artifact bytes before attaching to `task_id` on a `resident`-tagged task.
@@ -309,12 +373,14 @@ impl ResidentSeats<'_> {
         task_id: &str,
         content: &[u8],
     ) -> Result<(), OrbitError> {
-        let Ok(mandate) = check_resident_mandate(self.0, content) else {
+        let Ok(mandate) = ResidentMandate::parse(content) else {
             return Ok(());
         };
         let Some(seat) = mandate.seat.as_deref() else {
             return Ok(());
         };
+        self.ensure_seat_is_this_workspace(seat)
+            .map_err(OrbitError::PolicyDenied)?;
         self.ensure_seat_available(seat, Some(task_id))
     }
 
@@ -323,13 +389,12 @@ impl ResidentSeats<'_> {
         &self,
         task_id: &str,
     ) -> Result<(), OrbitError> {
-        let Ok(Ok(mandate)) = super::resident_mandate_from_artifact(self.0, task_id) else {
+        let Ok(Some(artifact)) =
+            task::get_task_artifact(self.0, task_id, RESIDENT_MANDATE_ARTIFACT)
+        else {
             return Ok(());
         };
-        let Some(seat) = mandate.seat.as_deref() else {
-            return Ok(());
-        };
-        self.ensure_seat_available(seat, Some(task_id))
+        self.ensure_seat_mandate_bytes_allowed(task_id, &artifact.content)
     }
 
     /// Status of this workspace's configured seat (if any) at `now` in local time.
@@ -346,7 +411,22 @@ impl ResidentSeats<'_> {
     }
 
     /// Status of `seat` at `now` in timezone `tz`.
+    ///
+    /// A committed seat-control decision is finished under the seat lock
+    /// before the paused flag and the mandate state are read, so a failed
+    /// seat publication is not reported as a split pair.
     pub(crate) fn seat_status_at<Tz: TimeZone>(
+        &self,
+        seat: &ConfiguredSeat,
+        keeper_enabled: bool,
+        tz: &Tz,
+        now: DateTime<Utc>,
+    ) -> Result<SeatStatus, OrbitError> {
+        self.finish_pending_seat_control()?;
+        self.seat_status_after_recovery(seat, keeper_enabled, tz, now)
+    }
+
+    pub(super) fn seat_status_after_recovery<Tz: TimeZone>(
         &self,
         seat: &ConfiguredSeat,
         keeper_enabled: bool,
@@ -357,7 +437,33 @@ impl ResidentSeats<'_> {
         let record = self.read_record(&seat.seat)?;
         let (today_start, tomorrow_start) = seat.shift_window(tz, now);
 
-        if let Some(live) = scan.live {
+        if let Some(live) = scan.live.as_ref() {
+            if keeper_opening_unfinished(live, &record) && !record.paused {
+                let failure_reason = match &record.last_fill_error {
+                    Some(error) => keeper_fill_failure_reason(&seat.seat, &error.reason),
+                    None => attached_opening_pending_reason(&seat.seat),
+                };
+                let reason = if keeper_enabled {
+                    format!("{failure_reason}; retry pending next keeper tick")
+                } else {
+                    failure_reason
+                };
+                return Ok(SeatStatus {
+                    seat: seat.seat.clone(),
+                    crew: seat.crew.clone(),
+                    shift_start: seat.start_label(),
+                    keeper_enabled,
+                    status: SeatStatusKind::FillFailed,
+                    paused: false,
+                    reason: Some(reason.clone()),
+                    task_id: Some(live.task_id.clone()),
+                    mandate_state: Some(live.state),
+                    last_mandate_id: scan.latest.as_ref().map(|entry| entry.task_id.clone()),
+                    next_start: None,
+                    stalled: true,
+                    stalled_reason: Some(reason),
+                });
+            }
             return Ok(SeatStatus {
                 seat: seat.seat.clone(),
                 crew: seat.crew.clone(),
@@ -371,9 +477,9 @@ impl ResidentSeats<'_> {
                         record.paused_reason.as_deref(),
                     )
                 }),
-                task_id: Some(live.task_id),
+                task_id: Some(live.task_id.clone()),
                 mandate_state: Some(live.state),
-                last_mandate_id: scan.latest.map(|entry| entry.task_id),
+                last_mandate_id: scan.latest.as_ref().map(|entry| entry.task_id.clone()),
                 next_start: live.mandate.deadline,
                 stalled: false,
                 stalled_reason: None,
@@ -424,10 +530,20 @@ impl ResidentSeats<'_> {
         }
 
         if keeper_enabled && let Some(fill_error) = &record.last_fill_error {
-            let reason = format!(
-                "keeper could not fill seat `{}`: {}",
-                seat.seat, fill_error.reason
+            let failure_reason = keeper_fill_failure_reason(&seat.seat, &fill_error.reason);
+            let next_start = next_between_shifts_start(
+                &scan.latest,
+                &record,
+                today_start,
+                tomorrow_start,
+                now,
+                keeper_enabled,
             );
+            let reason = if next_start.is_none() {
+                format!("{failure_reason}; retry pending next keeper tick")
+            } else {
+                failure_reason
+            };
             return Ok(SeatStatus {
                 seat: seat.seat.clone(),
                 crew: seat.crew.clone(),
@@ -439,18 +555,20 @@ impl ResidentSeats<'_> {
                 task_id: None,
                 mandate_state: None,
                 last_mandate_id,
-                next_start: Some(if now < today_start {
-                    today_start
-                } else {
-                    tomorrow_start
-                }),
+                next_start,
                 stalled: true,
                 stalled_reason: Some(reason),
             });
         }
 
-        let next_start =
-            next_between_shifts_start(&scan.latest, &record, today_start, tomorrow_start, now);
+        let next_start = next_between_shifts_start(
+            &scan.latest,
+            &record,
+            today_start,
+            tomorrow_start,
+            now,
+            keeper_enabled,
+        );
         let reason = if !keeper_enabled {
             "between shifts (resident.keeper.enabled is off)".to_string()
         } else if let Some(next) = next_start {
@@ -479,7 +597,7 @@ impl ResidentSeats<'_> {
     }
 
     /// `resident_stalled` attention reading for this workspace's seat when the
-    /// keeper could not fill it.
+    /// keeper could not fill it, including an opening awaiting its grant or audit.
     pub(crate) fn unfilled_seat_stall(
         &self,
         now: DateTime<Utc>,
@@ -495,12 +613,32 @@ impl ResidentSeats<'_> {
             return Ok(None);
         };
         let scan = self.scan_seat_mandates(&seat.seat, None)?;
-        if scan.live.is_some() {
-            return Ok(None);
-        }
         let record = self.read_record(&seat.seat)?;
         if record.paused || active_human_stop(&scan.latest, &record).is_some() {
             return Ok(None);
+        }
+        if let Some(live) = scan.live.as_ref() {
+            if !keeper_opening_unfinished(live, &record) {
+                return Ok(None);
+            }
+            if let Some(fill_error) = &record.last_fill_error {
+                return Ok(Some(SeatUnfilledStall {
+                    seat: seat.seat,
+                    crew: seat.crew,
+                    reason: fill_error.reason.clone(),
+                    since: fill_error.since,
+                    last_attempt_at: fill_error.last_attempt_at,
+                }));
+            }
+            let _ = now;
+            let reason = attached_opening_pending_reason(&seat.seat);
+            return Ok(Some(SeatUnfilledStall {
+                seat: seat.seat,
+                crew: seat.crew,
+                reason,
+                since: live.created_at,
+                last_attempt_at: live.created_at,
+            }));
         }
         let Some(fill_error) = record.last_fill_error else {
             return Ok(None);
@@ -557,50 +695,60 @@ impl ResidentSeats<'_> {
             .actor()
             .resolve_write_label(caller.agent.as_deref(), caller.model.as_deref())?;
         let now = Utc::now();
-        let (live_to_pause, live_id) = self.lock_seat_state(|| {
+        // The seat lock covers the decision, the mandate history and the seat
+        // record. A live mandate moves only from a decision committed before
+        // either effect; a failed seat publication leaves that decision for
+        // the next read or the same pause to finish once.
+        self.lock_seat_state(|| {
+            if let Some(done) = self.finish_pending_while_locked()?
+                && done.action == ResidentControlAction::Pause
+                && done.seat == seat.seat
+            {
+                return Ok(done.response_value());
+            }
             let mut doc = self.load_state_doc()?;
             let scan = self.scan_seat_mandates(&seat.seat, None)?;
-            let record = doc.seats.entry(seat.seat.clone()).or_default();
             let live_active = scan
                 .live
                 .as_ref()
                 .filter(|entry| entry.state == ResidentMandateState::Active)
                 .map(|entry| entry.task_id.clone());
-            if record.paused && live_active.is_none() {
+            let already_paused = doc
+                .seats
+                .get(&seat.seat)
+                .is_some_and(|record| record.paused);
+            if already_paused && live_active.is_none() {
                 return Err(OrbitError::PolicyDenied(format!(
                     "resident_control_refused: `pause` does not apply to an already paused seat ({})",
                     seat.seat
                 )));
             }
+            if let Some(task_id) = live_active {
+                return self.commit_live_seat_control(
+                    seat,
+                    &task_id,
+                    ResidentControlAction::Pause,
+                    reason,
+                    &writer,
+                    now,
+                );
+            }
+            let record = doc.seats.entry(seat.seat.clone()).or_default();
             record.paused = true;
             record.paused_at = Some(now);
             record.paused_by = Some(writer.clone());
             record.paused_reason = Some(reason.to_string());
             record.last_fill_error = None;
             self.save_state_doc(&doc)?;
-            Ok((live_active, scan.live.map(|entry| entry.task_id)))
-        })?;
-        if let Some(task_id) = &live_to_pause {
-            control_resident(
-                self.0,
-                caller,
-                ResidentControlParams {
-                    task_id: task_id.clone(),
-                    action: ResidentControlAction::Pause,
-                    reason: reason.to_string(),
-                    status_request: false,
-                    by_session: None,
-                },
-            )?;
-        }
-        Ok(json!({
-            "seat": seat.seat,
-            "task_id": live_id,
-            "action": ResidentControlAction::Pause,
-            "state": "paused",
-            "effective_at": now,
-            "by": writer,
-        }))
+            Ok(json!({
+                "seat": seat.seat,
+                "task_id": scan.live.map(|entry| entry.task_id),
+                "action": ResidentControlAction::Pause,
+                "state": "paused",
+                "effective_at": now,
+                "by": writer,
+            }))
+        })
     }
 
     /// Resume a paused or stopped seat (lifts the pause or human-stop block,
@@ -617,23 +765,42 @@ impl ResidentSeats<'_> {
             .actor()
             .resolve_write_label(caller.agent.as_deref(), caller.model.as_deref())?;
         let now = Utc::now();
-        let (live_to_resume, live_id) = self.lock_seat_state(|| {
+        // Same decision as `pause_seat` when a paused live mandate moves.
+        // Resuming a stopped seat with no live mandate is one seat-record write.
+        self.lock_seat_state(|| {
+            if let Some(done) = self.finish_pending_while_locked()?
+                && done.action == ResidentControlAction::Resume
+                && done.seat == seat.seat
+            {
+                return Ok(done.response_value());
+            }
             let mut doc = self.load_state_doc()?;
             let scan = self.scan_seat_mandates(&seat.seat, None)?;
-            let record = doc.seats.entry(seat.seat.clone()).or_default();
             let live_paused = scan
                 .live
                 .as_ref()
                 .filter(|entry| entry.state == ResidentMandateState::Paused)
                 .map(|entry| entry.task_id.clone());
-            let stopped_mandate = active_human_stop(&scan.latest, record)
+            let current = doc.seats.get(&seat.seat).cloned().unwrap_or_default();
+            let stopped_mandate = active_human_stop(&scan.latest, &current)
                 .map(|(entry, _, _)| entry.task_id.clone());
-            if !record.paused && stopped_mandate.is_none() && live_paused.is_none() {
+            if !current.paused && stopped_mandate.is_none() && live_paused.is_none() {
                 return Err(OrbitError::PolicyDenied(format!(
                     "resident_control_refused: `resume` applies only to a paused or stopped seat ({})",
                     seat.seat
                 )));
             }
+            if let Some(task_id) = live_paused {
+                return self.commit_live_seat_control(
+                    seat,
+                    &task_id,
+                    ResidentControlAction::Resume,
+                    reason,
+                    &writer,
+                    now,
+                );
+            }
+            let record = doc.seats.entry(seat.seat.clone()).or_default();
             record.paused = false;
             record.resumed_at = Some(now);
             record.resumed_by = Some(writer.clone());
@@ -642,29 +809,46 @@ impl ResidentSeats<'_> {
                 record.resumed_after_mandate_id = Some(mandate_id);
             }
             self.save_state_doc(&doc)?;
-            Ok((live_paused, scan.live.map(|entry| entry.task_id)))
-        })?;
-        if let Some(task_id) = &live_to_resume {
-            control_resident(
-                self.0,
-                caller,
-                ResidentControlParams {
-                    task_id: task_id.clone(),
-                    action: ResidentControlAction::Resume,
-                    reason: reason.to_string(),
-                    status_request: false,
-                    by_session: None,
-                },
-            )?;
+            Ok(json!({
+                "seat": seat.seat,
+                "task_id": scan.live.map(|entry| entry.task_id),
+                "action": ResidentControlAction::Resume,
+                "state": "active",
+                "effective_at": now,
+                "by": writer,
+            }))
+        })
+    }
+
+    /// Commit a decision, then replay the live mandate and publish the seat
+    /// record. The caller holds the seat lock. A failure before the decision
+    /// is committed leaves both stores unchanged.
+    pub(super) fn commit_live_seat_control(
+        &self,
+        seat: &ConfiguredSeat,
+        task_id: &str,
+        action: ResidentControlAction,
+        reason: &str,
+        writer: &str,
+        at: DateTime<Utc>,
+    ) -> Result<Value, OrbitError> {
+        #[cfg(feature = "test-support")]
+        if let Some(error) = take_injected_mandate_control_failure() {
+            return Err(error);
         }
-        Ok(json!({
-            "seat": seat.seat,
-            "task_id": live_id,
-            "action": ResidentControlAction::Resume,
-            "state": "active",
-            "effective_at": now,
-            "by": writer,
-        }))
+        let decision = decision::SeatControlDecision::new(
+            &seat.seat,
+            action,
+            task_id,
+            reason,
+            writer,
+            self.0.actor().kind == crate::runtime::context::ActorKind::Human
+                && !orbit_types::identity::is_automation_actor(writer),
+            at,
+        )?;
+        self.commit_decision(&decision)?;
+        self.apply_decision(&decision)?;
+        Ok(decision.response_value())
     }
 
     /// Clear any recorded fill failure for `seat` (best effort, e.g. on human stop).
@@ -702,13 +886,19 @@ impl ResidentSeats<'_> {
             if exclude_task_id.is_some_and(|exclude| exclude == metadata.id) {
                 continue;
             }
-            let Ok(Ok(mandate)) = super::resident_mandate_from_artifact(self.0, &metadata.id)
+            let Ok(Some(artifact)) =
+                task::get_task_artifact(self.0, &metadata.id, RESIDENT_MANDATE_ARTIFACT)
             else {
+                continue;
+            };
+            let Ok(mandate) = check_resident_mandate(self.0, &artifact.content) else {
                 continue;
             };
             if mandate.seat.as_deref().map(str::trim) != Some(seat.trim()) {
                 continue;
             }
+            let keeper_opened =
+                artifact.created_by.as_deref() == Some(keeper::RESIDENT_SHIFT_KEEPER);
             let history = task::get_task_history(self.0, &metadata.id)?;
             let view = super::read::resident_view(self.0, metadata, &history)?;
             let state = view.state().0;
@@ -724,6 +914,10 @@ impl ResidentSeats<'_> {
                 state,
                 mandate,
                 human_stop,
+                handoff_pending: state == ResidentMandateState::Ended
+                    && !super::resident_mandate_ended(view.task.status)
+                    && view.task.status != TaskStatus::Review,
+                keeper_opened,
             };
             if entry.state.is_live()
                 && live.as_ref().is_none_or(|current| {
@@ -745,6 +939,19 @@ impl ResidentSeats<'_> {
         self.0.shared_root().join("state").join(SEAT_STATE_FILE)
     }
 
+    /// Run `op` as the one admission boundary for live mandates of this
+    /// workspace's seats. Every path that can publish or reactivate a live
+    /// mandate takes it before any task bundle lock, so the check that no
+    /// other mandate is live and the publication that follows cannot
+    /// interleave, and the cross-bundle scan never waits on a bundle lock
+    /// held by a writer that waits on this one. Re-entrant per thread.
+    pub(crate) fn hold_seat_admission<T>(
+        &self,
+        op: impl FnOnce() -> Result<T, OrbitError>,
+    ) -> Result<T, OrbitError> {
+        self.lock_seat_state(op)
+    }
+
     pub(super) fn lock_seat_state<T>(
         &self,
         op: impl FnOnce() -> Result<T, OrbitError>,
@@ -758,7 +965,14 @@ impl ResidentSeats<'_> {
                 ))
             })?;
         }
+        let _held = HeldSeatLock::enter(path.clone());
         with_exclusive_file_lock(&path, "resident seats", op)
+    }
+
+    /// Whether this thread holds the admission boundary for this workspace.
+    pub(crate) fn admission_held(&self) -> bool {
+        let path = self.state_path();
+        HELD_SEAT_STATE.with(|held| held.borrow().contains(&path))
     }
 
     pub(super) fn read_record(&self, seat: &str) -> Result<SeatControlRecord, OrbitError> {
@@ -806,6 +1020,19 @@ impl ResidentSeats<'_> {
         }
         Ok(aliases)
     }
+}
+
+/// A live keeper mandate whose opening has not finished.
+fn keeper_opening_unfinished(live: &SeatMandateEntry, record: &SeatControlRecord) -> bool {
+    live.keeper_opened && record.opened_task_id.as_deref() != Some(live.task_id.as_str())
+}
+
+fn keeper_fill_failure_reason(seat: &str, error: &str) -> String {
+    format!("keeper could not fill seat `{seat}`: {error}")
+}
+
+fn attached_opening_pending_reason(seat: &str) -> String {
+    format!("keeper attached the shift for seat `{seat}` but did not finish its opening")
 }
 
 /// Whether `entry` is an automated deadline expiry stop rather than a human/manager stop.
@@ -863,11 +1090,14 @@ fn next_between_shifts_start(
     today_start: DateTime<Utc>,
     tomorrow_start: DateTime<Utc>,
     now: DateTime<Utc>,
+    keeper_enabled: bool,
 ) -> Option<DateTime<Utc>> {
     if now < today_start {
         Some(today_start)
     } else if let Some(deadline) = covered_by_ended_shift(latest, record, now) {
         Some(deadline)
+    } else if keeper_enabled {
+        None
     } else {
         Some(tomorrow_start)
     }
@@ -958,4 +1188,47 @@ pub fn validate_resident_seats_owned_for_test(
     seats: &BTreeMap<String, String>,
 ) -> Result<(), OrbitError> {
     ResidentSeats(core.runtime()).validate_owned_seats(seats)
+}
+
+/// Run `op` under the seat admission boundary, as a keeper tick mid-opening
+/// holds it.
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub fn with_seat_admission_for_test<T>(
+    core: &crate::Core,
+    op: impl FnOnce() -> Result<T, OrbitError>,
+) -> Result<T, OrbitError> {
+    ResidentSeats(core.runtime()).hold_seat_admission(op)
+}
+
+#[cfg(feature = "test-support")]
+thread_local! {
+    static FAIL_NEXT_MANDATE_CONTROL: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}
+
+/// Run `operation` with the next live-mandate control a seat `pause` or
+/// `resume` applies failing once, before a seat-control decision is committed.
+///
+/// The failure is cleared when `operation` returns, including on panic.
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub fn with_next_seat_mandate_control_failure<T>(operation: impl FnOnce() -> T) -> T {
+    FAIL_NEXT_MANDATE_CONTROL.with(|flag| flag.set(true));
+    struct Clear;
+    impl Drop for Clear {
+        fn drop(&mut self) {
+            FAIL_NEXT_MANDATE_CONTROL.with(|flag| flag.set(false));
+        }
+    }
+    let _clear = Clear;
+    operation()
+}
+
+#[cfg(feature = "test-support")]
+fn take_injected_mandate_control_failure() -> Option<OrbitError> {
+    FAIL_NEXT_MANDATE_CONTROL.with(|flag| {
+        flag.replace(false)
+            .then(|| OrbitError::Execution("injected failure applying the mandate control".into()))
+    })
 }
