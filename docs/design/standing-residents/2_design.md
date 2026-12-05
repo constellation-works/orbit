@@ -15,7 +15,7 @@ related_artifacts: [ORB-32037, ORB-32065, ORB-32067, ORB-32068, ORB-32069]
 
 # Standing Residents — Design
 
-This doc proposes how a workspace keeps a resident at all times and how that resident is woken. It changes nothing about what a resident is: a `resident_cycle_pipeline` run on the owner host, guarded by its mandate's rights ([resident-orchestrator/2_design.md](../resident-orchestrator/2_design.md)). As of [ORB-32065], [ORB-32067], [ORB-32068], and [ORB-32069], the would-wake log (§8), `cadence.sweep_minutes` (§7), `resident.default_rights` (§4), and seats and the shift keeper (§1, §2, §10) are built; condition wakes, the hold, shift handoff, and the seats dashboard are not yet built. Who may approve a resident's acts is a separate feature, [resident consensus](../resident-consensus/1_overview.md), which builds on the seat defined here.
+This doc proposes how a workspace keeps a resident at all times and how that resident is woken. It changes nothing about what a resident is: a `resident_cycle_pipeline` run on the owner host, guarded by its mandate's rights ([resident-orchestrator/2_design.md](../resident-orchestrator/2_design.md)). As of [ORB-32065], [ORB-32067], [ORB-32068], [ORB-32069], and [ORB-32071], the would-wake log (§8), `cadence.sweep_minutes` (§7), `resident.default_rights` (§4), seats and the shift keeper (§1, §2), and the seats dashboard (§10) are built; condition wakes, the hold, and shift handoff are not yet built. Who may approve a resident's acts is a separate feature, [resident consensus](../resident-consensus/1_overview.md), which builds on the seat defined here.
 
 ## 1. Seats
 
@@ -180,7 +180,7 @@ B keeps one advantage: a probe can read anything a shell can, so a signal Orbit 
 | `orbit resident list` and `show` | The seat, and for a seat with no live mandate, why (between shifts, paused, stopped) |
 | `orbit resident control pause` and `resume` | Accept a seat as well as a mandate. Pausing a seat stops the keeper opening its next shift |
 | `orbit resident digest` | One line per shift handoff |
-| Dashboard Residents view | Seats as the top level, with the live shift under each |
+| Dashboard Residents view | Seats as the top level. Each row names the workspace and shows the live shift's status and next wake, or why the seat is empty. Opening a seat shows that shift's existing controls and recent handoff checkpoints. A mandate with no seat stays in the list as before ([ORB-32071], built) |
 | `orbit attention` | `resident_stalled` also covers a seat the keeper could not fill |
 
 ## 11. The drain side
@@ -194,7 +194,7 @@ The standing-drain keeper is built and off by default, and enabling it is the op
 | 1 | The would-wake log ([ORB-32065], built) | Wakes a day the rule would give, beside the hourly cycles |
 | 2 | Condition items and the hold ([ORB-32066]); sweep ([ORB-32067], built) | Reaction time, and model minutes per seat per day |
 | 3 | `resident.default_rights` ([ORB-32068], key & authority grant built; keeper shift opening is Slice 4) | A mandate opened with rights and no per-mandate decision |
-| 4 | Seats and the keeper ([ORB-32069], built); dashboard seats view ([ORB-32071]) | Days with no mandate opened by hand |
+| 4 | Seats and the keeper ([ORB-32069], built); dashboard seats view ([ORB-32071], built) | Days with no mandate opened by hand |
 | 5 | The handoff to the next shift ([ORB-32070]) | Days with no handoff reviewed by hand |
 
 | Result | Check |
@@ -231,6 +231,6 @@ The standing-drain keeper is built and off by default, and enabling it is the op
 - [ORB-32068] — built `resident.default_rights` (`Vec<ResidentRight>`), caller-gated config widening via `resident_authority` on a `someday` holder task tagged `resident-default-rights`, revisioned witness state, and `grant_resident_authority_from_default_rights` (`via: default_rights` with `config_revision` and human author)
 - [ORB-32069] — built `resident.seats`, `resident.shift_start` (default `"07:00"`), `resident.keeper.enabled`, `ResidentMandate.seat` with one-live-mandate-per-seat enforcement, the owner-clock shift keeper recording `resident.keeper.open`, seat `pause`/`resume` and human-stop persistence, `orbit resident list`/`show` seat reporting (including empty-seat reasons), and `resident_stalled` attention for unfilled seats
 - [ORB-32070] — builds shift handoff
-- [ORB-32071] — builds the seats dashboard
+- [ORB-32071] — built the Residents view with seats as the top level: workspace, live shift status and next wake or the empty-seat reason, the current shift's existing controls, recent handoff checkpoints, and unseated mandates listed as before
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
