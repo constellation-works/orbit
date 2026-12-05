@@ -281,3 +281,49 @@ fn ledger_inspection_of_a_wal_store_with_orphaned_shm_is_refused() {
     assert!(error.to_string().contains("-shm"), "{error}");
     assert!(!wal.exists(), "no -wal is created");
 }
+
+/// A read-only store cannot import a legacy Friction corpus, so preparing the
+/// partition reports it as pending rather than as complete; a writable open
+/// imports it and reports it covered.
+#[test]
+fn read_only_store_reports_pending_legacy_friction_import() {
+    if !store_readiness_isolated("read_only_store_reports_pending_legacy_friction_import") {
+        return;
+    }
+    let root = TempDir::new().unwrap();
+    let database = supported_database(root.path());
+    let empty = root.path().join("empty_frictions");
+    let legacy = root.path().join("frictions");
+    std::fs::create_dir_all(legacy.join("2026-09")).unwrap();
+    std::fs::write(
+        legacy.join("2026-09").join("F001.md"),
+        "---\nid: F2026-09-001\nmodel: codex\ncreated_at: 2026-09-01T00:00:00Z\n\
+         status: open\ntags: []\n---\n\nLegacy report\n",
+    )
+    .unwrap();
+
+    let observed = Store::open_read_only(&database).expect("supported schema remains readable");
+    assert!(observed.is_read_only(), "fixture must open observationally");
+    assert!(
+        !orbit_store::compose::prepare_workspace_frictions(&observed, "ws_legacy", &legacy)
+            .unwrap(),
+        "an unimported legacy report leaves the partition pending"
+    );
+    assert!(
+        orbit_store::compose::prepare_workspace_frictions(&observed, "ws_empty", &empty).unwrap(),
+        "a partition with no legacy corpus is complete"
+    );
+    drop(observed);
+
+    let store = Store::open(&database).unwrap();
+    assert!(
+        orbit_store::compose::prepare_workspace_frictions(&store, "ws_legacy", &legacy).unwrap()
+    );
+    drop(store);
+    let observed = Store::open_read_only(&database).unwrap();
+    assert!(
+        orbit_store::compose::prepare_workspace_frictions(&observed, "ws_legacy", &legacy)
+            .unwrap(),
+        "a completed import marker covers the partition"
+    );
+}

@@ -164,12 +164,13 @@ pub(super) fn requested(
                 to,
                 ..Default::default()
             },
-            applicable_workspace_id: scope.applies_to,
+            applicable_workspace_id: scope.applies_to.clone(),
             ..Default::default()
         },
         month_start,
         next_month_start,
     )?;
+    let coverage = scope.coverage_note();
     let tasks_done = if options.applies_to.is_some() {
         None
     } else {
@@ -224,5 +225,10 @@ pub(super) fn requested(
         }
         Some(counts)
     };
-    Ok(render_stats(counts, tasks_done.as_ref()))
+    let mut stats = render_stats(counts, tasks_done.as_ref());
+    if let Some(note) = coverage {
+        // Counts over an unimported partition are not a complete zero.
+        stats["notes"] = serde_json::json!([note]);
+    }
+    Ok(stats)
 }

@@ -11,7 +11,7 @@ use orbit_store::RegisteredTaskResolution;
 use orbit_store::compose::prepare_workspace_frictions;
 use orbit_store::contract::{FrictionRehomeOutcome, FrictionRehomeParams, FrictionUpdateParams};
 use orbit_types::record::FrictionStatus;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::RuntimeKernel;
 use crate::workspace::catalog::WorkspaceScope;
@@ -160,7 +160,20 @@ pub fn store_for(runtime: &RuntimeKernel) -> Result<WorkspaceFrictions, OrbitErr
     WorkspaceFrictions::open(store, workspace_id, files_root)
 }
 
-/// Where this runtime's workspace keeps its friction tag taxonomy.
-pub(crate) fn files_root(runtime: &RuntimeKernel) -> PathBuf {
+/// Bring one admitted partition's legacy corpus into `runtime`'s store before
+/// a read spans it. `files_root` is that partition's own [`files_root`], so
+/// the import matches the one its workspace's own reads would run. Returns
+/// `false` when legacy reports remain unimported, such as on a read-only
+/// store.
+pub fn prepare_partition(
+    runtime: &RuntimeKernel,
+    workspace_id: &str,
+    files_root: &Path,
+) -> Result<bool, OrbitError> {
+    prepare_workspace_frictions(&runtime.sqlite_store()?, workspace_id, files_root)
+}
+
+/// Where this runtime's workspace keeps its legacy reports and tag taxonomy.
+pub fn files_root(runtime: &RuntimeKernel) -> PathBuf {
     runtime.data_root().join("frictions")
 }

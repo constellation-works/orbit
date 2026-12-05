@@ -353,3 +353,153 @@ fn shared_reads_scope_before_paging_and_counting() {
         },
     );
 }
+
+/// Writes one valid legacy Markdown report under `data_root` and drops any
+/// import marker the fixture's own opens left, so the report exists only on
+/// disk, as on a checkout from before the store held Friction.
+fn seed_legacy_report(global: &std::path::Path, data_root: &std::path::Path, title: &str) {
+    let month = data_root.join("frictions").join("2026-09");
+    std::fs::create_dir_all(&month).unwrap();
+    std::fs::write(
+        month.join("F001.md"),
+        format!(
+            "---\nid: F2026-09-001\ntitle: {title}\nmodel: codex\n\
+             created_at: 2026-09-01T00:00:00Z\nstatus: open\ntags: []\n---\n\n{title} body\n"
+        ),
+    )
+    .unwrap();
+    let db = rusqlite::Connection::open(global.join("orbit.db")).unwrap();
+    db.execute("DELETE FROM friction_import_state", []).unwrap();
+    let rows: i64 = db
+        .query_row("SELECT COUNT(*) FROM friction_records", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(rows, 0, "the legacy report must not be imported yet");
+}
+
+#[test]
+fn first_shared_reads_import_each_admitted_legacy_partition() {
+    isolated(
+        "friction_writes::first_shared_reads_import_each_admitted_legacy_partition",
+        || {
+            use super::support::add_workspace;
+
+            // Each read runs first on its own fixture, so no earlier scoped
+            // read can have imported either partition.
+            for read in ["list", "search", "stats"] {
+                let fixture = Fixture::new();
+                let other = add_workspace(&fixture, "ws_legacy_peer", "legacy-peer");
+                seed_legacy_report(
+                    &fixture.global,
+                    &fixture.runtime.data_root(),
+                    "Local legacy",
+                );
+                seed_legacy_report(&fixture.global, &other.data_root(), "Peer legacy");
+                drop(other);
+
+                let server = fixture.server(true);
+                match read {
+                    "list" => {
+                        let page =
+                            json_ok(server.get(&format!("/api/frictions{WORKSPACE}&scope=shared")));
+                        let mut titles = page["items"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .map(|item| item["title"].as_str().unwrap().to_string())
+                            .collect::<Vec<_>>();
+                        titles.sort();
+                        assert_eq!(titles, ["Local legacy", "Peer legacy"], "{page}");
+                        assert_eq!(page["stats"]["total"], 2, "{page}");
+                        assert!(page.get("notes").is_none(), "{page}");
+                    }
+                    "search" => {
+                        let found = json_ok(server.get(&format!(
+                            "/api/search{WORKSPACE}&kind=friction&scope=shared&q=legacy"
+                        )));
+                        let mut titles = found["results"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .map(|hit| hit["title"].as_str().unwrap().to_string())
+                            .collect::<Vec<_>>();
+                        titles.sort();
+                        assert_eq!(titles, ["Local legacy", "Peer legacy"], "{found}");
+                        assert_eq!(found["notes"], json!([]), "{found}");
+                    }
+                    _ => {
+                        let stats = json_ok(
+                            server.get(&format!("/api/frictions/stats{WORKSPACE}&scope=shared")),
+                        );
+                        assert_eq!(stats["total"], 2, "{stats}");
+                        assert_eq!(stats["open"], 2, "{stats}");
+                        assert!(stats.get("notes").is_none(), "{stats}");
+                    }
+                }
+                drop(server);
+
+                // A restricted caller still sees only its own partition.
+                let restricted = fixture.server(false);
+                let visible = json_ok(
+                    restricted.get(&format!("/api/frictions/stats{WORKSPACE}&scope=shared")),
+                );
+                assert_eq!(visible["total"], 1, "{read}: {visible}");
+            }
+        },
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn shared_reads_over_an_unimported_partition_report_incomplete_coverage() {
+    isolated(
+        "friction_writes::shared_reads_over_an_unimported_partition_report_incomplete_coverage",
+        || {
+            use std::os::unix::fs::PermissionsExt;
+
+            let fixture = Fixture::new();
+            seed_legacy_report(
+                &fixture.global,
+                &fixture.runtime.data_root(),
+                "Local legacy",
+            );
+            let db = fixture.global.join("orbit.db");
+            std::fs::set_permissions(&db, std::fs::Permissions::from_mode(0o444)).unwrap();
+            if std::fs::OpenOptions::new().write(true).open(&db).is_ok() {
+                // Permissions are not enforced here (for example, as root).
+                return;
+            }
+
+            let restricted = fixture.server(false);
+            let stats =
+                json_ok(restricted.get(&format!("/api/frictions/stats{WORKSPACE}&scope=shared")));
+            assert_eq!(stats["total"], 0, "{stats}");
+            assert!(
+                stats["notes"][0]
+                    .as_str()
+                    .is_some_and(|note| note.starts_with("incomplete friction coverage")),
+                "{stats}"
+            );
+            let page = json_ok(restricted.get(&format!("/api/frictions{WORKSPACE}&scope=shared")));
+            assert!(
+                page["notes"].as_array().unwrap().iter().any(|note| note
+                    .as_str()
+                    .unwrap()
+                    .starts_with("incomplete friction coverage")),
+                "{page}"
+            );
+            let found = json_ok(restricted.get(&format!(
+                "/api/search{WORKSPACE}&kind=friction&scope=shared&q=legacy"
+            )));
+            assert!(
+                found["notes"][0]
+                    .as_str()
+                    .is_some_and(|note| note.starts_with("incomplete friction coverage")),
+                "{found}"
+            );
+            drop(restricted);
+            std::fs::set_permissions(&db, std::fs::Permissions::from_mode(0o644)).unwrap();
+        },
+    );
+}
