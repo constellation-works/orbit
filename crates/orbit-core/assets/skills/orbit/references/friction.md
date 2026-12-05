@@ -112,15 +112,18 @@ already filed is correct: each occurrence stays its own record.
 
 To search across origins, include `"scope":"shared"` with a host Operator
 grant; only that combination extends the query beyond the bound workspace.
-A plain single-workspace friction call — one that omits `scope`, `origin`,
-`applies_to`, `offset`, and any federated workspace selector (`workspaces`
-/ `all_workspaces`) — returns hits only from the bound workspace and omits
-`workspace`. Any hub-filtered friction call (one that sets `scope`,
-`origin`, `applies_to`, or `offset`) returns hits with `workspace` populated
-(`workspace.workspace_id` names the origin), even when the read stays within
-the bound workspace. A federated search (`workspaces` or
+An ordinary workspace-local friction call without `scope`, `origin`,
+`applies_to`, a positive `offset`, or a federated workspace selector
+(`workspaces` / `all_workspaces`) reads only the bound workspace and omits
+`workspace`. A hub-filtered friction call (one that sets `scope`,
+`origin`, `applies_to`, or a positive offset (`offset > 0`)) returns hits
+with `workspace` populated (`workspace.workspace_id` names the origin), even
+when the read stays within the bound workspace. A federated search
+(`workspaces` or
 `all_workspaces: true`) with a host Operator grant likewise returns hits from
-other workspaces with `workspace` populated. Shared listings (without
+other workspaces with `workspace` populated. `offset: 0` alone does not select
+the hub path; without another hub filter, ordinary first-page hits omit
+`workspace`. Shared listings (without
 `query`) also include the origin at `record.workspace_id`. Use
 `origin` to filter where a report was filed and `applies_to` to filter its
 workspace applicability. Both accept a workspace name or stable ID. Use
