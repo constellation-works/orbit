@@ -171,7 +171,8 @@ impl ResidentMandate {
     }
 
     /// Check every field rule the type alone can judge. Crew registration
-    /// and the host's clock cadence are judged by core.
+    /// is judged by core. The host's clock cadence is not validated: it
+    /// only decides at which tick a floor is observed.
     pub fn validate(&self) -> Result<(), ResidentMandateError> {
         if self.schema != RESIDENT_MANDATE_SCHEMA {
             return Err(ResidentMandateError::Schema(self.schema.clone()));
