@@ -207,6 +207,7 @@ a keeper-opened shift the same way as any other mandate.
 | `promote_held` | Move eligible `no-auto-approve` proposals to `backlog` after a current pilot with no holds or warnings. |
 | `answer_triage` | Choose the recommended answer to an eligible final-recovery block-triage request with only routine or reversible options. |
 | `jobs` | Invoke a catalog job with `orbit.pipeline.invoke`, or cancel a run with `orbit.pipeline.cancel`, in a covered workspace. Resident cycle and drain jobs stay out of reach. |
+| `config` | Set one configuration key in a covered workspace's `config.toml` with `orbit.config.set`: `key` is a plain dotted string, `value` and `old_value` are each JSON text (`old_value` is `null` when the key is unset). Keys under `consensus`, `resident.seats`, `resident.default_rights`, `resident.keeper` and credentials are refused as `resident_config_floor`. |
 
 The effective authority is what the resident can act on now: the granted
 rights, in the granted workspaces that the mandate also lists. It is empty for
