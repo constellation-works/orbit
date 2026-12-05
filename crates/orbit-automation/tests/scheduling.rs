@@ -124,9 +124,11 @@ impl RoutineDispatch for RoutineHost {
         submitted.push(slot.into());
         Ok(format!("fixture-run-{}", submitted.len()))
     }
+
     fn run_state(&self, _: &Path, run: &str) -> Option<JobRunState> {
         self.states.borrow().get(run).copied()
     }
+
     fn run_owner_liveness(&self, _: &Path, _: &str) -> RunOwnerLiveness {
         RunOwnerLiveness::Alive
     }
@@ -144,9 +146,11 @@ impl AutoTaskDispatch for AutoHost {
     fn definition_root(&self) -> PathBuf {
         self.root.clone()
     }
+
     fn state_dir(&self) -> PathBuf {
         self.root.join("state")
     }
+
     fn evaluate_delivery(
         &self,
         _: &AutoTaskDefinition,
@@ -155,9 +159,11 @@ impl AutoTaskDispatch for AutoHost {
     ) -> Result<AutomationDiagnostic, OrbitError> {
         panic!("time fixture cannot evaluate deliveries")
     }
+
     fn has_open_instance(&self, _: &AutoTaskDefinition) -> Result<Option<String>, OrbitError> {
         Ok(None)
     }
+
     fn skip_reason(
         &self,
         _: &AutoTaskDefinition,
@@ -170,11 +176,13 @@ impl AutoTaskDispatch for AutoHost {
             }
         })
     }
+
     fn mint_task(&self, _: &AutoTaskDefinition) -> Result<String, OrbitError> {
         let count = self.minted.get() + 1;
         self.minted.set(count);
         Ok(format!("fixture-task-{count}"))
     }
+
     fn probe_change_since_last_sweep(
         &self,
         _: &AutoTaskDefinition,
@@ -182,6 +190,7 @@ impl AutoTaskDispatch for AutoHost {
     ) -> Result<ChangeProbe, OrbitError> {
         panic!("time fixture has no change precondition")
     }
+
     fn probe_blocked_candidates(
         &self,
         _: &AutoTaskDefinition,
@@ -204,6 +213,7 @@ impl MemberHost for CoverageHost {
     fn head(&self, _: &str) -> Result<(String, SourceRevision), AutomationError> {
         Ok(("fixture-repo".into(), self.member.source.clone()))
     }
+
     fn observe(&self, _: Option<&str>, _: DateTime<Utc>) -> Result<MemberPage, AutomationError> {
         Ok(MemberPage {
             candidates: vec![self.member.clone()],
@@ -211,18 +221,23 @@ impl MemberHost for CoverageHost {
             next: None,
         })
     }
+
     fn admission(&self, _: &StateMember) -> Result<MemberAdmission, AutomationError> {
         Ok(MemberAdmission::Admit)
     }
+
     fn observable(&self, keys: &BTreeSet<String>) -> Result<BTreeSet<String>, AutomationError> {
         Ok(keys.clone())
     }
+
     fn lookup(&self, _: &MemberAttempt) -> Result<Option<String>, AutomationError> {
         Ok(None)
     }
+
     fn admit(&self, _: &MemberAttempt) -> Result<String, AutomationError> {
         Ok("fixture-run".into())
     }
+
     fn outcome(&self, _: &MemberAttempt) -> Result<MemberOutcome, AutomationError> {
         Ok(self
             .evidence

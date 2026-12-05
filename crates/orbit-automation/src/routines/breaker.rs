@@ -28,18 +28,25 @@ use super::sweep::RoutineDispatch;
 
 /// Consecutive same-class failures that trip a routine's breaker.
 pub const BREAKER_TRIP_THRESHOLD: usize = 3;
+
 /// Backoff before the first trial after a trip.
 pub const BREAKER_BASE_BACKOFF_MINUTES: i64 = 15;
+
 /// Longest backoff between trials, however often the breaker re-opens.
 pub const BREAKER_MAX_BACKOFF_MINUTES: i64 = 240;
+
 /// Skip reason of a routine whose breaker is open.
 pub const BREAKER_OPEN_REASON: &str = "breaker_open";
+
 /// Skip reason of a routine whose trial fire is still in flight.
 pub const BREAKER_TRIAL_IN_FLIGHT_REASON: &str = "breaker_trial_in_flight";
+
 /// Trial reason of an operator bypass.
 const BYPASS_TRIAL_REASON: &str = "bypass";
+
 /// Actor recorded for transitions the sweep makes.
 const SWEEP_ACTOR: &str = "sweep";
+
 /// Newest fires read per source when deciding a trip or a trial.
 const OBSERVED_FIRE_LIMIT: usize = 20;
 

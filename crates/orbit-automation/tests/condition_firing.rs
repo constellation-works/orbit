@@ -27,6 +27,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 const CONSUMER: &str = "auto-task:fixture";
+
 const CADENCE_SECONDS: u64 = 60;
 
 type ObserveHook = Box<dyn FnOnce()>;
