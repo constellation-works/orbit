@@ -310,6 +310,13 @@ impl TaskCommitBoundary {
         *release = true;
         params.status = Some(TaskStatus::Done);
         params.status_note = Some(merge.note.to_string());
+        params.status_decision = Some(TaskDecision::ExternalMergeSettled(
+            handoff::ExternalMergeSettlementEvidence {
+                pr_number: merge.pull_request,
+                base_branch: merge.base_branch.to_string(),
+                merge_commit: merge.merge_commit.to_string(),
+            },
+        ));
         handoff_effects.worker_update = Some(ClaimWorkerUpdate {
             external_refs: vec![orbit_types::task::ExternalRef::github_pr(
                 merge.pull_request.to_string(),

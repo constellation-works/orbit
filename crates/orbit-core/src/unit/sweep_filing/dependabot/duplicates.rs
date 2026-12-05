@@ -8,7 +8,9 @@ use orbit_types::task::{
     CodeScanningAlertEvidence, CodeScanningDispositionReport, CodeScanningGroupEvidence, Task,
     TaskHistoryEntry, TaskStatus,
 };
-use orbit_types::workflow::handoff::{LANDING_COMPLETED_EVENT, LandingCompletedNote};
+use orbit_types::workflow::handoff::{
+    ExternalMergeSettlementEvidence, LANDING_COMPLETED_EVENT, LandingCompletedNote,
+};
 use orbit_types::workflow::{
     CommitObservationStatus, LandingObservationStatus, PipelineState, RunDeliveryObservation,
     SuccessfulCheckpoint,
@@ -777,10 +779,11 @@ fn resolve_authoritative_delivery(
     for entry in &history[episode_start..] {
         if entry.event == EXTERNAL_MERGE_SETTLED_EVENT && entry.to_status == Some(TaskStatus::Done)
         {
-            match entry.note.as_deref().and_then(parse_external_merge_note) {
-                Some((branch, landed_sha)) => {
-                    deliveries.push(LandedDelivery { branch, landed_sha })
-                }
+            match ExternalMergeSettlementEvidence::from_history_entry(entry) {
+                Some(evidence) => deliveries.push(LandedDelivery {
+                    branch: evidence.base_branch,
+                    landed_sha: evidence.merge_commit,
+                }),
                 None => contradictory = true,
             }
         } else if entry.event == LANDING_COMPLETED_EVENT {
@@ -878,34 +881,6 @@ fn run_delivery_from_observation(
         branch: branch.to_string(),
         landed_sha: landed_sha.to_string(),
     }))
-}
-
-fn parse_external_merge_note(note: &str) -> Option<(String, String)> {
-    let landed = note.strip_prefix("settled from pull request #")?;
-    let (_, merged) = landed.split_once(", merged into ")?;
-    let (merged, has_at) = if let Some(rest) = merged.strip_suffix(" outside Orbit") {
-        (rest, true)
-    } else {
-        (merged.strip_suffix(" by owner decision")?, false)
-    };
-    let (branch_part, commit) = merged.rsplit_once(" as ")?;
-    let commit = commit.trim();
-    if !full_revision(commit) {
-        return None;
-    }
-    let branch = if has_at {
-        let (branch, timestamp) = branch_part.rsplit_once(" at ")?;
-        if timestamp.trim().is_empty() {
-            return None;
-        }
-        branch.trim()
-    } else {
-        branch_part.trim()
-    };
-    if branch.is_empty() {
-        return None;
-    }
-    Some((branch.to_string(), commit.to_string()))
 }
 
 /// The branch and full landed commit of an owner landing note: a pull

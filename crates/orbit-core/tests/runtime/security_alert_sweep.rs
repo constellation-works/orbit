@@ -21,6 +21,7 @@ use orbit_types::task::{
     TaskComplexity, TaskDecision, TaskHistoryEntry, TaskRelation, TaskRelationType, TaskStatus,
 };
 use orbit_types::tool::{McpCapability, ToolSessionContext};
+use orbit_types::workflow::handoff::ExternalMergeSettlementEvidence;
 use orbit_types::workflow::{JobRunState, PipelineState};
 use serde_json::{Value, json};
 use std::path::Path;
@@ -2092,6 +2093,137 @@ fn post_fix_code_scanning_scan_and_new_alerts_remain_eligible() {
     assert_eq!(mixed["awaiting_post_fix_scan"].as_array().unwrap().len(), 1);
     assert_eq!(mixed["awaiting_post_fix_scan"][0]["alert_number"], 507);
     assert_eq!(mixed["filed"][0]["delta_covered_by"], json!([]));
+
+    // 3. Offline attribution resolves typed ExternalMergeSettled decisions
+    // (including revoked verified-head display notes and opaque notes) as well
+    // as historical verified-head and owner-decision notes without a decision.
+    let head_sha = "1234567890abcdef1234567890abcdef12345678";
+    for (case, setup) in [
+        (
+            "typed verified-head settlement",
+            Box::new(
+                |runtime: &OrbitRuntime, id: &str, h: &CodeScanningHistory| {
+                    orbit_core::test_support::EngineHost::new(runtime)
+                    .apply_task_automation_update(
+                        id,
+                        orbit_engine::TaskAutomationUpdate {
+                            status: Some(TaskStatus::Done),
+                            execution_summary: Some(
+                                "## Per-alert disposition\n- #507: `fixed`".into(),
+                            ),
+                            status_event: Some(EXTERNAL_MERGE_SETTLED_EVENT.to_string()),
+                            status_note: Some(format!(
+                                "settled from pull request #11420, merged into agent-main at 2026-11-27T00:33:03Z as {} outside Orbit; verified accepted candidate plus base merges at head {head_sha}",
+                                h.landed_shas[0]
+                            )),
+                            status_decision: Some(TaskDecision::ExternalMergeSettled(
+                                ExternalMergeSettlementEvidence {
+                                    pr_number: 11420,
+                                    base_branch: "agent-main".into(),
+                                    merge_commit: h.landed_shas[0].clone(),
+                                },
+                            )),
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap();
+                },
+            ) as Box<dyn Fn(&OrbitRuntime, &str, &CodeScanningHistory)>,
+        ),
+        (
+            "legacy verified-head note",
+            Box::new(
+                |runtime: &OrbitRuntime, id: &str, h: &CodeScanningHistory| {
+                    orbit_core::test_support::EngineHost::new(runtime)
+                    .apply_task_automation_update(
+                        id,
+                        orbit_engine::TaskAutomationUpdate {
+                            status: Some(TaskStatus::Done),
+                            execution_summary: Some(
+                                "## Per-alert disposition\n- #507: `fixed`".into(),
+                            ),
+                            status_event: Some(EXTERNAL_MERGE_SETTLED_EVENT.to_string()),
+                            status_note: Some(format!(
+                                "settled from pull request #11421, merged into agent-main at 2026-11-27T00:33:03Z as {} outside Orbit; verified accepted candidate plus base merges at head {head_sha}",
+                                h.landed_shas[0]
+                            )),
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap();
+                },
+            ),
+        ),
+        (
+            "legacy owner-decision note",
+            Box::new(
+                |runtime: &OrbitRuntime, id: &str, h: &CodeScanningHistory| {
+                    orbit_core::test_support::EngineHost::new(runtime)
+                    .apply_task_automation_update(
+                        id,
+                        orbit_engine::TaskAutomationUpdate {
+                            status: Some(TaskStatus::Done),
+                            execution_summary: Some(
+                                "## Per-alert disposition\n- #507: `fixed`".into(),
+                            ),
+                            status_event: Some(EXTERNAL_MERGE_SETTLED_EVENT.to_string()),
+                            status_note: Some(format!(
+                                "settled from pull request #11422, merged into agent-main as {} by owner decision",
+                                h.landed_shas[0]
+                            )),
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap();
+                },
+            ),
+        ),
+    ] {
+        let (root, runtime) = fixture();
+        let history = init_code_scanning_git_history(root.path());
+        let first = file(
+            &runtime,
+            orbit_code_snapshot(
+                repo_name,
+                vec![code_alert_at(
+                    507,
+                    "rust/cleartext-logging",
+                    "crates/a.rs",
+                    12,
+                    git_ref,
+                    &history.pre_fix_sha,
+                )],
+            ),
+            None,
+        );
+        let owner = first["filed"][0]["task_id"].as_str().unwrap();
+        setup(&runtime, owner, &history);
+        let replay = file(
+            &runtime,
+            orbit_code_snapshot(
+                repo_name,
+                vec![code_alert_at(
+                    507,
+                    "rust/cleartext-logging",
+                    "crates/a.rs",
+                    12,
+                    git_ref,
+                    &history.pre_fix_sha,
+                )],
+            ),
+            None,
+        );
+        assert_eq!(replay["filed_count"], 0, "{case}: {replay}");
+        assert_eq!(
+            replay["awaiting_post_fix_scan"].as_array().unwrap().len(),
+            1,
+            "{case}: {replay}"
+        );
+        assert_eq!(
+            replay["awaiting_post_fix_scan"][0]["landed_sha"], history.landed_shas[0],
+            "{case}: {replay}"
+        );
+    }
 }
 
 /// Unmatched branches/refs, missing/non-fix/contradictory delivery evidence,
@@ -2335,6 +2467,134 @@ fn unmatched_branch_or_missing_and_contradictory_evidence_remain_eligible() {
             )
         },
     );
+
+    // 6c. Contradictory typed ExternalMergeSettled vs run delivery also refuses attribution.
+    run_case(
+        &|runtime, id, history| {
+            put_disposition_artifact(
+                runtime,
+                id,
+                disposition_report(vec![disposition_entry(
+                    507,
+                    CodeScanningAlertDisposition::Fixed,
+                    None,
+                )]),
+            );
+            orbit_core::test_support::EngineHost::new(runtime)
+                .apply_task_automation_update(
+                    id,
+                    orbit_engine::TaskAutomationUpdate {
+                        status: Some(TaskStatus::Done),
+                        execution_summary: Some(
+                            "## Per-alert disposition\n- #507: `fixed`".into(),
+                        ),
+                        status_event: Some(EXTERNAL_MERGE_SETTLED_EVENT.to_string()),
+                        status_note: Some(format!(
+                            "settled from pull request #66, merged into agent-main at 2026-11-27T00:33:03Z as {} outside Orbit",
+                            history.landed_shas[0]
+                        )),
+                        status_decision: Some(TaskDecision::ExternalMergeSettled(
+                            ExternalMergeSettlementEvidence {
+                                pr_number: 66,
+                                base_branch: "agent-main".into(),
+                                merge_commit: history.landed_shas[0].clone(),
+                            },
+                        )),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            install_pr_delivery_run(runtime, id, "agent-main", &history.landed_shas[1], false);
+        },
+        &|history| {
+            code_alert_at(
+                507,
+                "rust/cleartext-logging",
+                "crates/a.rs",
+                12,
+                git_ref,
+                &history.pre_fix_sha,
+            )
+        },
+    );
+
+    // 6d. Abbreviated SHA, malformed suffix, malformed/unrelated typed decision
+    // (never falling through to a valid note), and unrelated event grant no evidence.
+    for case in [
+        "abbreviated_sha",
+        "malformed_suffix",
+        "malformed_typed_decision",
+        "unrelated_typed_decision",
+        "unrelated_event",
+    ] {
+        run_case(
+            &|runtime, id, history| {
+                let valid_note = format!(
+                    "settled from pull request #67, merged into agent-main at 2026-11-27T00:33:03Z as {} outside Orbit",
+                    history.landed_shas[0]
+                );
+                let short_sha = &history.landed_shas[0][..12];
+                let (event, note, decision) = match case {
+                    "abbreviated_sha" => (
+                        EXTERNAL_MERGE_SETTLED_EVENT,
+                        format!(
+                            "settled from pull request #67, merged into agent-main at 2026-11-27T00:33:03Z as {short_sha} outside Orbit"
+                        ),
+                        None,
+                    ),
+                    "malformed_suffix" => (
+                        EXTERNAL_MERGE_SETTLED_EVENT,
+                        format!("{valid_note}; unexpected suffix"),
+                        None,
+                    ),
+                    "malformed_typed_decision" => (
+                        EXTERNAL_MERGE_SETTLED_EVENT,
+                        valid_note,
+                        Some(TaskDecision::ExternalMergeSettled(
+                            ExternalMergeSettlementEvidence {
+                                pr_number: 67,
+                                base_branch: "agent-main".into(),
+                                merge_commit: short_sha.into(),
+                            },
+                        )),
+                    ),
+                    "unrelated_typed_decision" => (
+                        EXTERNAL_MERGE_SETTLED_EVENT,
+                        valid_note,
+                        Some(TaskDecision::DrainApprovalHeld {
+                            classification: "other".into(),
+                        }),
+                    ),
+                    _ => ("status_changed", valid_note, None),
+                };
+                orbit_core::test_support::EngineHost::new(runtime)
+                    .apply_task_automation_update(
+                        id,
+                        orbit_engine::TaskAutomationUpdate {
+                            status: Some(TaskStatus::Done),
+                            execution_summary: Some(
+                                "## Per-alert disposition\n- #507: `fixed`".into(),
+                            ),
+                            status_event: Some(event.to_string()),
+                            status_note: Some(note),
+                            status_decision: decision,
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap();
+            },
+            &|history| {
+                code_alert_at(
+                    507,
+                    "rust/cleartext-logging",
+                    "crates/a.rs",
+                    12,
+                    git_ref,
+                    &history.pre_fix_sha,
+                )
+            },
+        );
+    }
 
     // 7. Diverged analysis SHA (not an ancestor of landed_sha).
     run_case(

@@ -4,7 +4,8 @@ use chrono::{DateTime, Utc};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::task::TaskHistoryEntry;
+use crate::plugin::is_sha1_commit_id;
+use crate::task::{TaskDecision, TaskHistoryEntry, TaskStatus};
 
 /// [ORB-16890] Times a task returns to the backlog because its handed-off
 /// candidate fails its own required check at landing, after its one
@@ -20,7 +21,8 @@ pub const LANDING_REPAIR_REQUEUED_EVENT: &str = "landing_repair_requeued";
 /// own completion, the settlement is not an edge of the status table: the
 /// forge's merge, not a caller's claim, is its evidence. The owner's claim
 /// journal records it too, when it settles a revoked handoff's claim in the
-/// same commit.
+/// same commit. New events carry [`TaskDecision::ExternalMergeSettled`], read
+/// through [`ExternalMergeSettlementEvidence::from_history_entry`].
 pub const EXTERNAL_MERGE_SETTLED_EVENT: &str = "external_merge_settled";
 
 /// Status event of an owner landing completion. Its note is the landing's
@@ -43,6 +45,11 @@ pub const LANDING_CHECKS_OBSERVED_EVENT: &str = "landing_checks_observed";
 /// History event of the landing stop that found the task's landing repair
 /// budget spent and blocked it. Requeues before it no longer count.
 pub const LANDING_REPAIR_EXHAUSTED_EVENT: &str = "landing_repair_exhausted";
+
+/// Exact suffix appended by historical revoked or stopped accepted-candidate
+/// settlements after ` outside Orbit`.
+const LEGACY_VERIFIED_HEAD_SUFFIX: &str =
+    " outside Orbit; verified accepted candidate plus base merges at head ";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -400,6 +407,60 @@ pub struct LandingFrictionResolution {
     pub pr_number: Option<u64>,
 }
 
+/// Verified merge evidence recorded on an [`EXTERNAL_MERGE_SETTLED_EVENT`]
+/// history entry as [`TaskDecision::ExternalMergeSettled`].
+///
+/// Readers act on [`ExternalMergeSettlementEvidence::from_history_entry`],
+/// which reads the typed decision first and consults the legacy note parser
+/// only when an entry carries no decision.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExternalMergeSettlementEvidence {
+    /// Pull request number merged into `base_branch`.
+    pub pr_number: u64,
+    /// Target branch the pull request merged into.
+    pub base_branch: String,
+    /// Full 40-character hexadecimal merge commit SHA.
+    pub merge_commit: String,
+}
+
+impl ExternalMergeSettlementEvidence {
+    /// Read verified external merge settlement evidence from one history entry.
+    ///
+    /// Requires [`EXTERNAL_MERGE_SETTLED_EVENT`] transitioning to
+    /// [`TaskStatus::Done`]. Prefers [`TaskDecision::ExternalMergeSettled`];
+    /// a malformed or unrelated typed decision returns `None` without falling
+    /// through to the display note. Only entries written without a decision
+    /// fall back to parsing the legacy settlement note.
+    pub fn from_history_entry(entry: &TaskHistoryEntry) -> Option<Self> {
+        if entry.event != EXTERNAL_MERGE_SETTLED_EVENT || entry.to_status != Some(TaskStatus::Done)
+        {
+            return None;
+        }
+        match &entry.decision {
+            Some(TaskDecision::ExternalMergeSettled(evidence)) => {
+                evidence.is_valid().then(|| evidence.clone())
+            }
+            Some(_) => None,
+            None => parse_legacy_external_merge_note(entry.note.as_deref()?),
+        }
+    }
+
+    /// Whether every field holds a valid external merge settlement value: a
+    /// non-zero pull request number, a non-blank branch without whitespace,
+    /// and a full 40-hex SHA-1 merge commit.
+    pub fn is_valid(&self) -> bool {
+        self.pr_number > 0
+            && !self.base_branch.is_empty()
+            && !self.base_branch.chars().any(char::is_whitespace)
+            && is_sha1_commit_id(&self.merge_commit)
+    }
+}
+
+enum LegacySettlementForm {
+    OutsideOrbit,
+    OwnerDecision,
+}
+
 /// Read an optional field leniently: a value of another shape is absent.
 fn lenient<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
 where
@@ -408,6 +469,67 @@ where
 {
     let value = serde_json::Value::deserialize(deserializer)?;
     Ok(serde_json::from_value(value).ok())
+}
+
+/// Parse one legacy [`EXTERNAL_MERGE_SETTLED_EVENT`] display note written
+/// before [`TaskDecision::ExternalMergeSettled`] existed.
+fn parse_legacy_external_merge_note(note: &str) -> Option<ExternalMergeSettlementEvidence> {
+    let landed = note.strip_prefix("settled from pull request #")?;
+    let (pr_part, merged) = landed.split_once(", merged into ")?;
+    let pr_number = parse_legacy_pr_number(pr_part)?;
+    let (body, form) = strip_legacy_settlement_suffix(merged)?;
+    let (branch_part, commit) = body.rsplit_once(" as ")?;
+    let merge_commit = commit.trim();
+    if !is_sha1_commit_id(merge_commit) {
+        return None;
+    }
+    let base_branch = parse_legacy_base_branch(branch_part, form)?;
+    let evidence = ExternalMergeSettlementEvidence {
+        pr_number,
+        base_branch: base_branch.to_string(),
+        merge_commit: merge_commit.to_string(),
+    };
+    evidence.is_valid().then_some(evidence)
+}
+
+fn parse_legacy_pr_number(pr_part: &str) -> Option<u64> {
+    let digits = match pr_part.split_once(' ') {
+        Some((digits, detail)) if detail.starts_with('(') && detail.ends_with(')') => digits,
+        Some(_) => return None,
+        None => pr_part,
+    };
+    if !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse::<u64>().ok().filter(|&number| number > 0)
+}
+
+fn strip_legacy_settlement_suffix(merged: &str) -> Option<(&str, LegacySettlementForm)> {
+    if let Some((body, head_sha)) = merged.split_once(LEGACY_VERIFIED_HEAD_SUFFIX) {
+        return is_sha1_commit_id(head_sha).then_some((body, LegacySettlementForm::OutsideOrbit));
+    }
+    if let Some(body) = merged.strip_suffix(" outside Orbit") {
+        return Some((body, LegacySettlementForm::OutsideOrbit));
+    }
+    merged
+        .strip_suffix(" by owner decision")
+        .map(|body| (body, LegacySettlementForm::OwnerDecision))
+}
+
+fn parse_legacy_base_branch(branch_part: &str, form: LegacySettlementForm) -> Option<&str> {
+    let branch = match form {
+        LegacySettlementForm::OutsideOrbit => match branch_part.rsplit_once(" at ") {
+            Some((branch, timestamp)) => {
+                if timestamp.trim().is_empty() {
+                    return None;
+                }
+                branch.trim()
+            }
+            None => branch_part.trim(),
+        },
+        LegacySettlementForm::OwnerDecision => branch_part.trim(),
+    };
+    (!branch.is_empty() && !branch.chars().any(char::is_whitespace)).then_some(branch)
 }
 
 /// The landing repair requeues that count against a task's budget, from its

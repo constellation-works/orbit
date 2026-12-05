@@ -15,9 +15,11 @@ use orbit_core::test_support::fixture_engine::Dispatch;
 use orbit_types::task::TaskStatus;
 use orbit_types::task::{
     DefectSeverity, RegressionClassification, RegressionEscape, RegressionNature, SeveritySource,
-    TaskComplexity, TaskOrigin,
+    TaskComplexity, TaskDecision, TaskOrigin,
 };
-use orbit_types::workflow::handoff::EXTERNAL_MERGE_SETTLED_EVENT;
+use orbit_types::workflow::handoff::{
+    EXTERNAL_MERGE_SETTLED_EVENT, ExternalMergeSettlementEvidence,
+};
 use serde_json::{Value, json};
 use std::fs;
 
@@ -2277,6 +2279,105 @@ analytics_test!(
                 "settled from pull request #42, merged into agent-main as {settled_commit} outside Orbit"
             ),
         );
+        let head_sha = "1234567890abcdef1234567890abcdef12345678";
+        let verified_head_legacy = done("legacy verified-head settlement", &[]);
+        let verified_head_legacy_commit = commit_files(
+            &repo,
+            &verified_head_legacy,
+            &["CHANGELOG.md", "Cargo.toml"],
+        );
+        note_pr_completion(
+            &fixture,
+            &verified_head_legacy,
+            now,
+            EXTERNAL_MERGE_SETTLED_EVENT,
+            format!(
+                "settled from pull request #44, merged into agent-main at 2026-11-27T00:33:03Z as {verified_head_legacy_commit} outside Orbit; verified accepted candidate plus base merges at head {head_sha}"
+            ),
+        );
+        let owner_decision_legacy = done("legacy owner-decision settlement", &[]);
+        let owner_decision_legacy_commit = commit_files(
+            &repo,
+            &owner_decision_legacy,
+            &["CHANGELOG.md", "Cargo.toml"],
+        );
+        note_pr_completion(
+            &fixture,
+            &owner_decision_legacy,
+            now,
+            EXTERNAL_MERGE_SETTLED_EVENT,
+            format!(
+                "settled from pull request #45, merged into agent-main as {owner_decision_legacy_commit} by owner decision"
+            ),
+        );
+        let typed_settled = done("typed external merge settlement", &[]);
+        let typed_settled_commit =
+            commit_files(&repo, &typed_settled, &["CHANGELOG.md", "Cargo.toml"]);
+        append_decided_event(
+            &fixture,
+            &typed_settled,
+            now,
+            EXTERNAL_MERGE_SETTLED_EVENT,
+            Some(format!(
+                "settled from pull request #46, merged into agent-main at 2026-11-27T00:33:03Z as {typed_settled_commit} outside Orbit; verified accepted candidate plus base merges at head {head_sha}"
+            )),
+            Some(TaskStatus::Done),
+            Some(TaskDecision::ExternalMergeSettled(
+                ExternalMergeSettlementEvidence {
+                    pr_number: 46,
+                    base_branch: "agent-main".into(),
+                    merge_commit: typed_settled_commit.clone(),
+                },
+            )),
+        );
+        let malformed_suffix = done("malformed settlement suffix", &[]);
+        let malformed_suffix_commit =
+            commit_files(&repo, &malformed_suffix, &["CHANGELOG.md", "Cargo.toml"]);
+        note_pr_completion(
+            &fixture,
+            &malformed_suffix,
+            now,
+            EXTERNAL_MERGE_SETTLED_EVENT,
+            format!(
+                "settled from pull request #47, merged into agent-main at 2026-11-27T00:33:03Z as {malformed_suffix_commit} outside Orbit; unexpected"
+            ),
+        );
+        let malformed_typed = done("malformed typed settlement decision", &[]);
+        let malformed_typed_commit =
+            commit_files(&repo, &malformed_typed, &["CHANGELOG.md", "Cargo.toml"]);
+        append_decided_event(
+            &fixture,
+            &malformed_typed,
+            now,
+            EXTERNAL_MERGE_SETTLED_EVENT,
+            Some(format!(
+                "settled from pull request #48, merged into agent-main at 2026-11-27T00:33:03Z as {malformed_typed_commit} outside Orbit"
+            )),
+            Some(TaskStatus::Done),
+            Some(TaskDecision::ExternalMergeSettled(
+                ExternalMergeSettlementEvidence {
+                    pr_number: 48,
+                    base_branch: "agent-main".into(),
+                    merge_commit: malformed_typed_commit[..12].into(),
+                },
+            )),
+        );
+        let unrelated_typed = done("unrelated typed decision on settlement", &[]);
+        let unrelated_typed_commit =
+            commit_files(&repo, &unrelated_typed, &["CHANGELOG.md", "Cargo.toml"]);
+        append_decided_event(
+            &fixture,
+            &unrelated_typed,
+            now,
+            EXTERNAL_MERGE_SETTLED_EVENT,
+            Some(format!(
+                "settled from pull request #49, merged into agent-main at 2026-11-27T00:33:03Z as {unrelated_typed_commit} outside Orbit"
+            )),
+            Some(TaskStatus::Done),
+            Some(TaskDecision::DrainApprovalHeld {
+                classification: "other".into(),
+            }),
+        );
         let abbreviated = done("abbreviated commit", &[]);
         let short = commit_files(&repo, &abbreviated, &["CHANGELOG.md", "Cargo.toml"]);
         note_pr_completion(
@@ -2314,12 +2415,12 @@ analytics_test!(
         let related = |query: &str| related(&fixture.server(false), &format!("window=30d&{query}"));
 
         let payload = related("path=CHANGELOG.md&min_support=1");
-        assert_eq!(payload["path_support"], 3, "{payload}");
+        assert_eq!(payload["path_support"], 6, "{payload}");
         assert_eq!(payload["excluded_large"], 1, "{payload}");
         assert_eq!(payload["large_footprint_cap"], 20);
         assert_eq!(
-            payload["unavailable_landed_tasks"], 2,
-            "the abbreviated commit and the hand-finished task lack evidence; the no-diff survey misses nothing: {payload}"
+            payload["unavailable_landed_tasks"], 5,
+            "the abbreviated commit, hand-finished task, malformed suffix, and malformed/unrelated typed decisions lack evidence; the no-diff survey misses nothing: {payload}"
         );
         assert!(payload["empty_reason"].is_null(), "{payload}");
         let partner = payload["rows"]
@@ -2328,7 +2429,7 @@ analytics_test!(
             .iter()
             .find(|row| row["path"] == "Cargo.toml")
             .unwrap_or_else(|| panic!("Cargo.toml partner: {payload}"));
-        assert_eq!(partner["support"]["both"], 3, "{partner}");
+        assert_eq!(partner["support"]["both"], 6, "{partner}");
         let commits: Vec<(&str, &str)> = partner["tasks"]
             .as_array()
             .unwrap()
@@ -2343,8 +2444,27 @@ analytics_test!(
         for (task, commit) in [
             (completed.as_str(), completed_commit.as_str()),
             (settled.as_str(), settled_commit.as_str()),
+            (
+                verified_head_legacy.as_str(),
+                verified_head_legacy_commit.as_str(),
+            ),
+            (
+                owner_decision_legacy.as_str(),
+                owner_decision_legacy_commit.as_str(),
+            ),
+            (typed_settled.as_str(), typed_settled_commit.as_str()),
         ] {
             assert!(commits.contains(&(task, commit)), "{task}: {commits:?}");
+        }
+        for rejected in [
+            malformed_suffix.as_str(),
+            malformed_typed.as_str(),
+            unrelated_typed.as_str(),
+        ] {
+            assert!(
+                !commits.iter().any(|(task, _)| *task == rejected),
+                "{rejected} must not resolve: {commits:?}"
+            );
         }
         assert_eq!(
             partner["reservation_coupling"]["numerator"], 1,
@@ -2358,7 +2478,7 @@ analytics_test!(
         for (query, expected) in [
             (
                 "path=CHANGELOG.md&min_support=15",
-                json!({"kind": "path_below_minimum", "path_support": 3, "min_support": 15}),
+                json!({"kind": "path_below_minimum", "path_support": 6, "min_support": 15}),
             ),
             (
                 "path=solo.rs&min_support=2",
@@ -2392,8 +2512,8 @@ analytics_test!(
         .unwrap();
         assert_eq!(stale, 1, "the scan stored the completed task's facts");
         let recomputed = related("path=CHANGELOG.md&min_support=1");
-        assert_eq!(recomputed["path_support"], 3, "{recomputed}");
-        assert_eq!(recomputed["unavailable_landed_tasks"], 2, "{recomputed}");
+        assert_eq!(recomputed["path_support"], 6, "{recomputed}");
+        assert_eq!(recomputed["unavailable_landed_tasks"], 5, "{recomputed}");
     }
 );
 

@@ -695,3 +695,258 @@ fn a_plugin_answer_derives_its_apply_state_from_history() {
     applied.push(outcome(DecisionApplyOutcome::Applied, None));
     assert_eq!(apply_at(&applied, later).state, DecisionApplyState::Applied);
 }
+
+#[test]
+fn external_merge_settlement_evidence_reads_typed_decision_and_legacy_notes() {
+    use orbit_types::task::TaskStatus;
+    use orbit_types::workflow::handoff::{
+        EXTERNAL_MERGE_SETTLED_EVENT, ExternalMergeSettlementEvidence, LANDING_COMPLETED_EVENT,
+    };
+
+    let merge_sha = "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2";
+    let head_sha = "1234567890abcdef1234567890abcdef12345678";
+    let verified_head_note = format!(
+        "settled from pull request #4938, merged into release-landing at 2026-11-27T00:33:03Z as {merge_sha} outside Orbit; verified accepted candidate plus base merges at head {head_sha}"
+    );
+    let expected = ExternalMergeSettlementEvidence {
+        pr_number: 4938,
+        base_branch: "release-landing".into(),
+        merge_commit: merge_sha.into(),
+    };
+
+    // Typed decision round-trips under its kind tag and is read without depending on note prose.
+    let typed = TaskHistoryEntry {
+        to_status: Some(TaskStatus::Done),
+        ..entry(
+            EXTERNAL_MERGE_SETTLED_EVENT,
+            verified_head_note.clone(),
+            Some(TaskDecision::ExternalMergeSettled(expected.clone())),
+        )
+    };
+    assert_eq!(
+        ExternalMergeSettlementEvidence::from_history_entry(&typed),
+        Some(expected.clone())
+    );
+    let stored = serde_json::to_value(&typed).unwrap();
+    assert_eq!(stored["decision"]["kind"], "external_merge_settled");
+    assert_eq!(stored["decision"]["pr_number"], 4938);
+    assert_eq!(stored["decision"]["base_branch"], "release-landing");
+    assert_eq!(stored["decision"]["merge_commit"], merge_sha);
+    assert_eq!(stored["note"], verified_head_note);
+    let restored: TaskHistoryEntry = serde_json::from_value(stored).unwrap();
+    assert_eq!(restored, typed);
+
+    let typed_without_note = TaskHistoryEntry {
+        note: None,
+        ..typed.clone()
+    };
+    assert_eq!(
+        ExternalMergeSettlementEvidence::from_history_entry(&typed_without_note),
+        Some(expected.clone())
+    );
+
+    // Malformed or unrelated typed decisions never fall through to a valid legacy note.
+    for (case, bad_decision) in [
+        (
+            "zero pr number",
+            TaskDecision::ExternalMergeSettled(ExternalMergeSettlementEvidence {
+                pr_number: 0,
+                base_branch: "release-landing".into(),
+                merge_commit: merge_sha.into(),
+            }),
+        ),
+        (
+            "blank branch",
+            TaskDecision::ExternalMergeSettled(ExternalMergeSettlementEvidence {
+                pr_number: 4938,
+                base_branch: " ".into(),
+                merge_commit: merge_sha.into(),
+            }),
+        ),
+        (
+            "abbreviated sha",
+            TaskDecision::ExternalMergeSettled(ExternalMergeSettlementEvidence {
+                pr_number: 4938,
+                base_branch: "release-landing".into(),
+                merge_commit: merge_sha[..12].into(),
+            }),
+        ),
+        (
+            "unrelated decision",
+            TaskDecision::DrainApprovalHeld {
+                classification: "other".into(),
+            },
+        ),
+    ] {
+        let malformed = TaskHistoryEntry {
+            decision: Some(bad_decision),
+            ..typed.clone()
+        };
+        assert_eq!(
+            ExternalMergeSettlementEvidence::from_history_entry(&malformed),
+            None,
+            "{case}: must not fall through to legacy note"
+        );
+    }
+
+    // Wrong event or non-Done status grants no evidence even with typed decision or valid note.
+    for (case, event, to_status) in [
+        ("unrelated event", "status_changed", Some(TaskStatus::Done)),
+        (
+            "landing completed event",
+            LANDING_COMPLETED_EVENT,
+            Some(TaskStatus::Done),
+        ),
+        ("missing to_status", EXTERNAL_MERGE_SETTLED_EVENT, None),
+        (
+            "non-done to_status",
+            EXTERNAL_MERGE_SETTLED_EVENT,
+            Some(TaskStatus::Review),
+        ),
+    ] {
+        let wrong_typed = TaskHistoryEntry {
+            event: event.into(),
+            to_status,
+            ..typed.clone()
+        };
+        assert_eq!(
+            ExternalMergeSettlementEvidence::from_history_entry(&wrong_typed),
+            None,
+            "{case} (typed)"
+        );
+        let wrong_legacy = TaskHistoryEntry {
+            decision: None,
+            ..wrong_typed
+        };
+        assert_eq!(
+            ExternalMergeSettlementEvidence::from_history_entry(&wrong_legacy),
+            None,
+            "{case} (legacy)"
+        );
+    }
+
+    // Legacy notes without a decision resolve all historical forms.
+    let legacy = |note: String| TaskHistoryEntry {
+        to_status: Some(TaskStatus::Done),
+        ..entry(EXTERNAL_MERGE_SETTLED_EVENT, note, None)
+    };
+    for (case, note, want) in [
+        (
+            "plain outside Orbit",
+            format!(
+                "settled from pull request #42, merged into agent-main at 2026-11-27T00:33:03Z as {merge_sha} outside Orbit"
+            ),
+            ExternalMergeSettlementEvidence {
+                pr_number: 42,
+                base_branch: "agent-main".into(),
+                merge_commit: merge_sha.into(),
+            },
+        ),
+        (
+            "base-refreshed outside Orbit",
+            format!(
+                "settled from pull request #42 (verified head {head_sha}; delivered head {head_sha} adds only base merges), merged into agent-main at 2026-11-27T00:33:03Z as {merge_sha} outside Orbit"
+            ),
+            ExternalMergeSettlementEvidence {
+                pr_number: 42,
+                base_branch: "agent-main".into(),
+                merge_commit: merge_sha.into(),
+            },
+        ),
+        (
+            "outside Orbit without timestamp",
+            format!(
+                "settled from pull request #42, merged into agent-main as {merge_sha} outside Orbit"
+            ),
+            ExternalMergeSettlementEvidence {
+                pr_number: 42,
+                base_branch: "agent-main".into(),
+                merge_commit: merge_sha.into(),
+            },
+        ),
+        (
+            "owner decision",
+            format!(
+                "settled from pull request #41, merged into main as {merge_sha} by owner decision"
+            ),
+            ExternalMergeSettlementEvidence {
+                pr_number: 41,
+                base_branch: "main".into(),
+                merge_commit: merge_sha.into(),
+            },
+        ),
+        ("verified-head suffix", verified_head_note, expected),
+    ] {
+        assert_eq!(
+            ExternalMergeSettlementEvidence::from_history_entry(&legacy(note)),
+            Some(want),
+            "{case}"
+        );
+    }
+
+    // Abbreviated SHAs and malformed suffixes grant no evidence.
+    let short_sha = &merge_sha[..12];
+    for (case, bad_note) in [
+        (
+            "abbreviated outside Orbit",
+            format!(
+                "settled from pull request #42, merged into main at 2026-11-27T00:33:03Z as {short_sha} outside Orbit"
+            ),
+        ),
+        (
+            "abbreviated owner decision",
+            format!(
+                "settled from pull request #41, merged into main as {short_sha} by owner decision"
+            ),
+        ),
+        (
+            "abbreviated merge sha with verified-head suffix",
+            format!(
+                "settled from pull request #42, merged into main at 2026-11-27T00:33:03Z as {short_sha} outside Orbit; verified accepted candidate plus base merges at head {head_sha}"
+            ),
+        ),
+        (
+            "abbreviated verified-head sha",
+            format!(
+                "settled from pull request #42, merged into main at 2026-11-27T00:33:03Z as {merge_sha} outside Orbit; verified accepted candidate plus base merges at head {}",
+                &head_sha[..12]
+            ),
+        ),
+        (
+            "trailing text after verified-head suffix",
+            format!(
+                "settled from pull request #42, merged into main at 2026-11-27T00:33:03Z as {merge_sha} outside Orbit; verified accepted candidate plus base merges at head {head_sha} extra"
+            ),
+        ),
+        (
+            "unknown suffix after outside Orbit",
+            format!(
+                "settled from pull request #42, merged into main at 2026-11-27T00:33:03Z as {merge_sha} outside Orbit; unexpected"
+            ),
+        ),
+        (
+            "verified-head suffix on owner decision",
+            format!(
+                "settled from pull request #41, merged into main as {merge_sha} by owner decision; verified accepted candidate plus base merges at head {head_sha}"
+            ),
+        ),
+        (
+            "empty timestamp after at",
+            format!(
+                "settled from pull request #42, merged into main at  as {merge_sha} outside Orbit"
+            ),
+        ),
+        (
+            "zero pr number",
+            format!(
+                "settled from pull request #0, merged into main as {merge_sha} by owner decision"
+            ),
+        ),
+    ] {
+        assert_eq!(
+            ExternalMergeSettlementEvidence::from_history_entry(&legacy(bad_note)),
+            None,
+            "{case}"
+        );
+    }
+}

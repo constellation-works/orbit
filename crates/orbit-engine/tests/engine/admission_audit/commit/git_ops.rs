@@ -1,7 +1,10 @@
 #![cfg(unix)]
 
 use orbit_common::security::child_env::AGENT_SUBPROCESS_BASELINE_VARS;
-use orbit_types::task::{TaskRelation, TaskRelationType};
+use orbit_types::task::{TaskDecision, TaskRelation, TaskRelationType, TaskStatus};
+use orbit_types::workflow::handoff::{
+    EXTERNAL_MERGE_SETTLED_EVENT, ExternalMergeSettlementEvidence,
+};
 use serde_json::json;
 use std::collections::BTreeSet;
 use std::fs;
@@ -462,6 +465,96 @@ fn regression_fixes_resolve_external_merge_settlement_suffixes() {
         "outside Orbit must resolve: {message}"
     );
 
+    let fix_message_with_entry = |id: &str,
+                                  target: &str,
+                                  event: &str,
+                                  note: Option<&str>,
+                                  to_status: Option<TaskStatus>,
+                                  decision: Option<TaskDecision>| {
+        fs::write(repo.join("README.md"), format!("{id}\n")).unwrap();
+        let mut task = task_with_file(id, "Repair", "README.md", "codex");
+        task.relations.push(TaskRelation {
+            relation_type: TaskRelationType::RegressionFrom,
+            target: target.to_string(),
+            regression: None,
+        });
+        let host = CommitTestHost::new(vec![task], repo.to_path_buf())
+            .with_settlement_history_entry(target, event, note, to_status, decision);
+        git_commit(
+            &host,
+            &json!({"workspace_path": repo, "job_run_id": "batch-1"}),
+        )
+        .expect("commit fix");
+        git_output(repo, &["log", "-1", "--format=%B"]).unwrap()
+    };
+
+    let (verified_head_sha, verified_head_subject) = land("verified-head-legacy");
+    let head_sha = "1234567890abcdef1234567890abcdef12345678";
+    let verified_head_note = format!(
+        "settled from pull request #45, merged into release-landing at 2026-11-27T00:33:03Z as {verified_head_sha} outside Orbit; verified accepted candidate plus base merges at head {head_sha}"
+    );
+    let message = fix_message(
+        "T-FIX-VERIFIED-HEAD",
+        "T-VERIFIED-HEAD",
+        &verified_head_note,
+    );
+    assert!(
+        message.contains(&format!(
+            "Fixes: {} (\"{verified_head_subject}\")",
+            &verified_head_sha[..12]
+        )),
+        "historical verified-head note must resolve: {message}"
+    );
+
+    let (typed_sha, typed_subject) = land("typed-settlement");
+    let typed_note = format!(
+        "settled from pull request #46, merged into release-landing at 2026-11-27T00:33:03Z as {typed_sha} outside Orbit; verified accepted candidate plus base merges at head {head_sha}"
+    );
+    let message = fix_message_with_entry(
+        "T-FIX-TYPED",
+        "T-TYPED",
+        EXTERNAL_MERGE_SETTLED_EVENT,
+        Some(&typed_note),
+        Some(TaskStatus::Done),
+        Some(TaskDecision::ExternalMergeSettled(
+            ExternalMergeSettlementEvidence {
+                pr_number: 46,
+                base_branch: "release-landing".into(),
+                merge_commit: typed_sha.clone(),
+            },
+        )),
+    );
+    assert!(
+        message.contains(&format!(
+            "Fixes: {} (\"{typed_subject}\")",
+            &typed_sha[..12]
+        )),
+        "typed ExternalMergeSettled must resolve: {message}"
+    );
+
+    let (typed_no_note_sha, typed_no_note_subject) = land("typed-without-note");
+    let message = fix_message_with_entry(
+        "T-FIX-TYPED-NO-NOTE",
+        "T-TYPED-NO-NOTE",
+        EXTERNAL_MERGE_SETTLED_EVENT,
+        None,
+        Some(TaskStatus::Done),
+        Some(TaskDecision::ExternalMergeSettled(
+            ExternalMergeSettlementEvidence {
+                pr_number: 47,
+                base_branch: "main".into(),
+                merge_commit: typed_no_note_sha.clone(),
+            },
+        )),
+    );
+    assert!(
+        message.contains(&format!(
+            "Fixes: {} (\"{typed_no_note_subject}\")",
+            &typed_no_note_sha[..12]
+        )),
+        "typed ExternalMergeSettled must resolve without prose note: {message}"
+    );
+
     let (abbreviated_sha, _) = land("abbreviated");
     let abbreviated = &abbreviated_sha[..12];
     for (id, target, note) in [
@@ -479,11 +572,74 @@ fn regression_fixes_resolve_external_merge_settlement_suffixes() {
                 "settled from pull request #44, merged into main at 2026-11-27T00:33:03Z as {abbreviated} outside Orbit"
             ),
         ),
+        (
+            "T-FIX-ABBREV-VERIFIED-HEAD",
+            "T-ABBREV-VERIFIED-HEAD",
+            format!(
+                "settled from pull request #48, merged into main at 2026-11-27T00:33:03Z as {outside_sha} outside Orbit; verified accepted candidate plus base merges at head {abbreviated}"
+            ),
+        ),
+        (
+            "T-FIX-MALFORMED-SUFFIX",
+            "T-MALFORMED-SUFFIX",
+            format!(
+                "settled from pull request #49, merged into main at 2026-11-27T00:33:03Z as {outside_sha} outside Orbit; unexpected suffix"
+            ),
+        ),
     ] {
         let message = fix_message(id, target, &note);
         assert!(
             !message.contains("Fixes:"),
-            "abbreviated commit must not resolve ({target}): {message}"
+            "invalid settlement note must not resolve ({target}): {message}"
+        );
+        assert!(
+            message.contains(&format!("Regression-From: {target}")),
+            "{message}"
+        );
+    }
+
+    let valid_note = format!(
+        "settled from pull request #50, merged into main at 2026-11-27T00:33:03Z as {outside_sha} outside Orbit"
+    );
+    for (id, target, event, decision) in [
+        (
+            "T-FIX-MALFORMED-TYPED",
+            "T-MALFORMED-TYPED",
+            EXTERNAL_MERGE_SETTLED_EVENT,
+            Some(TaskDecision::ExternalMergeSettled(
+                ExternalMergeSettlementEvidence {
+                    pr_number: 50,
+                    base_branch: "main".into(),
+                    merge_commit: abbreviated.into(),
+                },
+            )),
+        ),
+        (
+            "T-FIX-UNRELATED-DECISION",
+            "T-UNRELATED-DECISION",
+            EXTERNAL_MERGE_SETTLED_EVENT,
+            Some(TaskDecision::DrainApprovalHeld {
+                classification: "other".into(),
+            }),
+        ),
+        (
+            "T-FIX-UNRELATED-EVENT",
+            "T-UNRELATED-EVENT",
+            "status_changed",
+            None,
+        ),
+    ] {
+        let message = fix_message_with_entry(
+            id,
+            target,
+            event,
+            Some(&valid_note),
+            Some(TaskStatus::Done),
+            decision,
+        );
+        assert!(
+            !message.contains("Fixes:"),
+            "malformed/unrelated decision or event must not resolve ({target}): {message}"
         );
         assert!(
             message.contains(&format!("Regression-From: {target}")),

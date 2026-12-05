@@ -28,11 +28,12 @@ pub use delivery::{
     HandoffReviewEvidence, HandoffRevocation, HandoffValidationLog, TaskHandoff,
 };
 pub use landing::{
-    EXTERNAL_MERGE_SETTLED_EVENT, LANDING_CHECKS_OBSERVED_EVENT, LANDING_COMPLETED_EVENT,
-    LANDING_REPAIR_BUDGET, LANDING_REPAIR_EXHAUSTED_EVENT, LANDING_REPAIR_REQUEUED_EVENT,
-    LANDING_WAITING_FOR_BASE_EVENT, LandingAttempt, LandingAttemptState, LandingCompletedDelivery,
-    LandingCompletedLocalDelivery, LandingCompletedNote, LandingCompletedPullRequest,
-    LandingFrictionResolution, LandingReconciled, LandingRefusalReason, LandingRetryReceipt,
-    LandingRetryRequest, LandingStartRequest, LandingStartState, LandingStopEvidence,
-    LandingWaitGate, OwnerLandingRefusal, OwnerLandingRefusalKind, landing_repairs_spent,
+    EXTERNAL_MERGE_SETTLED_EVENT, ExternalMergeSettlementEvidence, LANDING_CHECKS_OBSERVED_EVENT,
+    LANDING_COMPLETED_EVENT, LANDING_REPAIR_BUDGET, LANDING_REPAIR_EXHAUSTED_EVENT,
+    LANDING_REPAIR_REQUEUED_EVENT, LANDING_WAITING_FOR_BASE_EVENT, LandingAttempt,
+    LandingAttemptState, LandingCompletedDelivery, LandingCompletedLocalDelivery,
+    LandingCompletedNote, LandingCompletedPullRequest, LandingFrictionResolution,
+    LandingReconciled, LandingRefusalReason, LandingRetryReceipt, LandingRetryRequest,
+    LandingStartRequest, LandingStartState, LandingStopEvidence, LandingWaitGate,
+    OwnerLandingRefusal, OwnerLandingRefusalKind, landing_repairs_spent,
 };

@@ -10,6 +10,7 @@ use super::{
     RecordedCrewAssignment, RecordedFinalRecovery,
 };
 use crate::task::{ContextFilesWidening, RegressionRiskMarks, TagsChanged};
+use crate::workflow::handoff::ExternalMergeSettlementEvidence;
 use crate::workflow::{
     BaselineHoldVerdict, BaselineRedHold, FlakyValidation, HeldCandidate, KnownRedValidation,
 };
@@ -184,6 +185,11 @@ pub enum TaskDecision {
     /// [`CiRerunPlan::from_reservation_entry`](crate::workflow::CiRerunPlan::from_reservation_entry),
     /// which decodes entries written before it from their note.
     CiRerunReserved(Box<crate::workflow::CiRerunPlan>),
+    /// Verified merge evidence recorded on the `external_merge_settled` event
+    /// when a task settles to `done` from a merged pull request. Read it
+    /// through [`ExternalMergeSettlementEvidence::from_history_entry`], which
+    /// decodes legacy notes only when no decision is recorded.
+    ExternalMergeSettled(ExternalMergeSettlementEvidence),
 }
 
 /// Creation receipt of a task an auto-task job step minted.
