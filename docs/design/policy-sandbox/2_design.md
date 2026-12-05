@@ -134,6 +134,23 @@ Legacy pipeline contexts are different. `crates/orbit-runtime/src/host/exec/tool
 
 Activity-scoped `proc.spawn` uses `NoSandbox` at this seam. The runtime still supplies the child environment resolved from `[execution.env]`, workspace root, and the activity's program policy through `ToolContext`; the program check runs before launch. The workspace root, which is also the child's cwd, is the caller's checkout when that checkout is a linked worktree sharing the registered repository's Git common directory or a source-inspection slot materialized from it. Any other checkout falls back to the registered root, so a task-pilot's `git`/`rg` children inspect its pinned revision while task tools keep the owning workspace. [ORB-13800] A managed CLI worker already runs inside the Linux Bubblewrap or macOS `sandbox-exec` boundary described in §7.1, and its `proc.spawn` children inherit that operating-system boundary. Direct and indirect file reads have the same access as their parent worker. Calls outside a managed worker retain their existing ambient host access. [ORB-13689]
 
+### Known limits and host protections
+
+- **Linux IPC.** Bubblewrap masks existing per-user runtime directories. Abstract Unix
+  sockets, network-reachable services, and pathname sockets elsewhere, including the
+  system D-Bus under `/run/dbus`, remain reachable subject to the host service's
+  authorization.
+- **Credential denylist.** The shared denylist leaves `~/.netrc`, `~/.git-credentials`,
+  `~/.gnupg`, `~/.docker/config.json`, `~/.kube/config`, `~/.npmrc`, and cloud CLI
+  caches unmasked. Treat the denylist as a selective read restriction.
+- **Orbit SSH control sockets.** macOS and Linux mask `~/.orbit/ssh/` from sandboxed
+  agents so they cannot use Orbit's authenticated SSH masters. Host-side remote and
+  federated sessions retain access.
+- **Linux Landlock and new files.** Landlock rules bind to existing inodes. A wildcard
+  read exclusion covers matches present when the ruleset is compiled. A matching file
+  created afterward can remain readable under a granted directory. Exact-path and
+  subtree exclusions also cover paths created after launch.
+
 ### 7.3 Inherited CLI worker read boundary
 
 Linux Bubblewrap gives the CLI worker broad host reads with selected credential and plugin-state paths masked. It confines writes with mounts. macOS `sandbox-exec` also starts from broad reads, then applies credential denials, activity read exclusions, and the provider's own login-keychain carve-out where needed. A `proc.spawn` child inherits these exact platform rules. No second Linux Landlock ruleset or request-time `fsProfile` read check is applied to the child, and macOS no longer requires a Linux-only spawn primitive. [ORB-13689]
