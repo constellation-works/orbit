@@ -147,6 +147,9 @@ pub use control::{
 };
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
+pub use create::create_resident_mandate_for_test;
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
 pub use cycle::{set_resident_live_cycle, with_resident_cycle_admission_checkpoint};
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
@@ -168,6 +171,7 @@ pub use read::{list_resident_mandate_cards, show_resident_mandate};
 pub use seat::{
     ResidentKeeperDecision as ResidentShiftKeeperDecision,
     run_resident_shift_keeper_tick_in_tz_for_test, validate_resident_seats_owned_for_test,
+    with_seat_admission_for_test,
 };
 #[cfg(feature = "test-support")]
 #[doc(hidden)]

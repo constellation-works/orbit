@@ -46,27 +46,30 @@ pub fn create_resident_mandate(
         .map_err(|error| OrbitError::InvalidInput(format!("mandate: {error}")))?;
     let mandate =
         super::read::check_resident_mandate(rt, &bytes).map_err(OrbitError::InvalidInput)?;
-    if let Some(seat) = mandate.seat.as_deref() {
-        super::seat::ResidentSeats(rt).ensure_seat_available(seat, None)?;
-    }
     params.complexity.require_assessed()?;
     let content = serde_json::to_vec_pretty(&mandate)
         .map_err(|error| OrbitError::Execution(format!("serialize mandate: {error}")))?;
-    let task = task::add_task(
-        rt,
-        TaskAddParams {
-            title: params.title,
-            description: params.description,
-            acceptance_criteria: mandate.exit_criteria.clone(),
-            tags: vec![RESIDENT_TAG.to_string()],
-            complexity: params.complexity,
-            crew: Some(mandate.crew.clone()),
-            origin: Some(TaskOrigin::OperatorRequest),
-            ..TaskAddParams::default()
-        },
-    )?;
-    let actor = rt.actor().resolve_write_label(None, None)?;
-    rt.stores()
+    // A seat's one-live-mandate check and the publication it guards share
+    // one admission boundary with the shift keeper, so neither can slip a
+    // second live mandate in between.
+    let seats = super::seat::ResidentSeats(rt);
+    // Add the assignment, attach its mandate and activate it.
+    let publish = || -> Result<_, OrbitError> {
+        let task = task::add_task(
+            rt,
+            TaskAddParams {
+                title: params.title,
+                description: params.description,
+                acceptance_criteria: mandate.exit_criteria.clone(),
+                tags: vec![RESIDENT_TAG.to_string()],
+                complexity: params.complexity,
+                crew: Some(mandate.crew.clone()),
+                origin: Some(TaskOrigin::OperatorRequest),
+                ..TaskAddParams::default()
+            },
+        )?;
+        let actor = rt.actor().resolve_write_label(None, None)?;
+        rt.stores()
             .task_records()
             .update(
                 &task.id,
@@ -87,11 +90,39 @@ pub fn create_resident_mandate(
                     task.id
                 ))
             })?;
-    let (activated, attachment) =
-        super::assignment::finish_resident_mandate_attachment(rt, &task.id);
+        let (activated, attachment) =
+            super::assignment::finish_resident_mandate_attachment(rt, &task.id);
+        Ok((task, activated, attachment))
+    };
+    let (task, activated, attachment) = if let Some(seat) = mandate.seat.as_deref() {
+        seats.hold_seat_admission(|| {
+            seats.ensure_seat_available(seat, None)?;
+            publish()
+        })?
+    } else {
+        publish()?
+    };
     let status = activated.map_or(task.status, |task| task.status);
     let mut result = json!({"task_id": task.id, "status": status, "mandate": mandate});
     attachment
         .insert_cycle_routine_fields(&mut result, format_args!("Created mandate {}", task.id));
     Ok(result)
+}
+
+/// The dashboard's create write for a test, titled and described fixedly.
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub fn create_resident_mandate_for_test(
+    core: &crate::Core,
+    mandate: Value,
+) -> Result<Value, OrbitError> {
+    create_resident_mandate(
+        core.runtime(),
+        ResidentMandateCreateParams {
+            title: "Dashboard resident".to_string(),
+            description: String::new(),
+            complexity: TaskComplexity::Medium,
+            mandate,
+        },
+    )
 }

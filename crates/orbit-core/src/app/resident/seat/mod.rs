@@ -44,6 +44,30 @@ const SEAT_STATE_SCHEMA: &str = "resident.seats/v1";
 /// Per-workspace durable seat control and fill-error state.
 const SEAT_STATE_FILE: &str = "resident-seats.json";
 
+thread_local! {
+    /// Seat state files this thread holds the admission lock on.
+    static HELD_SEAT_STATE: std::cell::RefCell<Vec<PathBuf>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Records a held seat state lock for this thread until dropped.
+struct HeldSeatLock;
+
+impl HeldSeatLock {
+    fn enter(path: PathBuf) -> Self {
+        HELD_SEAT_STATE.with(|held| held.borrow_mut().push(path));
+        Self
+    }
+}
+
+impl Drop for HeldSeatLock {
+    fn drop(&mut self) {
+        HELD_SEAT_STATE.with(|held| {
+            held.borrow_mut().pop();
+        });
+    }
+}
+
 /// One configured seat in workspace-name order with its staggered start time.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ConfiguredSeat {
@@ -293,6 +317,13 @@ impl ResidentSeats<'_> {
         exclude_task_id: Option<&str>,
     ) -> Result<(), OrbitError> {
         let seat = seat.trim();
+        if !self.admission_held() {
+            // The scan reads other tasks' bundles; under a bundle lock that
+            // would invert the admission order, so refuse rather than wait.
+            return Err(OrbitError::Execution(format!(
+                "seat `{seat}` admission was not held for this write; retry it"
+            )));
+        }
         let scan = self.scan_seat_mandates(seat, exclude_task_id)?;
         if let Some(live) = scan.live {
             return Err(OrbitError::PolicyDenied(format!(
@@ -745,6 +776,19 @@ impl ResidentSeats<'_> {
         self.0.shared_root().join("state").join(SEAT_STATE_FILE)
     }
 
+    /// Run `op` as the one admission boundary for live mandates of this
+    /// workspace's seats. Every path that can publish or reactivate a live
+    /// mandate takes it before any task bundle lock, so the check that no
+    /// other mandate is live and the publication that follows cannot
+    /// interleave, and the cross-bundle scan never waits on a bundle lock
+    /// held by a writer that waits on this one. Re-entrant per thread.
+    pub(crate) fn hold_seat_admission<T>(
+        &self,
+        op: impl FnOnce() -> Result<T, OrbitError>,
+    ) -> Result<T, OrbitError> {
+        self.lock_seat_state(op)
+    }
+
     pub(super) fn lock_seat_state<T>(
         &self,
         op: impl FnOnce() -> Result<T, OrbitError>,
@@ -758,7 +802,14 @@ impl ResidentSeats<'_> {
                 ))
             })?;
         }
+        let _held = HeldSeatLock::enter(path.clone());
         with_exclusive_file_lock(&path, "resident seats", op)
+    }
+
+    /// Whether this thread holds the admission boundary for this workspace.
+    pub(crate) fn admission_held(&self) -> bool {
+        let path = self.state_path();
+        HELD_SEAT_STATE.with(|held| held.borrow().contains(&path))
     }
 
     pub(super) fn read_record(&self, seat: &str) -> Result<SeatControlRecord, OrbitError> {
@@ -958,4 +1009,15 @@ pub fn validate_resident_seats_owned_for_test(
     seats: &BTreeMap<String, String>,
 ) -> Result<(), OrbitError> {
     ResidentSeats(core.runtime()).validate_owned_seats(seats)
+}
+
+/// Run `op` under the seat admission boundary, as a keeper tick mid-opening
+/// holds it.
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub fn with_seat_admission_for_test<T>(
+    core: &crate::Core,
+    op: impl FnOnce() -> Result<T, OrbitError>,
+) -> Result<T, OrbitError> {
+    ResidentSeats(core.runtime()).hold_seat_admission(op)
 }

@@ -75,12 +75,38 @@ pub(super) fn update_task_applied(
         && context.agent.is_none()
         && context.model.is_none()
         && params.is_comment_only();
-    let locked = if operator_comment {
-        task::with_task_comment_write_locked(rt, id, || {
-            update_task_locked(rt, id, params, context)
+    // A write that can publish a live mandate takes the seat admission
+    // boundary before the task lock: the seat check scans other tasks'
+    // bundles, which must never happen while waiting on a writer that holds
+    // one of them and waits on this one.
+    let needs_seat_admission = may_publish_live_mandate(&params, || {
+        task::get_task(rt, id)
+            .map(|task| task.tags.iter().any(|tag| tag == RESIDENT_TAG))
+            .unwrap_or(true)
+    });
+    let write = move || {
+        if operator_comment {
+            task::with_task_comment_write_locked(rt, id, || {
+                update_task_locked(rt, id, params, context)
+            })
+        } else {
+            task::with_task_write_locked(rt, id, || update_task_locked(rt, id, params, context))
+        }
+    };
+    let locked = if needs_seat_admission {
+        let mut write = Some(write);
+        let mut output = None;
+        crate::app::port::TaskResident(rt).with_seat_admission(&mut || {
+            if let Some(write) = write.take() {
+                output = Some(write()?);
+            }
+            Ok(())
+        })?;
+        output.ok_or_else(|| {
+            OrbitError::Execution("seat admission did not run the task update".into())
         })?
     } else {
-        task::with_task_write_locked(rt, id, || update_task_locked(rt, id, params, context))?
+        write()?
     };
     let LockedTaskUpdate {
         task: updated,
@@ -113,6 +139,28 @@ pub(super) fn update_task_applied(
         None
     };
     Ok((updated, row))
+}
+
+/// Whether `params` may reach the seat check in [`update_task_locked`]: a
+/// mandate artifact upsert, or a tag or status write on a task that is or
+/// becomes `resident`. A superset by design; the locked check itself refuses
+/// a write this misjudged rather than waiting on the boundary.
+fn may_publish_live_mandate(
+    params: &TaskUpdateParams,
+    stored_task_is_resident: impl FnOnce() -> bool,
+) -> bool {
+    let mandate_upsert = params.upsert_artifacts.iter().any(|artifact| {
+        canonical_artifact_path(&artifact.path).ok().as_deref() == Some(RESIDENT_MANDATE_ARTIFACT)
+    });
+    if !mandate_upsert && params.tags.is_none() && params.status.is_none() {
+        return false;
+    }
+    match params.tags.as_ref() {
+        Some(tags) => orbit_types::task::normalize_task_tags(tags.clone())
+            .iter()
+            .any(|tag| tag == RESIDENT_TAG),
+        None => stored_task_is_resident(),
+    }
 }
 
 pub(super) fn update_task_locked(

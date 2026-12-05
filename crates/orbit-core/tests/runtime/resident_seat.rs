@@ -10,7 +10,8 @@ use chrono::{FixedOffset, TimeZone, Utc};
 use orbit_core::adapter::command::ToolEntryPoint;
 use orbit_core::app::config::{self, ConfigScope, ConfigWriteInit};
 use orbit_core::app::resident::{
-    self, ResidentShiftKeeperDecision, run_resident_shift_keeper_tick_in_tz_for_test,
+    self, ResidentShiftKeeperDecision, create_resident_mandate_for_test,
+    run_resident_shift_keeper_tick_in_tz_for_test, with_seat_admission_for_test,
 };
 use orbit_core::app::task::{self, TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::OrbitRuntime;
@@ -373,6 +374,90 @@ fn one_mandate_per_seat_and_hand_opened_mandate_unchanged() {
     assert_ne!(replacement, first);
 }
 
+/// A create and an attach that arrive while another writer holds the seat's
+/// admission boundary (as a keeper tick does between its scan and its
+/// publication) wait for it, then see the mandate it published and are
+/// refused, instead of both observing an empty seat.
+fn competing_seat_writes_wait_for_admission_and_admit_one_live_mandate() {
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let temp = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let runtime = runtime_at(temp.path(), "alpha");
+    config::set_key(
+        &runtime,
+        "resident.seats",
+        &json!({ "alpha": "sol" }),
+        ConfigScope::Workspace,
+        ConfigWriteInit::RequireExisting,
+    )
+    .unwrap();
+    let draft = json!({
+        "schema": "resident.mandate/v1",
+        "seat": "alpha",
+        "goal": "Keep the workspace delivering.",
+        "exit_criteria": ["Hand off open work."],
+        "deadline": "2030-01-02T07:30:00Z",
+        "workspaces": ["alpha"],
+        "crew": "sol",
+        "cadence": {"floor_minutes": 10, "heartbeat_minutes": 60}
+    });
+
+    let core = orbit_core::composition::core_for_command(runtime.clone());
+    let (created_tx, created_rx) = mpsc::channel();
+    let (attached_tx, attached_rx) = mpsc::channel();
+    let holder_id = std::thread::scope(|scope| {
+        let holder_id = with_seat_admission_for_test(&core, || {
+            let runtime = &runtime;
+            let core = &core;
+            let draft = draft.clone();
+            scope.spawn(move || {
+                created_tx
+                    .send(create_resident_mandate_for_test(core, draft).map_err(|e| e.to_string()))
+                    .unwrap();
+            });
+            scope.spawn(move || {
+                attached_tx
+                    .send(attach_mandate(
+                        runtime,
+                        Some("alpha"),
+                        &["alpha"],
+                        "2030-01-03T07:30:00Z",
+                    ))
+                    .unwrap();
+            });
+            // Neither competitor can decide while the boundary is held.
+            assert!(created_rx.recv_timeout(Duration::from_millis(300)).is_err());
+            assert!(
+                attached_rx
+                    .recv_timeout(Duration::from_millis(300))
+                    .is_err()
+            );
+            // The holder publishes its mandate under the same boundary.
+            Ok(
+                attach_mandate(runtime, Some("alpha"), &["alpha"], "2030-01-04T07:30:00Z")
+                    .expect("holder publishes the seat's mandate"),
+            )
+        })
+        .unwrap();
+        holder_id
+    });
+
+    for outcome in [
+        created_rx
+            .recv_timeout(Duration::from_secs(60))
+            .unwrap()
+            .map(|created| created.to_string()),
+        attached_rx.recv_timeout(Duration::from_secs(60)).unwrap(),
+    ] {
+        let error = outcome.expect_err("a competitor must see the published mandate");
+        assert!(
+            error.contains("already has a live mandate") && error.contains(&holder_id),
+            "{error}"
+        );
+    }
+}
+
 fn stopped_seat_stays_stopped_and_keeper_shift_lifecycle() {
     let temp = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
     let runtime = runtime_at(temp.path(), "alpha");
@@ -605,5 +690,6 @@ fn stopped_seat_stays_stopped_and_keeper_shift_lifecycle() {
 crate::scenario_table!(
     resident_seat,
     one_mandate_per_seat_and_hand_opened_mandate_unchanged,
+    competing_seat_writes_wait_for_admission_and_admit_one_live_mandate,
     stopped_seat_stays_stopped_and_keeper_shift_lifecycle,
 );
