@@ -142,7 +142,6 @@ pub(super) fn handoff_landing_review_ready_with(
     task: &Task,
     head: Option<&str>,
     manifest: Option<&[ArtifactManifestFileV2]>,
-    observational: bool,
     require_certificate: bool,
 ) -> Result<bool, OrbitError> {
     use crate::app::run::ReviewAdmissionHook;
@@ -162,12 +161,7 @@ pub(super) fn handoff_landing_review_ready_with(
     let policy = rt.operation_policy();
     let mut security_review = requires_security_state_review(&task.tags);
     if !security_review && let Some(run_id) = &task.job_run_id {
-        let run_tasks = if observational {
-            task::observe_run_tasks(rt, run_id)?
-        } else {
-            task::list_run_tasks(rt, run_id)?
-        };
-        security_review = run_tasks
+        security_review = task::list_run_tasks(rt, run_id)?
             .iter()
             .any(|member| requires_security_state_review(&member.tags));
     }
@@ -199,9 +193,7 @@ pub(super) fn handoff_landing_review_ready_with(
     else {
         return Ok(false);
     };
-    let artifact = if observational {
-        task::observe_task_artifact(rt, &task.id, REVIEW_GATE_ARTIFACT)?
-    } else if use_snapshot {
+    let artifact = if use_snapshot {
         Some(
             rt.stores()
                 .task_artifacts()
@@ -259,11 +251,7 @@ pub(super) fn handoff_landing_review_ready_with(
             let covered_task = if id == &task.id {
                 task
             } else {
-                loaded_task = if observational {
-                    task::observe_task(rt, id)?
-                } else {
-                    task::get_task(rt, id)?
-                };
+                loaded_task = task::get_task(rt, id)?;
                 &loaded_task
             };
             let digest = orbit_automation::review::task_meaning_digest(covered_task)

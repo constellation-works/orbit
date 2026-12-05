@@ -229,6 +229,7 @@ pub(super) fn read(runtime: &OrbitRuntime, read: Read) -> Result<Outcome, OrbitE
             read,
             riskiness,
             include_candidate,
+            defer_decision_options,
         } => {
             let RowRead {
                 row,
@@ -239,7 +240,10 @@ pub(super) fn read(runtime: &OrbitRuntime, read: Read) -> Result<Outcome, OrbitE
                 &row,
                 &dependency_statuses?,
                 riskiness.as_deref(),
-                &DashboardPageReads::default(),
+                &DashboardPageReads {
+                    defer_decision_options,
+                    ..Default::default()
+                },
                 include_candidate,
             )
             .map(Outcome::Answer)

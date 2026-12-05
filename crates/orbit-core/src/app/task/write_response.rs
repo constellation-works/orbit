@@ -194,6 +194,8 @@ impl TaskWriteMetadata {
 /// does; a lent value must come from the same request and the same runtime.
 #[derive(Default)]
 pub struct DashboardPageReads<'a> {
+    /// Whether open decisions use deferred board summaries.
+    pub defer_decision_options: bool,
     /// The page's origin-remote reader for unlinked pull-request refs.
     pub pull_request_links: Option<&'a PullRequestLinks>,
     /// The page's [`active_task_triage_map`].
@@ -688,15 +690,38 @@ pub fn summary_status_transitions(task: &Task) -> Value {
 /// and a mutation response enrich a record the same way.
 ///
 /// `page` lends the reads a list page already made for its rows (see
-/// [`DashboardPageReads`]); a standalone detail passes the default and reads
-/// them itself. Either way the record is the same.
+/// [`DashboardPageReads`]). Board details defer decision options; an ordinary
+/// standalone detail keeps the locally stored task-show options.
 pub fn task_detail_with_dashboard_extras(
     runtime: &OrbitRuntime,
     row: &TaskRow,
     status_by_id: &BTreeMap<String, TaskStatus>,
     page: &DashboardPageReads<'_>,
 ) -> Result<Value, OrbitError> {
-    let object = task::observe_task_show_json(runtime, row, status_by_id)?;
+    let mut object = task::observe_task_show_json(runtime, row, status_by_id)?;
+    // Task-show details keep locally stored options. Board reads, including
+    // the dashboard's selected-task refresh, keep deferred decision summaries.
+    if !page.defer_decision_options
+        && row
+            .history
+            .iter()
+            .any(|entry| entry.event == orbit_types::task::DECISION_REQUESTED_EVENT)
+    {
+        let requests = task::observe_local_task_decision_requests_in(
+            runtime,
+            &row.task,
+            &row.history,
+            &row.comments,
+            &row.artifacts,
+            chrono::Utc::now(),
+        )?;
+        let open = task::open_decisions_compact_json(&requests);
+        if open.as_array().is_some_and(|items| !items.is_empty()) {
+            object.insert("open_decisions".into(), open);
+        } else {
+            object.remove("open_decisions");
+        }
+    }
     let mut value = with_dashboard_extras_from(runtime, &row.task, object, page)?;
     let attention = match page.delivery_attention {
         Some(map) => map.get(&row.task.id).cloned(),

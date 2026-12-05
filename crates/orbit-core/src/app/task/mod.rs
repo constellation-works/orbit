@@ -203,8 +203,9 @@ pub(crate) use decision::{
 };
 pub(crate) use decision::{
     answer_decision_request_as_human_with_commit_hook, answer_final_recovery_triage_as_resident,
-    has_open_plugin_decision, list_decision_requests_with_warnings, observe_open_decisions_json_in,
-    open_decisions_json_in, raise_plugin_decision, search_decision_history,
+    has_open_plugin_decision, list_decision_requests_with_warnings,
+    observe_local_task_decision_requests_in, open_decision_summaries_json,
+    open_decisions_compact_json, raise_plugin_decision, search_decision_history,
     task_decision_requests_in,
 };
 pub(crate) use decision_channel::ApplyToolAllowlist;
@@ -369,8 +370,8 @@ pub(crate) use query::{
 };
 pub(crate) use query::{
     dependency_task_is_readable, get_task_artifact_inline, get_task_histories,
-    in_task_read_section, observe_run_tasks, observe_task, observe_task_artifact,
-    search_tasks_visit, task_bundle_stamps, task_history_stamps, task_lifecycle_stamps_matching,
+    in_task_read_section, observe_task, observe_task_artifact, search_tasks_visit,
+    task_bundle_stamps, task_history_stamps, task_lifecycle_stamps_matching,
     with_task_comment_write_locked, with_task_write_locked,
 };
 pub(crate) use readiness_waiver::{
@@ -1151,6 +1152,8 @@ pub enum Read {
         riskiness: Option<Arc<dyn TaskRiskinessEstimator>>,
         /// Whether the detail reports a published candidate.
         include_candidate: bool,
+        /// Whether open decisions use deferred board summaries.
+        defer_decision_options: bool,
     },
     /// The dashboard's summary rows of this workspace's tasks, in order.
     Rows(Box<RowsRead>),

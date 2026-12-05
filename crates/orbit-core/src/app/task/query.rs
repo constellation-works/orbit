@@ -478,32 +478,6 @@ pub fn list_run_tasks(rt: &OrbitRuntime, run_id: &str) -> Result<Vec<Task>, Orbi
     Ok(tasks)
 }
 
-/// Observational counterpart of [`list_run_tasks`]: reads task
-/// envelopes from the settled snapshot without entering the task-commit
-/// boundary.
-pub(crate) fn observe_run_tasks(rt: &OrbitRuntime, run_id: &str) -> Result<Vec<Task>, OrbitError> {
-    if rt.stored().task().held_by_owner() {
-        return list_run_tasks(rt, run_id);
-    }
-    if !rt.stored().task().reads_visible() {
-        return Ok(Vec::new());
-    }
-    let scope = rt.stored().task().run_task_scope(run_id)?;
-    let filter = super::row::TaskListFilter {
-        job_run_id: Some(run_id.to_string()),
-        ..Default::default()
-    };
-    let page = rt.stores().tasks().observe_task_rows(
-        &filter,
-        usize::MAX,
-        None,
-        super::row::TaskListHydration::EnvelopeOnly,
-    )?;
-    let mut tasks: Vec<Task> = page.items.into_iter().map(|row| row.task).collect();
-    scope.narrow(&mut tasks);
-    Ok(tasks)
-}
-
 #[cfg(feature = "test-support")]
 pub fn search_tasks(rt: &OrbitRuntime, query: &str) -> Result<Vec<Task>, OrbitError> {
     rt.stored().task().search(query)
