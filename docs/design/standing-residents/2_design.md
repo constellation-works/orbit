@@ -193,9 +193,9 @@ The standing-drain keeper is built and off by default, and enabling it is the op
 |---|---|---|
 | 1 | The would-wake log ([ORB-32065], built) | Wakes a day the rule would give, beside the hourly cycles |
 | 2 | Condition items and the hold ([ORB-32066]); sweep ([ORB-32067], built) | Reaction time, and model minutes per seat per day |
-| 3 | `resident.default_rights` | A mandate opened with rights and no per-mandate decision |
-| 4 | Seats and the keeper | Days with no mandate opened by hand |
-| 5 | The handoff to the next shift | Days with no handoff reviewed by hand |
+| 3 | `resident.default_rights` ([ORB-32068]) | A mandate opened with rights and no per-mandate decision |
+| 4 | Seats and the keeper ([ORB-32069]); dashboard seats view ([ORB-32071]) | Days with no mandate opened by hand |
+| 5 | The handoff to the next shift ([ORB-32070]) | Days with no handoff reviewed by hand |
 
 | Result | Check |
 |---|---|
@@ -227,5 +227,10 @@ The standing-drain keeper is built and off by default, and enabling it is the op
 - [ORB-32037] — wrote this design
 - [ORB-32065] — built the would-wake log (`resident.wake.would`), `orbit resident show` reporting, cache-only `ci_red` due reads, and verified the §6 right-to-kind table against each right's tools
 - [ORB-32067] — built `cadence.sweep_minutes`
+- [ORB-32066] — builds condition wakes and the hold
+- [ORB-32068] — builds default rights
+- [ORB-32069] — builds seats and the keeper
+- [ORB-32070] — builds shift handoff
+- [ORB-32071] — builds the seats dashboard
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

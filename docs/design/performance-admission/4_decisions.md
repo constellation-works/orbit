@@ -36,6 +36,6 @@ When performance work can occupy a worker, discuss the solution and evidence pla
 
 ## Task References
 
-- ORB-32041 — workspace policy direction and draft design.
+- ORB-32041 — recorded the workspace policy direction and drafted the design.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

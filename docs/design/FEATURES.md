@@ -6,7 +6,7 @@ Where each feature in `docs/design/` stands, from the `stage` and `next` fields 
 entry doc. Stages run idea, designing, building, shipped, with parked for work on hold.
 Live task progress is in Orbit; this board records what the feature lead last set.
 
-### Building (14)
+### Building (15)
 
 | Feature | Next | Lead |
 | --- | --- | --- |
@@ -26,7 +26,7 @@ Live task progress is in Orbit; this board records what the feature lead last se
 | [Standing Drain](./standing-drain/1_overview.md) | Phases 1 (intent and surfaces) and 2 (the opt-in keeper) are built; enabling the keeper is Daniel's; next is the deploy hold, ORB-25992 | claude |
 | [Standing Residents](./standing-residents/1_overview.md) | Measure would-wake data, set cadence, then build condition wakes (ORB-32066) | claude |
 
-### Designing (10)
+### Designing (9)
 
 | Feature | Next | Lead |
 | --- | --- | --- |

@@ -38,8 +38,8 @@ The fixture leaf for ORB-31442 occupied a worker for 3 h 20 min. Doctor output p
 
 ## Task References
 
-- ORB-32041 — design and operator certification.
-- ORB-31442 — fixture acquisition, strict parity and incomplete sampling.
-- ORB-31416 — readiness implementation, profile and restore timing.
+- ORB-32041 — designed and obtained operator certification for the proposal.
+- ORB-31442 — acquired the fixture and checked parity; sampling remained incomplete.
+- ORB-31416 — implemented and profiled readiness changes and measured restore time.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

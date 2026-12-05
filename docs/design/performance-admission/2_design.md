@@ -74,10 +74,10 @@ The operator archived the four product optimizations below. Reopening any one re
 
 | Archived slice | Original dependency and acceptance |
 | --- | --- |
-| Bind governed task scope to an accepted design and operator decision | First slice. Persist purpose and approval identity; demonstrate approved, stale, revoked and unresolved cases. Older tasks retain their recorded holds and enter explicit classification before their next governed execution. |
-| Enforce certification at promotion, claim, ship and resume | Depends on the binding. Exercise every entry in §2, including concurrent edits and follower retries. Publish an actionable reason through existing readiness projections. |
-| Run post-implementation measurement with a durable time budget | Depends on admission. Verify pinned inputs, serial reservation, timeout, cancellation, restart accounting, subprocess cleanup and separate treatment of hard and informational results. |
-| Adopt the policy in the performance sweep and RB-13 | Depends on both enforcement slices. Verify the rule mapping against the reviewed baseline revision. Exercise a new optimization, a reproduced regression that reuses its certified contract, and preflight refusal for either time or scratch space. Activate workspace policy through a separate operator change. Verify that adoption leaves the four archived optimizations outside admission. Review the three fixture, harness and diagnostics records individually against their prerequisites in §4. |
+| Bind governed task scope to an accepted design and operator decision ([ORB-32052], archived) | First slice. Persist purpose and approval identity; demonstrate approved, stale, revoked and unresolved cases. Older tasks retain their recorded holds and enter explicit classification before their next governed execution. |
+| Enforce certification at promotion, claim, ship and resume ([ORB-32053], archived) | Depends on the binding. Exercise every entry in §2, including concurrent edits and follower retries. Publish an actionable reason through existing readiness projections. |
+| Run post-implementation measurement with a durable time budget ([ORB-32054], archived) | Depends on admission. Verify pinned inputs, serial reservation, timeout, cancellation, restart accounting, subprocess cleanup and separate treatment of hard and informational results. |
+| Adopt the policy in the performance sweep and RB-13 ([ORB-32055], archived) | Depends on both enforcement slices. Verify the rule mapping against the reviewed baseline revision. Exercise a new optimization, a reproduced regression that reuses its certified contract, and preflight refusal for either time or scratch space. Activate workspace policy through a separate operator change. Verify that adoption leaves the four archived optimizations outside admission. Review the three fixture, harness and diagnostics records individually against their prerequisites in §4. |
 
 ## 6. Concerns & Honest Limitations
 
@@ -85,10 +85,14 @@ A 30-minute bound controls shift occupancy; it cannot make a 69-minute restore r
 
 ## Task References
 
-- ORB-32041 — certification of this design.
-- ORB-31419 and ORB-31417 — config and residents optimizations.
-- ORB-31171 and ORB-31173 — grouped board and doctor optimizations.
-- ORB-31442, ORB-31603 and ORB-31402 — fixture, reset cost and preparation diagnostics.
+- ORB-32041 — designed and obtained certification of this proposal.
+- [ORB-32052] — would bind approved scope (archived).
+- [ORB-32053] — would enforce admission (archived).
+- [ORB-32054] — would bound measurement (archived).
+- [ORB-32055] — would integrate the policy into the sweep and RB-13 (archived).
+- ORB-31419 and ORB-31417 — proposed config and residents optimizations.
+- ORB-31171 and ORB-31173 — proposed grouped board and doctor optimizations.
+- ORB-31442, ORB-31603 and ORB-31402 — address the fixture, reset cost and preparation diagnostics.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
 
