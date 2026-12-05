@@ -3,7 +3,7 @@ title: "Board decision summaries and live answer eligibility"
 owner: codex
 created_date: 2026-12-05
 updated_date: 2026-12-05
-status: Draft
+status: Accepted
 type: design
 feature: human-decision-channel
 summary: "Read pending decisions locally on the board, resolve options on explicit detail, and recheck the selected answer at apply."

@@ -1895,11 +1895,11 @@ and whether such a notice waits `notice_after` or is sent at once.
 
 ## 14. Board decision summaries and live eligibility
 
-ORB-32134 proposes a [decision read and apply contract](./specs/board-decision-eligibility.md) for the task board. Board reads derive pending requests from local records. Opening a decision resolves its eligible answers. Submission checks the selected answer on the owner before applying it. The spec records the baseline and the dependencies among remote reads.
+ORB-32134 specifies the approved [decision read and apply contract](./specs/board-decision-eligibility.md) for the task board. Board reads derive pending requests from local records. Opening a decision resolves its eligible answers. Submission checks the selected answer on the owner before applying it. The spec records the baseline and the dependencies among remote reads.
 
 ## Task References
 
-- ORB-32134 — proposes local board decision summaries and fresh detail and apply eligibility.
+- ORB-32134 — specifies local board decision summaries and fresh detail and apply eligibility.
 
 - [ORB-30028] — builds the decision-history read contract: list filters, paging, the summary projection and `GET /api/decisions/{id}`.
 - [ORB-30030] — builds the `decision` kind of `orbit.search`.
