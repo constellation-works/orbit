@@ -8,6 +8,7 @@
 //! through the applier — once, even when a crash or a failed run-state write
 //! interrupts the settlement.
 
+mod friction_reference;
 mod recorded_decision;
 mod repair_commit;
 mod revision;
