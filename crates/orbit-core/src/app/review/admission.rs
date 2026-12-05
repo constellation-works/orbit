@@ -31,7 +31,7 @@ use super::crew::pre_landing_review_crew_unset;
 use crate::OrbitRuntime;
 use crate::app::run::ReviewAdmissionHook;
 use crate::app::task;
-use crate::app::task::TaskReviewPort;
+use crate::app::task::{HandoffLandingReview, TaskReviewPort};
 #[cfg(feature = "test-support")]
 use crate::application::contracts::review_layer_json_for_run;
 use crate::runtime::run_input::carried_task_ids;
@@ -95,6 +95,16 @@ impl ReviewAdmissionHook for JobPort<'_> {
     }
 }
 
+/// How a head that differs from the reviewed commit is judged.
+pub(super) enum HeadRefresh<'a> {
+    /// Fetch the base branch when `origin` exists, and the head when it is
+    /// missing locally. The caller must not hold the task write lock.
+    Remote,
+    /// No remote read. Accept only when `review` already accepted this
+    /// receipt head, certificate identity and digest.
+    Bound(&'a HandoffLandingReview),
+}
+
 #[cfg(feature = "test-support")]
 /// A run's captured review layer as `{"timing", "source"}` (plus
 /// `"scope": "supervisor_local"` on pull supervisors), or null when it
@@ -143,6 +153,7 @@ pub(super) fn handoff_landing_review_ready_with(
     head: Option<&str>,
     manifest: Option<&[ArtifactManifestFileV2]>,
     require_certificate: bool,
+    refresh: HeadRefresh<'_>,
 ) -> Result<bool, OrbitError> {
     use crate::app::run::ReviewAdmissionHook;
     use orbit_types::task::ArtifactWriter;
@@ -220,26 +231,38 @@ pub(super) fn handoff_landing_review_ready_with(
         if security_review {
             return Ok(false);
         }
-        let base_branch = crate::app::task::delivery_target_branch(rt, task);
-        let pr_number = task
-            .external_refs
-            .iter()
-            .rev()
-            .filter(|reference| {
-                reference.system == orbit_types::task::GITHUB_PR_EXTERNAL_REF_SYSTEM
-            })
-            .find_map(|reference| reference.id.parse::<u64>().ok());
-        if orbit_engine::verify_refreshed_head_from_base(
-            rt.env(),
-            &rt.paths().repo_root,
-            &certificate.final_candidate.commit,
-            head,
-            &base_branch,
-            None,
-            pr_number,
-        )
-        .is_err()
-        {
+        // Remote may fetch. Bound compares the receipt head, certificate
+        // identity and digest already judged, and does not.
+        let refreshed = match refresh {
+            HeadRefresh::Remote => {
+                let base_branch = crate::app::task::delivery_target_branch(rt, task);
+                let pr_number = task
+                    .external_refs
+                    .iter()
+                    .rev()
+                    .filter(|reference| {
+                        reference.system == orbit_types::task::GITHUB_PR_EXTERNAL_REF_SYSTEM
+                    })
+                    .find_map(|reference| reference.id.parse::<u64>().ok());
+                orbit_engine::verify_refreshed_head_from_base(
+                    rt.env(),
+                    &rt.paths().repo_root,
+                    &certificate.final_candidate.commit,
+                    head,
+                    &base_branch,
+                    None,
+                    pr_number,
+                )
+                .is_ok()
+            }
+            HeadRefresh::Bound(review) => {
+                review.accepted
+                    && review.receipt_head == head
+                    && review.certificate_identity == certificate_identity(&certificate)
+                    && review.digest == certificate.task_meaning_digest
+            }
+        };
+        if !refreshed {
             return Ok(false);
         }
     }
@@ -276,6 +299,16 @@ pub(super) fn handoff_landing_review_ready_with(
         })?
         .as_ref()
         == Some(&certificate))
+}
+
+/// Attempt id and final commit, the certificate identity a locked re-check compares.
+pub(super) fn certificate_identity(
+    certificate: &orbit_types::workflow::ReviewCertificate,
+) -> String {
+    format!(
+        "{}\n{}",
+        certificate.attempt_id, certificate.final_candidate.commit
+    )
 }
 
 /// Whether caller-shaped run input names the reserved review key.
