@@ -458,3 +458,38 @@ fn friction_query_and_listing_limit_defaults_match_the_advertised_text() {
     let zero_listing = json!({"kind": "friction", "limit": 0, "model": "codex"});
     assert_eq!(hits(&client.call_tool_ok("orbit_search", zero_listing)), 12);
 }
+
+/// A managed run cannot widen search: both federated parameters are refused as
+/// invalid input, and the message names them and the own-workspace recovery.
+#[test]
+fn managed_run_refuses_federated_search_scope_and_names_the_recovery() {
+    let workspace = McpWorkspace::init();
+    let mut client = workspace.serve_with_args_and_env(
+        &[],
+        &[
+            ("ORBIT_MANAGED_RUN_CONTEXT", "1"),
+            ("ORBIT_RUN_ID", "jrun-search-scope-test"),
+            ("ORBIT_AGENT_NAME", "codex"),
+            ("ORBIT_AGENT_MODEL", "gpt-6-sol"),
+            ("ORBIT_TASK_ACTOR_KIND", "agent"),
+            ("ORBIT_ACTIVITY_TOOLS", "orbit.search"),
+        ],
+    );
+    for arguments in [
+        json!({"query": "scope probe", "kind": "task", "all_workspaces": true, "model": "codex"}),
+        json!({
+            "query": "scope probe", "kind": "task", "workspaces": ["ws_other"],
+            "model": "codex"
+        }),
+    ] {
+        let error = client.assert_tool_error("orbit_search", arguments, "invalid_input");
+        assert_message_parts(
+            &error,
+            &[
+                "multi-workspace search is not available inside an Orbit-managed run",
+                "drop `workspaces` and `all_workspaces`",
+                "search only this run's own workspace index",
+            ],
+        );
+    }
+}

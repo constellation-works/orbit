@@ -2718,13 +2718,13 @@
       },
       {
         "name": "workspaces",
-        "description": "Extra workspace selectors to search.",
+        "description": "Extra workspaces; refused in managed runs.",
         "param_type": "string_list",
         "required": false
       },
       {
         "name": "all_workspaces",
-        "description": "Search all active workspaces (not managed).",
+        "description": "Search all workspaces; refused in managed runs.",
         "param_type": "boolean",
         "required": false
       }

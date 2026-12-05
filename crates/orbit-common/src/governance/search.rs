@@ -103,7 +103,7 @@ const QUERY: OperationSpec<SearchVerb> = OperationSpec {
             both(
                 "workspaces",
                 ParamType::StringList,
-                "Extra workspace selectors to search.",
+                "Extra workspaces; refused in managed runs.",
                 list_flag("workspaces", Some("SELECTOR")),
                 "Also search this registered workspace (repeat or comma-separate)\n\nFederates across several workspaces when repeated; every hit is labelled with the workspace it came from. Accepts a registered name, a `ws_*` ID, or an absolute checkout path. Distinct from the top-level `orbit --workspace`, which binds the whole invocation to one checkout",
             ),
@@ -113,7 +113,7 @@ const QUERY: OperationSpec<SearchVerb> = OperationSpec {
             both(
                 "all_workspaces",
                 ParamType::Switch,
-                "Search all active workspaces (not managed).",
+                "Search all workspaces; refused in managed runs.",
                 flag("all-workspaces"),
                 "Search every active workspace registered on this machine. Overrides `--workspaces`",
             ),
