@@ -15,15 +15,17 @@ use orbit_types::workspace::{
 
 use super::preset::applied_workspace_preset;
 use super::{Registered, RoleAssignment, Seeding, Shown};
+use super::{WorkspaceListRow, WorkspaceListSelection};
 use crate::application::seeding_policy::{SeedingPolicyExclusions, workspace_seeding_policies};
 use crate::{Core, ShipMode};
 
-pub(super) fn list(core: &Core) -> Result<WorkspaceRegistry, OrbitError> {
+pub(super) fn list(
+    core: &Core,
+    include_replicas: bool,
+) -> Result<Vec<WorkspaceListRow>, OrbitError> {
     let registry_path = workspace_registry::registry_path_for(&core.runtime().global_root());
-    workspace_registry::load_validated_registry_from(
-        &registry_path,
-        workspace_registry::WorkspaceValidationMode::Persist,
-    )
+    let selection = WorkspaceListSelection::Catalog { include_replicas };
+    Ok(super::list_host_workspaces(&registry_path, selection)?.rows)
 }
 
 pub(super) fn show(core: &Core) -> Result<Shown, OrbitError> {

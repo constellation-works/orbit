@@ -119,7 +119,7 @@ validate_workspaces is deliberately narrow. For each logical workspace with a lo
 - a missing repo_root yields invalid;
 - a checkoutless logical workspace keeps its existing catalog status.
 
-This is path presence, not a repository, database, network or owner-health probe. CLI workspace list and run sweep persist status changes. Orbit Web derives the same status while loading a new in-memory snapshot.
+This is path presence, not a repository, database, network or owner-health probe. Run sweep persists status changes. Workspace listing (CLI `workspace list`, MCP `orbit.workspace.list` and its federated destination, and the dashboard's `/api/workspaces` snapshot) reads one registry snapshot through a shared host-scoped operation that derives the same status in memory and writes nothing: no status change and no schema migration. Each surface then applies its own row selection: the CLI lists the catalog (replica checkouts only with `--all`), MCP lists locally bound workspaces, and the dashboard lists one entry per local checkout binding.
 
 ## 5. Registered runtime composition
 

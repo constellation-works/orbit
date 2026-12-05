@@ -117,11 +117,10 @@ fn removed_checkout_validation_preserves_each_command_persistence_policy() {
         None,
     );
     assert_eq!(listed[0]["status"], "invalid", "{listed}");
-    let persisted: Value = serde_json::from_slice(&fs::read(&registry_path).unwrap()).unwrap();
-    assert_eq!(persisted["workspaces"][0]["status"], "invalid");
+    // Listing reports validation without persisting it.
+    assert_eq!(fs::read(&registry_path).unwrap(), before);
 
     // Clock discovery persists validation even when no workspace can be swept.
-    fs::write(&registry_path, &before).expect("restore recorded active status");
     let sweep = run_json(
         &fixture.root,
         &fixture.home,

@@ -61,6 +61,110 @@ fn workspace_listing_revalidates_removed_checkout_without_persisting_status() {
     );
 }
 
+/// The listing used to persist a pending registry migration on every reload.
+/// It lists one row per local checkout (replicas included, checkoutless
+/// catalog entries omitted) with each status validated in memory.
+#[test]
+fn workspace_listing_keeps_bindings_and_never_migrates_the_registry() {
+    isolated(
+        "task_create::workspace_listing_keeps_bindings_and_never_migrates_the_registry",
+        || {
+            let fixture = Fixture::new();
+            let registry_path = fixture.global.join("workspaces.json");
+            let mut registry: Value =
+                serde_json::from_slice(&std::fs::read(&registry_path).unwrap()).unwrap();
+            let owner = registry["workspaces"][0].clone();
+            let replica_dir = fixture.path("replica/.orbit");
+            orbit_common::fs::io::create_private_dir_all(&replica_dir).unwrap();
+            orbit_common::fs::io::atomic_write_text(
+                &replica_dir.join("config.yaml"),
+                "schema_version: 1\nworkspace_id: ws_replica\n",
+            )
+            .unwrap();
+            let gone = fixture.path("gone");
+            for (id, owner_machine_id) in [
+                ("replica", json!("hm_remote_owner")),
+                ("catalog", json!("hm_remote_owner")),
+                ("gone", owner["owner_machine_id"].clone()),
+            ] {
+                let mut row = owner.clone();
+                row["id"] = json!(format!("ws_{id}"));
+                row["name"] = json!(id);
+                row["owner_machine_id"] = owner_machine_id;
+                registry["workspaces"].as_array_mut().unwrap().push(row);
+            }
+            let checkouts = registry["checkouts"].as_array_mut().unwrap();
+            checkouts.push(json!({
+                "workspace_id": "ws_replica", "repo_root": fixture.path("replica"),
+                "orbit_dir": replica_dir, "role": "replica", "owner_machine_id": "hm_remote_owner",
+            }));
+            checkouts.push(json!({
+                "workspace_id": "ws_gone", "repo_root": gone,
+                "orbit_dir": gone.join(".orbit"), "role": "owner",
+            }));
+            // A legacy owner row without its owner id, which a migrating load
+            // would canonicalize and save.
+            registry["workspaces"][0]
+                .as_object_mut()
+                .unwrap()
+                .remove("owner_machine_id");
+            let before = serde_json::to_vec_pretty(&registry).unwrap();
+            orbit_common::fs::io::atomic_write_bytes(&registry_path, &before).unwrap();
+
+            let server = fixture.server(true);
+            let listed = json_ok(server.get("/api/workspaces"));
+            let rows = listed.as_array().unwrap();
+            let ids = rows.iter().map(|row| row["id"].clone()).collect::<Vec<_>>();
+            assert_eq!(
+                ids,
+                [
+                    json!("ws_http_fixture"),
+                    json!("ws_replica"),
+                    json!("ws_gone")
+                ]
+            );
+            let mut keys = rows[0]
+                .as_object()
+                .unwrap()
+                .keys()
+                .cloned()
+                .collect::<Vec<_>>();
+            keys.sort();
+            assert_eq!(
+                keys,
+                [
+                    "checkout_role",
+                    "creation_binding",
+                    "id",
+                    "is_default",
+                    "lease_enabled",
+                    "name",
+                    "orbit_dir",
+                    "owner_machine_id",
+                    "root",
+                    "status",
+                ]
+            );
+            assert_eq!(rows[0]["owner_machine_id"], json!(fixture.machine_id()));
+            assert_eq!(rows[0]["checkout_role"], "owner");
+            assert_eq!(rows[1]["checkout_role"], "replica");
+            assert_eq!(rows[1]["owner_machine_id"], "hm_remote_owner");
+            for (row, status) in rows.iter().zip(["active", "active", "invalid"]) {
+                assert_eq!(row["status"], status, "{listed}");
+            }
+            assert!(
+                std::fs::read(&registry_path).unwrap() == before,
+                "listing must leave workspaces.json byte-for-byte unchanged"
+            );
+
+            // A malformed registry is reported, never served as an empty list:
+            // the dashboard keeps the snapshot it already validated.
+            orbit_common::fs::io::atomic_write_text(&registry_path, "{").unwrap();
+            assert_eq!(json_ok(server.get("/api/workspaces")), listed);
+        },
+    );
+}
+
 fn proposal(server: &Server) -> Value {
     let workspaces = json_ok(server.get("/api/workspaces"));
     json!({
