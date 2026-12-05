@@ -41,7 +41,7 @@ The original pending-set requirement assumed legacy author labels could be trace
 
 ### Decision
 
-Retain every legacy row and watermark. A human-labelled legacy comment row has verified provenance when the store can show an authenticated owner write for that specific row. Withhold human-labelled legacy comment rows without verified provenance from operator steering, including any human-labelled legacy comment row the store cannot classify. Surface every withheld row that was pending before migration for owner review. Verified pending guidance stays eligible under the existing rules. The authenticated owner can confirm specific guidance for delivery under those rules.
+Retain every legacy row and watermark. A human-labelled legacy comment row has verified provenance when the store can show an authenticated owner write for that specific row. Withhold human-labelled legacy comment rows without verified provenance from operator steering, including any human-labelled legacy comment row the store cannot classify. Surface every withheld row that was pending before migration for owner review. Verified pending guidance stays eligible under the existing rules. The authenticated owner confirms specific guidance by appending a new comment at a new log position. Ordinary steering delivers that new comment at most once under existing rules. The original withheld row stays in history and out of the pending set, and existing watermarks are never moved backward.
 
 ### Consequences
 
