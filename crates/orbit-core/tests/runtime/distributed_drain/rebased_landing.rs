@@ -944,10 +944,12 @@ crate::scenario_table!(
     public_retry_reconciles_an_already_merged_native_handoff_without_merging_again,
     handoff_ci_history_uses_the_claim_scoped_mutation
 );
+
 crate::scenario_table!(
     public_retry_provider_update_already_merged,
     public_retry_adopts_an_already_merged_clean_provider_base_update
 );
+
 crate::scenario_table!(
     public_retry_provider_update_lands,
     public_retry_adopts_a_clean_provider_base_update_and_lands_normally
@@ -1605,6 +1607,7 @@ crate::scenario_table!(
 fn public_retry_refreshes_absent_contexts_under_the_accepted_native_authority() {
     retry_native_handoff(false, false, true);
 }
+
 crate::scenario_table!(
     public_retry_automatic_base_refresh,
     public_retry_refreshes_absent_contexts_under_the_accepted_native_authority

@@ -12,6 +12,7 @@ use super::*;
 
 const LEDGER_GAP: &str =
     "predecessor ledger ORB-22120 artifact unreadable under the pilot's read authority";
+
 const RULEBOOK: &str = "docs/design/CONVENTIONS.md";
 
 /// A pilot assessment for `task` at `complexity`, with the given evidence
