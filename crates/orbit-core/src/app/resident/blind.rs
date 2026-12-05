@@ -1,0 +1,377 @@
+//! Seat names on consensus records and assignment identity on resident reads.
+
+use orbit_common::{DecisionRefusalCode, NotFoundKind, OrbitError};
+use orbit_types::task::{DECISION_ANSWERED_EVENT, DECISION_REQUESTED_EVENT, DecisionGate};
+use orbit_types::workflow::{
+    Provider, RESIDENT_CYCLE_JOB, RESIDENT_MANDATE_ARTIFACT, RESIDENT_TAG, ResidentMandate,
+};
+use serde_json::{Map, Value, json};
+
+use super::guard::resident_cycle_home_target;
+use crate::OrbitRuntime;
+use crate::app::{notice, task};
+
+const HIDDEN: &str = "hidden";
+
+/// Identity policy for the resident consensus surfaces of this workspace.
+#[derive(Clone, Copy)]
+pub(crate) struct BlindSeats<'a>(pub(crate) &'a OrbitRuntime);
+
+impl<'a> BlindSeats<'a> {
+    /// Use the host's run binding, including for stale cycles that can still read.
+    pub(crate) fn reader(&self, run_id: &str, brokered: bool) -> Option<ResidentRead<'a>> {
+        match notice::resident_cycle_mandate_of_run(self.0, run_id) {
+            Ok(mandate) => Some(ResidentRead {
+                seats: *self,
+                own_mandate: Some(mandate),
+            }),
+            Err(error)
+                if brokered
+                    || (matches!(
+                        error,
+                        OrbitError::NotFound {
+                            kind: NotFoundKind::JobRun,
+                            ..
+                        }
+                    ) && resident_cycle_home_target(self.0, run_id).is_some()) =>
+            {
+                Some(ResidentRead {
+                    seats: *self,
+                    own_mandate: None,
+                })
+            }
+            Err(_) => None,
+        }
+    }
+
+    /// Consensus requests can appear as a full record, a compact row, or a task
+    /// history entry. The seat name comes from the requesting mandate, never
+    /// from the writer label or the operation's caller-supplied input.
+    pub(crate) fn project_consensus(&self, shown: &mut Value) {
+        match shown {
+            Value::Array(items) => {
+                // The history array carries the raise and the answer separately.
+                // Match by request id before modifying either serialized note.
+                let requests: std::collections::BTreeSet<_> = items
+                    .iter()
+                    .filter(|item| item["event"] == DECISION_REQUESTED_EVENT)
+                    .filter_map(|item| parse_json_text(&item["note"]))
+                    .filter(|request| request["gate"] == DecisionGate::ConsensusCall.as_str())
+                    .filter_map(|request| request["id"].as_str().map(str::to_owned))
+                    .collect();
+                for item in items {
+                    if item["event"] == DECISION_ANSWERED_EVENT
+                        && let Some(mut answer) = parse_json_text(&item["note"])
+                        && let Some(id) = answer["request_id"].as_str()
+                        && requests.contains(id)
+                        && let Some(fields) = answer.as_object_mut()
+                    {
+                        project_operator_answer(fields);
+                        omit_identity(&mut answer);
+                        item["note"] = json!(answer.to_string());
+                        item["by"] = json!("operator");
+                    }
+                    self.project_consensus(item);
+                }
+            }
+            Value::Object(fields) => {
+                if fields.get("gate").and_then(Value::as_str)
+                    == Some(DecisionGate::ConsensusCall.as_str())
+                {
+                    self.consensus_request(fields);
+                }
+                if fields.get("event").and_then(Value::as_str) == Some(DECISION_REQUESTED_EVENT)
+                    && let Some(note) = fields.get_mut("note")
+                    && let Some(mut record) = parse_json_text(note)
+                    && record["gate"] == DecisionGate::ConsensusCall.as_str()
+                {
+                    self.project_consensus(&mut record);
+                    *note = json!(record.to_string());
+                    fields.insert("by".into(), record["filer"].clone());
+                }
+                fields
+                    .values_mut()
+                    .for_each(|value| self.project_consensus(value));
+            }
+            _ => {}
+        }
+    }
+
+    /// Refuse identity names in resident-authored consensus text, before any
+    /// decision request or answer is recorded. The diagnostic names the field.
+    pub(super) fn check_text<'text>(
+        &self,
+        fields: impl IntoIterator<Item = (&'text str, &'text str)>,
+    ) -> Result<(), OrbitError> {
+        let config = self.0.admission_crew_settings();
+        let normalize = |name: &str| name.trim().to_lowercase();
+        let configured = config
+            .crews
+            .iter()
+            .flat_map(|(name, crew)| {
+                [
+                    name.as_str(),
+                    &crew.assignment.model,
+                    &crew.assignment.provider,
+                ]
+            })
+            .chain(config.human_crews.keys().map(String::as_str));
+        let providers = Provider::ALL
+            .into_iter()
+            .map(Provider::as_str)
+            .chain(Provider::ALIASES.iter().map(|alias| alias.alias));
+        let names = configured
+            .map(normalize)
+            .chain(providers.map(normalize))
+            .filter(|name| !name.is_empty())
+            .collect::<std::collections::BTreeSet<_>>();
+        for (field, text) in fields {
+            let text = text.to_lowercase();
+            if names.iter().any(|name| contains_word(&text, name)) {
+                return Err(OrbitError::decision_refused(
+                    DecisionRefusalCode::SeatIdentityInText,
+                    format!(
+                        "`{field}` names a crew, model or provider; use a seat name or reword it"
+                    ),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn consensus_request(&self, fields: &mut Map<String, Value>) {
+        let requester = fields
+            .get("task_id")
+            .and_then(Value::as_str)
+            .or_else(|| fields.get("consensus_call")?.get("mandate_id")?.as_str())
+            .and_then(|id| {
+                let artifact =
+                    task::get_task_artifact(self.0, id, RESIDENT_MANDATE_ARTIFACT).ok()??;
+                ResidentMandate::parse(&artifact.content).ok()?.seat
+            });
+        if fields.contains_key("filer") || requester.is_some() {
+            fields.insert("filer".into(), json!(requester));
+        }
+        if let Some(answer) = fields.get_mut("resolution").and_then(Value::as_object_mut) {
+            project_operator_answer(answer);
+        }
+        project_operator_answer(fields);
+        fields.remove("same_family");
+        for value in fields.values_mut() {
+            omit_identity(value);
+        }
+    }
+}
+
+/// A cycle's own assignment in the workspace serving the read, when local.
+pub(crate) struct ResidentRead<'a> {
+    seats: BlindSeats<'a>,
+    own_mandate: Option<String>,
+}
+
+impl ResidentRead<'_> {
+    /// Redact the assignment, latest checkpoint and configured seat status on resident show.
+    pub(crate) fn show(&self, shown: &mut Value) {
+        if !self.owns_mandate(shown["task_id"].as_str()) {
+            hide_identity(shown);
+        }
+    }
+
+    /// Redact seat assignments on the resident list and the manager digest.
+    pub(crate) fn resident_list(&self, shown: &mut Value) {
+        for field in ["residents", "seats"] {
+            for row in shown
+                .get_mut(field)
+                .and_then(Value::as_array_mut)
+                .into_iter()
+                .flatten()
+            {
+                self.show(row);
+            }
+        }
+    }
+
+    /// Redact another mandate's cycle runs, including activity provenance.
+    pub(crate) fn run(&self, shown: &mut Value) {
+        if shown["job_id"] == RESIDENT_CYCLE_JOB
+            && !self.owns_mandate(shown["task_ids"][0].as_str())
+        {
+            hide_identity(shown);
+        }
+    }
+
+    /// Pipeline wait shows the run's checkpoint output under a smaller envelope.
+    pub(crate) fn waited_run(&self, shown: &mut Value) {
+        if let Some(run_id) = shown["run_id"].as_str()
+            && let Ok(mandate) = notice::resident_cycle_mandate_of_run(self.seats.0, run_id)
+            && !self.owns_mandate(Some(&mandate))
+        {
+            hide_identity(shown);
+        }
+    }
+
+    /// Redact an assignment task even when the caller selected only a crew field.
+    pub(crate) fn assignment(&self, id: &str, scalar: Option<&str>, shown: &mut Value) {
+        let scalar_identity = scalar.is_some_and(identity_field);
+        if !scalar_identity
+            && shown
+                .as_object()
+                .is_none_or(|fields| !fields.keys().any(|key| identity_field(key)))
+        {
+            return;
+        }
+        let peer_assignment = match (shown["id"].as_str(), shown["tags"].as_array()) {
+            (Some(id), Some(tags)) => {
+                !self.owns_mandate(Some(id)) && tags.iter().any(|tag| tag == RESIDENT_TAG)
+            }
+            _ => task::get_task(self.seats.0, id).is_ok_and(|task| {
+                !self.owns_mandate(Some(&task.id))
+                    && task.tags.iter().any(|tag| tag == RESIDENT_TAG)
+            }),
+        };
+        if peer_assignment {
+            if scalar_identity {
+                *shown = json!(HIDDEN);
+            } else if let Some(fields) = shown.as_object_mut() {
+                for (field, value) in fields {
+                    if identity_field(field) {
+                        *value = json!(HIDDEN);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Checkpoint comments keep both their JSON text and a separate writer label.
+    pub(crate) fn checkpoints(&self, shown: &mut Value) {
+        match shown {
+            Value::Array(items) => items.iter_mut().for_each(|item| self.checkpoints(item)),
+            Value::Object(fields) => {
+                if let Some(message) = fields.get_mut("message")
+                    && let Some(mut record) = parse_json_text(message)
+                    && record["kind"] == "resident.checkpoint"
+                    && !self.owns_mandate(record["mandate"].as_str())
+                {
+                    hide_identity(&mut record);
+                    *message = json!(record.to_string());
+                    if let Some(by) = fields.get_mut("by") {
+                        *by = json!(HIDDEN);
+                    }
+                }
+                fields
+                    .values_mut()
+                    .for_each(|value| self.checkpoints(value));
+            }
+            _ => {}
+        }
+    }
+
+    /// Mask the resident mandate returned by the task artifact surface.
+    pub(crate) fn mandate_artifact(&self, shown: &mut Value) -> Result<(), OrbitError> {
+        use base64::Engine as _;
+        use base64::engine::general_purpose::STANDARD;
+
+        if shown["path"] != RESIDENT_MANDATE_ARTIFACT || self.owns_mandate(shown["id"].as_str()) {
+            return Ok(());
+        }
+        let invalid =
+            || OrbitError::Execution("could not project the resident mandate artifact".into());
+        let bytes = if let Some(content) = shown["content"].as_str() {
+            content.as_bytes().to_vec()
+        } else {
+            STANDARD
+                .decode(shown["content_base64"].as_str().ok_or_else(invalid)?)
+                .map_err(|_| invalid())?
+        };
+        let mut mandate: Value = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
+        hide_identity(&mut mandate);
+        let content = mandate.to_string();
+        shown["size"] = json!(content.len());
+        if shown.get("content").is_some() {
+            shown["content"] = json!(content);
+        } else {
+            shown["content_base64"] = json!(STANDARD.encode(content));
+        }
+        if let Some(created_by) = shown.get_mut("created_by") {
+            *created_by = json!(HIDDEN);
+        }
+        Ok(())
+    }
+
+    /// Project a decision response or embedded consensus record for the cycle.
+    pub(crate) fn consensus(&self, shown: &mut Value) {
+        self.seats.project_consensus(shown);
+    }
+
+    fn owns_mandate(&self, mandate: Option<&str>) -> bool {
+        mandate.is_some() && mandate == self.own_mandate.as_deref()
+    }
+}
+
+fn project_operator_answer(fields: &mut Map<String, Value>) {
+    // Held requests currently go to the operator for settlement.
+    if let Some(answered_by) = fields.get_mut("answered_by") {
+        *answered_by = json!("operator");
+        fields.remove("provenance");
+    }
+}
+
+fn parse_json_text(value: &Value) -> Option<Value> {
+    serde_json::from_str(value.as_str()?).ok()
+}
+
+fn identity_field(field: &str) -> bool {
+    matches!(
+        field,
+        "crew"
+            | "model"
+            | "provider"
+            | "effort"
+            | "reasoning_effort"
+            | "agent_family"
+            | "requested_crew"
+            | "resolved_crew"
+            | "crew_model"
+            | "crew_provider"
+            | "orchestrator"
+            | "orchestrator_model"
+            | "created_by_model"
+    )
+}
+
+fn hide_identity(value: &mut Value) {
+    match value {
+        Value::Array(items) => items.iter_mut().for_each(hide_identity),
+        Value::Object(fields) => {
+            for (field, value) in fields {
+                if identity_field(field) {
+                    *value = json!(HIDDEN);
+                } else {
+                    hide_identity(value);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn omit_identity(value: &mut Value) {
+    match value {
+        Value::Array(items) => items.iter_mut().for_each(omit_identity),
+        Value::Object(fields) => {
+            fields.retain(|field, _| !identity_field(field) && field != "same_family");
+            fields.values_mut().for_each(omit_identity);
+        }
+        _ => {}
+    }
+}
+
+fn contains_word(text: &str, name: &str) -> bool {
+    let is_word = |ch: char| ch.is_alphanumeric() || ch == '_';
+    text.char_indices().any(|(start, _)| {
+        !text[..start].chars().next_back().is_some_and(is_word)
+            && text[start..]
+                .strip_prefix(name)
+                .is_some_and(|rest| !rest.chars().next().is_some_and(is_word))
+    })
+}

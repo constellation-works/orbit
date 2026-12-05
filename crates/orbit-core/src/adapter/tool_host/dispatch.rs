@@ -190,6 +190,13 @@ pub(super) fn execute(
     let runtime = core.runtime();
     let (mut input, mut redaction_report) =
         super::artifact_redaction::sanitize_tool_input(action, input)?;
+    let resident_response = super::artifact_redaction::ResidentResponse::for_call(
+        resident::BlindSeats(runtime),
+        task_scope.run_id.as_deref(),
+        brokered_resident,
+        action,
+        &mut input,
+    )?;
     let consensus_input = resident::take_consensus_input(&mut input);
     let ticket = match resident::admit_resident_cycle_call(
         runtime,
@@ -215,6 +222,9 @@ pub(super) fn execute(
     );
     if let Some(ticket) = ticket {
         resident::close_resident_action(runtime, ticket, &mut result)?;
+    }
+    if let (Some(projection), Ok(response)) = (resident_response, &mut result) {
+        projection.project(action, response)?;
     }
     result
 }

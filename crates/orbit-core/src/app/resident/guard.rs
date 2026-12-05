@@ -196,7 +196,10 @@ pub(crate) fn resident_write_workspace(
 
 /// Locate the registered workspace holding `run_id` as a
 /// `resident_cycle_pipeline` run when `rt` does not hold it.
-fn resident_cycle_home_target(rt: &OrbitRuntime, run_id: &str) -> Option<FederatedWorkspaceTarget> {
+pub(super) fn resident_cycle_home_target(
+    rt: &OrbitRuntime,
+    run_id: &str,
+) -> Option<FederatedWorkspaceTarget> {
     let catalog = rt.workspace_catalog()?;
     let store = rt.sqlite_store().ok()?;
     let current_ids = canonical_workspace_ids(rt).ok()?;
@@ -598,6 +601,11 @@ fn check_resident_cycle_grant_for(
     // gets the rights refusal, never a hold. A decision answer is classified
     // with its request's gate, which the floor reads.
     let mut derived = Vec::new();
+    if tool == DecisionVerb::Answer.tool_name()
+        && let Some(note) = input.get("note").and_then(Value::as_str)
+    {
+        super::BlindSeats(rt).check_text([("note", note)])?;
+    }
     if tool == DecisionVerb::Answer.tool_name()
         && let Some(id) = input
             .get("id")
