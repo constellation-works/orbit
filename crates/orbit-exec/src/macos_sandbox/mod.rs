@@ -36,7 +36,7 @@ pub use compile::{
     MacosLoginKeychainAccess, MacosNetworkAccess, append_macos_file_mask,
     append_macos_network_access, append_macos_read_boundary, append_macos_subpath_mask,
     compile_macos_sandbox_profile, compile_macos_scoped_sandbox_profile,
-    macos_login_keychain_access,
+    macos_login_keychain_access, macos_plugin_implicit_write_paths,
 };
 pub use probe::{
     SandboxExecApplyProbe, macos_sandbox_test_guard, probe_sandbox_exec_apply,

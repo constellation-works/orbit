@@ -6,7 +6,6 @@ use std::path::Path;
 use orbit_common::OrbitError;
 use orbit_tools::plugin::{
     LoadedPlugin, PluginProgramStatus, mark_resolution_drift, page_digest_diagnostic,
-    program_statuses,
 };
 use orbit_types::plugin::{
     InstalledPlugin, PluginBuildRecord, PluginDisabledLayer, PluginExecutionKind, PluginGrant,
@@ -18,9 +17,10 @@ use super::profile::permission_rows;
 use crate::app::plugin::panel::{PluginLinkSummary, PluginPanelSummary, web_summaries};
 
 use crate::OrbitRuntime;
+use crate::runtime::plugin::backend::plugin_backend;
 use crate::runtime::plugin::cache::load_installed_plugin;
 use crate::runtime::plugin::grants;
-use crate::runtime::plugin::paths::{plugin_state_dir, read_pin_file};
+use crate::runtime::plugin::paths::read_pin_file;
 
 /// One plugin tool as the CLI reports it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -210,13 +210,21 @@ pub fn plugin_summary_json(
         "programs": summary
             .programs
             .iter()
-            .map(|program| json!({
-                "name": program.name,
-                "path": program.path.as_ref().map(|path| profile.display_path(&path.to_string_lossy())),
-                "granted": program.granted(),
-                "problem": program.problem,
-                "resolves_to": program.resolves_to.as_ref().map(|path| profile.display_path(&path.to_string_lossy())),
-            }))
+            .map(|program| {
+                let mut row = json!({
+                    "name": program.name,
+                    "path": program.path.as_ref()
+                        .map(|path| profile.display_path(&path.to_string_lossy())),
+                    "granted": program.granted(),
+                    "problem": program.problem,
+                    "resolves_to": program.resolves_to.as_ref()
+                        .map(|path| profile.display_path(&path.to_string_lossy())),
+                });
+                if let Some(link) = &program.follow_link {
+                    row["follow_link"] = json!(profile.display_path(&link.to_string_lossy()));
+                }
+                row
+            })
             .collect::<Vec<_>>(),
         "certified_orbit_version": summary.certified_orbit_version,
         "build": summary.build,
@@ -385,6 +393,8 @@ fn summary_from_runtime(runtime: &OrbitRuntime, installed: &InstalledPlugin) -> 
         status,
         &runtime.global_root(),
         runtime.execution_env_policy().process_env(),
+        &runtime.paths().repo_root,
+        &runtime.shared_root(),
     );
     summary.workspace_toggle = runtime
         .plugin_load()
@@ -442,6 +452,8 @@ pub(in crate::app::plugin) fn summary_for_installed(
     status: PluginStatus,
     global_root: &Path,
     env: &orbit_common::Env,
+    workspace_root: &Path,
+    shared_root: &Path,
 ) -> PluginSummary {
     let (panels, links) = plugin
         .filter(|_| status == PluginStatus::Active)
@@ -496,12 +508,19 @@ pub(in crate::app::plugin) fn summary_for_installed(
         }),
         programs: plugin
             .map(|plugin| {
-                let mut programs = program_statuses(
-                    &plugin.manifest.spec.requires.programs,
-                    &grants::recorded_program_paths(global_root, &installed.name),
-                    global_root,
-                    &plugin_state_dir(global_root, &installed.name),
-                );
+                let grants = grants::recorded_program_grants(global_root, &installed.name);
+                let config = if grants.followed_programs.is_empty() {
+                    BTreeMap::new()
+                } else {
+                    orbit_config::ResolvedConfig::load(
+                        env,
+                        &orbit_config::ConfigRoots::new(global_root, shared_root),
+                    )
+                    .map(|config| config.plugins)
+                    .unwrap_or_default()
+                };
+                let backend = plugin_backend(global_root, installed, plugin, &config);
+                let mut programs = backend.spec().inspect_programs(env, Some(workspace_root));
                 // Inspection reads the operator's PATH; the call path never does.
                 mark_resolution_drift(&mut programs, env.path());
                 programs

@@ -61,6 +61,48 @@ impl PluginBackendSpec {
         _process_env: &orbit_common::Env,
         workspace_root: Option<&Path>,
     ) -> Result<PluginSandboxProfile, OrbitError> {
+        let mut profile = self.sandbox_base_profile(_process_env, workspace_root)?;
+        let programs = self.inspect_programs(_process_env, workspace_root);
+        let has_link = programs.iter().any(|program| {
+            program.granted() && super::programs::is_bare_program_name(&program.name)
+        });
+        for program in programs {
+            match (&program.path, &program.problem) {
+                (Some(path), None) => {
+                    if !profile.read.contains(path) {
+                        profile.read.push(path.clone());
+                    }
+                }
+                (_, problem) => tracing::warn!(
+                    target: "orbit.tools.plugin",
+                    plugin = %self.provenance.name,
+                    program = %program.name,
+                    problem = problem.as_deref().unwrap_or_default(),
+                    "plugin declares a program the sandbox will not grant; re-run `orbit plugin enable` once it resolves",
+                ),
+            }
+        }
+        let dir = self.program_link_dir();
+        if has_link && !profile.read.contains(&dir) {
+            profile.read.push(dir);
+        }
+        // The child's own state tree, re-allowed inside the denied
+        // `state/plugins/` on every profile: the one directory the standard
+        // gives a plugin for durable state stays readable to it and to no
+        // other plugin. Writing it is still the `fs.write` grant's decision
+        // above; this only keeps the carve-out from taking a plugin's own
+        // state away from it.
+        if !profile.read.contains(&self.state_dir) {
+            profile.read.push(self.state_dir.clone());
+        }
+        Ok(profile)
+    }
+
+    pub(super) fn sandbox_base_profile(
+        &self,
+        _process_env: &orbit_common::Env,
+        workspace_root: Option<&Path>,
+    ) -> Result<PluginSandboxProfile, OrbitError> {
         let vars = self.template_vars(workspace_root);
         let roots = render_fs_roots(self, &vars).map_err(plugin_refusal)?;
         // The operator's roots, rendered under the manifest's own rule. They
@@ -252,45 +294,6 @@ impl PluginBackendSpec {
             }
         }
         write.extend(host_write_dirs.iter().cloned());
-        // Each declared program at the path the operator consented to, read
-        // and execute, so a backend can run it however narrow the spawning
-        // caller's `PATH` is — Landlock otherwise executes only out of the
-        // caller's `PATH` directories. A path that no longer names that
-        // executable is left off and reported by `orbit plugin doctor`.
-        for program in self.program_statuses() {
-            match (&program.path, &program.problem) {
-                (Some(path), None) => {
-                    if !read.contains(path) {
-                        read.push(path.clone());
-                    }
-                }
-                (_, problem) => tracing::warn!(
-                    target: "orbit.tools.plugin",
-                    plugin = %self.provenance.name,
-                    program = %program.name,
-                    problem = problem.as_deref().unwrap_or_default(),
-                    "plugin declares a program the sandbox will not grant; re-run `orbit plugin \
-                     enable` once it resolves",
-                ),
-            }
-        }
-        // The host's link directory for the granted names, so the child's
-        // `PATH` lookup of a declared name can see the link. A link adds no
-        // executable of its own: it resolves to the recorded file granted above.
-        if let Some(dir) = self.granted_program_dir()
-            && !read.contains(&dir)
-        {
-            read.push(dir);
-        }
-        // The child's own state tree, re-allowed inside the denied
-        // `state/plugins/` on every profile: the one directory the standard
-        // gives a plugin for durable state stays readable to it and to no
-        // other plugin. Writing it is still the `fs.write` grant's decision
-        // above; this only keeps the carve-out from taking a plugin's own
-        // state away from it.
-        if !read.contains(&self.state_dir) {
-            read.push(self.state_dir.clone());
-        }
         let network = if self.granted(PluginGrant::Network) {
             self.permissions.network
         } else {
@@ -585,8 +588,7 @@ impl PluginBackendSpec {
         tool_name: &str,
     ) -> Result<(), OrbitError> {
         let plugin = &self.provenance.name;
-        for status in self.program_statuses() {
-            let program = status.name.as_str();
+        for program in self.programs.iter().map(String::as_str) {
             let refuse = |reason: &str| {
                 tracing::warn!(
                     target: "orbit.policy.deny",
@@ -600,7 +602,16 @@ impl PluginBackendSpec {
                      step: {reason}"
                 )))
             };
-            if let Some(problem) = &status.problem {
+            let followed = self.followed_programs.get(program);
+            if followed.is_none()
+                && let Some(problem) = super::programs::program_status(
+                    program,
+                    &self.program_paths,
+                    &self.global_root,
+                    &self.state_dir,
+                )
+                .problem
+            {
                 return refuse(&format!(
                     "{problem}; re-run `orbit plugin enable {plugin}` where it resolves"
                 ));
@@ -614,7 +625,12 @@ impl PluginBackendSpec {
                     return refuse("no grant was verified for this call");
                 }
             };
-            if witnessed.get(program) != status.path.as_ref() {
+            let agrees = witnessed.followed_programs.get(program) == followed
+                && match followed {
+                    Some(_) => witnessed.programs.contains_key(program),
+                    None => witnessed.programs.get(program) == self.program_paths.get(program),
+                };
+            if !agrees {
                 return refuse(&format!(
                     "the grant recorded now differs from the one this plugin was loaded with; \
                      re-run `orbit plugin enable {plugin}` to consent to the current one"

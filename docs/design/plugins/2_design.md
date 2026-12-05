@@ -177,7 +177,7 @@ orbit plugin add <git+url#commit> --allow-build
                                               →  installed   (spec.build ran in the build sandbox; build recorded)
 orbit plugin upgrade <ns> <source> [--grant …] [--allow-build]
                                               →  upgraded    (permission diff printed; widening requires re-consent)
-orbit plugin enable <ns> [--grant fs,network,orbit_tools,unsandboxed,agent_tools] [--workspace]
+orbit plugin enable <ns> [--grant fs,network,orbit_tools,unsandboxed,agent_tools] [--follow <program>] [--workspace]
                                               →  active      (tools Active; definitions seeded; skills linked)
 orbit plugin disable <ns>                     →  installed   (tools Inactive; seeded definitions skipped with a warning)
 orbit plugin enable|disable <ns> --scope workspace
@@ -433,8 +433,8 @@ is the write boundary: `orbit_tools` makes `orbit.db` writable but never `plugin
 - When a manifest's request widens without re-consent, the installer first writes a disabled,
   empty-grant witness, so the old witness cannot be replayed against the new manifest.
 - The witness also records the path each `requires.programs` entry resolved to at that
-  consent (§4.3). Those paths are not in the digest: they live only in the host-owned witness,
-  which is itself the consent.
+  consent (§4.3), along with the original PATH link for each program the operator chose to
+  follow. These paths live in the host-owned witness itself.
 
 **The row's install path is held to the install root.** The witness covers only `name`,
 `enabled` and grants (binding version or digest would refuse every upgrade), so a backend could
@@ -891,14 +891,14 @@ reliability view.
 **Declared programs.** Landlock executes only out of the caller's `PATH` directories and
 granted roots, so a program off that `PATH` (a `uv` in `~/.local/bin` spawned by a systemd
 unit) would get `Permission denied`. Every enabling command (`enable`, `add --enable`, an
-upgrading `--grant`, a consenting `sync`) therefore resolves `requires.programs` once, against
+upgrading `--grant`, a consenting `sync`) resolves `requires.programs` against
 the consenting operator's `PATH`:
 
 - A bare name is searched on `PATH` (absolute entries only, executable regular files only); an
   absolute path is taken as written; a relative path is refused. Either way the **canonical**
   path is what gets recorded, in the grant witness (§3).
 - The profile grants each recorded path read and execute, whichever caller (systemd unit, MCP
-  server, ssh shell) spawns the backend. Nothing is resolved at call time.
+  server, ssh shell) spawns the backend. The call never searches a PATH for these programs.
 - The backend child's `PATH` is prepended with the host's per-plugin program link directory,
   `<global>/plugins/.programs/<ns>/`, which holds one symbolic link per granted bare name
   pointing at its recorded path. The name therefore resolves whatever the file's own name,
@@ -915,16 +915,31 @@ the consenting operator's `PATH`:
   stops matching), and lies outside the unreadable trees below. A path for a name the manifest
   no longer declares grants nothing.
 - A changed resolution is a re-consent event: re-running `orbit plugin enable <ns>` records the
-  new path and warns with the old and new one. A program that did not resolve warns at enable.
+  new path and warns with the old and new one. Enable warns when a program cannot resolve or when a
+  pinned PATH symlink's updater could remove its recorded executable.
+- `orbit plugin enable <ns> --follow <program>` authorizes replacement targets reached through
+  the selected PATH symlink for that declared bare name. Repeat the flag for each program to
+  follow. The witness stores both the original link and the canonical executable. Before running
+  a backend call, Orbit checks the recorded link and any symlink hops against the plugin's
+  writable roots and unreadable trees, and checks the resulting executable under the recorded-path
+  rules. A backend with no confinement cannot receive follow consent. An unsafe, missing or
+  non-executable resolution refuses the call. The host records each accepted target change in
+  the witness and in a `plugin.program_follow` audit event with the namespace, program, old path
+  and new path. The host link points directly to that executable. An MCP backend with an outdated
+  sandbox is replaced before it serves another call in the same context.
+- Run host-scoped `enable` without `--follow` to pin the current targets again. The dashboard
+  can carry forward existing consent.
 - `orbit plugin show` lists each program with its recorded path and whether it is granted.
   `orbit plugin doctor` reports every program of an active plugin that will not be granted,
   including those with no recorded path (unresolved at enable, or enabled by an Orbit that did
   not record them).
 - Drift is inspection only. When a bare name now resolves on the inspecting `PATH` to a file
   other than the recorded one (an auto-updated CLI), `orbit plugin show` marks the row with the
-  new file and the fix, and `orbit plugin doctor` reports it for an active plugin. The plugin
-  keeps running the recorded file; the fix is re-running `orbit plugin enable <ns>`. The call
-  path never reads the inspecting `PATH`, so drift cannot change what runs.
+  new file and the fix, and `orbit plugin doctor` reports it for an active plugin. A pinned
+  grant keeps using the recorded file until it becomes unusable or the operator re-enables the
+  plugin. For followed programs, show reports the original link and its current valid target.
+  Doctor reports a problem only when the followed grant is unusable. Inspection leaves the
+  witness and host links untouched.
 
 **Who bounds the declared programs.** Before a call runs, every `requires.programs` entry is
 checked against a bound chosen by who chose the call. The tool context names the caller kind
@@ -941,7 +956,7 @@ explicitly (`ToolCaller`). The kind is never inferred from an empty or missing
   operator's grant. `plugin.tool_call` reads the plugin's row and grants witness again for the
   call (the row must still be enabled, and its grants must match the witness). Each declared
   program must then have a recorded path that is still granted under the rules above, and the
-  path in the witness read now must equal the one the loaded plugin was built with. When the
+  witness must agree with the loaded grant on its pinned path or its followed link. When the
   step's activity declares a program allowlist, the program must also be on it. Deterministic
   activities declare none today, so the grant alone bounds them. The refusal names the program
   and the reason. A deterministic action other than `plugin.tool_call` reaches a plugin tool

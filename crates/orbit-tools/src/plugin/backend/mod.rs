@@ -9,6 +9,7 @@
 
 mod brokered;
 mod execution;
+mod followed_program;
 mod launch;
 mod model;
 mod programs;

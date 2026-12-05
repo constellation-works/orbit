@@ -145,7 +145,11 @@ pub fn test_plugin_dir(
             global_root,
             grants,
             config,
-            program_paths,
+            program_grants: orbit_tools::plugin::PluginProgramGrants {
+                programs: program_paths,
+                ..Default::default()
+            },
+            program_grant_store: Default::default(),
             // The goldens' fixtures, swapped in per case; never the host store.
             secrets: Some(Arc::clone(&fixture_secrets) as Arc<dyn PluginSecretSource>),
         },

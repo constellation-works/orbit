@@ -1,11 +1,10 @@
 //! The installed row every lifecycle verb reads and writes: lookup, install
 //! path verification and the host enable flag.
 
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use orbit_common::OrbitError;
-use orbit_tools::plugin::load_plugin_dir;
+use orbit_tools::plugin::{PluginProgramGrants, load_plugin_dir};
 use orbit_types::plugin::{
     InstalledPlugin, PluginDisabledLayer, PluginStatus, parse_stored_grants,
 };
@@ -13,7 +12,7 @@ use orbit_types::record::OrbitEvent;
 
 use crate::OrbitRuntime;
 use crate::runtime::plugin::grants::{
-    PageActionConsent, record_authorization, recorded_page_actions, recorded_program_paths,
+    PageActionConsent, record_authorization, recorded_page_actions, recorded_program_grants,
     verify_install_path,
 };
 use crate::runtime::plugin::host::projected_status;
@@ -61,7 +60,7 @@ pub(super) fn set_enabled(
     name: &str,
     enabled: bool,
     grants: Option<&[String]>,
-    programs: Option<&BTreeMap<String, PathBuf>>,
+    programs: Option<&PluginProgramGrants>,
     page_actions: Option<&PageActionConsent>,
 ) -> Result<PluginSummary, OrbitError> {
     let mut existing = runtime
@@ -114,7 +113,7 @@ pub(super) fn set_enabled(
     // than a witness authorizing a grant set the store never took [ORB-12778].
     let programs = programs
         .cloned()
-        .unwrap_or_else(|| recorded_program_paths(&runtime.global_root(), name));
+        .unwrap_or_else(|| recorded_program_grants(&runtime.global_root(), name));
     let page_actions = page_actions
         .cloned()
         .unwrap_or_else(|| recorded_page_actions(&runtime.global_root(), name));
@@ -133,6 +132,8 @@ pub(super) fn set_enabled(
             projection.status,
             &runtime.global_root(),
             runtime.execution_env_policy().process_env(),
+            &runtime.paths().repo_root,
+            &runtime.shared_root(),
         );
         summary.diagnostic = projection.diagnostic;
         apply_workspace_toggle(runtime, &mut summary)?;
