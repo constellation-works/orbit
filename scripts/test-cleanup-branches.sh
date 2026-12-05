@@ -151,4 +151,28 @@ listing="$("$REAL_GIT" -C "$REPO" worktree list --porcelain)"
 [[ "$listing" == *"worktree $TMP/locked"$'\n'*"locked offline checkout"* ]] || fail "locked worktree lost its lock"
 registered "$TMP/pruned" && fail "genuinely pruned checkout kept its registration"
 
+# A literal tab is part of a checkout path, not a field separator. In a separate
+# repository, the detached tab-named tree is removed, and the invoking tab-named
+# tree keeps its checkout and branch.
+tab=$'\t'
+TABREPO="$TMP/tabrepo"
+"$REAL_GIT" init -q -b main "$TABREPO"
+(
+  cd "$TABREPO"
+  "$REAL_GIT" commit -q --allow-empty -m init
+  "$REAL_GIT" worktree add -q --detach "$TMP/doomed${tab}tab" HEAD
+  "$REAL_GIT" worktree add -q -b tabbed "$TMP/invoking${tab}tab"
+)
+status=0
+out="$(cd "$TMP/invoking${tab}tab" && PATH="$TMP/bin:$PATH" "$SCRIPT" 2>&1)" || status=$?
+[[ "$status" -eq 0 ]] || fail "tab-named worktrees: script exited $status: $out"
+[[ "$out" == *"Cleanup complete."* ]] || fail "tab-named worktrees: cleanup did not finish: $out"
+[[ ! -e "$TMP/doomed${tab}tab" ]] || fail "detached tab-named worktree was not removed"
+registered_tab="$("$REAL_GIT" -C "$TABREPO" worktree list --porcelain)"
+[[ "$registered_tab" != *"worktree $TMP/doomed${tab}tab"* ]] ||
+  fail "detached tab-named worktree kept its registration"
+[[ -d "$TMP/invoking${tab}tab" ]] || fail "tab-named invoking checkout was removed"
+"$REAL_GIT" -C "$TABREPO" show-ref --verify --quiet refs/heads/tabbed ||
+  fail "tab-named invoking branch was deleted"
+
 printf 'test-cleanup-branches: ok\n'
