@@ -25,7 +25,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::base::actor::ActorIdentity;
-use crate::base::binding::{is_explicit_data_dir, selected_explicit_root_workspace_id};
+use crate::base::binding::{
+    UNBOUND_DATA_DIR_PARTITION_ID, is_explicit_data_dir, selected_explicit_root_workspace_id,
+};
 use crate::base::config::{
     CrewRuntimeSettings, DeliveryRuntimeSettings, HostRuntimeSettings, OrbitRuntimeSettings,
     PathPolicySettings, WorkflowRuntimeSettings,
@@ -35,20 +37,6 @@ use crate::host::OrbitExecutionAssets;
 use crate::host::context::OrbitContext;
 use crate::stored::stores::OrbitStores;
 use crate::{OrbitRuntimeRoots, WorkspaceRuntimeBinding};
-
-/// Job-run partition used when an explicit `--root` data directory is opened
-/// without a selected checkout. Never written to `config.yaml` and never
-/// inserted as a `workspace_checkout_bindings` row.
-///
-/// Public because it is the one partition id no registry ever claims: host
-/// maintenance that decides whether a task-store partition is orphaned must
-/// recognize it rather than delete the tasks every `--root` write lands in
-/// [ORB-12119].
-///
-/// A write-free read from an unregistered checkout has no partition and is
-/// refused: it must not observe this shared id, which an unrelated explicit
-/// `--root` data directory writes to [ORB-19676].
-pub const UNBOUND_DATA_DIR_PARTITION_ID: &str = "ws_unbound-data-dir";
 
 /// How much state a runtime may write while it is being composed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

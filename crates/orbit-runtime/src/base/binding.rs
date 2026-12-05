@@ -6,6 +6,20 @@ use orbit_types::workflow::{ShipMode, resolved_ship_mode};
 use orbit_types::workspace::{Workspace, WorkspaceCheckout, WorkspaceCheckoutRole};
 use std::path::{Path, PathBuf};
 
+/// Job-run partition used when an explicit `--root` data directory is opened
+/// without a selected checkout. Never written to `config.yaml` and never
+/// inserted as a `workspace_checkout_bindings` row.
+///
+/// Public because it is the one partition id no registry ever claims: host
+/// maintenance that decides whether a task-store partition is orphaned must
+/// recognize it rather than delete the tasks every `--root` write lands in
+/// [ORB-12119].
+///
+/// A write-free read from an unregistered checkout has no partition and is
+/// refused: it must not observe this shared id, which an unrelated explicit
+/// `--root` data directory writes to [ORB-19676].
+pub const UNBOUND_DATA_DIR_PARTITION_ID: &str = "ws_unbound-data-dir";
+
 /// Registry-neutral metadata supplied by a higher-level workspace catalog.
 ///
 /// `orbit-core` can construct a runtime without this binding for standalone
