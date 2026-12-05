@@ -22,6 +22,7 @@ use crate::config_document;
 
 /// The `seeding.routines` key as written in `config.toml`.
 pub const SEEDING_ROUTINES_KEY: &str = "seeding.routines";
+
 /// The `seeding.auto_tasks` key as written in `config.toml`.
 pub const SEEDING_AUTO_TASKS_KEY: &str = "seeding.auto_tasks";
 

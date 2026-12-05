@@ -20,10 +20,12 @@ use std::collections::BTreeMap;
 
 /// `workflow.auto_effort.bands`, keyed by crew.
 pub const AUTO_EFFORT_BANDS_KEY: &str = "workflow.auto_effort.bands";
+
 /// The former `workflow.auto_effort.explore_share` default, fixed when the
 /// key was removed [ORB-22808]: one draw in ten runs another effort the
 /// bands name.
 pub(crate) const AUTO_EFFORT_EXPLORE_SHARE: f64 = 0.1;
+
 /// Resolution of the exploration roll, in parts per million.
 const EXPLORE_SCALE: u64 = 1_000_000;
 
