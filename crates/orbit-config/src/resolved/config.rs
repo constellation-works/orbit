@@ -30,6 +30,7 @@ struct DocumentAdmissionOptions {
     scoped: bool,
     operation_layer_source: OperationLayerSource,
     auto_memory_threshold: AutoConcurrencyMemoryThreshold,
+    consensus: Option<crate::ConsensusSettings>,
 }
 
 /// PR rendering and lifecycle settings owned by configuration.
@@ -264,6 +265,7 @@ impl ResolvedConfig {
                 } else {
                     AutoConcurrencyMemoryThreshold::Skip
                 },
+                consensus: None,
             },
         )?;
         // A merged layered document is checked once its layers resolve, with
@@ -285,6 +287,7 @@ impl ResolvedConfig {
         crew_field_path: &dyn Fn(&str, &str) -> PathBuf,
         persistence: PersistenceConfig,
         global_memory_high_percent: u8,
+        consensus: crate::ConsensusSettings,
     ) -> Result<Self, OrbitError> {
         Self::from_document_with_warnings(
             env,
@@ -299,6 +302,7 @@ impl ResolvedConfig {
                 auto_memory_threshold: AutoConcurrencyMemoryThreshold::Global(
                     global_memory_high_percent,
                 ),
+                consensus: Some(consensus),
             },
         )
     }
@@ -323,6 +327,7 @@ impl ResolvedConfig {
                 scoped: true,
                 operation_layer_source: OperationLayerSource::Workspace,
                 auto_memory_threshold: AutoConcurrencyMemoryThreshold::Skip,
+                consensus: None,
             },
         )
     }
@@ -399,12 +404,19 @@ impl ResolvedConfig {
         let pilot_notes = crate::pilot_note::pilot_notes_from_document(&document, config_path)?;
         let review_skip_tags =
             crate::review_skip_tags::review_skip_tags_from_document(&document, config_path)?;
-        let consensus = crate::consensus_policy::consensus_from_document(&document, config_path)?;
-        if options.emit_compatibility_warnings {
-            for warning in consensus.warnings() {
-                tracing::warn!(path = %config_path.display(), "{warning}");
+        let consensus = match options.consensus {
+            Some(consensus) => consensus,
+            None => {
+                let consensus =
+                    crate::consensus_policy::consensus_from_document(&document, config_path)?;
+                if options.emit_compatibility_warnings {
+                    for warning in consensus.warnings() {
+                        tracing::warn!(path = %config_path.display(), "{warning}");
+                    }
+                }
+                consensus
             }
-        }
+        };
 
         let SnapshotProjection {
             pr,
