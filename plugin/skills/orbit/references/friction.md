@@ -38,9 +38,13 @@ re-diagnosing the same problem.
 
 ## Record shape
 
-Records live in Orbit's store, keyed by `(workspace_id, friction_id)` — IDs are
-workspace-local and monthly (`F<YYYY>-<MM>-<NNN>`), so the same ID in two
-workspaces is two unrelated records. Agents write them through
+Records live in Orbit's store. Each has a permanent canonical ID (`FR-0001`,
+unique on the owner hub) and a legacy monthly ID (`F<YYYY>-<MM>-<NNN>`) that is
+unique only inside the workspace that filed it, so the same monthly ID in two
+workspaces names two unrelated records. Prefer the canonical ID in links,
+comments and handoffs; quote a legacy ID with its workspace
+(`<workspace>:<monthly-id>`). Every issued monthly ID stays a permanent alias
+of its canonical ID. Agents write them through
 `orbit.friction` (actions `add` and `update`) and read them through
 `orbit.search` (kind `friction`); the `orbit friction` CLI serves people.
 
@@ -99,12 +103,24 @@ then ID. It returns up to 1000 hits by default (also the maximum `limit`); each
 hit carries the full friction `record` (tags, model, `during_task`,
 `rehome_to`), and a `notes` entry reports a listing cut off at `limit`.
 
+Origin and applicability are different filters. `origin` is the workspace that
+filed the report and never changes; `applies_to` is the workspace a
+`workspace:<name>` tag says the report is specific to, wherever it was filed.
+Use `origin` for what one repository's agents hit and `applies_to` for what
+affects one repository. Filing a second report for a problem someone else
+already filed is correct: each occurrence stays its own record.
+
 To request shared scope, include `"scope":"shared"`. Only a host Operator
 grant extends the query beyond the bound workspace. Use `origin` to filter
 where a report was filed and `applies_to` to filter its workspace
 applicability. Both accept a workspace name or stable ID. Use `offset` with
 `limit` to page through authorized matches. The CLI list and dashboard API
 provide the same filters.
+
+Results carry `canonical_id` and the origin `workspace_id`. Scope never grants
+access: a record outside the caller's visibility is absent from results and
+counts, and answers a lookup as if it did not exist, so never copy a record's
+details into a workspace the reader cannot see.
 
 `orbit_friction` action `stats` accepts the same scope and workspace filters.
 Use `month`, `from`, or `to` to bound the report and completion period.
@@ -176,7 +192,8 @@ cause, give that task
 friction IDs are workspace-local: auto-resolve looks up that ID only in the
 task's workspace and records `resolved_by_task` when the task reaches `done`.
 
-IDs are not global. Filing the task does not itself resolve anything — the
+Relations and description citations use the monthly ID in the task's own
+workspace; IDs without a workspace stay local. Filing the task does not itself resolve anything — the
 record stays open until the fix lands. Owner-side landing also recognizes
 valid friction IDs in the task description and acceptance criteria, deduplicated
 with its `resolves` relations. This includes background citations: keep
@@ -297,8 +314,20 @@ The `orbit friction` commands above are for people at a terminal. They are not
 MCP session or `orbit tool run` caller reads and lists only through
 `orbit.search`. `{"kind":"friction","query":"<ID>","all":true}` reads one record.
 
-The query is a substring match over several fields, so take the hit whose `id`
-equals `<ID>`. `all` is required to reach a triaged or resolved record, since a
+The query is a substring match over several fields, so take the hit whose
+`canonical_id` or `id` equals `<ID>`. A legacy ID shared by several workspaces
+returns one hit per origin; choose by `workspace_id`. Over the CLI, a canonical
+ID or a qualified legacy ID selects one record directly, and an update or
+resolve through either form changes the same record:
+
+```bash
+orbit friction show FR-0001
+orbit friction show <workspace>:<monthly-id>   # legacy, qualified
+orbit friction resolve FR-0001
+```
+
+A bare legacy ID means the caller's own workspace; when that workspace has no
+such record, the command lists the qualified addresses instead of guessing. `all` is required to reach a triaged or resolved record, since a
 query otherwise defaults to open records. Omit `query` to list them, across every
 status.
 

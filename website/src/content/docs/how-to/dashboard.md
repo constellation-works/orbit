@@ -949,14 +949,36 @@ capabilities. Review the diff shown, then grant it with
 
 ## Knowledge › Frictions
 
-**Knowledge** lists the selected workspace's friction records: what made
-work harder than it should have been, reported with `orbit friction add`.
-The list opens on **Active** records (`open` and `triaged`); **Show** changes
-the status filter. Select a row to open the full record and triage it:
+**Knowledge** lists the shared friction view: every report your session may
+read on this machine, each shown once. With an Operator grant on the dashboard
+server that is every registered workspace; without one it is the selected
+workspace. Each row shows the report's canonical ID (`FR-0001`) and the
+workspace it was filed in. The list opens on **Active** records (`open` and
+`triaged`); **Show** changes the status filter. Two further filters narrow
+the view and the three counts above it, independently of each other:
+
+- **Filed in** keeps reports whose origin is the chosen workspace.
+- **Applies to** keeps reports tagged `workspace:<name>` for the chosen
+  workspace, wherever they were filed.
+
+Select a row to open the full record and triage it. The detail shows its
+origin, the workspaces it applies to and, when the report predates canonical
+IDs, its legacy ID:
 
 - **status** sets `open`, `triaged`, or `resolved`, and **tags** replaces
-  the record's tags, as `orbit friction update` does.
+  the record's tags, as `orbit friction update` does. Add or remove a
+  `workspace:<name>` tag to change where the report applies; its origin does
+  not change.
 - **Resolve** marks the record resolved, as `orbit friction resolve` does.
+
+An update changes the same record whether it is addressed by its canonical or
+its legacy ID. A selected record is `#knowledge/frictions/FR-0001` in the
+address bar. A bookmark made before canonical IDs, such as
+`?workspace=<name>#knowledge/frictions/F2026-12-001`, still opens the report it
+named in that workspace, even if another workspace has its own
+`F2026-12-001`. A bare legacy ID opens the report in the selected workspace; when that
+workspace has none, the detail lists the qualified addresses to use. Your access is the same as in the CLI: a report you cannot
+read behaves as if it did not exist.
 
 Nothing here files a task or moves a record to another workspace. For both,
 see [Report and triage friction](/how-to/friction/).

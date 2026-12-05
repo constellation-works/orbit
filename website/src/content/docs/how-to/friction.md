@@ -144,6 +144,24 @@ When the active workspace has no record with a bare monthly ID but other
 workspaces do, the command fails and lists their canonical IDs, so you can
 choose one. A command never guesses which record you meant.
 
+A canonical ID is permanent, and so is every monthly ID that was ever issued:
+each `(workspace, monthly ID)` pair keeps naming its original record, so old
+links, exports and task citations keep working. Both forms address the same
+record, and an update or resolve through one shows through the other:
+
+```bash
+orbit friction show FR-0001                     # canonical
+orbit friction show orbit:F2026-12-001          # legacy, qualified by workspace
+orbit --workspace orbit friction show F2026-12-001   # legacy, scoped to a workspace
+```
+
+To open a friction a task cites as `F2026-12-001`, use the task's workspace:
+`--workspace <task's workspace>` or the `<workspace>:` prefix. A citation
+with no workspace context cannot be matched by guessing; look it up with
+`orbit search` or ask the task's author for the `FR-` ID. A record moved by
+`rehome` keeps both ends: the original ID still opens the resolved source, and
+`rehomed_as` names the copy.
+
 Inside an Orbit-managed run, a record in another workspace behaves as if it
 does not exist. A record from a removed workspace stays readable, but `update`
 and `resolve` refuse it. `rehome` moves only a record in the active workspace.
@@ -175,16 +193,27 @@ orbit search "reservation limit" --kind friction --scope shared
 orbit friction stats --scope shared --month 2026-12
 ```
 
-Origin records where the report was filed. Add `--tag workspace:orbit` when
-a report applies to another workspace. The tag follows that workspace when
+Two filters answer different questions. **Origin** (`--origin`) is where the
+report was filed; it is set when the record is created and never changes.
+**Applicability** (`--applies-to`) is where the problem applies: add
+`--tag workspace:orbit` when a report is specific to another workspace. Use
+origin to see what one repository's agents hit, and applicability to see what
+affects one repository, whoever reported it. The tag follows that workspace when
 its name changes. Editing or clearing the tag leaves the original report
 and its origin in place. Existing taxonomy tags remain available.
+
+Each filing is its own report: a second agent hitting the same problem files a
+second record, and the shared view lists both. Shared output carries each
+report's `canonical_id`, `workspace_id` and, for display, the origin name.
+A caller sees only what its own grant allows; naming a workspace or ID it
+cannot read behaves as if the report did not exist.
 
 `orbit_search` accepts `scope: "shared"`, `origin`, `applies_to`, `limit`
 and `offset` for friction-only searches. Use `orbit_friction` with
 `action: "stats"` for rates. The dashboard API accepts `scope=shared`,
 `origin` and `applies_to` on `/api/frictions` and
-`/api/frictions/stats`. Requests that omit scope keep their workspace default.
+`/api/frictions/stats`. Requests that omit scope keep their workspace default;
+the dashboard's Knowledge view always asks for shared scope.
 
 ## Triage: open, triaged, resolved
 
