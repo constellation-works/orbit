@@ -636,6 +636,47 @@ fn would_wake_reads_cached_ci_red_without_provider_calls() {
     );
 }
 
+/// An open pull request whose required check failed at `completed_at`.
+fn failed_review_pull(head: &str, completed_at: &str) -> Value {
+    json!({
+        "data": {
+            "repository": {
+                "pullRequest": {
+                    "state": "OPEN",
+                    "headRefOid": head,
+                    "headRefName": "agent/review-delivery",
+                    "headRepository": {"nameWithOwner": "acme/orbit"},
+                    "mergeable": "MERGEABLE",
+                    "baseRef": {
+                        "branchProtectionRule": null,
+                        "target": {"statusCheckRollup": null}
+                    },
+                    "commits": {
+                        "nodes": [{
+                            "commit": {
+                                "oid": head,
+                                "statusCheckRollup": {
+                                    "contexts": {
+                                        "pageInfo": {"hasNextPage": false},
+                                        "nodes": [{
+                                            "__typename": "CheckRun",
+                                            "name": "CI",
+                                            "status": "COMPLETED",
+                                            "conclusion": "FAILURE",
+                                            "completedAt": completed_at,
+                                            "isRequired": true
+                                        }]
+                                    }
+                                }
+                            }
+                        }]
+                    }
+                }
+            }
+        }
+    })
+}
+
 #[test]
 fn would_wake_reads_cached_review_delivery_without_calls() {
     if !crate::dispatch_admission::isolated(
@@ -681,44 +722,7 @@ fn would_wake_reads_cached_review_delivery_without_calls() {
     std::fs::write(state.join("calls"), "").unwrap();
     std::fs::write(
         state.join("pull.json"),
-        json!({
-            "data": {
-                "repository": {
-                    "pullRequest": {
-                        "state": "OPEN",
-                        "headRefOid": head,
-                        "headRefName": "agent/review-delivery",
-                        "headRepository": {"nameWithOwner": "acme/orbit"},
-                        "mergeable": "MERGEABLE",
-                        "baseRef": {
-                            "branchProtectionRule": null,
-                            "target": {"statusCheckRollup": null}
-                        },
-                        "commits": {
-                            "nodes": [{
-                                "commit": {
-                                    "oid": head,
-                                    "statusCheckRollup": {
-                                        "contexts": {
-                                            "pageInfo": {"hasNextPage": false},
-                                            "nodes": [{
-                                                "__typename": "CheckRun",
-                                                "name": "CI",
-                                                "status": "COMPLETED",
-                                                "conclusion": "FAILURE",
-                                                "completedAt": idle,
-                                                "isRequired": true
-                                            }]
-                                        }
-                                    }
-                                }
-                            }]
-                        }
-                    }
-                }
-            }
-        })
-        .to_string(),
+        failed_review_pull(&head, &idle).to_string(),
     )
     .unwrap();
     std::fs::write(
@@ -867,4 +871,145 @@ fn would_wake_reads_cached_review_delivery_without_calls() {
     assert_eq!(cached_other.len(), 1, "{cached_other:?}");
     assert_eq!(cached_other[0].refs["pr_number"], "43");
     assert!(std::fs::read_to_string(&calls).unwrap().is_empty());
+}
+
+#[test]
+fn out_of_order_review_delivery_reads_keep_the_newer_observation() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::would_wake::out_of_order_review_delivery_reads_keep_the_newer_observation",
+    ) {
+        return;
+    }
+    let fx = fixture();
+    git(&fx.repo, &["config", "user.email", "test@example.test"]);
+    git(&fx.repo, &["config", "user.name", "Test"]);
+    git(
+        &fx.repo,
+        &["remote", "add", "origin", "git@github.com:acme/orbit.git"],
+    );
+
+    let state = fx._root.path().join("gh-state");
+    let bin = fx._root.path().join("bin");
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::create_dir_all(&bin).unwrap();
+    let fifo = state.join("release");
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap()
+            .success()
+    );
+    // The first graphql read parks on the fifo until the test releases it,
+    // then reports the open pull request; every later read reports it closed.
+    let script = format!(
+        "#!/bin/sh\nstate='{state_dir}'\nprintf '%s\\n' \"$*\" >> \"$state/calls\"\ncase \"$1 ${{2:-}}\" in\n  \"auth status\") exit 0 ;;\n  \"api graphql\")\n    if mkdir \"$state/first\" 2>/dev/null; then\n      : > \"$state/first.started\"\n      cat \"$state/release\" > /dev/null\n      cat \"$state/pull.json\"\n    else\n      cat \"$state/closed.json\"\n    fi ;;\n  \"api repos/acme/orbit/activity\") cat \"$state/activity.json\" ;;\n  *) exit 2 ;;\nesac\n",
+        state_dir = state.display()
+    );
+    let gh = bin.join("gh");
+    std::fs::write(&gh, script).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let mut paths = vec![bin];
+    paths.extend(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    ));
+    let joined_path = std::env::join_paths(paths).unwrap();
+    drop(fx.env.borrow_mut().take());
+    let mut env_pairs: Vec<(&str, Option<&str>)> = TOOL_ENV.iter().map(|&k| (k, None)).collect();
+    env_pairs.push(("PATH", Some(joined_path.to_str().unwrap())));
+    *fx.env.borrow_mut() = Some(orbit_common::test_env::scoped(env_pairs));
+
+    let head = "a".repeat(40);
+    let idle = (Utc::now() - Duration::minutes(45)).to_rfc3339();
+    std::fs::write(state.join("calls"), "").unwrap();
+    std::fs::write(
+        state.join("pull.json"),
+        failed_review_pull(&head, &idle).to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        state.join("closed.json"),
+        json!({"data": {"repository": {"pullRequest": {"state": "CLOSED"}}}}).to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        state.join("activity.json"),
+        json!([{
+            "after": head,
+            "ref": "refs/heads/agent/review-delivery",
+            "timestamp": idle
+        }])
+        .to_string(),
+    )
+    .unwrap();
+
+    let watched = fx.task("Watched review delivery");
+    let mandate = fx.mandate(&watched);
+    fx.grant(&mandate, &["recover", "refresh", "merge"]);
+    fx.add_task(TaskAddParams {
+        title: "Stalled review delivery".into(),
+        description: "A review task with a recorded pull request.".into(),
+        acceptance_criteria: vec!["A closed observation is not replaced.".into()],
+        status: Some(TaskStatus::Review),
+        external_refs: vec![orbit_types::task::ExternalRef::github_pr("42").unwrap()],
+        ..Default::default()
+    });
+    let covered = BTreeSet::from([fx.runtime.workspace_id().unwrap()]);
+    let query = json!({"kind": "review_delivery_stalled"});
+
+    // Two runtimes in one process: the first read parks inside the provider
+    // while the second reads the pull request as closed and caches that.
+    let older = fx.runtime.clone();
+    let second = fx.automation_runtime();
+    let (older_items, newer_items) = std::thread::scope(|scope| {
+        let older = scope.spawn(|| {
+            call(
+                &older,
+                "orbit.attention",
+                query.clone(),
+                McpCapability::Operator,
+            )
+        });
+        while !state.join("first.started").exists() {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let newer = call(
+            &second,
+            "orbit.attention",
+            query.clone(),
+            McpCapability::Operator,
+        );
+        // Opening the fifo for writing releases the parked read.
+        std::fs::write(&fifo, "").unwrap();
+        (older.join().unwrap(), newer)
+    });
+    let newer_items = newer_items.unwrap();
+    assert!(
+        newer_items["items"].as_array().unwrap().is_empty(),
+        "{newer_items}"
+    );
+    let older_items = older_items.unwrap();
+    assert!(
+        older_items["items"].as_array().unwrap().is_empty(),
+        "the earlier observation must not replace the newer one: {older_items}"
+    );
+
+    // Cache-only reads from either runtime see the closed pull request and
+    // make no provider call.
+    std::fs::write(state.join("calls"), "").unwrap();
+    for runtime in [&fx.runtime, &second] {
+        let cached = orbit_core::app::attention::ResidentDueAttention(runtime)
+            .query(json!({"kind": ["review_delivery_stalled"]}), &covered)
+            .unwrap();
+        assert!(cached.is_empty(), "{cached:?}");
+    }
+    assert!(
+        std::fs::read_to_string(state.join("calls"))
+            .unwrap()
+            .is_empty()
+    );
 }
