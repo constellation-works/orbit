@@ -6,6 +6,7 @@ use std::path::Path;
 use super::UPDATE_HELP_GOLDENS_ENV;
 
 const BEGIN: &str = "<!-- BEGIN GENERATED ENVIRONMENT REFERENCE -->\n";
+
 const END: &str = "<!-- END GENERATED ENVIRONMENT REFERENCE -->";
 
 #[test]

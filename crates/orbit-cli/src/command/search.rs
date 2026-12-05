@@ -1,4 +1,5 @@
 //! Search query arguments derive from the operation spec; reindex remains local maintenance.
+
 use clap::{ArgMatches, Args, Command, FromArgMatches, Subcommand};
 use orbit_common::OrbitError;
 use orbit_common::governance::{operation::OperationVerb, search::SearchVerb};
@@ -39,6 +40,7 @@ impl Args for SearchCommand {
             .mut_arg("query", |arg| arg.value_name("query"));
         SearchSubcommand::augment_subcommands(cmd)
     }
+
     fn augment_args_for_update(cmd: Command) -> Command {
         Self::augment_args(cmd)
     }
@@ -81,6 +83,7 @@ impl FromArgMatches for SearchCommand {
             command,
         })
     }
+
     fn update_from_arg_matches(&mut self, matches: &ArgMatches) -> Result<(), clap::Error> {
         *self = Self::from_arg_matches(matches)?;
         Ok(())

@@ -22,8 +22,10 @@ use crate::output::common::sink::{OutputMode, OutputSink};
 
 /// Spaces between two rendered columns.
 const GUTTER: usize = 2;
+
 /// Narrowest a flexible column may be squeezed before it is dropped instead.
 const FLEXIBLE_FLOOR: usize = 8;
+
 /// Marks a value that did not fit its column.
 const ELLIPSIS: &str = "…";
 

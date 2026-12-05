@@ -28,6 +28,7 @@ use crate::task_workspace::{TaskSeed, TestWorkspace};
 const BOX_GLYPHS: &[char] = &['─', '│', '┌', '┐', '└', '┘', '├', '┤', '┬', '┴', '┼'];
 
 const LONG_TITLE: &str = "Terminal tables are borderless with a one-line row invariant, and this title is deliberately far longer than any terminal is wide so that it has to be truncated rather than wrapped";
+
 const SHORTENING_HINT: &str =
     "Table details shortened. Use --format plain or --json for full output.";
 

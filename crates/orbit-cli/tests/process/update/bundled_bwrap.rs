@@ -9,6 +9,7 @@ use orbit_cmd::update::bundled_bwrap::{
 use super::release_fixture::{Fixture, test_trusted_keys};
 
 const VERSION: &str = "0.9.0";
+
 const BINARY: &[u8] = b"\x7fELF static bubblewrap";
 
 fn asset() -> String {

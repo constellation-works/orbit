@@ -17,6 +17,7 @@ use crate::command::{Block, CommandOut, ExecuteCore, Payload};
 use crate::output::common::color::Domain;
 
 const DEFAULT_HISTORY_LIMIT: usize = 50;
+
 /// The ERROR column's cap, counting the ellipsis, so one row stays scannable.
 const ERROR_MAX_CHARS: usize = 60;
 

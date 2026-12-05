@@ -14,6 +14,7 @@ use std::path::Path;
 use crate::isolated_cli_fixture::Fixture;
 
 const CLAIMING_RUN: &str = "jrun-follower-claim";
+
 const FENCE: &str = "active execution claim requires a claim-scoped mutation";
 
 /// Arguments added to a comment update, and the environment it runs under.

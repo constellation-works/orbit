@@ -176,6 +176,7 @@ mod platform {
         }
     }
 }
+
 #[cfg(target_os = "macos")]
 mod platform {
     unsafe extern "C" {

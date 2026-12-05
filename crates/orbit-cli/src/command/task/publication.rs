@@ -14,7 +14,9 @@ use serde_json::{Value, json};
 use crate::command::{CommandOut, ExecuteCore, Payload, require_confirmation};
 
 const DEFAULT_MAX_FILE_BYTES: u64 = 10 * 1024 * 1024;
+
 const DEFAULT_MAX_TOTAL_BYTES: u64 = 100 * 1024 * 1024;
+
 const DEFAULT_DENY_PATTERNS: [&str; 6] = [
     "**/.env",
     "**/.env.*",

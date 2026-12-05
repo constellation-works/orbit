@@ -1,5 +1,6 @@
 //! Production output modules at the integration rendering boundary.
 #![allow(dead_code, clippy::print_stdout, clippy::print_stderr)]
+
 #[path = "../../src/output/attention.rs"]
 pub mod attention;
 #[path = "../../src/output/common/color.rs"]

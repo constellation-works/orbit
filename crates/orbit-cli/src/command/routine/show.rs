@@ -13,6 +13,7 @@ use crate::command::{CommandOut, Payload};
 use crate::output::common::timestamp::short_utc_str;
 
 const RECENT_FIRE_LIMIT: usize = 10;
+
 const BREAKER_EVENT_LIMIT: usize = 10;
 
 const ROUTINE_COLUMNS: &[(&str, RoutineField)] = &[
