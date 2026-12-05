@@ -16,6 +16,7 @@ mod provider_model_access;
 mod root_cause;
 mod state;
 mod transient_infra;
+mod upgrade_readmission;
 mod validation_gates;
 
 pub use agent_blocker::*;
@@ -36,4 +37,5 @@ pub use provider_model_access::*;
 pub use root_cause::*;
 pub use state::*;
 pub use transient_infra::*;
+pub use upgrade_readmission::*;
 pub use validation_gates::*;

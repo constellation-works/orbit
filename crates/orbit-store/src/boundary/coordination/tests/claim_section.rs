@@ -336,6 +336,7 @@ fn a_claim_mutation_section_decodes_its_own_claim_and_syncs_only_its_commit() {
                     owner_busy: false,
                     delivery_hold: false,
                     os_requirement: None,
+                    upgrade_pending: false,
                 }),
                 ..Default::default()
             }),

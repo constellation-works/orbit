@@ -6,7 +6,9 @@ use orbit_common::OrbitError;
 use orbit_types::task::{HostOs, TaskDecision, TaskOsRequirement, TaskStatus};
 use orbit_types::workflow::{
     AgentBlocker, ClaimFailureClass, OS_REQUIREMENT_REQUEUED_EVENT, ReviewGateHistoryEvent,
-    ReviewGateHistoryNote,
+    ReviewGateHistoryNote, UPGRADE_PENDING_ERROR_CODE, UPGRADE_PENDING_REQUEUED_EVENT,
+    UPGRADE_READMISSION_EXHAUSTED_EVENT, UPGRADE_READMISSION_LIMIT, UpgradeReadmission,
+    UpgradeReadmissionEpisode, upgrade_attempt_token,
 };
 
 use super::super::super::TaskCommitBoundary;
@@ -26,6 +28,17 @@ enum ReleaseBlock {
     BudgetExhausted(String),
     /// The requested OS conflicts with the assigned crew.
     PlacementConflict(String),
+    /// [ORB-32026] The task's automatic-readmission episode after upgrade
+    /// refusals is spent; the note names its attempts and the next action.
+    UpgradeReadmissionExhausted(String),
+}
+
+/// What the owner's readmission breaker decides for an upgrade release.
+enum UpgradeRelease {
+    /// Return the task to the backlog as outcome `.0` of the episode.
+    Requeue(usize),
+    /// Block the task; the note names the attempts and the next action.
+    Exhausted(String),
 }
 
 impl TaskCommitBoundary {
@@ -73,10 +86,31 @@ impl TaskCommitBoundary {
                 .err()
             })
         });
-        let block = match (&os_requeue, placement_conflict) {
-            (_, Some(reason)) => Some(ReleaseBlock::PlacementConflict(reason)),
-            (Some(_), None) => None,
-            (None, None) => self.release_block(&decision.claim, failure.as_ref(), released_at)?,
+        let upgrade = match failure.as_ref() {
+            Some(failure)
+                if failure.upgrade_pending
+                    && os_requeue.is_none()
+                    && value.evidence_hold.is_none()
+                    && value.baseline_red.is_none()
+                    && auth.provider_hold.is_none() =>
+            {
+                upgrade_readmission(decision, failure)
+            }
+            _ => None,
+        };
+        let block = match (&os_requeue, placement_conflict, &upgrade) {
+            (_, Some(reason), _) => Some(ReleaseBlock::PlacementConflict(reason)),
+            (Some(_), None, _) => None,
+            (None, None, Some(UpgradeRelease::Exhausted(note))) => {
+                Some(ReleaseBlock::UpgradeReadmissionExhausted(note.clone()))
+            }
+            (None, None, _) => {
+                self.release_block(&decision.claim, failure.as_ref(), released_at)?
+            }
+        };
+        let upgrade_requeue = match upgrade {
+            Some(UpgradeRelease::Requeue(ordinal)) => Some(ordinal),
+            _ => None,
         };
         let failed_note =
             self.settle_release(auth, value, failure.as_ref(), &block, released_at, decision)?;
@@ -94,7 +128,9 @@ impl TaskCommitBoundary {
                     decision,
                 );
             }
-            None => return_released_task(auth, value, reason, os_requeue, decision),
+            None => {
+                return_released_task(auth, value, reason, os_requeue, upgrade_requeue, decision);
+            }
         }
         Ok(())
     }
@@ -263,6 +299,17 @@ fn hold_blocked_release(
     } = decision;
     let (exhausted, comment, placement_note) = match block {
         ReleaseBlock::BudgetExhausted(comment) => (true, Some(comment), None),
+        ReleaseBlock::UpgradeReadmissionExhausted(note) => {
+            *evidence = ClaimEvidence {
+                comment: Some(note.clone()),
+                ..ClaimEvidence::default()
+            };
+            state.claim.phase = ExecutionClaimPhase::Failed;
+            params.status = Some(TaskStatus::Blocked);
+            params.status_note = Some(note);
+            state.last_event = UPGRADE_READMISSION_EXHAUSTED_EVENT.into();
+            return;
+        }
         ReleaseBlock::PlacementConflict(conflict) => {
             let note = format!(
                 "Placement conflict: {conflict}. Change the task's crew or required OS before retrying; the candidate is kept."
@@ -311,6 +358,7 @@ fn return_released_task(
     value: &ClaimEvidence,
     reason: &str,
     os_requeue: Option<OsRequeue>,
+    upgrade_requeue: Option<usize>,
     decision: &mut ClaimDecision,
 ) {
     let ClaimDecision {
@@ -366,8 +414,49 @@ fn return_released_task(
             blocker: requeue.blocker,
         });
         state.last_event = OS_REQUIREMENT_REQUEUED_EVENT.into();
+    // [ORB-32026] An upgrade's refusal counts in the task's readmission
+    // episode, keyed by the claim, beside the owner's own runs.
+    } else if let Some(ordinal) = upgrade_requeue {
+        params.status_note = Some(format!(
+            "an Orbit upgrade refused the claimed leaf's agent: {reason}; the task is back in \
+             the backlog with its candidate kept (automatic attempt {ordinal} of \
+             {UPGRADE_READMISSION_LIMIT}); {}",
+            upgrade_attempt_token(&state.claim.claim_id)
+        ));
+        state.last_event = UPGRADE_PENDING_REQUEUED_EVENT.into();
     } else {
         params.status_note = Some(reason.to_string());
         state.last_event = "claim_released".into();
+    }
+}
+
+/// [ORB-32026] Count an upgrade release in the task's readmission episode,
+/// read from the task's history inside this commit. A claim already counted
+/// changes nothing and releases as before.
+fn upgrade_readmission(decision: &ClaimDecision, failure: &ClaimFailure) -> Option<UpgradeRelease> {
+    let history = crate::boundary::v2::task_history_from_events(decision.bundle.events.clone());
+    let episode = UpgradeReadmissionEpisode::of(&history);
+    let claim_id = &decision.claim.claim_id;
+    match episode.decide(claim_id) {
+        UpgradeReadmission::Duplicate => None,
+        UpgradeReadmission::Requeue { ordinal } => Some(UpgradeRelease::Requeue(ordinal)),
+        UpgradeReadmission::Exhausted => {
+            let candidate = failure.candidate.as_ref().map_or_else(
+                || "none recorded; a later claim starts from the base".to_string(),
+                |candidate| {
+                    format!(
+                        "kept from claim {claim_id} (head {} on {})",
+                        candidate.head_sha.get(..12).unwrap_or(&candidate.head_sha),
+                        candidate.branch
+                    )
+                },
+            );
+            Some(UpgradeRelease::Exhausted(episode.exhausted_note(
+                &decision.claim.task_id,
+                claim_id,
+                UPGRADE_PENDING_ERROR_CODE,
+                &candidate,
+            )))
+        }
     }
 }

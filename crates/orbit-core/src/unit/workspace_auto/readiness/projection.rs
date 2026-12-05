@@ -199,6 +199,10 @@ pub(super) fn project_readiness_tasks(
                     // on a new base tip; the detail names the base and
                     // the command.
                     | BacklogTaskExclusionReason::BaselineRedHold
+                    // [ORB-32026] Lifts by itself once the upgrade that
+                    // refused the task's last run settles; the detail names
+                    // the waiting upgrade.
+                    | BacklogTaskExclusionReason::UpgradePending
                     // [ORB-14266] Lifts by itself at the hold's
                     // `not_before`; the detail names the run, the
                     // failure, the excluded crews and the time.

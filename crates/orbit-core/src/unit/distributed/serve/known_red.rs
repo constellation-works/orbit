@@ -65,6 +65,7 @@ pub(super) fn release_contradicted_known_red(
             owner_busy: false,
             delivery_hold: false,
             os_requirement: None,
+            upgrade_pending: false,
         }),
         ..ClaimEvidence::default()
     };

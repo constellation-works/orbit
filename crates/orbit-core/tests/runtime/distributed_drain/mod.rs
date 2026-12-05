@@ -81,6 +81,7 @@ mod settlement;
 mod settlement_review;
 mod single_pass;
 mod unavailable_hold;
+mod upgrade_readmission;
 mod usage_pressure;
 mod waiting;
 mod window_extension;

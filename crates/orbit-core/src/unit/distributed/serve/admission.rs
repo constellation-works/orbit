@@ -258,6 +258,13 @@ pub(crate) fn admit_pull_request(
             if let Some(hold) = no_drain_pull_hold(task) {
                 return Ok(Some(hold));
             }
+            // [ORB-32026] A task an Orbit upgrade refused waits while
+            // that upgrade is still pending on this owner.
+            if let Some(hold) =
+                crate::app::task::upgrade_readmission_deferral(&rt.paths().global_dir, history)
+            {
+                return Ok(Some(hold));
+            }
             // Re-read under the section: the crew may have been changed
             // to a human crew since the backlog read.
             if let Some(hold) = human_crew_pull_hold(rt, task) {

@@ -416,6 +416,36 @@ pub(super) fn backlog_snapshot_in_mode(
             }
         }
     });
+    // [ORB-32026] A task an Orbit upgrade refused waits while that upgrade
+    // is still pending: starting it would only meet the same refusal and
+    // spend an attempt of its readmission episode.
+    backlog.retain(|task| {
+        let history = match pass_rows.get(&task.id).and_then(Option::as_ref) {
+            Some(row) => Ok(row.history.clone()),
+            None => task::get_task_history(runtime, &task.id),
+        };
+        match history {
+            Ok(history) => {
+                match task::upgrade_readmission_deferral(&runtime.paths().global_dir, &history) {
+                    None => true,
+                    Some(why) => {
+                        excluded.push(BacklogTaskExclusion {
+                            id: task.id.clone(),
+                            reason: BacklogTaskExclusionReason::UpgradePending,
+                            conflicts: Vec::new(),
+                            crew: None,
+                            detail: Some(why),
+                        });
+                        false
+                    }
+                }
+            }
+            Err(error) => {
+                tracing::warn!(task_id = %task.id, "could not read task history: {error}");
+                true
+            }
+        }
+    });
     // [ORB-14266] A task whose provider failure hold excludes every crew it
     // could run as waits out the backoff; one that leaves another crew is
     // admitted and drawn onto it. An unreadable hold is not one.

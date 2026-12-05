@@ -118,6 +118,7 @@ mod steering;
 mod sweep_filing_port;
 mod terminal_dates;
 mod transient_infra;
+mod upgrade_readmission;
 mod validation_tool;
 mod workspace_auto_port;
 
@@ -489,6 +490,7 @@ pub(crate) use update::{
     force_update_task_with_identity, update_task_as_human, update_task_from_activity,
     update_task_with_identity,
 };
+pub(crate) use upgrade_readmission::{upgrade_readmission_deferral, upgrade_settled};
 pub(crate) use validation_tool::positive_validation_tools;
 pub(crate) use workspace_auto_port::TaskWorkspaceAutoPort;
 #[cfg(not(feature = "test-support"))]
