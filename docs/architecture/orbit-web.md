@@ -1,7 +1,7 @@
 ---
 type: context
 summary: "Architecture map for orbit-web: what it owns, main modules, dependencies and entry points."
-last_validated: 2026-11-29
+last_validated: 2026-12-05
 tags: [architecture, orbit-web]
 ---
 
@@ -32,7 +32,7 @@ Design intent: [docs/design/user-interface/](../../docs/design/user-interface/) 
 
 - `api`: JSON HTTP handlers for the dashboard delegating to shared projections; imports `doctor_report`, `host_tunnels`, `log_format`, `parse`, `plugin_page`, `projections`, `runtime_memo`, `ssh_tunnel`, `state` (including `retain_response_allowance`) and workspace domain/composition crates (never `lease` or `serve`).
 - `assets`: Embedded dashboard HTML, CSS, JS, and font asset routes with gzip compression; imports `state` and `orbit-common` (never `api` or `serve`).
-- `connect`: Client-side SSH tunnel convenience behind `orbit web connect`; imports `ssh_tunnel`, `orbit-common`, and `orbit-core` (never `api` or `serve`).
+- `connect`: Client-side SSH tunnel convenience behind `orbit web connect`; imports `ssh_tunnel` and `orbit-common` (never `api` or `serve`).
 - `doctor_report`: Bounded, cached on-demand `orbit doctor` probe report for the dashboard; imports `orbit-cmd` and `orbit-core` (never `api` or `serve`).
 - `forward_socket`: Owner-only Unix endpoints and SSH stream-local transport for attributed dashboard writes. Imports `axum`, `libc`, `orbit-common`, `std`, and `tokio`.
 - `health`: `/healthz` liveness and opt-in readiness diagnostics; imports `log_format`, `state`, `orbit-common`, and `orbit-core` (never `api` or `serve`).
