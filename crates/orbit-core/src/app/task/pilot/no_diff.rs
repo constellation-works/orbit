@@ -54,7 +54,7 @@ use serde_json::{Value, json};
 use crate::OrbitRuntime;
 use crate::app::task::PILOT_WARNING_TRIAGED_EVENT;
 use crate::app::task::TaskUpdateParams;
-use crate::app::task::{self, SourceGit, TaskAutomationPort, TaskRunReadPort};
+use crate::app::task::{self, SourceGit, TaskAutomationPort, TaskRunReadPort, review_filed};
 
 /// The hold reason, and the admission classification, for a proposed task
 /// whose latest pilot assessment is `verified_no_diff`.
@@ -468,7 +468,7 @@ fn finding_filed(tags: &[String]) -> bool {
                 .to_string()
         })
         .collect::<Vec<_>>();
-    super::review_filed(&kinds) || kinds.iter().any(|kind| kind == "ci-failure-sweep")
+    review_filed(&kinds) || kinds.iter().any(|kind| kind == "ci-failure-sweep")
 }
 
 fn collect_strings<'a>(value: &'a Value, texts: &mut Vec<&'a str>) {
