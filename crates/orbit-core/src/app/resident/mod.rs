@@ -19,7 +19,7 @@
 //! Residents view's models; each of its writes is decided against the
 //! dashboard's resident operation and leaves one `dashboard.operations` row.
 //!
-//! Tier: composing. Names: consensus_policy, task, run, automation, notice, evolution.
+//! Tier: composing. Names: task, run, automation, notice, evolution.
 
 mod assignment;
 
@@ -28,6 +28,8 @@ mod attention_port;
 mod automation_port;
 
 mod blind;
+
+mod classify;
 
 mod comment;
 
@@ -54,10 +56,12 @@ mod due;
 mod grant;
 
 mod guard;
+mod leader;
 
 mod mandate;
 
 mod read;
+mod reader;
 
 mod metric;
 
@@ -121,8 +125,10 @@ pub(crate) use guard::{
 pub(crate) use mandate::{RESIDENT_CYCLE_ROUTINE_TARGET, ResidentMandateState};
 use mandate::{resident_cycle_routine_disabled_reason, resident_mandate_ended};
 
+pub(crate) use leader::ConsensusLeader;
 pub(crate) use notice_port::NoticePort;
 pub(crate) use read::{resident_cycle_routine_disabled, resident_stall_of, resident_view};
+pub(crate) use reader::ConsensusReader;
 pub(crate) use routine_status_port::ResidentRoutineStatusPort;
 pub(crate) use seat::{RESIDENT_SEATS_KEY, ResidentKeeperDecision, ResidentSeats};
 pub(crate) use step::{ResidentCycleEvent, record_resident_cycle_event_for_run, resident_cycle_id};

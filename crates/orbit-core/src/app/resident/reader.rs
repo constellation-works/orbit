@@ -1,0 +1,452 @@
+//! Leader-list routing, addressed wake reads and peer verdict writes.
+
+use chrono::{DateTime, Utc};
+use orbit_common::OrbitError;
+use orbit_store::ConsensusLease;
+use orbit_types::task::{
+    CONSENSUS_CALL_DECLINE, DECISION_ANSWERED_EVENT, DECISION_REOPENED_EVENT, DecisionGate,
+    DecisionRequest, DecisionRequestState, DecisionResolution, TaskHistoryEntry,
+};
+use orbit_types::workflow::{
+    CONSENSUS_PEER_ACTOR, CONSENSUS_VERDICT_EVENT, ConsensusCheck, ConsensusList, ConsensusVerdict,
+};
+use serde_json::{Value, json};
+
+use super::consensus_hold::ConsensusHold;
+use super::guard::refused;
+use super::{ConsensusLeader, ResidentMandateState};
+use crate::OrbitRuntime;
+use crate::app::task::{self, TaskRecordUpdateParams, TaskRecords};
+use crate::runtime::workspace::catalog::{FederatedWorkspaceTarget, WorkspaceScope};
+
+pub(super) struct AddressedRequest {
+    pub(super) request: DecisionRequest,
+    pub(super) term: Option<u64>,
+}
+
+#[derive(Default)]
+struct Agreement {
+    total: usize,
+    matched: usize,
+}
+
+impl Agreement {
+    fn json(&self) -> Value {
+        json!({
+            "total": self.total,
+            "matched": self.matched,
+            "share": (self.total != 0).then(|| self.matched as f64 / self.total as f64),
+        })
+    }
+}
+
+pub(crate) struct ConsensusReader<'a>(pub(crate) &'a OrbitRuntime);
+
+impl ConsensusReader<'_> {
+    pub(super) fn add_to_brief(
+        &self,
+        seat: &str,
+        open_requests: &mut Vec<Value>,
+    ) -> Result<(), OrbitError> {
+        for addressed in self.addressed(seat, Utc::now())? {
+            let entry = match open_requests
+                .iter_mut()
+                .find(|entry| entry["id"] == addressed.request.id)
+            {
+                Some(existing) => existing,
+                None => {
+                    open_requests.push(task::decision_request_json(&addressed.request));
+                    open_requests.last_mut().ok_or_else(|| {
+                        OrbitError::Execution("addressed request was not added to the brief".into())
+                    })?
+                }
+            };
+            entry["addressed_seat"] = json!(seat);
+            if let Some(term) = addressed.term {
+                entry["term"] = json!(term);
+            }
+        }
+        Ok(())
+    }
+
+    /// Look up the request's current audience by seat. Explicit addresses
+    /// work for every gate. Leader routing follows the lease on every read.
+    pub(super) fn addressed(
+        &self,
+        seat: &str,
+        now: DateTime<Utc>,
+    ) -> Result<Vec<AddressedRequest>, OrbitError> {
+        let leader = ConsensusLeader(self.0).live(now)?;
+        let mut addressed = Vec::new();
+        for (rt, _) in self.owner_workspaces()? {
+            for request in task::DecisionWakeReads(&rt).addressed_candidates()? {
+                let term = leader
+                    .as_ref()
+                    .filter(|leader| can_read(&request, leader, seat, now))
+                    .map(|leader| leader.term);
+                if term.is_some() || request.addressed_seats.iter().any(|target| target == seat) {
+                    addressed.push(AddressedRequest { request, term });
+                }
+            }
+        }
+        addressed.sort_by(|a, b| a.request.id.cmp(&b.request.id));
+        Ok(addressed)
+    }
+
+    pub(crate) fn stats(&self) -> Result<Value, OrbitError> {
+        let mut same = Agreement::default();
+        let mut different = Agreement::default();
+        let mut unknown = Agreement::default();
+        for (rt, _) in self.owner_workspaces()? {
+            for request in
+                task::list_decision_requests(&rt, Some(DecisionGate::ConsensusCall), None, true)?
+            {
+                let Some(verdict) = request
+                    .consensus_call
+                    .as_ref()
+                    .and_then(|call| call.verdicts.iter().find(|verdict| verdict.shadow))
+                else {
+                    continue;
+                };
+                let Some(operator) = request
+                    .resolution
+                    .filter(|resolution| !resolution.is_automation_answer())
+                else {
+                    continue;
+                };
+                let group = match verdict.same_family {
+                    Some(true) => &mut same,
+                    Some(false) => &mut different,
+                    None => &mut unknown,
+                };
+                group.total += 1;
+                group.matched += usize::from(verdict.answer_id == operator.answer_id);
+            }
+        }
+        Ok(json!({
+            "same_family": same.json(),
+            "different_family": different.json(),
+            "unknown_family": unknown.json(),
+        }))
+    }
+
+    /// Answer through the authenticated resident broker. The action key
+    /// comes from the guard's ledger ticket and is never an input field.
+    pub(crate) fn answer(
+        &self,
+        action_key: &str,
+        input: &Value,
+    ) -> Result<DecisionRequest, OrbitError> {
+        let rt = self.0;
+        let bad_cycle = || refused("resident_cycle_stale", "no active resident cycle");
+        let mut parts = action_key.split(':');
+        let (Some("resident"), Some(mandate_id), Some(cycle)) =
+            (parts.next(), parts.next(), parts.next())
+        else {
+            return Err(bad_cycle());
+        };
+        let id = required(input, "id")?;
+        let answer = required(input, "answer")?;
+        let (owner, task_id) = self.locate(id)?;
+        owner.ensure_coordination_task_write_permitted()?;
+        let note = input["note"]
+            .as_str()
+            .map(str::trim)
+            .filter(|note| !note.is_empty());
+        if let Some(note) = note {
+            super::BlindSeats(rt).check_text([("note", note)])?;
+        }
+        let target = ConsensusReader(&owner);
+        let write = || {
+            let task = task::get_task(rt, mandate_id)?;
+            let history = task::get_task_history(rt, mandate_id)?;
+            let view = super::read::resident_view(rt, task, &history)?;
+            let grant = super::due::cycle_grant(&history, cycle)
+                .filter(|grant| !grant.observe_only)
+                .ok_or_else(bad_cycle)?;
+            if view.state().0 != ResidentMandateState::Active
+                || !super::guard::live_cycle_home_grant_local(rt, &grant.run_id)
+                    .is_some_and(|(_, live)| live.cycle == cycle)
+            {
+                return Err(bad_cycle());
+            }
+            let seat = view
+                .mandate
+                .ok()
+                .filter(|mandate| {
+                    mandate
+                        .deadline
+                        .is_none_or(|deadline| deadline > Utc::now())
+                })
+                .and_then(|mandate| mandate.seat)
+                .ok_or_else(|| refused("consensus_reader_refused", "this mandate has no seat"))?;
+            let family = self.model_family(&grant.run_id);
+            let request = target.request_for_settlement(&task_id, id)?;
+            let Some((call, route)) = request
+                .consensus_call
+                .as_ref()
+                .and_then(|call| call.route.reader.as_ref().map(|route| (call, route)))
+                .filter(|_| request.gate == DecisionGate::ConsensusCall)
+            else {
+                return Err(refused(
+                    "consensus_reader_refused",
+                    "this request has no leader reader",
+                ));
+            };
+            if answer == "appeal" {
+                if route.requester != seat
+                    || call.mandate_id != mandate_id
+                    || !request.resolution.as_ref().is_some_and(|resolution| {
+                        resolution.answered_by == CONSENSUS_PEER_ACTOR
+                            && resolution.answer_id == CONSENSUS_CALL_DECLINE
+                    })
+                {
+                    return Err(refused(
+                        "consensus_appeal_refused",
+                        "only the requester may appeal a peer decline",
+                    ));
+                }
+                let entry = TaskHistoryEntry::new(
+                    Utc::now(),
+                    CONSENSUS_PEER_ACTOR,
+                    DECISION_REOPENED_EVENT,
+                )
+                .with_note(Some(json!({"request_id": id, "note": note}).to_string()))
+                .with_operation_id(Some(id.to_string()));
+                target.record_reader_history(&task_id, vec![entry])?;
+            } else {
+                if route.requester == seat || call.mandate_id == mandate_id {
+                    return Err(refused(
+                        "consensus_self_answer",
+                        "the requesting seat cannot answer",
+                    ));
+                }
+                let term = input["term"].as_u64().ok_or_else(|| {
+                    refused(
+                        "consensus_term_required",
+                        "include the term shown on the addressed request",
+                    )
+                })?;
+                let checked = checked(input)?;
+                super::BlindSeats(rt).check_text(checked.iter().flat_map(|entry| {
+                    [
+                        ("checked.id", entry.id.as_str()),
+                        ("checked.confirmed", entry.confirmed.as_str()),
+                    ]
+                }))?;
+                let same_family = route
+                    .requester_family
+                    .as_ref()
+                    .zip(family.as_ref())
+                    .map(|(requester, reader)| requester == reader);
+                let leader = ConsensusLeader(rt);
+                leader.with_term(|| {
+                    let now = Utc::now();
+                    let lease = leader
+                        .live(now)?
+                        .filter(|lease| lease.term == term)
+                        .ok_or_else(|| {
+                            refused("consensus_term_stale", "the leader term has changed")
+                        })?;
+                    if (lease.seat == seat && lease.mandate != mandate_id)
+                        || !can_read(&request, &lease, &seat, now)
+                    {
+                        return Err(refused(
+                            "consensus_reader_refused",
+                            "this request is not waiting on this seat",
+                        ));
+                    }
+                    ConsensusHold(&owner).validate_answer(&request, answer)?;
+                    let verdict = ConsensusVerdict {
+                        request_id: id.to_string(),
+                        gate: request.gate,
+                        answer_id: answer.to_string(),
+                        reader: seat.clone(),
+                        term,
+                        checked,
+                        note: note.map(str::to_string),
+                        same_family,
+                        reader_family: family,
+                        shadow: route.shadow,
+                        at: now,
+                    };
+                    target.record_reader_history(&task_id, verdict_history(verdict))?;
+                    Ok(())
+                })?;
+            }
+            target.request_for_settlement(&task_id, id)
+        };
+        // Order both task locks globally. The caller must still be live
+        // when the answer commits in the requesting workspace.
+        if mandate_id == task_id {
+            task::with_task_write_locked(rt, mandate_id, write)
+        } else if mandate_id < task_id.as_str() {
+            task::with_task_write_locked(rt, mandate_id, || {
+                task::with_task_write_locked(&owner, &task_id, write)
+            })
+        } else {
+            task::with_task_write_locked(&owner, &task_id, || {
+                task::with_task_write_locked(rt, mandate_id, write)
+            })
+        }
+    }
+
+    pub(super) fn model_family(&self, run_id: &str) -> Option<String> {
+        let run = crate::app::run::show_job_run_observed(self.0, run_id).ok()?;
+        orbit_types::identity::infer_agent_family_from_model(run.crew_model.as_deref()?)
+    }
+
+    fn request_for_settlement(
+        &self,
+        task_id: &str,
+        id: &str,
+    ) -> Result<DecisionRequest, OrbitError> {
+        task::local_task_decision_requests(self.0, task_id)?
+            .requests
+            .into_iter()
+            .find(|request| request.id == id)
+            .ok_or_else(|| refused("consensus_request_not_found", format!("no request `{id}`")))
+    }
+
+    fn record_reader_history(
+        &self,
+        task_id: &str,
+        entries: Vec<TaskHistoryEntry>,
+    ) -> Result<(), OrbitError> {
+        self.0.stores().task_records().update(
+            task_id,
+            TaskRecordUpdateParams {
+                actor: CONSENSUS_PEER_ACTOR.to_string(),
+                append_history: entries,
+                ..Default::default()
+            },
+        )?;
+        Ok(())
+    }
+
+    fn owner_workspaces(
+        &self,
+    ) -> Result<Vec<(OrbitRuntime, Option<FederatedWorkspaceTarget>)>, OrbitError> {
+        let rt = self.0;
+        let mut workspaces = vec![(rt.clone(), None)];
+        let Some(catalog) = rt.workspace_catalog() else {
+            return Ok(workspaces);
+        };
+        let home_ids = super::guard::canonical_workspace_ids(rt)?;
+        for target in catalog.resolve_scope(&WorkspaceScope::AllRegistered)? {
+            if home_ids.contains(&target.workspace_id) {
+                continue;
+            }
+            match catalog.open_observational(&target) {
+                Ok(kernel) if !kernel.role().is_replica() => {
+                    workspaces.push((OrbitRuntime::from_kernel(kernel), Some(target)));
+                }
+                Ok(_) => {}
+                Err(error) => tracing::warn!(
+                    workspace = %target.name,
+                    %error,
+                    "could not inspect workspace for resident consensus",
+                ),
+            }
+        }
+        Ok(workspaces)
+    }
+
+    fn locate(&self, id: &str) -> Result<(OrbitRuntime, String), OrbitError> {
+        for (reader, target) in self.owner_workspaces()? {
+            let Some((task_id, _)) = task::find_decision_request(&reader, id, None, false)? else {
+                continue;
+            };
+            let owner = match target {
+                Some(target) => self
+                    .0
+                    .workspace_catalog()
+                    .ok_or_else(|| OrbitError::Execution("missing workspace catalog".into()))?
+                    .open(&target)
+                    .map(OrbitRuntime::from_kernel)?,
+                None => reader,
+            };
+            return Ok((owner, task_id));
+        }
+        Err(refused(
+            "consensus_request_not_found",
+            format!("no request `{id}` on this host"),
+        ))
+    }
+}
+
+/// Fields specific to the peer reader path. The normal triage answer still
+/// requires the existing triage right and its independent admission checks.
+pub(super) fn is_reader_answer(input: &Value) -> bool {
+    input.get("term").is_some() || input.get("checked").is_some() || input["answer"] == "appeal"
+}
+
+fn can_read(
+    request: &DecisionRequest,
+    lease: &ConsensusLease,
+    seat: &str,
+    now: DateTime<Utc>,
+) -> bool {
+    let Some(call) = request.consensus_call.as_ref() else {
+        return false;
+    };
+    let Some(route) = &call.route.reader else {
+        return false;
+    };
+    request.state == DecisionRequestState::Open
+        && call.route.list == ConsensusList::LeaderApproval
+        && call.verdicts.is_empty()
+        && now - request.raised_at
+            < chrono::Duration::hours(orbit_types::workflow::CONSENSUS_READER_TIMEOUT_HOURS)
+        && route.requester != seat
+        && (lease.seat == seat || lease.seat == route.requester)
+}
+
+fn checked(input: &Value) -> Result<Vec<ConsensusCheck>, OrbitError> {
+    let checks: Vec<ConsensusCheck> =
+        serde_json::from_value(input["checked"].clone()).unwrap_or_default();
+    if checks.is_empty()
+        || checks
+            .iter()
+            .any(|entry| entry.id.trim().is_empty() || entry.confirmed.trim().is_empty())
+    {
+        return Err(refused(
+            "consensus_checked_required",
+            "checked must list record ids and what was confirmed",
+        ));
+    }
+    Ok(checks)
+}
+
+fn required<'a>(input: &'a Value, field: &str) -> Result<&'a str, OrbitError> {
+    input[field]
+        .as_str()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| OrbitError::InvalidInput(format!("`{field}` is required")))
+}
+
+fn verdict_history(verdict: ConsensusVerdict) -> Vec<TaskHistoryEntry> {
+    let entry = |event: &str, note: Value| {
+        TaskHistoryEntry::new(verdict.at, CONSENSUS_PEER_ACTOR, event)
+            .with_operation_id(Some(verdict.request_id.clone()))
+            .with_note(Some(note.to_string()))
+    };
+    let mut entries = vec![entry(CONSENSUS_VERDICT_EVENT, json!(verdict))];
+    if !verdict.shadow {
+        let resolution = DecisionResolution {
+            request_id: verdict.request_id.clone(),
+            answer_id: verdict.answer_id,
+            answered_by: CONSENSUS_PEER_ACTOR.to_string(),
+            provenance: Some(format!("seat {}", verdict.reader)),
+            note: verdict.note,
+            answered_at: verdict.at,
+            precedent: None,
+            model: None,
+            confirmation: None,
+            apply: None,
+        };
+        entries.push(entry(DECISION_ANSWERED_EVENT, json!(resolution)));
+    }
+    entries
+}

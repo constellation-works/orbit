@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use chrono::Utc;
 use orbit_common::OrbitError;
-use orbit_types::task::TaskStatus;
+use orbit_types::task::{DecisionGate, TaskStatus};
 use orbit_types::workflow::ResidentComment;
 use serde_json::{Value, json};
 
@@ -243,6 +243,39 @@ pub fn resident_digest(
         })
         .map(|task| json!({"task_id": task.id, "title": task.title, "status": task.status}))
         .collect();
+    let mut settlements = Vec::new();
+    for request in task::list_decision_requests(rt, Some(DecisionGate::ConsensusCall), None, true)?
+    {
+        if let Some(call) = request.consensus_call
+            && let Some(route) = call.route.reader
+        {
+            for verdict in call
+                .verdicts
+                .into_iter()
+                .filter(|verdict| !verdict.shadow && verdict.at >= start)
+            {
+                settlements.push((
+                    verdict.at,
+                    json!({
+                        "request_id": verdict.request_id,
+                        "gate": verdict.gate,
+                        "list": call.route.list,
+                        "requester": route.requester,
+                        "reader": verdict.reader,
+                    "reader_family": verdict.reader_family,
+                    "requester_family": route.requester_family,
+                    "same_family": verdict.same_family,
+                        "answer": verdict.answer_id,
+                        "checked": verdict.checked,
+                        "term": verdict.term,
+                        "at": verdict.at,
+                    }),
+                ));
+            }
+        }
+    }
+    settlements.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
+    let settlements: Vec<_> = settlements.into_iter().map(|(_, row)| row).collect();
     let metrics = super::metric::resident_metrics(rt, None, Some(since), None)?;
     shift_handoffs.sort_by(|(left, _), (right, _)| right.cmp(left));
     let shift_handoffs: Vec<_> = shift_handoffs.into_iter().map(|(_, row)| row).collect();
@@ -251,6 +284,7 @@ pub fn resident_digest(
         "since": start,
         "residents": residents,
         "shift_handoffs": shift_handoffs,
+        "consensus_settlements": settlements,
         "open_escalations": escalations,
         "decisions_awaiting_veto": decisions,
         "top_pains": pains,

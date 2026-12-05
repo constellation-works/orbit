@@ -142,8 +142,14 @@ answers immediately.
 The history actor is `precedent`, the record names the rule id and the rule's citations, and it
 states that the operator approved the rule. A comment tells the operator how
 to reverse it with `orbit decision reverse`. Reversal re-opens the request and
-restores the task status. An agent label cannot answer, cannot reverse, and
-cannot set `auto` (`orbit decision rule-auto` is operator-only).
+restores the task status. An agent label cannot answer a human request, reverse a settlement, or set
+`auto` (`orbit decision rule-auto` is operator-only).
+
+A seated resident can answer an addressed leader request from its live cycle.
+It sends `term` and `checked` (the record IDs and what it confirmed). A shadow
+verdict leaves the request open for the operator. The requester can appeal a
+peer's live decline with `answer: "appeal"`. The operator can re-open a live
+peer settlement with `orbit decision reverse`.
 
 A non-auto,
 stale, superseded, or ambiguous rule does not answer; neither does a topic

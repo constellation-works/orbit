@@ -12,11 +12,11 @@ use crate::output::common::table::{Column, Table};
 
 #[derive(Args)]
 #[command(
-    about = "Show which resident writes need a second reader",
-    long_about = "Show which resident writes need a second reader.\n\nOrbit checks the mandate's \
+    about = "Inspect resident consensus and name a leader",
+    long_about = "Inspect resident consensus and name a leader.\n\nOrbit checks the mandate's \
                   rights before classifying a write. A write in leader_approval, quorum_approval \
-                  or operator_only returns consensus_held and opens a consensus_call request for \
-                  the operator. no_approval calls and orbit.resident.checkpoint proceed without \
+                  or operator_only returns consensus_held and opens a decision request. Leader \
+                  readers record a verdict and the operator decides while shadow is on. no_approval calls and orbit.resident.checkpoint proceed without \
                   a consensus hold. Use [consensus.tools] in config.toml to override the shipped \
                   lists.",
     subcommand_required = true
@@ -30,6 +30,8 @@ impl ExecuteCore for ConsensusCommand {
     fn execute(self, core: &Core) -> CommandOut {
         let command = match self.command {
             ConsensusSubcommand::Show => Command::Show,
+            ConsensusSubcommand::Lead { seat } => Command::Lead(seat),
+            ConsensusSubcommand::Stats => Command::Stats,
             ConsensusSubcommand::Explain(args) => Command::Explain {
                 operation: args.operation,
                 inputs: args.inputs,
@@ -37,6 +39,15 @@ impl ExecuteCore for ConsensusCommand {
         };
         Ok(match consensus_policy::exec(core, command)? {
             Outcome::Shown(view) => show_payload(&view),
+            Outcome::LeaderNamed(lease) => Payload::detail(
+                json!({
+                    "seat": lease.seat,
+                    "term": lease.term,
+                    "expires_at_ms": lease.expires_at_ms,
+                }),
+                format!("Leader {} · term {}\n", lease.seat, lease.term),
+            ),
+            Outcome::Stats(stats) => stats_payload(stats),
             Outcome::Explained(explanation) => explain_payload(&explanation),
         }
         .into())
@@ -49,6 +60,13 @@ pub enum ConsensusSubcommand {
     Show,
     /// Print the list a call lands in and the selector that decided it; a read is not classified
     Explain(ExplainArgs),
+    /// Name the leader for a seat's active shift
+    Lead {
+        /// Resident seat
+        seat: String,
+    },
+    /// Show reader agreement with operator answers in shadow
+    Stats,
 }
 
 impl ConsensusSubcommand {
@@ -57,6 +75,8 @@ impl ConsensusSubcommand {
         match self {
             Self::Show => "show",
             Self::Explain(_) => "explain",
+            Self::Lead { .. } => "lead",
+            Self::Stats => "stats",
         }
     }
 }
@@ -119,4 +139,30 @@ fn explain_payload(explanation: &ConsensusExplanation) -> Payload {
         None => format!("{call}: only reads, never classified\n"),
     };
     Payload::detail(json!(explanation), text)
+}
+
+fn stats_payload(stats: serde_json::Value) -> Payload {
+    let mut table = Table::new(vec![
+        Column::new("MODEL FAMILY"),
+        Column::new("MATCHED"),
+        Column::new("REQUESTS"),
+        Column::new("AGREEMENT"),
+    ]);
+    for (key, label) in [
+        ("same_family", "Same"),
+        ("different_family", "Different"),
+        ("unknown_family", "Unknown"),
+    ] {
+        let group = &stats[key];
+        let share = group["share"]
+            .as_f64()
+            .map_or_else(|| "—".to_string(), |share| format!("{:.1}%", 100.0 * share));
+        table.add_row(vec![
+            label.to_string(),
+            group["matched"].to_string(),
+            group["total"].to_string(),
+            share,
+        ]);
+    }
+    Payload::blocks(stats, vec![Block::table(table)])
 }

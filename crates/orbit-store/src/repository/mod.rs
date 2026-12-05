@@ -8,6 +8,7 @@ pub(crate) mod automation;
 pub(crate) mod backlog_forecast;
 pub(crate) mod codebase_fact;
 pub(crate) mod condition;
+pub(crate) mod consensus_lease;
 pub(crate) mod crew_memory;
 pub(crate) mod drain_intent;
 pub(crate) mod evolution;

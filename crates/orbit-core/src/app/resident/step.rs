@@ -118,6 +118,7 @@ pub fn begin_resident_cycle(
         live.as_ref(),
         now,
     )?;
+    super::ConsensusLeader(rt).cycle_started(&task_id, &mandate, now)?;
     if may_skip && grant.reasons == ["heartbeat"] {
         return record_unchanged_heartbeat_skip(rt, &task_id, run_id, &mandate, &grant, now);
     }
@@ -579,6 +580,9 @@ fn resident_brief(
         .unwrap_or_default();
     let mut open_requests =
         resident_open_requests(rt, task_id, mandate, real.last().copied(), &comments)?;
+    if let Some(seat) = &mandate.seat {
+        super::ConsensusReader(rt).add_to_brief(seat, &mut open_requests)?;
+    }
     let mut shift_handoff = None;
     if mandate.seat.is_some() {
         let assignment = task::get_task(rt, task_id)?;
@@ -826,6 +830,7 @@ pub fn finish_resident_cycle(rt: &OrbitRuntime, run_id: &str) -> Result<Value, O
         "unknown: the cycle ended without a valid checkpoint",
         None,
     )?;
+    super::ConsensusLeader(rt).cycle_finished(&task_id, &live.cycle)?;
     super::cycle::clear_resident_live_cycle(rt, &task_id, &live.cycle)?;
     // Best-effort: without it the next due check compares against what
     // observe saw, so the cycle's own actions may wake it once more.

@@ -101,9 +101,9 @@ The sweep defers an uncovered alert in `awaiting_post_fix_scan` when its exact r
 
 ### `[consensus]` — resident consensus lists
 
-Orbit checks the mandate's rights before classifying a resident write as `no_approval`, `leader_approval`, `quorum_approval` or `operator_only`. The cycle's action row (`consensus`) and the log record the classification. A write classified as `leader_approval`, `quorum_approval` or `operator_only` returns `consensus_held` and opens a `consensus_call` request for the operator. `no_approval` calls and `orbit.resident.checkpoint` proceed without a consensus hold.
+Orbit checks the mandate's rights before classifying a resident write as `no_approval`, `leader_approval`, `quorum_approval` or `operator_only`. The cycle's action row (`consensus`) and the log record the classification. A write classified as `leader_approval`, `quorum_approval` or `operator_only` returns `consensus_held` and opens a `consensus_call` request. A seated `leader_approval` request waits for a peer verdict. Quorum, operator-only and unseated requests go to the operator. `no_approval` calls and `orbit.resident.checkpoint` proceed without a consensus hold.
 
-`orbit consensus show` prints the table in effect and marks each line `default` or `override`. `orbit consensus explain <operation> [name=value...]` prints the list for a call and the selector that decided it. Reads do not have a list. For a read, the text output says `only reads, never classified`, and JSON has `"list": null` and `"decided_by": "read"`. See [resident consensus](../design/resident-consensus/2_design.md).
+`orbit consensus show` prints the table in effect and marks each line `default` or `override`. `orbit consensus explain <operation> [name=value...]` prints the list for a call and the selector that decided it. Use `orbit consensus lead <seat>` from the operator terminal to name a leader for an active shift. `orbit consensus stats` reports shadow agreement by model family. Reads do not have a list. For a read, the text output says `only reads, never classified`, and JSON has `"list": null` and `"decided_by": "read"`. See [resident consensus](../design/resident-consensus/2_design.md).
 
 ```toml
 [consensus]
@@ -122,8 +122,8 @@ operator_only = ["authority"]
 | Key | Default | What it does |
 |---|---|---|
 | `consensus.quorum` | `"majority"` | How many of a quorum panel's seats must agree: `"majority"` or `"all"`. Recorded only until quorum requests are built. |
-| `consensus.leader` | `[]` | Seats preferred as leader, in order. Recorded only until the leader lease is built. |
-| `consensus.shadow` | `true` | In shadow mode, peers record a verdict and the operator decides. Peer routing is planned. The current route sends every held call to the operator. |
+| `consensus.leader` | `[]` | Seats preferred as leader, in order. A preferred seat can take the lease from a lower-ranked holder at cycle start. |
+| `consensus.shadow` | `true` | In shadow mode, the reader records a verdict and the operator decides. With shadow off, a peer verdict settles a leader request. Unanswered requests go to the operator after one hour. The mode is recorded when the request opens. |
 | `consensus.tools.<list>` | `[]` | Selectors whose calls land in `<list>`. A selector is an operation id, then optional `name=value` pairs matched against the call's named input; `*` matches any value the call sets. The operation must be a write in the catalogue `orbit consensus show` prints, and each name one of its inputs; anything else fails load naming the entry. A selector sits in one list. |
 | `consensus.decisions.<list>` | `[]` | Decision tags whose requests need `<list>`. A tag sits in one list. Recorded only until decision requests are routed. |
 

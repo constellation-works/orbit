@@ -15,7 +15,7 @@ related_artifacts: [ORB-32037, ORB-32072, ORB-32073, ORB-32076]
 
 # Resident Consensus — Design
 
-This doc proposes how residents check each other: which calls are held, who releases them, and what stays the operator's. It builds on seats ([standing-residents](../standing-residents/2_design.md)) and on decision requests ([human-decision-channel](../human-decision-channel/2_design.md)). Slices 1 and 2 of §15 are built. Slice 3 has delivered the `jobs` and `config` rights; `auto_task` remains. Slice 4 has delivered blind seat views. The evidence behind hiding models, and the questions left open, are in [3_vision.md](./3_vision.md).
+This doc proposes how residents check each other: which calls are held, who releases them, and what stays the operator's. It builds on seats ([standing-residents](../standing-residents/2_design.md)) and on decision requests ([human-decision-channel](../human-decision-channel/2_design.md)). Slices 1 and 2 of §15 are built. Slice 3 has delivered the `jobs` and `config` rights; `auto_task` remains. Slice 4 has delivered blind seat views. Slices 5 and 6 add the leader lease and reader for held calls, with shadow on by default. The evidence behind hiding models, and the questions left open, are in [3_vision.md](./3_vision.md).
 
 ## 1. Three layers
 
@@ -117,7 +117,7 @@ The request is a decision request on a new gate, `consensus_call`. It carries:
 - **A peer answer is never a human answer.** It is recorded with the answering seat and the gate, as `answer_triage` answers are today. The funnel through which an answer counts as the human's ([human-decision-channel/2_design.md §3](../human-decision-channel/2_design.md#3-delegated-human-authority)) is untouched. `orbit decision reverse` re-opens a peer settlement.
 - **Appeal goes up, never sideways.** A declined request may go to the operator. It cannot be reopened for a different reader.
 
-**As built (slice 2).** A resident write classified into `leader_approval`, `quorum_approval` or `operator_only` (other than `orbit.resident.checkpoint`, which writes no action row) is held after rights checks (`crates/orbit-core/src/app/resident/consensus_hold.rs`). The caller passes `reason`, `evidence` (or `evidence_ids`) and required non-empty `undo` in a top-level `consensus` wrapper object (`TOOL_INPUT_TRANSPORT_WRAPPER_KEYS`), which is stripped before canonical digesting (`sha256:v2:` over `(operation, input)`) and handler dispatch; omitting or blanking `consensus.undo` when raising refuses with `consensus_undo_required`. Every held request opens a `DecisionGate::ConsensusCall` decision request on the requesting mandate task with `approve` / `decline` answers and `route.to_operator = true` (`leader_term = None`), so it enters the operator's decision queue (`orbit decision list`) and `orbit attention` (`decision_open`), and returns `consensus_held` with its request id. The universal `DecisionRequestState` keeps its four queue states (`open`, `answered`, `superseded`, `expired`) while `ConsensusCallRequest.state` derives the seven consensus lifecycle states (`open`, `to_operator`, `approved`, `declined`, `executed`, `lapsed`, `in_doubt`) from task history, linked `resident_action` rows (`ResidentActionConsensus.request_id`), mandate status/control, authority revision, optional `config.set` setting binding, and the 6-hour approval window (`CONSENSUS_CALL_APPROVAL_TTL_HOURS`). Repeating an identical call after an approval executes once under the mandate task's write lock; a second identical call returns `already_done` with the recorded ledger key, reference, subject and request id without re-running; a lapsed approval refuses with `consensus_lapsed` (pass `consensus.re_request: true` with `consensus.undo` to open a fresh request); and an unclosed `started` action row leaves the request `in_doubt` and refuses retries with `consensus_in_doubt` without raising a new request.
+**Hold mechanics (slice 2).** A resident write classified into `leader_approval`, `quorum_approval` or `operator_only` (other than `orbit.resident.checkpoint`, which writes no action row) is held after rights checks (`crates/orbit-core/src/app/resident/consensus_hold.rs`). The caller passes `reason`, `evidence` (or `evidence_ids`) and required non-empty `undo` in a top-level `consensus` wrapper object (`TOOL_INPUT_TRANSPORT_WRAPPER_KEYS`), which is stripped before canonical digesting (`sha256:v2:` over `(operation, input)`) and handler dispatch; omitting or blanking `consensus.undo` when raising refuses with `consensus_undo_required`. A hold opens a `DecisionGate::ConsensusCall` request on the requesting mandate with `approve` and `decline` answers. It returns `consensus_held` with the request id. Quorum, operator-only and unseated calls stay in the operator queue for this slice. The universal `DecisionRequestState` keeps its four queue states (`open`, `answered`, `superseded`, `expired`) while `ConsensusCallRequest.state` derives the seven consensus lifecycle states (`open`, `to_operator`, `approved`, `declined`, `executed`, `lapsed`, `in_doubt`) from task history, linked `resident_action` rows (`ResidentActionConsensus.request_id`), mandate status/control, authority revision, optional `config.set` setting binding, and the 6-hour approval window (`CONSENSUS_CALL_APPROVAL_TTL_HOURS`). Repeating an identical call after an approval executes once under the mandate task's write lock; a second identical call returns `already_done` with the recorded ledger key, reference, subject and request id without re-running; a lapsed approval refuses with `consensus_lapsed` (pass `consensus.re_request: true` with `consensus.undo` to open a fresh request); and an unclosed `started` action row leaves the request `in_doubt` and refuses retries with `consensus_in_doubt` without raising a new request.
 
 ## 5. The reader
 
@@ -130,7 +130,9 @@ The request is a decision request on a new gate, `consensus_call`. It carries:
 
 **What a reader must record.** An answer carries `checked`: the record ids it opened and what it confirmed. An answer without it is refused. Orbit cannot prove the reader read anything. The field makes a rubber stamp visible in the log.
 
-**A request is an addressed wake.** A request waiting on a seat is a wake item for that seat ([standing-residents/2_design.md §6](../standing-residents/2_design.md#6-condition-wakes)), so its reader starts within the cadence floor.
+**As built (slices 5 and 6).** A leader reader calls `orbit.decision.answer` through its active cycle, passing the `term` from the brief and `checked` as a list of `{id, confirmed}` records. A seated requester appeals a live peer decline with `answer = "appeal"`. An appeal or an operator reversal opens the operator route and retains the verdict. The shadow setting is captured on raise. In shadow, an operator can answer immediately. The reader can record one verdict before operator settlement or the one-hour deadline.
+
+**A request is an addressed wake.** A request waiting on a seat is a wake item for that seat ([standing-residents/2_design.md §6](../standing-residents/2_design.md#6-condition-wakes)), so its reader becomes due at the first due check after the cadence floor. The digest uses the addressed seat as its key, independently of the request list.
 
 ## 6. Quorum
 
@@ -159,7 +161,7 @@ One row in the owner host's store: the holding seat, a term number and an expiry
 |---|---|
 | No holder, or the lease expired | The next seat to start a cycle takes it by compare-and-set, and the term goes up by one. Of two that try at once, one wins |
 | A seat named in `leader` starts a cycle while a seat later in that order holds the lease | The named seat takes it. With no `leader` key nobody is preferred |
-| The leader's cycle starts | It renews the lease to its next planned wake plus a grace period |
+| The leader's cycle starts | It renews the lease to its next planned wake plus a five-minute grace period, capped at the shift deadline. Cycle start uses the heartbeat until a checkpoint supplies an earlier wake |
 | The leader's shift ends | Finalize releases the lease. It does not pass to the next shift in the same seat |
 | A leader comes back after losing the lease | Its write carries the old term and is refused. The request stays open for the new leader |
 | An approval recorded before a handover | Stands. The term is checked when the approval is written, not when it is used |
@@ -196,9 +198,9 @@ Internal research on how orchestrating agents choose crews found that a model's 
 | Another seat's mandate assignment, checkpoints and runs | The crew, model and provider fields read as `hidden` when the caller is a resident cycle |
 | Text a seat writes into a request, an answer or a ballot | Refused with `seat_identity_in_text` when it contains a configured crew name, a model id or a provider name as a whole word. The writer rewords |
 
-**As built (slice 4).** The run binding selects the resident view, including on reads from a cycle whose lease has ended. Held requests show the requesting mandate's seat in the filer field when it has a seat. A settled held request names the operator as its reader. Peer answers and ballots follow in later slices. The brief lists configured seat names and retains the cycle's own crew for its checkpoint. Resident reads of cycle results through `orbit.pipeline.wait` mask the other mandate's identity fields. Operator reads use the original records.
+**As built (slice 4).** The run binding selects the resident view, including on reads from a cycle whose lease has ended. Held requests show the requesting mandate's seat in the filer field when it has a seat. A human settlement names the operator. Peer verdicts name their answering seat. Sealed ballots follow in the quorum slice. The brief lists configured seat names and retains the cycle's own crew for its checkpoint. Resident reads of cycle results through `orbit.pipeline.wait` mask the other mandate's identity fields. Operator reads use the original records.
 
-The write check matches names case-insensitively in a held call's reason and undo text and in a resident decision answer's note. Letters, digits and underscores adjoining a name make it part of a larger word. Provider names include accepted aliases.
+The write check matches names case-insensitively in a held call's reason and undo text and in a resident decision answer's note and checked records. Letters, digits and underscores adjoining a name make it part of a larger word. Provider names include accepted aliases.
 
 - **The operator sees everything.** The operator's views show each reader's model family beside the requester's and mark an approval `same_family` when they match. That mark is how independence is measured (§15), and it is never shown to a seat.
 - **The provider is hidden too.** In the research a provider label alone carried a shared belief about which crews should get hard work. Showing the provider and hiding the model would keep that.
@@ -232,7 +234,7 @@ As built, the floor includes `orbit.resident.grant` and the dashboard's `residen
 | To overturn one | `orbit decision reverse`. Orbit undoes nothing already done. A new order does |
 | Whether peers judge as the operator would | `orbit consensus stats`: of the requests the operator answered in shadow, the share where the peers' verdict matched |
 
-**Shadow.** With `shadow = true`, every held request still goes to the operator, and the reader's or the panel's verdict is recorded beside it. Nothing a peer says settles anything. The agreement figures, split by `same_family`, are the evidence for turning shadow off, one list at a time.
+**Shadow.** With `shadow = true`, every held request still goes to the operator, and an available reader verdict is recorded beside it. A request with no recorded family appears in its own agreement bucket. Nothing a peer says settles anything. The agreement figures, split by `same_family`, are the evidence for turning shadow off, one list at a time.
 
 ## 12. Reach: four new rights
 
@@ -285,8 +287,8 @@ The subject, the guard, the store, the wake, the queue and the log are all Orbit
 | 2 | **Hold, to the operator** ([ORB-32073], built). Held calls become requests in the operator's queue. The record, bindings, run-once, `in_doubt` | The lifecycle, with the reader the operator trusts |
 | 3 | **Rights.** `jobs` ([ORB-32074], built), `auto_task` ([ORB-32075]), `config` ([ORB-32076], built) | Residents reach the delegated acts |
 | 4 | **Blind seats** ([ORB-32077], built). Seat names on consensus surfaces, redaction by caller, the text check | No peer crew, model or provider identity appears in a resident's consensus view |
-| 5 | **Leader, in shadow** ([ORB-32078]). The lease, terms, the addressed wake, `checked` | Agreement between leader and operator, split by `same_family` |
-| 6 | **Live** ([ORB-32078]). `shadow = false` for the leader list | Requests that no longer reach the operator |
+| 5 | **Leader, in shadow** ([ORB-32078], built). The lease, terms, the addressed wake, `checked` | Agreement between leader and operator, split by `same_family` |
+| 6 | **Live** ([ORB-32078], built). `shadow = false` for the leader list | Requests that no longer reach the operator |
 | 7 | **Quorum,** shadow then live ([ORB-32079]). The panel, sealed ballots, decision tags | Agreement on the decisions the operator would have made |
 | 8 | **Dispute and election** ([ORB-32080]) | Whether either is ever used |
 

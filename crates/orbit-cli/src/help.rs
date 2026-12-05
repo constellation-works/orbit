@@ -257,10 +257,7 @@ const ROOT_ADVANCED: &[GroupedRow] = &[
         "application",
         "Consent to scoped application calls and manage credentials",
     ),
-    (
-        "consensus",
-        "Show which resident writes need a second reader",
-    ),
+    ("consensus", "Inspect resident consensus and name a leader"),
     (
         "decision",
         "List, show and answer human decision requests on held work",

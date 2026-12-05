@@ -14,6 +14,8 @@ mod checkpoint_history;
 mod claim_recovery;
 mod config_right;
 mod consensus_hold;
+#[cfg(unix)]
+mod consensus_reader;
 mod control_admission;
 mod cycle_tools;
 mod deadline_expiry;

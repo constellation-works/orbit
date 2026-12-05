@@ -84,6 +84,13 @@ pub(crate) trait TaskResidentPort {
         actor_label: &str,
     ) -> Result<(), OrbitError>;
 
+    /// Handle a peer answer or appeal through a live resident ledger ticket.
+    fn answer_consensus_as_resident(
+        &self,
+        action_key: &str,
+        input: &Value,
+    ) -> Result<Option<Value>, OrbitError>;
+
     /// Re-check any live configuration setting bindings on `consensus_call`
     /// requests after folding task history.
     fn refresh_consensus_call_states(

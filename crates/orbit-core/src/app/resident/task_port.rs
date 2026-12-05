@@ -34,6 +34,18 @@ impl TaskResidentPort for TaskPort<'_> {
         ConsensusHold(self.0).apply_answer(request, answer_id, actor_label)
     }
 
+    fn answer_consensus_as_resident(
+        &self,
+        action_key: &str,
+        input: &serde_json::Value,
+    ) -> Result<Option<serde_json::Value>, OrbitError> {
+        if !super::reader::is_reader_answer(input) {
+            return Ok(None);
+        }
+        let request = super::ConsensusReader(self.0).answer(action_key, input)?;
+        Ok(Some(crate::app::task::decision_request_json(&request)))
+    }
+
     fn refresh_consensus_call_states(
         &self,
         requests: &mut [DecisionRequest],
