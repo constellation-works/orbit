@@ -5,7 +5,7 @@
 /// `<point>.reached`. Inert unless a test arms it. Only builds with
 /// `test-support` compile it, so production builds ignore the variable.
 #[cfg(feature = "test-support")]
-mod write_gate {
+pub(super) mod write_gate {
     use std::path::PathBuf;
 
     use orbit_common::Env;
@@ -19,7 +19,7 @@ mod write_gate {
         clippy::disallowed_methods,
         reason = "test-gate marker file in a scratch directory; durability is irrelevant"
     )]
-    pub(super) fn wait(env: &Env, point: &str) {
+    pub(in crate::app::config) fn wait(env: &Env, point: &str) {
         let Some(dir) = armed(env, point) else {
             return;
         };
@@ -208,9 +208,21 @@ pub fn set_key_for_caller(
     scope: ConfigScope,
     init: ConfigWriteInit,
 ) -> Result<ConfigWriteOutcome, OrbitError> {
+    set_key_bound_for_caller(core, caller, key, value, scope, init, None)
+}
+
+pub(super) fn set_key_bound_for_caller(
+    core: &Core,
+    caller: &ResidentGrantCaller,
+    key: &str,
+    value: &JsonValue,
+    scope: ConfigScope,
+    init: ConfigWriteInit,
+    expected: Option<&JsonValue>,
+) -> Result<ConfigWriteOutcome, OrbitError> {
     admit_config_key(key)?;
     let literal = toml_literal(value)?;
-    set_key_literal_for_caller(core, caller, key, &literal, scope, init)
+    set_key_literal_bound_for_caller(core, caller, key, &literal, scope, init, expected)
 }
 
 /// Write a raw TOML literal, falling back to a plain string when it does not
@@ -245,7 +257,19 @@ pub fn set_key_literal_for_caller(
     scope: ConfigScope,
     init: ConfigWriteInit,
 ) -> Result<ConfigWriteOutcome, OrbitError> {
-    write_scalar_key_for_caller(core, caller, key, scope, init, |store, roots| {
+    set_key_literal_bound_for_caller(core, caller, key, literal, scope, init, None)
+}
+
+fn set_key_literal_bound_for_caller(
+    core: &Core,
+    caller: &ResidentGrantCaller,
+    key: &str,
+    literal: &str,
+    scope: ConfigScope,
+    init: ConfigWriteInit,
+    expected: Option<&JsonValue>,
+) -> Result<ConfigWriteOutcome, OrbitError> {
+    write_scalar_key_for_caller(core, caller, key, scope, init, expected, |store, roots| {
         store.set_value(key, literal)?;
         match scope {
             ConfigScope::Global => {
@@ -298,6 +322,7 @@ pub fn unset_key_for_caller(
         key,
         scope,
         ConfigWriteInit::RequireExisting,
+        None,
         |store, roots| {
             if !store.unset_value(key)? {
                 return Err(OrbitError::InvalidInput(format!(
@@ -316,6 +341,7 @@ fn write_scalar_key_for_caller(
     key: &str,
     scope: ConfigScope,
     init: ConfigWriteInit,
+    expected: Option<&JsonValue>,
     mutate: impl FnOnce(&mut ConfigStore, &ConfigRoots) -> Result<(), OrbitError>,
 ) -> Result<ConfigWriteOutcome, OrbitError> {
     admit_config_key(key)?;
@@ -325,9 +351,18 @@ fn write_scalar_key_for_caller(
         runtime,
         scope,
         init,
-        default_rights_fallback_lock(key),
+        if expected.is_some() {
+            FallbackLock::Hold
+        } else {
+            default_rights_fallback_lock(key)
+        },
         |store| {
             let old_value = effective_value(runtime, key)?;
+            if expected.is_some_and(|expected| expected != &old_value) {
+                return Err(OrbitError::PolicyDenied(format!(
+                    "consensus_lapsed: `{key}` changed since the request named its old value"
+                )));
+            }
             let before_layer_rights = default_rights_layer_before(key, store)?;
             mutate(store, &roots)?;
             finish_default_rights_edit(

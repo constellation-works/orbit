@@ -66,3 +66,66 @@ fn config_set_refuses_floor_keys_and_a_changed_old_value() {
         "a held call writes nothing: {written}"
     );
 }
+
+#[test]
+fn config_set_rechecks_binding_after_a_competing_write() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::config_right::config_set_rechecks_binding_after_a_competing_write",
+    ) {
+        return;
+    }
+    use orbit_core::app::config::{self, Command, ConfigScope, ConfigWriteInit, Outcome};
+
+    let fx = fixture();
+    let gate = fx.repo.join("config-gate");
+    std::fs::create_dir_all(&gate).unwrap();
+    std::fs::write(gate.join("resident-after-validation.armed"), b"armed").unwrap();
+    let env = orbit_common::Env::capture();
+    let env = orbit_common::Env::from_vars(env.vars().chain([(
+        std::ffi::OsStr::new("ORBIT_TEST_CONFIG_WRITE_GATE"),
+        gate.as_os_str(),
+    )]));
+    let runtime = orbit_core::test_support::with_runtime_env(fx.runtime.clone(), env);
+    let core = orbit_core::composition::core_for_command(runtime);
+    let input = json!({"key":"workflow.default_crew", "value":"\"sol\"", "old_value":"\"sol\""});
+    std::thread::scope(|scope| {
+        let resident = scope.spawn(|| {
+            config::exec(&core, Command::ResidentSet(input)).map_err(|error| error.to_string())
+        });
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while !gate.join("resident-after-validation.reached").exists() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "resident did not reach the gate"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let competing = config::exec(
+            &core,
+            Command::SetLiteral {
+                key: "workflow.default_crew".into(),
+                value: "\"other\"".into(),
+                scope: ConfigScope::Workspace,
+                init: ConfigWriteInit::RequireExisting,
+            },
+        );
+        std::fs::write(gate.join("resident-after-validation.release"), b"release").unwrap();
+        assert!(competing.is_ok());
+        let error = match resident.join().unwrap() {
+            Err(error) => error,
+            Ok(_) => panic!("resident write must lapse"),
+        };
+        assert!(error.contains("consensus_lapsed"), "{error}");
+    });
+    let content = std::fs::read_to_string(fx.repo.join(".orbit/config.toml")).unwrap();
+    assert!(content.contains("default_crew = \"other\""), "{content}");
+    let current =
+        json!({"key":"workflow.default_crew", "value":"\"sol\"", "old_value":"\"other\""});
+    match config::exec(&core, Command::ResidentSet(current)).unwrap() {
+        Outcome::ResidentSet(value) => {
+            assert_eq!(value["old_value"], "other");
+            assert_eq!(value["new_value"], "sol");
+        }
+        _ => panic!("unexpected config outcome"),
+    }
+}
