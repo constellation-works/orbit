@@ -186,7 +186,7 @@ def run(script, env, *args):
 
 def scenario_supervisor_startup(root, script):
     errors = []
-    for mode in ("exit", "cancel"):
+    for mode in ("exit", "cancel", "timeout"):
         case, work, events, env = make_fixture(root, script, "startup-" + mode, allow_rm=True)
         marker = case / "supervisor-entered"
         python = case / "bin" / "python3"
@@ -203,7 +203,13 @@ def scenario_supervisor_startup(root, script):
             encoding="utf-8",
         )
         python.chmod(0o755)
-        env.update(STARTUP_MARKER=str(marker), STARTUP_MODE=mode)
+        hook = case / "signal-hook.sh"
+        hook.write_text(
+            "kill() { printf '%s\\n' \"$*\" >> \"$SIGNAL_LOG\"; builtin kill \"$@\"; }\n",
+            encoding="utf-8",
+        )
+        env.update(STARTUP_MARKER=str(marker), STARTUP_MODE=mode,
+                   BASH_ENV=str(hook), SIGNAL_LOG=str(case / "signals"))
         process = subprocess.Popen(["bash", str(script)], env=env, text=True,
                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         try:
@@ -216,7 +222,7 @@ def scenario_supervisor_startup(root, script):
                 else:
                     process.send_signal(signal.SIGTERM)
             try:
-                _, stderr = process.communicate(timeout=15)
+                _, stderr = process.communicate(timeout=30 if mode == "timeout" else 15)
             except subprocess.TimeoutExpired:
                 errors.append(mode + ": parent did not settle promptly")
                 process.kill()
@@ -224,6 +230,10 @@ def scenario_supervisor_startup(root, script):
                 continue
             if mode == "exit" and (process.returncode == 0 or "supervisor failed to start" not in stderr):
                 errors.append(f"exit: missing startup failure diagnostic: {process.returncode} {stderr!r}")
+            if mode == "timeout" and (process.returncode == 0 or "supervisor failed to start" not in stderr):
+                errors.append(f"timeout: missing startup failure diagnostic: {process.returncode} {stderr!r}")
+            if (case / "signals").exists():
+                errors.append(mode + ": shell signaled a supervisor PID")
             if mode == "cancel" and process.returncode != 143:
                 errors.append(f"cancel: expected 143, got {process.returncode}: {stderr!r}")
             if any((work / name).exists() for name in ("trees", "targets", "locks")):
@@ -1311,6 +1321,27 @@ def scenario_cancellation_identity(root, script):
     return failures
 
 
+def scenario_startup_owner_identities(root, script):
+    """Model exit and cancellation without recycling any real PID."""
+    spec = importlib.util.spec_from_file_location("bench_startup_owner", script.with_name("bench-startup-owner.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    errors = []
+    for mode in ("exited", "cancel"):
+        events = []
+        child = mock.Mock(pid=1234)
+        child.wait.side_effect = lambda: events.append("wait") or 0
+        with mock.patch.object(module.os, "waitid", return_value=object() if mode == "exited" else None), \
+                mock.patch.object(module.select, "select", return_value=([8], [], [])), \
+                mock.patch.object(module.os, "read", return_value=b"x"), \
+                mock.patch.object(module.os, "kill", side_effect=lambda pid, sig: events.append((pid, sig))):
+            module.settle(child, 8)
+        expected = ["wait"] if mode == "exited" else [(1234, signal.SIGKILL), "wait"]
+        if events != expected:
+            errors.append(f"{mode}: {events!r} != {expected!r}")
+    return errors
+
+
 def scenario_supervisor_identities(root, script):
     """Intercept child ownership and signals without PID reuse or host load."""
     spec = importlib.util.spec_from_file_location("bench_arm_supervisor", script.with_name("bench-arm-supervisor.py"))
@@ -1352,6 +1383,7 @@ def main():
     scratch = Path(__file__).resolve().parent.parent / ".orbit" / "tmp"
     scratch.mkdir(parents=True, exist_ok=True)
     scenarios = (
+        ("startup-owner-identities", scenario_startup_owner_identities),
         ("supervisor-identities", scenario_supervisor_identities),
         ("supervisor-startup", scenario_supervisor_startup),
         ("existing-root", scenario_existing_root),
