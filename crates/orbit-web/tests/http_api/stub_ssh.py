@@ -14,11 +14,11 @@
                                 "fail_first_spawn_bind": <bool>,
                                 "bind_delay": <seconds>}}}
 
-Every invocation first appends one JSON line to `log`: its pid, its start
-key (`starttime`, the Linux `/proc/<pid>/stat` field 22 that tells this process
-from a later one reusing its pid; null without `/proc`), its mode (`attach` for
-a bare `-N` forward, `spawn` when a remote command follows the host), the host,
-the remote command and the full argv. Then:
+Every invocation first appends one JSON line to `log`: its pid, its kernel
+start key (`starttime`, matching the Rust fixture's encoding on Linux and
+macOS, so a reused pid does not match), its mode (`attach` for a bare `-N`
+forward, `spawn` when a remote command follows the host), the host, the remote
+command and the full argv. Then:
 
 - an unknown host exits 255, as ssh does when it cannot connect;
 - `exit` sleeps `delay` seconds and exits with that status, never binding.
@@ -46,6 +46,7 @@ failed test cannot leak it.
 monotonic timestamps. Callers print this evidence before cleaning up a failed
 fixture; an absent child entry must not be confused with an identity timeout.
 """
+import ctypes
 import errno
 import json
 import os
@@ -71,13 +72,51 @@ def phase(stage, **details):
 
 
 def start_key():
-    """This process's kernel start key, or None where /proc is absent."""
+    """This process's kernel start key in orbit-common's encoding."""
+    if sys.platform == "darwin":
+        return darwin_start_key()
     try:
         stat = Path("/proc/self/stat").read_text()
     except OSError:
         return None
     # Fields after the parenthesised command name start at field 3.
     return int(stat.rsplit(")", 1)[1].split()[19])
+
+
+def darwin_start_key():
+    """Read proc_bsdinfo's microsecond start time through macOS libproc."""
+    class ProcBsdInfo(ctypes.Structure):
+        # proc_bsdinfo has 12 uint32 fields before comm in sys/proc_info.h.
+        _fields_ = [
+            ("prefix", ctypes.c_uint32 * 12),
+            ("comm", ctypes.c_char * 16),
+            ("name", ctypes.c_char * 32),
+            ("nfiles", ctypes.c_uint32),
+            ("pgid", ctypes.c_uint32),
+            ("pjobc", ctypes.c_uint32),
+            ("ttydev", ctypes.c_uint32),
+            ("ttypgid", ctypes.c_uint32),
+            ("nice", ctypes.c_int32),
+            ("start_tvsec", ctypes.c_uint64),
+            ("start_tvusec", ctypes.c_uint64),
+        ]
+
+    info = ProcBsdInfo()
+    proc_pidinfo = ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True).proc_pidinfo
+    proc_pidinfo.argtypes = [
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_uint64,
+        ctypes.c_void_p,
+        ctypes.c_int,
+    ]
+    proc_pidinfo.restype = ctypes.c_int
+    size = ctypes.sizeof(info)
+    result = proc_pidinfo(os.getpid(), 3, 0, ctypes.byref(info), size)
+    if result != size:
+        error = ctypes.get_errno()
+        raise OSError(error, f"proc_pidinfo returned {result} bytes, expected {size}")
+    return (info.start_tvsec << 20) | min(info.start_tvusec, (1 << 20) - 1)
 
 
 def main():
