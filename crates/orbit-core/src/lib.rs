@@ -144,7 +144,7 @@ pub mod test_support {
     pub use crate::app::task::install_candidate_selection_checkpoint;
     pub use crate::app::task::{
         with_decision_answer_checkpoint, with_decision_dkim_resolver,
-        with_decision_raise_checkpoint,
+        with_decision_raise_checkpoint, with_handoff_landing_merge_checkpoint,
     };
     /// Fail this thread's next plugin-manifest digest record as a store error.
     pub use crate::application::tool_name_migration::plugin_manifest_publish_hook::fail_next_plugin_digest_upsert;

@@ -206,7 +206,8 @@ pub(super) fn answer_decision_request_admitted(
     // and the `decision_answered` record share: a task edit that lands
     // after this lookup supersedes the request before anything applies.
     // A landing answer is judged under that lock but merges with it
-    // released; its completion write takes the lock again.
+    // released: it is judged again under the lock just before the merge,
+    // and its completion write takes the lock again.
     let task_id = get_decision_request(rt, request_id)?
         .ok_or_else(not_found)?
         .task_id;

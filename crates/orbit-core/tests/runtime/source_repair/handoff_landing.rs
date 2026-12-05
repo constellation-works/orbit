@@ -26,6 +26,13 @@ use super::*;
 
 const MERGE: &str = "1234567890123456789012345678901234567890";
 
+thread_local! {
+    /// Runs once inside the fake forge's merge call, before it merges: the
+    /// window after the landing's pre-merge fence released the task lock.
+    static ON_MERGE: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        std::cell::RefCell::new(None);
+}
+
 #[derive(Clone)]
 struct Forge(Arc<Mutex<ForgeState>>);
 
@@ -150,6 +157,9 @@ impl TaskPrForge for Forge {
                     reason: reason.clone(),
                 });
             }
+        }
+        if let Some(hook) = ON_MERGE.with(|slot| slot.borrow_mut().take()) {
+            hook();
         }
         self.merge();
         Ok(PullRequestMergeOutcome::Merged {
@@ -369,6 +379,141 @@ fn owner_lands_green_handoff_and_refusals_change_nothing() {
         Some(orbit_types::task::TaskDecision::CompletionHeld(hold)) if hold.rule == "owner sign-off")),
         "human approval records and satisfies the completion hold");
     assert_eq!(forge.0.lock().unwrap().merges, 1);
+}
+
+/// A blocked handoff fixture whose forge holds a green pull request, the
+/// owner's runtime and the open block-triage request offering `land`.
+fn green_landing() -> (Fixture, Forge, DecisionRequest) {
+    let (mut f, _) = escalated_handoff_fixture(Some(false), None);
+    let forge = Forge::for_fixture(&f);
+    f.runtime = f
+        .runtime
+        .clone()
+        .with_task_pr_forge(Arc::new(forge.clone()))
+        .with_actor(ActorIdentity::human("human:owner"));
+    let request = raise_block_triage(&f);
+    (f, forge, request)
+}
+
+/// A second operator's requeue, the plain approval option `2`.
+fn competing_requeue(f: &Fixture, request: &DecisionRequest) -> impl FnOnce() + 'static {
+    let runtime = f
+        .runtime
+        .clone()
+        .with_actor(ActorIdentity::human("human:other"));
+    let id = request.id.clone();
+    move || {
+        task::answer_decision_request_as_human(
+            &runtime,
+            &id,
+            "2",
+            None,
+            "human:other".into(),
+            None,
+        )
+        .unwrap();
+    }
+}
+
+/// A competing answer or task edit that commits after the landing's
+/// unlocked forge reads and preflight return, but before its merge, refuses
+/// the obsolete landing: nothing merges and only the competing write stands.
+fn a_competing_decision_before_the_merge_refuses_the_landing() {
+    for competitor in ["requeue", "edit"] {
+        let (f, forge, request) = green_landing();
+        let hook: Box<dyn FnOnce()> = if competitor == "requeue" {
+            Box::new(competing_requeue(&f, &request))
+        } else {
+            let runtime = f.runtime.clone();
+            let id = f.task.clone();
+            Box::new(move || {
+                task::update_task_as_human(
+                    &runtime,
+                    &id,
+                    task::TaskUpdateParams {
+                        description: Some("Edited while the landing was in flight".into()),
+                        ..Default::default()
+                    },
+                    "human:other".into(),
+                )
+                .unwrap();
+            })
+        };
+        let error = orbit_core::test_support::with_handoff_landing_merge_checkpoint(hook, || {
+            land(&f, &request)
+        })
+        .unwrap_err()
+        .to_string();
+        // Admission passed before the hook ran, so this refusal is the
+        // pre-merge fence's; the competing write's outcome is checked below.
+        assert!(
+            error.contains("nothing was applied"),
+            "{competitor}: {error}"
+        );
+        assert_eq!(forge.0.lock().unwrap().merges, 0, "{competitor}: no merge");
+        let current = task::get_task(&f.runtime, &f.task).unwrap();
+        let history = task::get_task_history(&f.runtime, &f.task).unwrap();
+        assert!(
+            !history
+                .iter()
+                .any(|e| e.event == "external_merge_settled" || e.by == "human:owner"),
+            "{competitor}: the landing wrote nothing: {history:?}"
+        );
+        let stored = task::get_decision_request(&f.runtime, &request.id)
+            .unwrap()
+            .unwrap();
+        if competitor == "requeue" {
+            assert_eq!(current.status, TaskStatus::Backlog);
+            assert_eq!(stored.state, DecisionRequestState::Answered);
+            let resolution = stored.resolution.unwrap();
+            assert_eq!(
+                (
+                    resolution.answer_id.as_str(),
+                    resolution.answered_by.as_str()
+                ),
+                ("2", "human:other")
+            );
+        } else {
+            assert_eq!(current.status, TaskStatus::Blocked);
+            assert_eq!(
+                current.description,
+                "Edited while the landing was in flight"
+            );
+        }
+    }
+}
+
+/// A competing answer that commits while the merge call is in flight (after
+/// the fence released the task lock) cannot stop the merge: the answer
+/// reports the merge and settles the task from it as an external merge.
+fn a_competing_decision_during_the_merge_settles_from_the_merge() {
+    let (f, forge, request) = green_landing();
+    let hook = competing_requeue(&f, &request);
+    ON_MERGE.with(|slot| *slot.borrow_mut() = Some(Box::new(hook)));
+    let error = land(&f, &request).unwrap_err().to_string();
+    ON_MERGE.with(|slot| *slot.borrow_mut() = None);
+    assert!(
+        error.contains(&format!("pull request #17 was merged into main as {MERGE}"))
+            && error.contains("settled from that merge"),
+        "{error}"
+    );
+    assert_eq!(forge.0.lock().unwrap().merges, 1);
+    assert_eq!(
+        task::get_task(&f.runtime, &f.task).unwrap().status,
+        TaskStatus::Done
+    );
+    assert!(
+        task::get_task_history(&f.runtime, &f.task)
+            .unwrap()
+            .iter()
+            .any(|e| e.event == "external_merge_settled")
+    );
+    let resolution = task::get_decision_request(&f.runtime, &request.id)
+        .unwrap()
+        .unwrap()
+        .resolution
+        .unwrap();
+    assert_eq!(resolution.answered_by, "human:other");
 }
 
 fn requeued_failure_handoff_settles_after_external_merge() {
@@ -1066,6 +1211,8 @@ crate::scenario_table!(
     accepted_review_candidate_settles_exact_and_base_refreshed_heads,
     accepted_review_does_not_cover_a_later_unreviewed_commit,
     owner_lands_green_handoff_and_refusals_change_nothing,
+    a_competing_decision_before_the_merge_refuses_the_landing,
+    a_competing_decision_during_the_merge_settles_from_the_merge,
     requeued_failure_handoff_settles_after_external_merge,
     required_review_hides_land_for_an_unreviewed_handoff,
     handoff_landing_reads_draft_and_checks_from_the_real_forge_adapter,
