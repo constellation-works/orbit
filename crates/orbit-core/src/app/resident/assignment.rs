@@ -35,6 +35,12 @@ const RESIDENT_HANDOFF_OUTCOME: &str = "handoff";
 const RESIDENT_ASSIGNMENT_PLAN: &str = "Run bounded resident cycles against this mandate \
      until its exit criteria hold, its deadline passes or an operator stops it.";
 
+/// Where a test learns that a settlement reached the write that takes seat
+/// admission, so it can scan the assignment's bundle at that exact point.
+#[cfg(feature = "test-support")]
+static ACTIVATION_SIGNAL: std::sync::Mutex<Option<std::sync::mpsc::Sender<()>>> =
+    std::sync::Mutex::new(None);
+
 /// Where the assignment goes after its mandate ends.
 pub(super) enum AssignmentHandoff {
     Review,
@@ -79,7 +85,39 @@ pub(super) fn activate_resident_assignment(rt: &OrbitRuntime, task_id: &str) -> 
     })
 }
 
+/// Run `operation` with `signal` notified each time a resident assignment's
+/// walk to `in-progress` is about to write, before it waits on seat admission.
+///
+/// The signal is cleared when `operation` returns, including on panic.
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub fn with_resident_activation_signal_for_test<T>(
+    signal: std::sync::mpsc::Sender<()>,
+    operation: impl FnOnce() -> T,
+) -> T {
+    fn set(value: Option<std::sync::mpsc::Sender<()>>) {
+        if let Ok(mut slot) = ACTIVATION_SIGNAL.lock() {
+            *slot = value;
+        }
+    }
+    struct Clear;
+    impl Drop for Clear {
+        fn drop(&mut self) {
+            set(None);
+        }
+    }
+    set(Some(signal));
+    let _clear = Clear;
+    operation()
+}
+
 fn resident_assignment_to_in_progress(rt: &OrbitRuntime, task: &Task) -> Result<Task, OrbitError> {
+    #[cfg(feature = "test-support")]
+    if let Ok(slot) = ACTIVATION_SIGNAL.lock()
+        && let Some(signal) = slot.as_ref()
+    {
+        let _ = signal.send(());
+    }
     let needs_plan =
         task_status_transition_required_field(rt, task, TaskStatus::InProgress)? == Some("plan");
     task::update_task_as_system(
@@ -94,14 +132,29 @@ fn resident_assignment_to_in_progress(rt: &OrbitRuntime, task: &Task) -> Result<
     )
 }
 
-/// Apply the settlement under the assignment's lock. A concurrent review or
-/// close wins, and retries leave the existing settlement alone.
+/// Apply the settlement. A concurrent review or close wins, and retries leave
+/// the existing settlement alone.
+///
+/// The walk to `in-progress` runs before the assignment's lock: that write
+/// takes seat admission, which the keeper holds while it reads this bundle,
+/// so taking it under the bundle lock would invert the order. The final
+/// `review` or `archived` write needs no admission and runs under the lock.
 pub(super) fn settle_resident_assignment(
     rt: &OrbitRuntime,
     task_id: &str,
     handoff: AssignmentHandoff,
     summary: Option<String>,
 ) -> Result<String, OrbitError> {
+    if matches!(handoff, AssignmentHandoff::Review) {
+        let task = task::get_task(rt, task_id)?;
+        if task.status != TaskStatus::InProgress
+            && task.status != TaskStatus::Review
+            && !resident_mandate_ended(task.status)
+            && let Err(error) = resident_assignment_to_in_progress(rt, &task)
+        {
+            return Ok(format!("refused: {error}"));
+        }
+    }
     task::with_task_write_locked(rt, task_id, || {
         let task = task::get_task(rt, task_id)?;
         if task.status == TaskStatus::Review || resident_mandate_ended(task.status) {
@@ -112,14 +165,7 @@ pub(super) fn settle_resident_assignment(
                 TaskStatus::Archived,
                 summary.filter(|_| task.execution_summary.trim().is_empty()),
             ),
-            AssignmentHandoff::Review => {
-                if task.status != TaskStatus::InProgress
-                    && let Err(error) = resident_assignment_to_in_progress(rt, &task)
-                {
-                    return Ok(format!("refused: {error}"));
-                }
-                (TaskStatus::Review, summary)
-            }
+            AssignmentHandoff::Review => (TaskStatus::Review, summary),
         };
         // The cycle's own run may still own the assignment during finalize.
         let moved = task::update_task_as_system(

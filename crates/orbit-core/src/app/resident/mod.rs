@@ -140,6 +140,9 @@ pub use orbit_runtime::authorization::route_resident_delivery_recovery_to_broker
 
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
+pub use assignment::with_resident_activation_signal_for_test;
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
 pub use comment::append_resident_checkpoint;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
