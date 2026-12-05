@@ -904,13 +904,14 @@ fn two_windows_of_a_completed_job_download_its_log_once() {
 ///
 /// The interleaving is forced through the cache's own publish/remove lock (the
 /// `.lock` file beside the cache directory): the test holds it, so the reader
-/// that classified the expired entry parks on it, and the replacement is
-/// published only once the kernel reports that reader as a lock waiter. The
+/// that classified the expired entry opens it for bounded lock acquisition.
+/// The replacement is published once that second descriptor is observed. The
 /// reader's download is then made to fail, so the only log a later read can
 /// reuse is the replacement itself.
 #[test]
 #[cfg(target_os = "linux")]
 fn a_fresh_log_survives_a_reader_that_found_the_entry_it_replaced_expired() {
+    use std::os::fd::AsRawFd;
     use std::os::unix::fs::MetadataExt;
     if !isolated(
         "public_tool_surface::github_log_goldens::a_fresh_log_survives_a_reader_that_found_the_entry_it_replaced_expired",
@@ -940,23 +941,27 @@ fn a_fresh_log_survives_a_reader_that_found_the_entry_it_replaced_expired() {
         .open(&lock_name)
         .expect("the first store created the cache lock");
     lock.lock().unwrap();
-    let lock_inode = lock.metadata().unwrap().ino();
+    let lock_metadata = lock.metadata().unwrap();
     let downloads_before = job.downloads();
 
     let reader_result = std::thread::scope(|scope| {
         let reader = scope.spawn(|| job.read(window()));
-        // The reader has classified the expired entry once it queues for the
-        // lock held here. Wait on that state, not on a delay.
+        // Opening the second lock descriptor follows expiry classification.
+        // Bounded acquisition polls try_lock and never becomes a kernel waiter.
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-        let suffix = format!(":{lock_inode} ");
-        while !std::fs::read_to_string("/proc/locks")
-            .unwrap()
-            .lines()
-            .any(|line| line.contains(" -> ") && line.contains(&suffix))
-        {
+        let held_descriptor = lock.as_raw_fd().to_string();
+        while !std::fs::read_dir("/proc/self/fd").unwrap().any(|entry| {
+            let Ok(entry) = entry else { return false };
+            if entry.file_name().to_str() == Some(held_descriptor.as_str()) {
+                return false;
+            }
+            std::fs::metadata(entry.path()).is_ok_and(|metadata| {
+                metadata.dev() == lock_metadata.dev() && metadata.ino() == lock_metadata.ino()
+            })
+        }) {
             assert!(
-                std::time::Instant::now() < deadline,
-                "the reader never queued for the cache lock"
+                !reader.is_finished() && std::time::Instant::now() < deadline,
+                "the reader never opened the cache lock after classifying the expired entry"
             );
             std::thread::yield_now();
         }
