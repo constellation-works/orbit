@@ -27,7 +27,23 @@ pub(crate) fn resident_cycle_granted_tools(
     }
     super::guard::live_cycle_home_grant_local(rt, run_id)
         .filter(|(_, grant)| !grant.observe_only)
-        .map_or_else(Vec::new, |(_, grant)| tools_of_rights(&grant.rights))
+        .map_or_else(Vec::new, |(_, grant)| {
+            let mut tools = tools_of_rights(&grant.rights);
+            let seated = crate::app::notice::resident_cycle_mandate_of_run(rt, run_id)
+                .ok()
+                .and_then(|id| {
+                    super::resident_mandate_from_artifact(rt, &id)
+                        .ok()?
+                        .ok()?
+                        .seat
+                })
+                .is_some();
+            if seated && !tools.iter().any(|tool| tool == ANSWER_TOOL) {
+                tools.push(ANSWER_TOOL.to_string());
+                tools.sort();
+            }
+            tools
+        })
 }
 
 /// The tool families a right reaches: `dispatch` ships, re-pilots and requeues,

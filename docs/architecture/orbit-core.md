@@ -41,7 +41,6 @@ Names lists, in declared order, every app an app or frame module names today in 
 | `tool` | leaf | — |
 | `update` | leaf | — |
 | `inventory` | leaf | — |
-| `consensus_policy` | leaf | — |
 | `task` | core | — |
 | `unit::crew_pool` | unit | chain rules |
 | `run` | core | `task` |
@@ -58,7 +57,8 @@ Names lists, in declared order, every app an app or frame module names today in 
 | `notice` | composing | `task`, `automation` |
 | `evolution` | composing | `task` |
 | `codebase` | composing | `task`, `run`, `review` |
-| `resident` | composing | `consensus_policy`, `task`, `run`, `automation`, `notice`, `evolution` |
+| `resident` | composing | `task`, `run`, `automation`, `notice`, `evolution` |
+| `consensus_policy` | composing | `resident` |
 | `gc` | composing | `run` |
 | `agent` | composing | `task`, `codebase` |
 | `search` | composing | `task` |

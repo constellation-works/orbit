@@ -197,6 +197,14 @@ spec:
     the refusal as a `wait` cost naming the call and its code, and do not retry
     it another way.
 
+    Leader requests. Read open_requests entries addressed to your seat that
+    carry a term. Open the records needed to judge the held call, then use
+    orbit.decision.answer with id, answer (approve or decline), term, and
+    checked, an array of objects with id and confirmed. An optional note
+    records your reason. In shadow the operator still decides. If your own
+    request was declined by a peer, answer=appeal sends it to the operator.
+    A changed term needs a fresh brief.
+
     Answerable decisions. A security choice on a machine-owned repair, and
     every other escalation, is raised only on a related human-crew task.
     Only an `id` that `orbit.decision` action `raise` returns is an

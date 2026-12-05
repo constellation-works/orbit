@@ -12,6 +12,7 @@ mod automation_condition_states;
 mod backlog_forecasts;
 mod baseline;
 mod codebase_task_facts;
+mod consensus_lease;
 mod crew_memory_revisions;
 mod crew_performance_snapshot;
 mod delivery_runs_stamp;
@@ -954,12 +955,18 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         compat: MigrationCompatibility::ReadCompatible,
         apply: friction_records::apply_friction_applicability,
     },
+    Migration {
+        version: 103,
+        name: "consensus_lease",
+        compat: MigrationCompatibility::Additive,
+        apply: consensus_lease::apply,
+    },
 ];
 
 /// Highest schema version this binary knows how to produce. Public for
 /// the future `orbit migrate` surface (P3.4), alongside
 /// [`AppliedMigration`] and the `Store` version accessors.
-pub const SUPPORTED_SCHEMA_VERSION: u32 = 102;
+pub const SUPPORTED_SCHEMA_VERSION: u32 = 103;
 
 /// Registry metadata for one schema migration not yet recorded as applied,
 /// as surfaced by `orbit migrate --dry-run` (ORB-10012).

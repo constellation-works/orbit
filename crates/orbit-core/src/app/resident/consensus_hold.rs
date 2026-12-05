@@ -16,9 +16,9 @@ use orbit_types::task::{
 };
 use orbit_types::workflow::{
     ConsensusCallBindings, ConsensusCallRequest, ConsensusCallRoute, ConsensusCallState,
-    ConsensusSettingBinding, RESIDENT_ACTION_EVENT, RESIDENT_TAG, ResidentActionConsensus,
-    ResidentActionPhase, ResidentActionRow, ResidentAuthority, ResidentCycleGrant,
-    resident_control_ended,
+    ConsensusList, ConsensusReaderRoute, ConsensusSettingBinding, RESIDENT_ACTION_EVENT,
+    RESIDENT_TAG, ResidentActionConsensus, ResidentActionPhase, ResidentActionRow,
+    ResidentAuthority, ResidentCycleGrant, resident_control_ended,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -239,6 +239,23 @@ impl ConsensusHold<'_> {
                 )
             };
             let filer = format!("resident:{task_id}");
+            let reader = if consensus.list == ConsensusList::LeaderApproval {
+                super::resident_mandate_from_artifact(rt, task_id)?.ok()
+                    .and_then(|mandate| mandate.seat)
+                    .map(|requester| ConsensusReaderRoute {
+                        requester,
+                        requester_family: super::ConsensusReader(rt).model_family(&grant.run_id),
+                        shadow: rt.consensus_settings().shadow(),
+                    })
+            } else {
+                None
+            };
+            let to_operator = reader.as_ref().is_none_or(|route| route.shadow);
+            let leader_term = if reader.is_some() {
+                super::ConsensusLeader(rt).live(now)?.map(|lease| lease.term)
+            } else {
+                None
+            };
             let call_request = ConsensusCallRequest {
                 operation: tool.to_string(),
                 input: input.clone(),
@@ -253,12 +270,18 @@ impl ConsensusHold<'_> {
                 route: ConsensusCallRoute {
                     list: consensus.list,
                     decided_by: consensus.decided_by.clone(),
-                    leader_term: None,
-                    to_operator: true,
+                    leader_term,
+                    to_operator,
+                    reader,
                 },
+                verdicts: Vec::new(),
                 mandate_id: task_id.to_string(),
                 cycle: grant.cycle.clone(),
-                state: ConsensusCallState::ToOperator,
+                state: if to_operator {
+                    ConsensusCallState::ToOperator
+                } else {
+                    ConsensusCallState::Open
+                },
                 approval_expires_at: None,
                 action_key: None,
                 lapse_reason: None,
@@ -287,7 +310,7 @@ impl ConsensusHold<'_> {
             Err(refused(
                 "consensus_held",
                 format!(
-                    "call `{tool}` is held under `{}` ({}); decision request `{}` opened for operator approval",
+                    "call `{tool}` is held under `{}` ({}); decision request `{}` opened",
                     consensus.list, consensus.decided_by, request.id
                 ),
             ))
@@ -307,6 +330,29 @@ impl ConsensusHold<'_> {
         answer_id: &str,
         actor_label: &str,
     ) -> Result<(), OrbitError> {
+        if is_automation_actor(actor_label) {
+            return Err(OrbitError::decision_refused(
+                DecisionRefusalCode::CallerNotAllowed,
+                format!(
+                    "a consensus_call decision is the operator's; `{actor_label}` is automation"
+                ),
+            ));
+        }
+        if !request.awaits_operator() {
+            return Err(OrbitError::decision_refused(
+                DecisionRefusalCode::AnswerNotApplicable,
+                "this consensus request still waits on a reader",
+            ));
+        }
+        self.validate_answer(request, answer_id)
+    }
+
+    /// Revalidate the operation binding under the requesting task's lock.
+    pub(super) fn validate_answer(
+        &self,
+        request: &DecisionRequest,
+        answer_id: &str,
+    ) -> Result<(), OrbitError> {
         let rt = self.0;
         let not_applicable = |why: String| {
             OrbitError::decision_refused(
@@ -322,14 +368,6 @@ impl ConsensusHold<'_> {
                     format!("`{other}` is not a consensus_call answer; nothing was applied"),
                 ));
             }
-        }
-        if is_automation_actor(actor_label) {
-            return Err(OrbitError::decision_refused(
-                DecisionRefusalCode::CallerNotAllowed,
-                format!(
-                    "a consensus_call decision is the operator's; `{actor_label}` is automation"
-                ),
-            ));
         }
         let call = request.consensus_call.as_deref().ok_or_else(|| {
             not_applicable(format!(

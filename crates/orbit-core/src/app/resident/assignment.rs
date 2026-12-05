@@ -158,6 +158,7 @@ pub(super) fn settle_resident_assignment(
     task::with_task_write_locked(rt, task_id, || {
         let task = task::get_task(rt, task_id)?;
         if task.status == TaskStatus::Review || resident_mandate_ended(task.status) {
+            super::ConsensusLeader(rt).release(task_id)?;
             return Ok("already".into());
         }
         let (status, summary) = match handoff {
@@ -179,7 +180,10 @@ pub(super) fn settle_resident_assignment(
             None,
         );
         Ok(match moved {
-            Ok(_) => status.cli_name().into(),
+            Ok(_) => {
+                super::ConsensusLeader(rt).release(task_id)?;
+                status.cli_name().into()
+            }
             Err(error) => format!("refused: {error}"),
         })
     })

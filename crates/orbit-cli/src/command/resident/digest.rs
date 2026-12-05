@@ -37,6 +37,31 @@ fn digest_text(value: &Value) -> String {
             notes,
         );
     }
+    for settlement in value["consensus_settlements"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        let checked = settlement["checked"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|entry| format!("{} ({})", text(&entry["id"]), text(&entry["confirmed"])))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let checked = checked.split_whitespace().collect::<Vec<_>>().join(" ");
+        let _ = writeln!(
+            out,
+            "{} {} · {} → {} · term {} · checked {} · {}",
+            text(&settlement["list"]),
+            text(&settlement["request_id"]),
+            text(&settlement["requester"]),
+            text(&settlement["reader"]),
+            text(&settlement["term"]),
+            checked,
+            text(&settlement["answer"]),
+        );
+    }
     for (field, label) in [
         ("open_escalations", "Open escalations"),
         ("decisions_awaiting_veto", "Decisions awaiting veto"),

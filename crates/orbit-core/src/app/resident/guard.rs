@@ -557,8 +557,17 @@ fn check_resident_cycle_grant_for(
             ));
         }
     }
+    let reader_answer =
+        tool == DecisionVerb::Answer.tool_name() && super::reader::is_reader_answer(input);
+    if reader_answer && (grant.observe_only || cross_workspace) {
+        return Err(refused(
+            "consensus_reader_refused",
+            "a reader answers through its active home cycle",
+        ));
+    }
     match class {
         ResidentCallClass::Read | ResidentCallClass::Open => {}
+        ResidentCallClass::Gated(ResidentRight::AnswerTriage) if reader_answer => {}
         ResidentCallClass::Handoff => {
             return Err(refused(
                 "resident_handoff_by_checkpoint",
@@ -614,7 +623,14 @@ fn check_resident_cycle_grant_for(
     {
         super::BlindSeats(rt).check_text([("note", note)])?;
     }
-    if tool == DecisionVerb::Answer.tool_name()
+    if reader_answer {
+        derived.push((
+            "gate",
+            orbit_types::task::DecisionGate::ConsensusCall
+                .as_str()
+                .to_string(),
+        ));
+    } else if tool == DecisionVerb::Answer.tool_name()
         && let Some(id) = input
             .get("id")
             .and_then(Value::as_str)
@@ -624,13 +640,20 @@ fn check_resident_cycle_grant_for(
     {
         derived.push(("gate", request.gate.as_str().to_string()));
     }
-    let consensus = crate::app::consensus_policy::classify_resident_write(
-        rt.consensus_settings(),
-        tool,
-        input,
-        &derived,
-    );
-    if tool != RESIDENT_CHECKPOINT_TOOL
+    let consensus =
+        super::classify::classify_resident_write(rt.consensus_settings(), tool, input, &derived);
+    if reader_answer
+        && consensus
+            .as_ref()
+            .is_some_and(|classified| classified.list != ConsensusList::NoApproval)
+    {
+        return Err(refused(
+            "consensus_reader_refused",
+            "policy requires approval for this decision answer",
+        ));
+    }
+    if !reader_answer
+        && tool != RESIDENT_CHECKPOINT_TOOL
         && let Some(ref classified) = consensus
         && classified.list != ConsensusList::NoApproval
     {

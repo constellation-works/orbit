@@ -615,3 +615,6 @@ v102 friction_applicability
 + ["trigger","friction_revision_insert","friction_records","CREATE TRIGGER friction_revision_insert AFTER INSERT ON friction_records BEGIN\n             UPDATE friction_revision SET version = version + 1;\n         END"]
 + ["trigger","friction_revision_update","friction_records","CREATE TRIGGER friction_revision_update AFTER UPDATE ON friction_records BEGIN\n             UPDATE friction_revision SET version = version + 1;\n         END"]
 
+v103 consensus_lease
++ ["table","consensus_lease","consensus_lease","CREATE TABLE consensus_lease (\n            id INTEGER PRIMARY KEY CHECK (id = 1),\n            seat TEXT NOT NULL,\n            mandate TEXT NOT NULL,\n            term INTEGER NOT NULL CHECK (term > 0),\n            expires_at_ms INTEGER NOT NULL\n        )"]
+

@@ -520,7 +520,7 @@ fn derive_task_attention_items(
             let started = Instant::now();
             for request in requests
                 .iter()
-                .filter(|request| !folded.contains(&request.id))
+                .filter(|request| request.awaits_operator() && !folded.contains(&request.id))
             {
                 let item = subject.item_for(
                     K::DecisionOpen,

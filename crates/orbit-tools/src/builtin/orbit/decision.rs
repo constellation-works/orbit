@@ -2,7 +2,7 @@
 //! refused at the tool entry — the operation is registered inactive, and
 //! this preempt keeps that refusal explicit if it is ever reached: an
 //! agent may see that a human is being asked; it may not answer. A resident
-//! cycle granted `answer_triage` reaches the host's answer only through its
+//! cycle reaches the host's triage and peer answer paths only through its
 //! broker, which never passes this entry.
 //! Submitting through a registered channel and the digest that raises
 //! approval requests pass to the host, where core binds the caller to
@@ -35,7 +35,8 @@ impl GuardedModes for DecisionVerb {
                 "answering a decision request is the operator's: use `orbit decision answer` or the dashboard".into(),
             ))),
             Self::Reverse => Some(Err(OrbitError::PolicyDenied(
-                "reversing a precedent answer is the operator's: use `orbit decision reverse`".into(),
+                "reversing a decision answer requires the operator: \
+                    use `orbit decision reverse`".into(),
             ))),
             Self::RuleAuto => Some(Err(OrbitError::PolicyDenied(
                 "setting auto on a decision rule is the operator's: use `orbit decision rule-auto`".into(),

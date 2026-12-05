@@ -5,7 +5,7 @@ created_date: 2026-12-05
 updated_date: 2026-12-05
 status: Accepted
 stage: building
-next: "Finish slice 3 with auto_task (ORB-32075). The leader slices wait for seats (ORB-32069)."
+next: "Finish slice 3 with auto_task (ORB-32075). Build the quorum panel and decision tags (ORB-32079)."
 feature: resident-consensus
 doc_role: overview
 type: design
@@ -32,7 +32,7 @@ Orbit has most of the parts and lacks one.
 | A risk class on each answer | `risk_tier`: `routine`, `reversible`, `irreversible`, `authority`, `spend` |
 | A log of what a resident did | The action ledger and `orbit resident digest` |
 | A resident answering a low-risk question alone | The `answer_triage` right |
-| **A resident answering another resident's request** | The operator answers held requests. Peer answers are planned |
+| **A resident answering another resident's request** | The reader records a verdict on a leader request. In shadow, the operator settles it |
 
 A mandate's rights determine the operations it can reach. Consensus lists can hold particular calls for approval. The `jobs` right lets a resident invoke catalog jobs and cancel runs in covered workspaces. The `config` right lets a resident set one configuration key under a held request, never a key on the floor. The planned `auto_task` right covers minting an auto-task. See [§12 of the design](./2_design.md#12-reach-four-new-rights).
 
@@ -57,7 +57,7 @@ An earlier draft of this idea placed the gate outside Orbit, as a wrapper around
 
 ## 3. At a Glance
 
-Slices 1 and 2 (lists, classification, and held calls to the operator) are built. Slice 3 has delivered the `jobs` and `config` rights; `auto_task` remains. Slice 4 has delivered blind seat views for resident cycles.
+Slices 1 and 2 (lists, classification, and held calls to the operator) are built. Slice 3 has delivered the `jobs` and `config` rights; `auto_task` remains. Slice 4 has delivered blind seat views for resident cycles. Slices 5 and 6 add the leader lease, addressed wakes and peer settlements. Shadow is on by default.
 
 | Concern | Designed in | Task |
 |---|---|---|
@@ -68,7 +68,7 @@ Slices 1 and 2 (lists, classification, and held calls to the operator) are built
 | Decisions and tags | [2_design.md §7](./2_design.md#7-decisions-and-tags) | [ORB-32079] |
 | The leader lease, dispute and election | [2_design.md §8 and §9](./2_design.md#8-the-leader-lease) | [ORB-32078], [ORB-32080] |
 | Blind seats | [2_design.md §10](./2_design.md#10-blind-seats) | [ORB-32077] |
-| The floor, and what the operator reads | [2_design.md §11](./2_design.md#11-the-floor-and-the-operators-view) | [ORB-32072], the floor only |
+| The floor, and what the operator reads | [2_design.md §11](./2_design.md#11-the-floor-and-the-operators-view) | [ORB-32072], the floor, leader settlements and shadow agreement |
 | New rights for residents | [2_design.md §12](./2_design.md#12-reach-four-new-rights) | [ORB-32074], [ORB-32075], [ORB-32076] |
 | Recorded decisions this changes | [2_design.md §13](./2_design.md#13-recorded-decisions-this-changes) | — |
 | The evidence for hiding models | [3_vision.md §2](./3_vision.md#2-prior-work) | — |
@@ -96,7 +96,7 @@ Settled 2026-12-05 [ORB-32037]. The operator delegated these decisions to the de
 - [ORB-32075] — builds the `auto_task` right
 - [ORB-32076] — built the `config` right
 - [ORB-32077] — built blind seats for resident cycle reads and consensus text checks
-- [ORB-32078] — builds the leader lease and the reader, in shadow
+- [ORB-32078] — built the leader lease and the reader, in shadow
 - [ORB-32079] — builds the quorum panel, sealed ballots and decision tags
 - [ORB-32080] — builds dispute and election
 - [ORB-32069] — builds the seats this feature is keyed by (standing residents)

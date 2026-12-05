@@ -454,6 +454,9 @@ pub struct DecisionRequest {
     /// for a [`DecisionGate::ConsensusCall`] request.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub consensus_call: Option<Box<ConsensusCallRequest>>,
+    /// Seats directly addressed by this request, independent of its gate.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub addressed_seats: Vec<String>,
 }
 
 impl DecisionRequest {
@@ -537,6 +540,7 @@ impl DecisionRequest {
             script_grant: None,
             plugin_apply: None,
             consensus_call: None,
+            addressed_seats: Vec::new(),
         }
     }
 
@@ -599,6 +603,15 @@ impl DecisionRequest {
     pub fn with_human_action(mut self, human_action: String) -> Self {
         self.human_action = Some(human_action);
         self
+    }
+
+    /// Whether this open request belongs in the operator's queue.
+    pub fn awaits_operator(&self) -> bool {
+        self.state == DecisionRequestState::Open
+            && self.consensus_call.as_ref().map_or_else(
+                || self.addressed_seats.is_empty(),
+                |call| call.route.to_operator,
+            )
     }
 
     /// The answer `answer_id` names, if this request allows it.

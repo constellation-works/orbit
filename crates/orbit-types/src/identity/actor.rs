@@ -285,6 +285,7 @@ pub fn is_automation_actor(label: &str) -> bool {
     let label = label.trim();
     label == "system"
         || label == crate::task::MODEL_ANSWER_ACTOR
+        || label == crate::workflow::CONSENSUS_PEER_ACTOR
         || label == "task-pilot"
         || label == "finding-verification"
         || label.starts_with(MACHINE_ID_PREFIX)
