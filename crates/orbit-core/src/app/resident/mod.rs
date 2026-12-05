@@ -27,6 +27,8 @@ mod attention_port;
 
 mod automation_port;
 
+mod blind;
+
 mod comment;
 
 mod consensus_hold;
@@ -133,6 +135,7 @@ pub(crate) use grant::ResidentGrantCaller;
 pub(crate) use step::{begin_resident_cycle, finish_resident_cycle};
 
 // Surface re-exports: what the CLI, dashboard and composition name from this subject.
+pub(crate) use blind::{BlindSeats, ResidentRead};
 pub use grant::{
     ResidentDashboardGrant, ResidentDashboardGrantOutcome, ResidentDashboardGrantParams,
 };

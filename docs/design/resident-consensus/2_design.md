@@ -196,6 +196,10 @@ Internal research on how orchestrating agents choose crews found that a model's 
 | Another seat's mandate assignment, checkpoints and runs | The crew, model and provider fields read as `hidden` when the caller is a resident cycle |
 | Text a seat writes into a request, an answer or a ballot | Refused with `seat_identity_in_text` when it contains a configured crew name, a model id or a provider name as a whole word. The writer rewords |
 
+**As built (slice 4).** The run binding selects the resident view, including on reads from a cycle whose lease has ended. Held requests show the requesting mandate's seat in the filer field when it has a seat. A settled held request names the operator as its reader. Peer answers and ballots follow in later slices. The brief lists configured seat names and retains the cycle's own crew for its checkpoint. Resident reads of cycle results through `orbit.pipeline.wait` mask the other mandate's identity fields. Operator reads use the original records.
+
+The write check matches names case-insensitively in a held call's reason and undo text and in a resident decision answer's note. Letters, digits and underscores adjoining a name make it part of a larger word. Provider names include accepted aliases.
+
 - **The operator sees everything.** The operator's views show each reader's model family beside the requester's and mark an approval `same_family` when they match. That mark is how independence is measured (§15), and it is never shown to a seat.
 - **The provider is hidden too.** In the research a provider label alone carried a shared belief about which crews should get hard work. Showing the provider and hiding the model would keep that.
 - **The text check is a leak check, not a filter of meaning.** It catches a name. It cannot catch a description.
@@ -279,7 +283,7 @@ The subject, the guard, the store, the wake, the queue and the log are all Orbit
 | 1 | **Classify and log** ([ORB-32072], built). Default labels in the catalogue, `[consensus]`, `orbit consensus show` and `explain`. Every resident write is logged with its list. Nothing is held | How many calls a day each list would hold |
 | 2 | **Hold, to the operator** ([ORB-32073], built). Held calls become requests in the operator's queue. The record, bindings, run-once, `in_doubt` | The lifecycle, with the reader the operator trusts |
 | 3 | **Rights.** `jobs` ([ORB-32074], built), `auto_task` ([ORB-32075]), `config` ([ORB-32076]) | Residents reach the delegated acts |
-| 4 | **Blind seats** ([ORB-32077]). Seat names on consensus surfaces, redaction by caller, the text check | No model name in anything a reader sees |
+| 4 | **Blind seats** ([ORB-32077], built). Seat names on consensus surfaces, redaction by caller, the text check | No peer identity fields in the resident's consensus view |
 | 5 | **Leader, in shadow** ([ORB-32078]). The lease, terms, the addressed wake, `checked` | Agreement between leader and operator, split by `same_family` |
 | 6 | **Live** ([ORB-32078]). `shadow = false` for the leader list | Requests that no longer reach the operator |
 | 7 | **Quorum,** shadow then live ([ORB-32079]). The panel, sealed ballots, decision tags | Agreement on the decisions the operator would have made |

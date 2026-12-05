@@ -23,6 +23,214 @@ fn extract_request_id(error: &str) -> String {
         .collect()
 }
 
+#[cfg(unix)]
+#[test]
+fn blind_seats_project_reads_and_refuse_identity_in_consensus_text() {
+    use orbit_types::task::CREW_ASSIGNED_EVENT;
+    use orbit_types::workflow::{PipelineState, RESIDENT_CYCLE_JOB};
+
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::consensus_hold::blind_seats_project_reads_and_refuse_identity_in_consensus_text",
+    ) {
+        return;
+    }
+    let mut fx = fixture();
+    let seat = fx.runtime.workspace_label();
+    let config = format!(
+        "{CONFIG}\n[consensus.tools]\nleader_approval = [\"orbit.task.update\"]\n\
+         [resident.seats]\n{seat:?} = \"sol\"\nreview-desk = \"other\"\n"
+    );
+    std::fs::write(fx.repo.join(".orbit/config.toml"), config).unwrap();
+    fx.runtime = OrbitRuntime::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap();
+    let (watched, requester) = fx.watched_mandate("Review the delivery");
+    let mut mandate =
+        resident::show_resident_mandate(&fx.runtime, &requester).unwrap()["mandate"].clone();
+    mandate["seat"] = json!(seat);
+    mandate["workspaces"] = json!([seat]);
+    fx.update_task(
+        &requester,
+        TaskUpdateParams {
+            crew: Some(Some("sol".into())),
+            upsert_artifacts: vec![TaskArtifact::from_text(
+                "resident/mandate.json",
+                mandate.to_string(),
+            )],
+            ..Default::default()
+        },
+    );
+    let requester_run = fx.cycle_run(&requester, "blind-requester");
+    let requester_brief = fx.begin_cycle(&requester_run, Utc::now());
+    assert_eq!(requester_brief["seat"], seat);
+    assert!(
+        requester_brief["seats"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("review-desk"))
+    );
+    assert!(
+        requester_brief["seats"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(Value::is_string)
+    );
+
+    let request = |reason| {
+        fx.agent_call(
+            "orbit.task.update",
+            json!({
+                "id": watched,
+                "comment": "Record the delivery result.",
+                "model": "codex",
+                "consensus": {"reason": reason, "undo": "Post a correction."}
+            }),
+        )
+    };
+    let request_id = fx.as_cycle_agent(&requester_run, || {
+        for reason in ["Ask SOL.", "Model (test).", "Use Codex!", "Use OpenAI."] {
+            let error = request(reason).unwrap_err();
+            assert!(error.contains("seat_identity_in_text"), "{error}");
+        }
+        let held = request("A solvent clears the pretest residue.").unwrap_err();
+        assert!(held.contains("consensus_held"), "{held}");
+        extract_request_id(&held)
+    });
+    fx.checkpoint(&requester_brief, &requester_run);
+    let mut run_state =
+        PipelineState::new(requester_run.clone(), RESIDENT_CYCLE_JOB.into(), json!({}));
+    run_state.pipeline =
+        json!({"execution": {"crew": "sol", "model": "test", "provider": "codex"}});
+    fx.jobs.write_run_state(&requester_run, &run_state).unwrap();
+    fx.stop_run(&requester_run, JobRunState::Success);
+
+    let workspace = fx.runtime.workspace_id().unwrap();
+    let reader = fx.mandate(&requester);
+    fx.grant(&reader, &["answer_triage"]);
+    let reader_run = fx.cycle_run(&reader, "blind-reader");
+    let reader_brief = fx.begin_cycle(&reader_run, Utc::now());
+    let brief_request = reader_brief["open_requests"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|request| request["id"] == request_id)
+        .unwrap();
+    assert_eq!(brief_request["filer"], seat);
+    assert!(
+        brief_request["consensus_call"]["input"]
+            .get("model")
+            .is_none()
+    );
+
+    fx.as_brokered_cycle(&reader, &reader_run, || {
+        let error = fx
+            .agent_call(
+                "orbit.decision.answer",
+                json!({
+                    "id": request_id, "answer": CONSENSUS_CALL_APPROVE, "note": "Ask Sol.",
+                    "workspace": workspace, "model": "codex"
+                }),
+            )
+            .unwrap_err();
+        assert!(error.contains("seat_identity_in_text"), "{error}");
+    });
+    task::answer_decision_request_as_human(
+        &fx.runtime,
+        &request_id,
+        CONSENSUS_CALL_APPROVE,
+        Some("Approved.".into()),
+        "human:daniel".into(),
+        Some("cli".into()),
+    )
+    .unwrap();
+
+    let decision_input = json!({"action": "show", "id": request_id});
+    let mandate_input = json!({"task_id": requester});
+    let run_input = json!({"id": requester_run});
+    let wait_input = json!({"run_ids": [requester_run], "timeout_seconds": 1});
+    let mut reader_state =
+        PipelineState::new(reader_run.clone(), RESIDENT_CYCLE_JOB.into(), json!({}));
+    reader_state.pipeline = run_state.pipeline.clone();
+    fx.jobs.write_run_state(&reader_run, &reader_state).unwrap();
+    fx.stop_run(&reader_run, JobRunState::Success);
+    fx.as_cycle_agent(&reader_run, || {
+        let shown = fx
+            .agent_call("orbit.decision", decision_input.clone())
+            .unwrap();
+        assert_eq!(shown["filer"], seat);
+        assert_eq!(shown["resolution"]["answered_by"], "operator");
+        assert!(shown["resolution"].get("provenance").is_none());
+        assert!(shown["consensus_call"]["input"].get("model").is_none());
+
+        let shown = fx
+            .agent_call("orbit.resident.show", mandate_input.clone())
+            .unwrap();
+        assert_eq!(shown["mandate"]["crew"], "hidden");
+        assert_eq!(shown["latest_checkpoint"]["crew"], "hidden");
+        let own = fx
+            .agent_call("orbit.resident.show", json!({"task_id": reader}))
+            .unwrap();
+        assert_eq!(own["mandate"]["crew"], "sol");
+
+        let assignment = fx
+            .agent_call(
+                "orbit.task.show",
+                json!({"task_id": requester, "field": "crew"}),
+            )
+            .unwrap();
+        assert_eq!(assignment, "hidden");
+        let history = fx
+            .agent_call(
+                "orbit.task.show",
+                json!({"id": requester, "field": "history"}),
+            )
+            .unwrap();
+        let change = history
+            .as_array()
+            .unwrap()
+            .iter()
+            .rfind(|entry| entry["event"] == CREW_ASSIGNED_EVENT)
+            .unwrap();
+        assert_eq!(change["note"], "hidden");
+        assert_eq!(change["decision"]["after"]["crew"], "hidden");
+
+        let waited = fx
+            .agent_call("orbit.pipeline.wait", wait_input.clone())
+            .unwrap();
+        assert_eq!(
+            waited["results"][0]["pipeline"]["execution"],
+            json!({"crew": "hidden", "model": "hidden", "provider": "hidden"})
+        );
+        let own = fx
+            .agent_call(
+                "orbit.pipeline.wait",
+                json!({"run_ids": [reader_run], "timeout_seconds": 1}),
+            )
+            .unwrap();
+        assert_eq!(own["results"][0]["pipeline"], reader_state.pipeline);
+    });
+    let decision = fx.operator_call("orbit.decision", decision_input);
+    assert_eq!(decision["consensus_call"]["input"]["model"], "codex");
+    assert_eq!(decision["resolution"]["answered_by"], "human:daniel");
+    assert_eq!(
+        task::decision_request_shown(&fx.runtime, &request_id, None).unwrap(),
+        decision
+    );
+    let shown = fx.operator_call("orbit.resident.show", mandate_input);
+    assert_eq!(shown["latest_checkpoint"]["crew"], "sol");
+    assert_eq!(
+        resident::show_resident_mandate(&fx.runtime, &requester).unwrap()["mandate"]["crew"],
+        "sol"
+    );
+    let shown = fx.operator_call("orbit.workflow.run.show", run_input);
+    assert_eq!(shown["resolved_crew"], "sol");
+    assert_eq!(shown["crew_model"], "test");
+    let waited = fx.operator_call("orbit.pipeline.wait", wait_input);
+    assert_eq!(
+        waited["results"][0]["pipeline"]["execution"],
+        run_state.pipeline["execution"]
+    );
+}
+
 #[test]
 fn consensus_call_holds_runs_once_lapses_and_marks_in_doubt() {
     if !crate::dispatch_admission::isolated(
@@ -285,7 +493,7 @@ fn consensus_call_holds_runs_once_lapses_and_marks_in_doubt() {
                     "id": watched,
                     "comment": "timeout note",
                     "model": "codex",
-                    "consensus": {"reason": "test timeout", "undo": "none"}
+                    "consensus": {"reason": "Exercise timeout", "undo": "none"}
                 }),
             )
         })
@@ -381,7 +589,7 @@ fn consensus_call_holds_runs_once_lapses_and_marks_in_doubt() {
                     "id": watched,
                     "comment": "in doubt note",
                     "model": "codex",
-                    "consensus": {"reason": "test in_doubt", "undo": "none"}
+                    "consensus": {"reason": "Exercise in_doubt", "undo": "none"}
                 }),
             )
         })
@@ -453,7 +661,7 @@ fn consensus_call_holds_runs_once_lapses_and_marks_in_doubt() {
                     "id": watched,
                     "comment": "mandate end note",
                     "model": "codex",
-                    "consensus": {"reason": "test mandate end", "undo": "none"}
+                    "consensus": {"reason": "Exercise mandate end", "undo": "none"}
                 }),
             )
         })

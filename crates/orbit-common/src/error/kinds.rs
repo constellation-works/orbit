@@ -665,6 +665,8 @@ pub enum DecisionRefusalCode {
     PluginUnavailable,
     /// This runtime does not own coordination writes for the task.
     HostNotOwner,
+    /// A resident's consensus text names a crew, model or provider.
+    SeatIdentityInText,
 }
 
 impl DecisionRefusalCode {
@@ -690,6 +692,7 @@ impl DecisionRefusalCode {
             Self::DecisionChannelDisabled => "decision_channel_disabled",
             Self::PluginUnavailable => "plugin_unavailable",
             Self::HostNotOwner => "host_not_owner",
+            Self::SeatIdentityInText => "seat_identity_in_text",
         }
     }
 
@@ -713,6 +716,7 @@ impl DecisionRefusalCode {
                 | Self::DecisionChannelDisabled
                 | Self::PluginUnavailable
                 | Self::HostNotOwner
+                | Self::SeatIdentityInText
         )
     }
 }
