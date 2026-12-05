@@ -4652,6 +4652,9 @@ runpy.run_path(sys.argv[1], run_name='__main__')
             "controls.do / count",
             "controls . in / count",
             "$do / count",
+            "αdo / count",
+            "a\u0301do / count",
+            "a\u200cdo / count",
         ):
             with self.subTest(expression=expression):
                 result = self.remove_label_keeping({

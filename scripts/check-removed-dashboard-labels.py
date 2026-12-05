@@ -30,6 +30,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import unicodedata
 
 from removal_diff_base import comparison_base
 
@@ -188,6 +189,15 @@ def trailing_keyword(text, keywords):
     match = re.search(r"([A-Za-z_$][\w$]*)\s*$", text)
     if match is None or match.group(1) not in keywords:
         return None
+    # JavaScript identifiers can contain Unicode letters, combining marks,
+    # connector punctuation and joiners, even before an ASCII keyword suffix.
+    if match.start():
+        previous = text[match.start() - 1]
+        if (previous in "$_\u200c\u200d\u00b7\u0387\u19da"
+                or "\u1369" <= previous <= "\u1371"
+                or unicodedata.category(previous)[0] == "L"
+                or unicodedata.category(previous) in {"Nl", "Mn", "Mc", "Nd", "Pc"}):
+            return None
     if re.search(r"\.\s*$", text[:match.start()]):
         return None
     return match.group(1)
