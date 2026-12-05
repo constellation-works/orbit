@@ -1,4 +1,5 @@
 //! Extract the task fields indexed for lexical search.
+
 use orbit_types::task::Task;
 
 use super::SearchField;

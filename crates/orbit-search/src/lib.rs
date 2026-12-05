@@ -6,6 +6,7 @@
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 mod lexical;
+
 pub use lexical::{
     LexicalIndex, SOURCE_KIND_TASK, SearchIndexStats, TaskSidecarSearchText, bm25_or_page,
     bm25_page,
