@@ -1326,6 +1326,9 @@ prerequisite recovery keeps its separate read-only workflow and full-log require
 The generic `orbit-dependency-evidence:` v1 producer record is emitted only for an actual
 `dependency_failed` result. It binds repository, workflow execution revision/ref, producer source
 revision, run/attempt, waiter job and failed step, and exact dependency identities/conclusions.
+Filing, recovery look-ahead and adapter authentication decode this payload through the shared
+`CiDependencyEvidenceRecord` contract in `orbit-types`. Each reader applies its own field
+requirements. The authenticated result renders the original JSON object, including extra fields.
 The adapter independently binds the record to complete provider logs/steps, the current required
 integration/policy, PR/head/branch, and trusted source. The workflow and producer file must have
 identical blobs at accepted base, event base, PR head and execution revision. The execution merge

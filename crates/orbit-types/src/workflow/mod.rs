@@ -6,6 +6,7 @@ mod auto_task;
 pub mod automation;
 mod child_dispatch;
 
+mod ci_dependency_evidence;
 mod ci_evidence;
 
 mod commit_message;
@@ -58,6 +59,7 @@ pub use activity_job::{
 pub use auto_concurrency::*;
 pub use auto_task::*;
 pub use child_dispatch::*;
+pub use ci_dependency_evidence::*;
 pub use ci_evidence::*;
 pub use commit_message::*;
 pub use completion_hold::*;

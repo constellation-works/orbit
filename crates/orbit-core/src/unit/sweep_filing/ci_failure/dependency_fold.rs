@@ -12,7 +12,9 @@
 
 use orbit_engine::ci_log_signature::{LineKind, classify_log_lines, log_payload};
 use orbit_tools::github_cli::strip_ansi_sequences;
-use orbit_types::workflow::{CiErrorOperation, CiErrorStage, CiRetryableError};
+use orbit_types::workflow::{
+    CiDependencyEvidenceRecord, CiErrorOperation, CiErrorStage, CiRetryableError,
+};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -98,21 +100,21 @@ pub(super) fn dependency_only_failed_jobs(
             return None;
         }
         saw_record = true;
-        let record: Value = serde_json::from_str(record_text.trim()).ok()?;
-        let dependencies = record.get("dependencies").and_then(Value::as_array)?;
+        let record = CiDependencyEvidenceRecord::parse(record_text.trim()).ok()?;
+        let dependencies = record.dependencies?;
         if dependencies.is_empty() {
             return None;
         }
         for dependency in dependencies {
-            let job_name = dependency.get("job_name").and_then(Value::as_str)?.trim();
-            let conclusion = dependency.get("conclusion").and_then(Value::as_str)?;
+            let job_name = dependency.job_name.as_str()?.trim();
+            let conclusion = dependency.conclusion.as_str()?;
             if job_name.is_empty() {
                 return None;
             }
             if conclusion == "failure" {
                 let identity = DependencyIdentity {
                     job_name: job_name.to_string(),
-                    job_id: dependency.get("job_id").and_then(Value::as_u64),
+                    job_id: dependency.job_id,
                 };
                 if !failed.contains(&identity) {
                     failed.push(identity);
