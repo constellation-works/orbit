@@ -53,6 +53,12 @@ thread_local! {
         const { std::cell::RefCell::new(Vec::new()) };
 }
 
+/// Where a test learns that a writer reached this workspace's seat admission
+/// boundary and is about to wait for it, keyed by the seat state file.
+#[cfg(feature = "test-support")]
+static ADMISSION_ARRIVAL_SIGNAL: std::sync::Mutex<Option<(PathBuf, std::sync::mpsc::Sender<()>)>> =
+    std::sync::Mutex::new(None);
+
 /// Records a held seat state lock for this thread until dropped.
 struct HeldSeatLock;
 
@@ -930,6 +936,10 @@ impl ResidentSeats<'_> {
         &self,
         op: impl FnOnce() -> Result<T, OrbitError>,
     ) -> Result<T, OrbitError> {
+        #[cfg(feature = "test-support")]
+        if !self.admission_held() {
+            notify_admission_arrival(&self.state_path());
+        }
         self.lock_seat_state(op)
     }
 
@@ -1238,6 +1248,43 @@ pub fn with_seat_admission_for_test<T>(
     op: impl FnOnce() -> Result<T, OrbitError>,
 ) -> Result<T, OrbitError> {
     ResidentSeats(core.runtime()).hold_seat_admission(op)
+}
+
+#[cfg(feature = "test-support")]
+fn notify_admission_arrival(state_path: &Path) {
+    if let Ok(slot) = ADMISSION_ARRIVAL_SIGNAL.lock()
+        && let Some((path, signal)) = slot.as_ref()
+        && path == state_path
+    {
+        let _ = signal.send(());
+    }
+}
+
+/// Run `operation` with `signal` notified each time a writer that does not
+/// already hold this workspace's seat admission reaches it, before it waits.
+///
+/// The signal is cleared when `operation` returns, including on panic.
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub fn with_seat_admission_arrival_signal_for_test<T>(
+    core: &crate::Core,
+    signal: std::sync::mpsc::Sender<()>,
+    operation: impl FnOnce() -> T,
+) -> T {
+    fn set(value: Option<(PathBuf, std::sync::mpsc::Sender<()>)>) {
+        if let Ok(mut slot) = ADMISSION_ARRIVAL_SIGNAL.lock() {
+            *slot = value;
+        }
+    }
+    struct Clear;
+    impl Drop for Clear {
+        fn drop(&mut self) {
+            set(None);
+        }
+    }
+    set(Some((ResidentSeats(core.runtime()).state_path(), signal)));
+    let _clear = Clear;
+    operation()
 }
 
 #[cfg(feature = "test-support")]
