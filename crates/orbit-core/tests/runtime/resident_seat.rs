@@ -16,9 +16,10 @@ use orbit_core::app::config::{self, ConfigScope, ConfigWriteInit};
 use orbit_core::app::resident::{
     self, ResidentShiftKeeperDecision, create_resident_mandate_for_test,
     resident_seat_status_in_tz_for_test, run_resident_shift_keeper_tick_in_tz_for_test,
-    with_next_keeper_rights_grant_failure, with_next_seat_mandate_control_failure,
-    with_resident_activation_signal_for_test, with_seat_admission_arrival_signal_for_test,
-    with_seat_admission_for_test, with_seat_control_gap_hook_for_test,
+    with_next_keeper_opening_audit_interrupt, with_next_keeper_rights_grant_failure,
+    with_next_seat_mandate_control_failure, with_resident_activation_signal_for_test,
+    with_seat_admission_arrival_signal_for_test, with_seat_admission_for_test,
+    with_seat_control_gap_hook_for_test,
 };
 use orbit_core::app::task::{self, TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::OrbitRuntime;
@@ -1249,6 +1250,56 @@ fn observe_only_opening_survives_seat_publication_failure() {
     }
 }
 
+/// A keeper that exits during the success audit, after an empty grant
+/// completed, must not repeat the grant with later defaults, for both a fresh
+/// opening and a retried one.
+fn observe_only_opening_survives_audit_interruption() {
+    for retried in [false, true] {
+        let (_temp, runtime) = keeper_shift_fixture();
+        set_default_rights(&runtime, json!([]));
+        if retried {
+            assert!(matches!(
+                with_next_keeper_rights_grant_failure(|| shift_tick(&runtime)),
+                ResidentShiftKeeperDecision::Failed { .. }
+            ));
+        }
+        let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            with_next_keeper_opening_audit_interrupt(|| shift_tick(&runtime))
+        }));
+        assert!(interrupted.is_err(), "the audit must be interrupted");
+        let ids = resident_ids(&runtime);
+        assert_eq!(ids.len(), 1);
+        let task_id = &ids[0];
+        assert_no_default_rights(&runtime, task_id);
+        assert!(successful_open_audits(&runtime, task_id).is_empty());
+
+        set_default_rights(&runtime, json!(["dispatch", "recover"]));
+        let ResidentShiftKeeperDecision::Opened {
+            task_id: id,
+            rights,
+            ..
+        } = shift_tick(&runtime)
+        else {
+            panic!("the same opening must finish after the interruption");
+        };
+        assert_eq!(&id, task_id);
+        assert!(rights.is_empty(), "{rights:?}");
+        assert_eq!(resident_ids(&runtime), ids);
+        assert_no_default_rights(&runtime, task_id);
+        let shown = call(&runtime, "orbit.resident.show", json!({"task_id": task_id})).unwrap();
+        assert_eq!(shown["authority"]["revision"], 0, "{shown}");
+        let audits = successful_open_audits(&runtime, task_id);
+        assert_eq!(audits.len(), 1, "{audits:?}");
+        assert_eq!(audits[0]["rights"], json!([]));
+        assert_eq!(audits[0]["authority_revision"], 0);
+        assert!(matches!(
+            shift_tick(&runtime),
+            ResidentShiftKeeperDecision::Skipped { .. }
+        ));
+        assert_eq!(successful_open_audits(&runtime, task_id).len(), 1);
+    }
+}
+
 /// An opening whose default-rights step succeeded without widening stays
 /// observe-only through audit recovery, even after the operator configures
 /// defaults. An opening whose step never completed still takes the current
@@ -2266,6 +2317,7 @@ crate::scenario_table!(
     interrupted_opening_waits_when_the_witness_is_gone,
     opening_audit_failure_is_retried_without_another_grant,
     observe_only_opening_survives_seat_publication_failure,
+    observe_only_opening_survives_audit_interruption,
     observe_only_opening_survives_audit_retry_after_defaults_change,
     pre_upgrade_finished_opening_stays_filled,
     interrupted_opening_survives_a_deadline_narrowing,

@@ -38,7 +38,7 @@ use decision::SeatControlWriter;
 pub use keeper::ResidentKeeperDecision;
 
 #[cfg(feature = "test-support")]
-pub use keeper::with_next_keeper_rights_grant_failure;
+pub use keeper::{with_next_keeper_opening_audit_interrupt, with_next_keeper_rights_grant_failure};
 
 /// Configuration key naming standing resident seats.
 pub(crate) const RESIDENT_SEATS_KEY: &str = "resident.seats";
