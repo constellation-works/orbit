@@ -153,6 +153,15 @@ template:
     > summary line); its absence means "did not run" regardless of the exit
     > status.
     >
+    > When the product is the `orbit` CLI, isolate every run on scratch data
+    > with `--root <scratch>/.orbit` (or `ORBIT_ROOT=<scratch>/.orbit`), and
+    > unset `ORBIT_REGISTRY_ROOT`, `ORBIT_MANAGED_RUN_CONTEXT` and
+    > `ORBIT_WORKSPACE`, along with `ORBIT_RUN_ID`, `ORBIT_TASK_ID`,
+    > `ORBIT_ACTIVE_TASK_ID` and `ORBIT_SESSION_ID`. Setting `HOME` alone is
+    > not isolation: a managed child's inherited registry and managed-run
+    > variables route the binary to the live registry. Keep `HOME` on the
+    > scratch directory as well.
+    >
     > Prepare capabilities before marking a browser or website scenario unrun.
     > When the host's browser kit is verified, your environment carries
     > `ORBIT_BROWSER_KIT_ENV`: source it in the worker shell and use its
