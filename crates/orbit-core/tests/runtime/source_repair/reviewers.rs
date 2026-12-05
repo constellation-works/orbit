@@ -93,6 +93,7 @@ crate::scenario_table!(
     before_pr_reviewer_source,
     before_pr_reviewer_publication_preserves_the_pr
 );
+
 crate::scenario_table!(
     before_landing_reviewer_source,
     before_landing_reviewer_publication_preserves_the_pr

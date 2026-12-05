@@ -13,7 +13,9 @@ use std::path::Path;
 use super::Fixture;
 
 const RUN: &str = "local";
+
 const JOB: &str = "fixture_local_delivery";
+
 const JOB_YAML: &str = "schemaVersion: 2\nkind: Job\nmetadata:\n  name: fixture_local_delivery\nspec:\n  state: enabled\n  task_delivery: {}\n  steps:\n    - id: locks\n      target: activity:release_locks\n    - id: commit\n      target: activity:git_commit\n    - id: merge\n      target: activity:git_merge\n";
 
 impl Fixture {

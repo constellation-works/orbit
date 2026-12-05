@@ -42,19 +42,25 @@ use tempfile::TempDir;
 use super::dispatch_admission::isolated;
 
 const ORIGINAL_FAILURE: &str = "required validation is red on the candidate (exit 3; failing: actual_failure). Candidate log: `validation/run-observed/0.json`; base log: `validation/run-observed/0.baseline.json`. Base verdict: passed";
+
 /// The recovery draw's resolved model, which authors the host's repair
 /// commit [ORB-16768].
 const RECOVERY_MODEL: &str = "gpt-6.1-sol";
+
 const RETRY_FAILURE: &str = "required validation is still red";
+
 const TASK: &str = "ORB-1";
 
 /// A frame-only final response: the completion protocol is satisfied and
 /// nothing about the decision can be read from it.
 const FRAME_ONLY: &str = r#"{"schemaVersion":1,"status":"success","result":null,"error":null}"#;
+
 const SAYS_RECOVERED: &str =
     r#"{"schemaVersion":1,"status":"success","result":{"recovered":true},"error":null}"#;
+
 const SAYS_UNRECOVERED: &str =
     r#"{"schemaVersion":1,"status":"success","result":{"recovered":false},"error":null}"#;
+
 const DECLARES_FAILED: &str = r#"{"schemaVersion":1,"status":"failed","result":{"recovered":true},"error":{"code":"blocked","message":"recovery declared failure"}}"#;
 
 /// Shell that writes a decision bound to this invocation. `$1` is the verdict.

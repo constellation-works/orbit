@@ -25,7 +25,9 @@ use serde_json::{Value, json};
 use super::Workspace;
 
 const HOST: &str = "dk-server-2";
+
 const COMMAND: &str = "orbit-latency --samples 20 /api/workflows/auto/readiness";
+
 const RUN: &str = "jrun-post-deploy-fixture";
 
 fn backlog_task(workspace: &Workspace) -> Task {
@@ -876,18 +878,23 @@ fn completion_requires_operator_measurement(boundary: CompletionBoundary) {
 fn agent_done_requires_operator_measurement() {
     completion_requires_operator_measurement(CompletionBoundary::AgentTool);
 }
+
 fn approval_requires_operator_measurement() {
     completion_requires_operator_measurement(CompletionBoundary::Approval);
 }
+
 fn desktop_completion_requires_operator_measurement() {
     completion_requires_operator_measurement(CompletionBoundary::Desktop);
 }
+
 fn activity_completion_requires_operator_measurement() {
     completion_requires_operator_measurement(CompletionBoundary::Activity);
 }
+
 fn automation_completion_requires_operator_measurement() {
     completion_requires_operator_measurement(CompletionBoundary::Automation);
 }
+
 fn final_recovery_completion_requires_operator_measurement() {
     completion_requires_operator_measurement(CompletionBoundary::FinalRecovery);
 }

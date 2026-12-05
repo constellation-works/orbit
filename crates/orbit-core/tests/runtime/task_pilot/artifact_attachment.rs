@@ -19,10 +19,15 @@ use std::path::Path;
 use super::Workspace;
 
 const INCIDENT: &str = "Acceptance criterion 4 requires screenshots attached as task artifacts, but the supplied tool allowlist has no orbit.task.artifact.put and required_tools is empty";
+
 const OPERATOR: &str = "The operator should review the proposed approach.";
+
 const UNGRANTED: &str = "acceptance criterion requires `orbit.pipeline.invoke`, which the `agent_implement` allowlist does not grant and this task's `required_tools` does not declare";
+
 const MIXED: &str = "Acceptance criterion 1 requires screenshots attached as task artifacts, and acceptance criterion 2 requires `orbit.pipeline.invoke`, but the supplied tool allowlist does not grant that call and required_tools is empty";
+
 const CAPTURE: &str = "Criterion 3 needs a screenshot artifact of the dashboard, but the implement lane has no headless browser, so capturing it is infeasible";
+
 const RENDER: &str = "Criterion 2 needs a task artifact screenshot of the drain card, but the dashboard view cannot render in this lane, so the artifact is infeasible";
 
 const MANUAL_QA_TOOL_WARNING: &str = concat!(

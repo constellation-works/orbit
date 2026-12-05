@@ -32,12 +32,14 @@ crate::scenario_table!(
     released_claim_pull_requests_require_a_merge_naming_the_task_into_the_captured_branch,
     a_live_leaf_carrying_a_released_claim_task_prevents_settlement
 );
+
 crate::scenario_table!(
     eligible_and_blocked,
     external_merge_settlement_refuses_every_ineligible_status,
     a_blocked_task_settles_from_its_merged_delivery_pr_while_another_task_claims_its_files,
     the_operator_settles_one_task_from_a_merge_older_than_the_listing
 );
+
 crate::scenario_table!(
     handoff_claims,
     a_revoked_handoff_and_its_claim_settle_from_its_candidate_pr_merged_outside_orbit,
@@ -47,12 +49,14 @@ crate::scenario_table!(
     the_owner_store_settles_a_revoked_handoff_and_its_task_in_one_write_or_neither,
     a_template_body_without_a_task_placeholder_still_settles_an_external_merge
 );
+
 crate::scenario_table!(
     clock_ticks,
     clock_tick_settles_blocked_and_review_tasks_without_a_drain,
     clock_tick_leaves_guarded_tasks_and_follower_hosts_unsettled,
     clock_tick_forge_failure_does_not_fail_the_tick
 );
+
 crate::scenario_table!(
     stopped_handoff,
     stopped_handoff_settles_a_deleted_branch_after_two_operator_updates
@@ -784,6 +788,7 @@ fn the_owner_store_settles_a_revoked_handoff_and_its_task_in_one_write_or_neithe
         "owner store claim settlement resolves typed evidence"
     );
 }
+
 /// Template body without a placeholder settles via the identity comment;
 /// another author/branch, no token, or a longer id does not.
 fn a_template_body_without_a_task_placeholder_still_settles_an_external_merge() {
