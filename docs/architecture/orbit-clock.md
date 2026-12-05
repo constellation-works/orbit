@@ -18,7 +18,7 @@ Host sweep clock: `clock.toml`, tick budget `TICK_DEADLINE`, launchd/systemd tem
 ## Dependencies
 
 - Depends on (internal, production): `orbit-common`.
-- Depended on by: `orbit-automation`, `orbit-core`.
+- Depended on by: `orbit-core`.
 
 Enforced by `scripts/check-dependency-direction.sh`; table in `ARCHITECTURE.md`.
 

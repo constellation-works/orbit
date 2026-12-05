@@ -11,7 +11,6 @@ use super::super::due::{
     DueDecision, due_decision_with_grace, natural_slot_grace_for_cadence, parse_cron,
 };
 use super::super::loader::{LoadedRoutine, RoutineCollection};
-use super::TICK_DEADLINE;
 use super::contract::{RoutineDispatch, RoutineSweepReport, SweepOptions};
 use super::fire::{FireRequest, fire, sync_unresolved_fires};
 use super::missed_slots::{SkipWindow, missed_skip_report, record_missed_slots};
@@ -25,17 +24,16 @@ pub(super) const BREAKER_BYPASS_FIRE_REASON: &str = "breaker_bypass";
 /// (unless dry-run), then per-routine due evaluation and fire/skip. Split out
 /// from Core assembly — which owns the lock, store, and workspace discovery
 /// — so the orchestration can be driven against a temp store, a hand-built
-/// [`RoutineCollection`], a fake [`RoutineDispatch`], and an explicit `now`.
+/// [`RoutineCollection`], a fake [`RoutineDispatch`], an explicit `now`, and a
+/// resolved `deadline`.
 pub fn run_sweep_core(
     store: &orbit_store::Store,
     collection: &RoutineCollection,
     dispatch: &dyn RoutineDispatch,
     options: SweepOptions,
     now_utc: DateTime<Utc>,
+    deadline: Instant,
 ) -> Result<Vec<RoutineSweepReport>, OrbitError> {
-    let deadline = options
-        .deadline
-        .unwrap_or_else(|| Instant::now() + TICK_DEADLINE);
     let routines_by_name: BTreeMap<String, &LoadedRoutine> = collection
         .routines
         .iter()
