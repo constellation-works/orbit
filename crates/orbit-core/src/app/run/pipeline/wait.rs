@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, PoisonError};
 
 use orbit_common::Env;
+use orbit_types::workflow::{JobRunStep, StepFailureCode};
 use serde::Deserialize;
 
 use super::*;
@@ -78,6 +79,18 @@ pub struct PipelineWaitResult {
     pub results: Vec<PipelineWaitEntry>,
 }
 
+impl From<PipelineWaitReadout> for PipelineWaitResult {
+    fn from(readout: PipelineWaitReadout) -> Self {
+        Self {
+            results: readout
+                .results
+                .into_iter()
+                .map(|readout| readout.entry)
+                .collect(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PipelineWaitEntry {
     pub run_id: String,
@@ -92,6 +105,24 @@ pub struct PipelineWaitEntry {
     pub pipeline: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+}
+
+/// A wait answer with the typed state its public [`PipelineWaitResult`]
+/// reduces to display text. Internal to the runtime: the public wait JSON
+/// keeps its shape.
+#[derive(Debug, Clone)]
+pub(crate) struct PipelineWaitReadout {
+    pub(crate) results: Vec<PipelineWaitReadoutEntry>,
+}
+
+/// One run of a [`PipelineWaitReadout`].
+#[derive(Debug, Clone)]
+pub(crate) struct PipelineWaitReadoutEntry {
+    pub(crate) entry: PipelineWaitEntry,
+    /// The typed failure code of the step whose diagnostic is
+    /// [`PipelineWaitEntry::error`], with legacy canary-miss records
+    /// normalized at that stored-step boundary.
+    pub(crate) failure_code: Option<StepFailureCode>,
 }
 
 /// The status of one run in a pipeline wait answer.
@@ -229,24 +260,35 @@ pub fn wait_pipeline_runs(
     poll_interval_seconds: u64,
     actor: Option<&str>,
 ) -> Result<PipelineWaitResult, OrbitError> {
-    wait_pipeline_runs_with_clock(
+    wait_pipeline_runs_readout(
         rt,
         run_ids,
         timeout_seconds,
         poll_interval_seconds,
         actor,
-        &system_pipeline_wait_clock(rt.execution_env_policy().process_env()),
+        None,
     )
+    .map(PipelineWaitResult::from)
 }
 
-pub(crate) fn wait_pipeline_runs_with_clock(
+/// [`wait_pipeline_runs`], keeping each run's typed failure code. `clock`
+/// replaces the system clock; `None` uses it.
+pub(crate) fn wait_pipeline_runs_readout(
     rt: &OrbitRuntime,
     run_ids: &[String],
     timeout_seconds: u64,
     poll_interval_seconds: u64,
     actor: Option<&str>,
-    clock: &dyn PipelineWaitClock,
-) -> Result<PipelineWaitResult, OrbitError> {
+    clock: Option<&dyn PipelineWaitClock>,
+) -> Result<PipelineWaitReadout, OrbitError> {
+    let system_clock;
+    let clock = match clock {
+        Some(clock) => clock,
+        None => {
+            system_clock = system_pipeline_wait_clock(rt.execution_env_policy().process_env());
+            &system_clock
+        }
+    };
     let started_payload = json!({
         "actor": actor,
         "run_ids": run_ids,
@@ -271,7 +313,7 @@ pub(crate) fn wait_pipeline_runs_with_clock(
         // awaited states without repeating per-run owner probes.
         crate::app::run::reconcile_stale_job_runs(rt, None)?;
         if pipeline_wait_runs_settled(rt, run_ids)? {
-            let result = PipelineWaitResult {
+            let result = PipelineWaitReadout {
                 results: collect_pipeline_wait_entries(rt, run_ids, false)?,
             };
             record_pipeline_wait_finished(rt, actor, &result)?;
@@ -280,7 +322,7 @@ pub(crate) fn wait_pipeline_runs_with_clock(
 
         let elapsed = clock.elapsed();
         if elapsed >= timeout {
-            let result = PipelineWaitResult {
+            let result = PipelineWaitReadout {
                 results: collect_pipeline_wait_entries(rt, run_ids, true)?,
             };
             record_pipeline_wait_finished(rt, actor, &result)?;
@@ -327,20 +369,23 @@ fn collect_pipeline_wait_entries(
     rt: &OrbitRuntime,
     run_ids: &[String],
     timeout_incomplete: bool,
-) -> Result<Vec<PipelineWaitEntry>, OrbitError> {
+) -> Result<Vec<PipelineWaitReadoutEntry>, OrbitError> {
     run_ids
         .iter()
         .map(|run_id| {
             let run = match crate::app::run::get_job_run_backend(rt, run_id) {
                 Ok(Some(run)) => run,
                 Ok(None) => {
-                    return Ok(PipelineWaitEntry {
-                        run_id: run_id.clone(),
-                        status: PipelineWaitStatus::Failed,
-                        finished_at: None,
-                        duration_ms: None,
-                        pipeline: None,
-                        error: Some("unknown run".to_string()),
+                    return Ok(PipelineWaitReadoutEntry {
+                        entry: PipelineWaitEntry {
+                            run_id: run_id.clone(),
+                            status: PipelineWaitStatus::Failed,
+                            finished_at: None,
+                            duration_ms: None,
+                            pipeline: None,
+                            error: Some("unknown run".to_string()),
+                        },
+                        failure_code: None,
                     });
                 }
                 Err(error) => return Err(error),
@@ -360,36 +405,38 @@ fn collect_pipeline_wait_entries(
             } else {
                 crate::app::run::read_run_state(rt, run_id)?.map(|state| state.pipeline)
             };
-            let error = if matches!(
+            let failed_step = matches!(
                 run.state,
                 JobRunState::Failed
                     | JobRunState::Timeout
                     | JobRunState::Cancelled
                     | JobRunState::Interrupted
-            ) {
-                let (code, message) = run
-                    .steps
+            )
+            .then(|| {
+                run.steps
                     .iter()
                     .rev()
                     .find(|step| step.error_code.is_some() || step.error_message.is_some())
-                    .map(|step| (step.error_code.clone(), step.error_message.clone()))
-                    .unwrap_or((None, None));
-                match (code, message) {
+            })
+            .flatten();
+            let error = failed_step.and_then(|step| {
+                match (step.error_code.clone(), step.error_message.clone()) {
                     (Some(code), Some(message)) => Some(format!("{code}: {message}")),
                     (Some(code), None) => Some(code),
                     (None, Some(message)) => Some(message),
                     (None, None) => None,
                 }
-            } else {
-                None
-            };
-            Ok(PipelineWaitEntry {
-                run_id: run_id.clone(),
-                status,
-                finished_at: run.finished_at.map(|value| value.to_rfc3339()),
-                duration_ms: run.duration_ms,
-                pipeline,
-                error,
+            });
+            Ok(PipelineWaitReadoutEntry {
+                entry: PipelineWaitEntry {
+                    run_id: run_id.clone(),
+                    status,
+                    finished_at: run.finished_at.map(|value| value.to_rfc3339()),
+                    duration_ms: run.duration_ms,
+                    pipeline,
+                    error,
+                },
+                failure_code: failed_step.and_then(JobRunStep::failure_code_with_legacy_markers),
             })
         })
         .collect()
@@ -398,14 +445,14 @@ fn collect_pipeline_wait_entries(
 fn record_pipeline_wait_finished(
     rt: &OrbitRuntime,
     actor: Option<&str>,
-    result: &PipelineWaitResult,
+    result: &PipelineWaitReadout,
 ) -> Result<(), OrbitError> {
     let mut succeeded = 0usize;
     let mut failed = 0usize;
     let mut cancelled = 0usize;
     let mut timeout = 0usize;
-    for entry in &result.results {
-        match entry.status {
+    for readout in &result.results {
+        match readout.entry.status {
             PipelineWaitStatus::Success | PipelineWaitStatus::Succeeded => succeeded += 1,
             PipelineWaitStatus::Failed => failed += 1,
             PipelineWaitStatus::Cancelled => cancelled += 1,

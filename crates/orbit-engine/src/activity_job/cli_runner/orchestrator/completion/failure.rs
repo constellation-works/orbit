@@ -516,6 +516,7 @@ pub(super) fn completion_failure(input: CompletionFailureInput<'_>) -> Completio
                     code,
                     StepFailureCode::MuseModelAccessRefused
                         | StepFailureCode::ClaimedPrimaryCheckoutMoved
+                        | StepFailureCode::ImageNotSeen
                 )
             })
         },

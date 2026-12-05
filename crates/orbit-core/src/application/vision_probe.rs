@@ -23,8 +23,8 @@ use orbit_common::OrbitError;
 use orbit_store::V2AuditEventRow;
 use orbit_types::identity::Crew;
 use orbit_types::workflow::{
-    ImageInputMode, Provider, V2AuditEvent, V2AuditEventKind, VISUAL_HOLD_CONSECUTIVE_MISSES,
-    is_image_not_seen,
+    ImageInputMode, Provider, StepFailureCode, V2AuditEvent, V2AuditEventKind,
+    VISUAL_HOLD_CONSECUTIVE_MISSES,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -212,10 +212,17 @@ impl OrbitRuntime {
 
         if !launched.is_empty() {
             let run_ids: Vec<String> = launched.keys().cloned().collect();
-            let waited =
-                crate::app::run::wait_pipeline_runs(self, &run_ids, timeout_seconds, 2, None)?;
+            let waited = crate::app::run::wait_pipeline_runs_readout(
+                self,
+                &run_ids,
+                timeout_seconds,
+                2,
+                None,
+                None,
+            )?;
             let checks = self.canary_checks_for_runs(&run_ids)?;
-            for entry in waited.results {
+            for readout in waited.results {
+                let entry = &readout.entry;
                 let Some(&index) = launched.get(&entry.run_id) else {
                     continue;
                 };
@@ -225,7 +232,12 @@ impl OrbitRuntime {
                 let seen = checks
                     .get(&(entry.run_id.clone(), row.crew.clone()))
                     .map(|check| check.seen);
-                (row.result, row.detail) = classify(&entry.status, entry.error.as_deref(), seen);
+                (row.result, row.detail) = classify(
+                    &entry.status,
+                    entry.error.as_deref(),
+                    readout.failure_code.as_ref(),
+                    seen,
+                );
             }
         }
         for row in &mut rows {
@@ -366,15 +378,18 @@ fn parse_canary_check(row: &V2AuditEventRow) -> Option<(String, CanaryCheck)> {
 /// `seen` is the check for this run. A finished run whose check missed is
 /// `image_not_seen` even when the probe run itself succeeded, so the report
 /// records the miss without the run failing the batch. `None` means this run
-/// has no check; a settled run is then `failed`, while a failure still matches
-/// the canary marker in its error.
+/// has no check; a settled run is then `failed`, unless its failure carries
+/// the typed [`StepFailureCode::ImageNotSeen`] the runner's canary check
+/// assigns (a legacy record's marker is normalized to it where the step is
+/// read). `error` is display text only and is never matched.
 pub(super) fn classify(
     status: &PipelineWaitStatus,
     error: Option<&str>,
+    failure_code: Option<&StepFailureCode>,
     seen: Option<bool>,
 ) -> (VisionProbeResult, Option<String>) {
     let detail = error.map(bounded);
-    if seen == Some(false) || is_image_not_seen(None, error) {
+    if seen == Some(false) || failure_code == Some(&StepFailureCode::ImageNotSeen) {
         let detail = detail.or_else(|| {
             (seen == Some(false)).then(|| "finished without returning the canary code".to_string())
         });
