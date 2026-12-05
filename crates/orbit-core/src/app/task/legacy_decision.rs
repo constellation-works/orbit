@@ -36,8 +36,14 @@
 //! The final-recovery comment, operator override and resolution, and drain
 //! hold readers, with the store's typed-decisions boundary file they relied
 //! on, were retired 30 days after their typed fields shipped (2026-10-12).
-//! The readers above were typed on 2026-11-07; by the same rule they become
-//! retirable from 2026-12-07, each once its own condition below holds.
+//! The readers above except the assessment-edit note reader were typed on
+//! 2026-11-07; by the same rule they become retirable from 2026-12-07, each
+//! once its own condition below holds.
+//! The assessment-edit note reader (`pilot_requirements_edited` and
+//! `pilot_context_files_edited`, `pilot_assessment_edit_note_operation_id`)
+//! was typed on 2026-12-05 (commit 5f27e222f893e4d71aee310abbc2e2be825b4035,
+//! ORB-31999); by the same 30-day rule it becomes retirable from 2027-01-04
+//! once its condition below holds.
 //! Retire the targetless assessment adapter and dual-written marker once
 //! every live task's latest targetless pilot assessment has a typed audit
 //! receipt and no supported older binary can still write marker-only records.
