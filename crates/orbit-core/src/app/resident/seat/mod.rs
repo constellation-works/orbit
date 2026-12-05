@@ -16,7 +16,7 @@ use orbit_registry::workspace_registry::{
     find_checkout_by_id, find_workspace, find_workspace_by_id, load_registry_from_read_only,
     registry_path_for,
 };
-use orbit_types::task::TaskStatus;
+use orbit_types::task::{TaskArtifact, TaskStatus};
 use orbit_types::workflow::{RESIDENT_MANDATE_ARTIFACT, RESIDENT_TAG, ResidentMandate};
 use orbit_types::workspace::WorkspaceCheckoutRole;
 use serde::{Deserialize, Serialize};
@@ -170,7 +170,7 @@ pub(super) struct SeatMandateEntry {
     pub(super) mandate: ResidentMandate,
     pub(super) human_stop: Option<(ResidentControlEntry, DateTime<Utc>)>,
     pub(super) handoff_pending: bool,
-    /// The shift keeper wrote this mandate's artifact.
+    /// The shift keeper opened this mandate, even after a later edit rewrote it.
     pub(super) keeper_opened: bool,
 }
 
@@ -884,8 +884,7 @@ impl ResidentSeats<'_> {
             if mandate.seat.as_deref().map(str::trim) != Some(seat.trim()) {
                 continue;
             }
-            let keeper_opened =
-                artifact.created_by.as_deref() == Some(keeper::RESIDENT_SHIFT_KEEPER);
+            let keeper_opened = self.keeper_opened(&metadata.id, &artifact);
             let history = task::get_task_history(self.0, &metadata.id)?;
             let view = super::read::resident_view(self.0, metadata, &history)?;
             let state = view.state().0;
@@ -987,6 +986,20 @@ impl ResidentSeats<'_> {
                 redact_home_dir(&path.display().to_string())
             ))
         })
+    }
+
+    /// Whether the shift keeper opened this mandate. The mandate row carries
+    /// the keeper until a deadline narrowing rewrites it under that writer,
+    /// so the opening row the keeper wrote alongside it is read too.
+    fn keeper_opened(&self, task_id: &str, mandate: &TaskArtifact) -> bool {
+        let by_keeper = |artifact: &TaskArtifact| {
+            artifact.created_by.as_deref() == Some(keeper::RESIDENT_SHIFT_KEEPER)
+        };
+        by_keeper(mandate)
+            || matches!(
+                task::get_task_artifact(self.0, task_id, keeper::RESIDENT_KEEPER_OPENING_ARTIFACT),
+                Ok(Some(opening)) if by_keeper(&opening)
+            )
     }
 
     /// Commit a decision, then replay the live mandate and publish the seat

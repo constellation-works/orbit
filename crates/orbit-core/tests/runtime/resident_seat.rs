@@ -7,7 +7,8 @@
 //!   attention for an unfilled seat.
 //! - an opening interrupted after the mandate is attached is finished on the
 //!   next tick, or stays stalled when the authorization witness is gone,
-//!   without a second mandate.
+//!   without a second mandate, including after a deadline narrowing rewrote
+//!   the mandate.
 
 use chrono::{DateTime, Duration, FixedOffset, Local, TimeZone, Timelike, Utc};
 use orbit_core::adapter::command::ToolEntryPoint;
@@ -41,6 +42,9 @@ default_crew = \"sol\"
 provider = \"codex\"
 model = \"gpt-5.4\"
 ";
+
+/// The deadline an operator shortens a keeper shift to.
+const SHORTENED_DEADLINE: &str = "2026-12-06T06:00:00Z";
 
 fn runtime_at(root: &Path, workspace_name: &str) -> OrbitRuntime {
     crate::scenarios::require_isolated_mutable_fixture("resident_seat::runtime_at");
@@ -1162,6 +1166,114 @@ fn opening_audit_failure_is_retried_without_another_grant() {
     }
 }
 
+fn narrow_deadline(runtime: &OrbitRuntime, task_id: &str) {
+    let narrowed = call(
+        runtime,
+        "orbit.resident.grant",
+        json!({"task_id": task_id, "deadline": SHORTENED_DEADLINE}),
+    )
+    .unwrap();
+    assert_eq!(narrowed["outcome"], "narrowed", "{narrowed}");
+}
+
+fn mandate_deadline(runtime: &OrbitRuntime, task_id: &str) -> DateTime<Utc> {
+    let artifact = task::get_task_artifact(runtime, task_id, RESIDENT_MANDATE_ARTIFACT)
+        .unwrap()
+        .expect("mandate artifact");
+    let mandate: Value = serde_json::from_slice(&artifact.content).unwrap();
+    mandate["deadline"].as_str().unwrap().parse().unwrap()
+}
+
+/// An operator shortens the deadline of an interrupted keeper opening. The
+/// rewritten mandate is still that opening: the next tick finishes it on the
+/// same task with the shortened deadline, or stays stalled when the default
+/// rights are no longer authorized, and publishes no second mandate.
+fn interrupted_opening_survives_a_deadline_narrowing() {
+    let shortened: DateTime<Utc> = SHORTENED_DEADLINE.parse().unwrap();
+
+    let (_temp, runtime) = keeper_shift_fixture();
+    assert!(matches!(
+        with_next_keeper_rights_grant_failure(|| shift_tick(&runtime)),
+        ResidentShiftKeeperDecision::Failed { .. }
+    ));
+    let ids = resident_ids(&runtime);
+    assert_eq!(ids.len(), 1, "{ids:?}");
+    let task_id = ids[0].clone();
+    narrow_deadline(&runtime, &task_id);
+    assert_eq!(mandate_deadline(&runtime, &task_id), shortened);
+    assert_eq!(seat_list_row(&runtime)["status"], "fill_failed");
+    assert_eq!(unfilled_stalls(&runtime).len(), 1);
+
+    let opened = shift_tick(&runtime);
+    let ResidentShiftKeeperDecision::Opened {
+        task_id: opened_id,
+        rights,
+        ..
+    } = opened
+    else {
+        panic!("expected the narrowed opening to finish, got {opened:?}");
+    };
+    assert_eq!(opened_id, task_id);
+    assert_eq!(
+        rights,
+        vec![ResidentRight::Dispatch, ResidentRight::Recover]
+    );
+    assert_eq!(resident_ids(&runtime), vec![task_id.clone()]);
+    assert_eq!(mandate_deadline(&runtime, &task_id), shortened);
+    assert_granted_default_rights(&runtime, &task_id);
+    assert_eq!(successful_open_audits(&runtime, &task_id).len(), 1);
+    assert!(unfilled_stalls(&runtime).is_empty());
+    assert_eq!(seat_list_row(&runtime)["status"], "filled");
+
+    let (_temp, runtime) = keeper_shift_fixture();
+    assert!(matches!(
+        with_next_keeper_rights_grant_failure(|| shift_tick(&runtime)),
+        ResidentShiftKeeperDecision::Failed { .. }
+    ));
+    let task_id = resident_ids(&runtime).remove(0);
+    narrow_deadline(&runtime, &task_id);
+    std::fs::remove_file(runtime.shared_root().join("resident-default-rights.json")).unwrap();
+    let refused = shift_tick(&runtime);
+    let ResidentShiftKeeperDecision::Failed { error, .. } = refused else {
+        panic!("expected the unauthorized retry to fail, got {refused:?}");
+    };
+    assert!(error.contains("resident.default_rights"), "{error}");
+    assert_eq!(resident_ids(&runtime), vec![task_id.clone()]);
+    assert_eq!(mandate_deadline(&runtime, &task_id), shortened);
+    assert_no_default_rights(&runtime, &task_id);
+    assert_eq!(seat_list_row(&runtime)["status"], "fill_failed");
+    let stalls = unfilled_stalls(&runtime);
+    assert_eq!(stalls.len(), 1, "{stalls:?}");
+    assert!(
+        stalls[0]["detail"]["stall"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("resident.default_rights"),
+        "{stalls:?}"
+    );
+}
+
+/// A mandate an operator opened for the seat is not a keeper opening, before
+/// or after its deadline is shortened: the keeper leaves it alone and grants
+/// it nothing.
+fn narrowed_hand_opened_mandate_is_not_a_keeper_opening() {
+    let (_temp, runtime) = keeper_shift_fixture();
+    let task_id = attach_mandate(&runtime, Some("alpha"), &["alpha"], "2026-12-06T07:30:00Z")
+        .expect("hand-opened seat mandate");
+    narrow_deadline(&runtime, &task_id);
+    assert_eq!(
+        shift_tick(&runtime),
+        ResidentShiftKeeperDecision::Skipped {
+            seat: "alpha".into(),
+            reason: "seat_filled",
+        }
+    );
+    assert_eq!(resident_ids(&runtime), vec![task_id.clone()]);
+    assert_no_default_rights(&runtime, &task_id);
+    assert!(successful_open_audits(&runtime, &task_id).is_empty());
+    assert!(unfilled_stalls(&runtime).is_empty());
+}
+
 fn seat_control(runtime: &OrbitRuntime, action: &str) -> Result<Value, String> {
     call(
         runtime,
@@ -1752,6 +1864,8 @@ crate::scenario_table!(
     status_is_stable_around_local_midnight,
     interrupted_opening_waits_when_the_witness_is_gone,
     opening_audit_failure_is_retried_without_another_grant,
+    interrupted_opening_survives_a_deadline_narrowing,
+    narrowed_hand_opened_mandate_is_not_a_keeper_opening,
     seat_pause_and_resume_keep_the_live_mandate_consistent,
     failed_seat_publication_keeps_seat_and_mandate_together,
     seat_control_records_the_session_that_acted,
