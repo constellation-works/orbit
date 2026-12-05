@@ -10,7 +10,7 @@ doc_role: decisions
 type: design
 summary: "Decision log for the process inventory; it holds no entry while the feature is a proposal with open decisions"
 tags: [process-inventory]
-paths: ["crates/orbit-common/src/process/identity.rs"]
+paths: ["crates/orbit-common/src/fs/generation/registry.rs", "crates/orbit-common/src/process/identity.rs"]
 related_features: [process-inventory]
 related_artifacts: [ORB-32340]
 ---
@@ -24,7 +24,7 @@ raises are still the operator's: they are listed as open in
 [1_overview.md §4](./1_overview.md#4-open-decisions-for-the-operator). One of them is
 expected to earn an entry here once it is settled and built: that an inventory row is a
 claim that readers verify and that nothing grants, routes or signals from
-([2_design.md §6](./2_design.md#6-rules)).
+([2_design.md §8](./2_design.md#8-rules)).
 
 ## Task References
 

@@ -6,14 +6,14 @@ updated_date: 2026-12-05
 last_validated: 2026-12-05
 status: Draft
 stage: designing
-next: "The operator reviews the proposal and its six open decisions; no build task is filed"
+next: "The operator settles the six open decisions; no build task is filed"
 feature: process-inventory
 doc_role: overview
 type: design
-summary: "Proposal for a host-level SQLite inventory of live Orbit processes and the endpoints they listen on, where every row is a claim that readers verify against the OS before believing it"
+summary: "Proposal for one answer to which Orbit processes run on a machine and what they listen on: the process list is read from the existing generation participant registry, and a new host-store table records listeners as claims that readers check before believing"
 tags: [process-inventory, host-registry, process-supervision, operator-attention]
-paths: ["crates/orbit-common/src/process/identity.rs", "crates/orbit-store/src/driver/sqlite/host/schema/**", "crates/orbit-web/src/serve.rs", "crates/orbit-mcp/src/listener.rs"]
-related_features: [process-inventory, host-registry, process-supervision, remote-access, policy-sandbox]
+paths: ["crates/orbit-common/src/fs/generation/registry.rs", "crates/orbit-common/src/process/identity.rs", "crates/orbit-store/src/driver/sqlite/host/schema/**", "crates/orbit-web/src/serve.rs", "crates/orbit-mcp/src/listener.rs"]
+related_features: [process-inventory, state-compatibility, host-registry, process-supervision, remote-access, policy-sandbox]
 related_artifacts: [ORB-32340, ORB-10594, ORB-10496]
 ---
 
@@ -24,27 +24,29 @@ related_artifacts: [ORB-32340, ORB-10594, ORB-10496]
 > [§4](#4-open-decisions-for-the-operator).
 
 The process inventory is one place that answers "which Orbit processes are running on
-this machine, and what is each one listening on". Each long-lived Orbit process records
-itself and its endpoints in the host store when it starts. A row is a claim the process
-makes about itself. Every reader checks the claim against the operating system before it
-calls the process live, and removes the rows that fail. The inventory describes; it never
-grants or decides anything.
+this machine, and what is each one listening on". Orbit already keeps the first half: a
+registry of live processes, each proven alive by a file lock it holds. The proposal
+reads that registry and adds one table for the second half, the listeners. Every stored
+field is a claim a process made about itself. A reader shows what the host can confirm
+separately from what was claimed. The inventory describes; it never grants or decides
+anything.
 
 ## 1. Motivation
 
-Orbit records a process identity for job runs and for nothing else.
+Orbit knows its live processes for one purpose and its listeners for none.
 
-- **Runs are covered.** `job_runs` stores `pid` and `pid_start_time`, and the identity
-  helper in [`process/identity.rs`](../../../crates/orbit-common/src/process/identity.rs)
-  tells a live owner from a dead one and from a reused pid. `orbit doctor` reports
-  orphaned runs (`job-runs`) and lock files with a dead holder (`stale-locks`).
-- **Servers are not.** The dashboard server, a TCP MCP server, a run's plugin broker and
-  the SSH children that hold dashboard tunnels are long-lived processes that no table
-  names. Nothing records which binary version each one runs.
-- **Endpoints are not.** Orbit opens listeners at six sites (the table in
-  [2_design.md §1](./2_design.md#1-what-exists-today)). None is recorded. The dashboard's
-  loopback listener is unauthenticated by design, so which listeners exist on a machine
-  is a question worth being able to answer.
+- **Live processes are recorded, for upgrades only.** The generation participant
+  registry lists every Orbit process that can write under an authority root, with its
+  role, pid and executable digest
+  ([`fs/generation/registry.rs`](../../../crates/orbit-common/src/fs/generation/registry.rs)).
+  Only update admission reads it, to name the processes blocking an update.
+- **Runs are recorded.** `job_runs` stores `pid` and `pid_start_time`, and `orbit
+  doctor` reports orphaned runs (`job-runs`).
+- **Listeners have no durable inventory.** Orbit opens listeners on at least seven
+  paths (the table in [2_design.md §1](./2_design.md#1-what-exists-today)). A process
+  knows its own, and the dashboard serves two of its own through the host API. Nothing
+  lists them all. The dashboard's loopback listener is unauthenticated by design, so
+  which listeners exist on a machine is a question worth being able to answer.
 - **The fallback is `pgrep`.** The QA sweep runbook finds candidate processes with
   `pgrep -fa cargo` and notes that a match alone does not establish ownership.
 - **The host registry stops short on purpose.** It keeps identity and the workspace
@@ -52,21 +54,23 @@ Orbit records a process identity for job runs and for nothing else.
 
 The request that started this proposal named the table, not a failure it would have
 prevented [ORB-32340]. The gaps above are read from the code and runbooks; which of
-them is felt in operation is the first open decision, and it should pick the columns.
+them is felt in operation is the first open decision, and it should pick the fields.
 
 ## 2. Core Concepts
 
-- **Process entry** — one row for one live Orbit process: its role, its identity, the
-  binary version it runs and what started it.
-- **Endpoint** — one listener a process holds: a TCP address and port or a Unix socket
-  path, with the purpose it serves.
+- **Participant** — a live Orbit process as the generation registry records it. The
+  lock it holds on its record is its liveness.
+- **Registration** — one participant record, named `<pid>-<nonce>`, new for every
+  process image. Endpoints name their owner by registration, not by pid.
+- **Endpoint** — one listener: a TCP address and port or a Unix socket path, with the
+  purpose it serves and the registration that owns it.
+- **Holder** — the process that holds a listener when it is not the owner itself, such
+  as an `ssh` tunnel child. It is recorded by pid and identity token.
 - **Identity token** — the existing process-start token (`ps-lstart-utc-v2:…`), which
-  names a process by pid, start time and PID namespace, so a reused pid does not match.
-- **Verify on read** — a reader probes each row's identity before reporting it live. A
-  row whose process is gone is removed in the same pass. A row the reader cannot judge is
-  reported as unverified and left alone.
-- **Registrar** — the process that writes a row. A process registers itself, except a
-  sandboxed child, which its host-side spawner registers.
+  names a process by pid, start time and PID namespace.
+- **Claim and observation** — a claim is what a process wrote about itself. An
+  observation is what the reader's host confirmed: a held lock, or a start identity
+  that matches. Only an explicit match is shown as verified.
 
 ## 3. At a Glance
 
@@ -74,32 +78,36 @@ Every row is proposed; the file is the existing code the concern builds on.
 
 | Concern | File | Task |
 |---------|------|------|
-| Identity token and liveness probe, reused as is | [process/identity.rs](../../../crates/orbit-common/src/process/identity.rs) | [ORB-10594], [ORB-10496] |
-| Two new tables in the host store | [host/schema/](../../../crates/orbit-store/src/driver/sqlite/host/schema/) | — |
-| Dashboard server registers itself, its TCP listener and its two Unix sockets | [serve.rs](../../../crates/orbit-web/src/serve.rs) | — |
-| TCP MCP server registers itself and its listener | [listener.rs](../../../crates/orbit-mcp/src/listener.rs) | — |
-| Plugin broker socket, registered by the run that owns it | [broker/mod.rs](../../../crates/orbit-runtime/src/host/plugin/broker/mod.rs) | — |
+| Live process list, read as is | [generation/registry.rs](../../../crates/orbit-common/src/fs/generation/registry.rs) | — |
+| Identity token for child holders and the `job_runs` join | [process/identity.rs](../../../crates/orbit-common/src/process/identity.rs) | [ORB-10594], [ORB-10496] |
+| One new table in the host store, for endpoints | [host/schema/](../../../crates/orbit-store/src/driver/sqlite/host/schema/) | — |
+| Dashboard server records its TCP listener and its two Unix sockets | [serve.rs](../../../crates/orbit-web/src/serve.rs) | — |
+| TCP MCP server records its listener | [listener.rs](../../../crates/orbit-mcp/src/listener.rs) | — |
+| Plugin broker socket, recorded by the process that serves it | [broker/mod.rs](../../../crates/orbit-runtime/src/host/plugin/broker/mod.rs) | — |
 | SSH tunnel children and their local ports | [ssh_tunnel.rs](../../../crates/orbit-web/src/ssh_tunnel.rs) | — |
-| Tables, lifecycle, read surfaces, rules and limits | [2_design.md](./2_design.md) | [ORB-32340] |
+| Comparison, records, lifecycle, status, read surfaces, rules and limits | [2_design.md](./2_design.md) | [ORB-32340] |
 
 ## 4. Open decisions for the operator
 
 Each has a recommendation; none is settled.
 
-1. **Which need drives this.** Listening surfaces, version skew after an update, orphaned
+1. **Which need drives this.** Listening surfaces, image skew after an update, orphaned
    servers, or port conflicts. Recommendation: name one before building, and drop the
-   columns it does not use.
-2. **What the table stores.** Only the processes no other table records, with run workers
-   joined in from `job_runs` at read time, or a row for every process. Recommendation:
-   the first, so a run's pid has one home ([2_design.md §2](./2_design.md#2-tables)).
-3. **Heartbeat.** Recommendation: none in the first version. Every reader is on the same
-   host and the OS answer is exact ([2_design.md §3](./2_design.md#3-lifecycle)).
-4. **Liveness primitive.** The existing identity token, or a lock file each process holds
-   for its lifetime. Recommendation: the token, because it exists and already handles PID
-   namespaces; the lock file is the fallback if a platform cannot probe.
-5. **Endpoint scope.** Orbit's own listeners only, or also ports opened by an agent's
-   child processes. Recommendation: Orbit's own. The second needs an OS scan and is a
-   separate, best-effort feature.
+   fields it does not use.
+2. **What the new table stores.** Only endpoints, with processes read from the
+   participant registry and runs from `job_runs`, or a row for every process as well.
+   Recommendation: only endpoints, so each fact has one home
+   ([2_design.md §3](./2_design.md#3-records)).
+3. **Heartbeat.** Recommendation: none. The kernel releases a record lock when its
+   process ends ([2_design.md §4](./2_design.md#4-lifecycle)).
+4. **Liveness primitive.** The lock each participant already holds, or a new process
+   table judged by identity token. Recommendation: the existing lock. The first
+   revision of this proposal recommended the token and had missed the registry
+   ([2_design.md §2](./2_design.md#2-two-ways-to-build-it)).
+5. **Endpoint scope.** Orbit's own long-lived listeners only, or also per-connection
+   listeners and ports opened by an agent's child processes. Recommendation: Orbit's
+   own long-lived ones. The rest needs an OS scan and is a separate, best-effort
+   feature.
 6. **The command.** `orbit ps`, a subcommand of `orbit host`, or a doctor check only.
    Recommendation: `orbit ps` plus a doctor check.
 
