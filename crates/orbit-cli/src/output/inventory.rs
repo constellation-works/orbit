@@ -1,6 +1,7 @@
 //! Output of `orbit ps`: a table of live processes, and the list as JSON.
 
 use chrono::SecondsFormat;
+use orbit_common::OrbitError;
 use orbit_core::app::inventory::{ImageStatus, ProcessList};
 
 use crate::output::common::payload::{Block, Payload};
@@ -16,8 +17,9 @@ fn image_label(image: ImageStatus) -> &'static str {
 
 /// The table and the JSON document of one list. Reasons for an incomplete
 /// list follow the table on stderr, so a partial table is never read as whole.
-pub(crate) fn payload(list: &ProcessList) -> Payload {
-    let doc = serde_json::to_value(list).unwrap_or(serde_json::Value::Null);
+pub(crate) fn payload(list: &ProcessList) -> Result<Payload, OrbitError> {
+    let doc = serde_json::to_value(list)
+        .map_err(|error| OrbitError::Execution(format!("serialize process list: {error}")))?;
     let empty = if list.complete {
         "No live Orbit processes"
     } else {
@@ -51,5 +53,5 @@ pub(crate) fn payload(list: &ProcessList) -> Payload {
             list.reasons.join("; ")
         )));
     }
-    Payload::blocks(doc, blocks)
+    Ok(Payload::blocks(doc, blocks))
 }

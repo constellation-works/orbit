@@ -80,7 +80,9 @@ pub struct Observed {
 pub struct ProcessRow {
     /// The record's `<pid>-<nonce>` name.
     pub registration: String,
-    /// The canonical authority root it registered in.
+    /// The canonical authority root it registered in. A byte that is not
+    /// UTF-8 is written as U+FFFD, so the list still serializes.
+    #[serde(serialize_with = "serialize_path_lossy")]
     pub authority_root: PathBuf,
     /// What it wrote about itself.
     pub claimed: Claimed,
@@ -97,6 +99,13 @@ pub struct ProcessList {
     pub reasons: Vec<String>,
     /// Live participants, oldest image first.
     pub processes: Vec<ProcessRow>,
+}
+
+fn serialize_path_lossy<S: serde::Serializer>(
+    path: &std::path::Path,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(&path.to_string_lossy())
 }
 
 /// Whether `orbit ps` lists a role by default: the processes that stay up.
