@@ -3,6 +3,7 @@
 //! Extracted from `no_diff.rs` (ORB-17794) so the scenario file holds only
 //! scenarios; every helper here is shared by at least one scenario or by
 //! `task_artifacts`.
+
 use orbit_core::app::task;
 use orbit_engine::{Dispatch, ReviewGate, RunLifecycle};
 use orbit_types::tool::WorkerInvocation;
@@ -36,6 +37,7 @@ pub(crate) fn engine_action(
         None,
     )
 }
+
 /// A review baseline gate the follower's own sandbox could not fully run,
 /// kept outside both checkouts so either host's configuration can name it and
 /// neither tree changes. What it prints and reports is set per case; each run
@@ -45,6 +47,7 @@ pub(crate) struct Gate {
     pub(crate) script: PathBuf,
     pub(crate) runs: PathBuf,
 }
+
 /// Which hosts' `review.baseline_commands` name the [`Gate`]. Per-host
 /// configuration is untracked, so the replica's copy can drift from the
 /// owner's [ORB-15622].
@@ -54,6 +57,7 @@ pub(crate) enum GateOn {
     OwnerOnly,
     FollowerOnly,
 }
+
 impl GateOn {
     pub(crate) fn owner(self) -> bool {
         self != Self::FollowerOnly
@@ -63,6 +67,7 @@ impl GateOn {
         self != Self::OwnerOnly
     }
 }
+
 impl Gate {
     pub(crate) fn new() -> Self {
         let dir = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
@@ -130,6 +135,7 @@ impl Gate {
         std::fs::read_to_string(&self.runs).map_or(0, |runs| runs.lines().count())
     }
 }
+
 /// A required command that fails with libtest's report of one test until
 /// told to pass, kept outside both checkouts so neither tree changes; each
 /// run, on either host, is counted [ORB-15427].
@@ -139,6 +145,7 @@ pub(crate) struct RedCheck {
     pub(crate) passes: PathBuf,
     pub(crate) runs: PathBuf,
 }
+
 impl RedCheck {
     /// The failure identity its report names.
     pub(crate) const FAILURE: &'static str = "test suite::broken";
@@ -180,6 +187,7 @@ impl RedCheck {
         std::fs::read_to_string(&self.runs).map_or(0, |runs| runs.lines().count())
     }
 }
+
 /// Preserve the real owner/claim boundary while enforcing the production
 /// MCP line ceiling without allocating a giant serialized response.
 pub(crate) struct EvidenceOwner {
@@ -187,6 +195,7 @@ pub(crate) struct EvidenceOwner {
     pub(crate) reads: Arc<Mutex<Vec<(String, Value)>>>,
     pub(crate) lose_read: Arc<Mutex<bool>>,
 }
+
 impl OwnerCoordinator for EvidenceOwner {
     fn call(
         &self,
@@ -232,6 +241,7 @@ impl OwnerCoordinator for EvidenceOwner {
         Ok(answer)
     }
 }
+
 /// Evidence prepared on the owner before admission; every case still owns its
 /// task, store and artifact bytes. A clean-tree report is optional independently
 /// of whether there is unrelated media already in the task bundle.
@@ -239,6 +249,7 @@ pub(crate) struct EvidenceSeed<'a> {
     pub(crate) report: bool,
     pub(crate) artifacts: &'a [TaskArtifact],
 }
+
 impl From<bool> for EvidenceSeed<'_> {
     fn from(report: bool) -> Self {
         Self {
@@ -247,6 +258,7 @@ impl From<bool> for EvidenceSeed<'_> {
         }
     }
 }
+
 pub(crate) struct CleanLeaf {
     pub(crate) pair: Pair,
     pub(crate) gate: Option<Gate>,
@@ -259,6 +271,7 @@ pub(crate) struct CleanLeaf {
     pub(crate) evidence_reads: Arc<Mutex<Vec<(String, Value)>>>,
     pub(crate) lose_evidence_read: Arc<Mutex<bool>>,
 }
+
 /// Seed the unobserved clean Git graph in-process. Every leaf still has its
 /// own objects, index, refs and bare origin, and its commit names its real task.
 /// Production actions below continue to use their ordinary Git subprocesses.
@@ -305,6 +318,7 @@ pub(crate) fn prepare_clean_owner(pair: &Pair, task: &str) -> String {
         .unwrap();
     base.to_string()
 }
+
 /// Match the replica's initial fetch/reset after the leaf has been admitted.
 pub(crate) fn prepare_clean_follower(pair: &Pair, task: &str, base: &str) {
     let url = "https://github.com/owner/repository.git";
@@ -333,6 +347,7 @@ pub(crate) fn prepare_clean_follower(pair: &Pair, task: &str, base: &str) {
     follower.branch(&branch, &commit, false).unwrap();
     follower.set_head(&format!("refs/heads/{branch}")).unwrap();
 }
+
 impl CleanLeaf {
     pub(crate) fn new(already_landed: bool, completion: &str) -> Self {
         Self::build(already_landed, completion, &[], true)
@@ -996,6 +1011,7 @@ impl CleanLeaf {
         );
     }
 }
+
 /// The frozen batch an owner's after-landing review consumer admits for
 /// `task`: one delivery on the `reviewed` branch, published beside `main`
 /// so the clean base the leaf reviews does not move.
@@ -1067,6 +1083,7 @@ pub(crate) fn reviewed_batch(
         reissue: None,
     }
 }
+
 /// Record `attempt` as its consumer's admitted action on the owner.
 pub(crate) fn admit(
     owner: &OrbitRuntime,
@@ -1113,6 +1130,7 @@ pub(crate) fn admit(
             .unwrap()
     );
 }
+
 /// The one file named `name` under `root`.
 pub(crate) fn find_file(root: &Path, name: &str) -> Option<PathBuf> {
     for entry in std::fs::read_dir(root).ok()? {
@@ -1127,6 +1145,7 @@ pub(crate) fn find_file(root: &Path, name: &str) -> Option<PathBuf> {
     }
     None
 }
+
 /// The check the implement step boundary runs on the implementer's deferral
 /// `record`: its gate summary is derived against `gates`, and its probe must
 /// show the sandbox's refusal.
@@ -1159,6 +1178,7 @@ pub(crate) fn check_deferral(
         )?
         .complete(vec![probe])
 }
+
 impl CleanLeaf {
     /// The implementer's record of a passing gate whose only gap is a
     /// Bubblewrap deferral, backed by a failing namespace probe [ORB-15287].
@@ -1259,8 +1279,10 @@ impl CleanLeaf {
         refusal
     }
 }
+
 pub(crate) const NO_DIFF_ROUTES: [&str; 2] =
     ["task_claimed_pr_pipeline", "task_claimed_local_pipeline"];
+
 /// The known-red record a `known_red_validation` history event of a task's
 /// JSON view carries as its typed decision, beside the record's note.
 pub(crate) fn known_red_decision(event: &Value) -> orbit_types::workflow::KnownRedValidation {
@@ -1278,6 +1300,7 @@ pub(crate) fn known_red_decision(event: &Value) -> orbit_types::workflow::KnownR
     );
     known
 }
+
 impl RedCheck {
     /// From now on the command runs `body` wherever it runs, still counted.
     pub(crate) fn runs_as(&self, body: &str) {
@@ -1288,6 +1311,7 @@ impl RedCheck {
         .unwrap();
     }
 }
+
 /// A stand-in `cargo` the follower's validation PATH resolves first, for an
 /// already-resolved replay [ORB-15747]. It records each argv and prints what
 /// it was last told to, from outside both checkouts so neither tree changes.
@@ -1298,6 +1322,7 @@ pub(crate) struct Replay {
     pub(crate) script: PathBuf,
     pub(crate) runs: PathBuf,
 }
+
 #[cfg(unix)]
 impl Replay {
     /// The incident's selector: a test that skips inside the agent sandbox.

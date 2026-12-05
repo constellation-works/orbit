@@ -4,6 +4,7 @@
 use super::*;
 
 const FUTURE: &str = "2099-01-01T09:00:00Z";
+
 const PAST: &str = "2020-01-01T09:00:00Z";
 
 /// The owner hands a follower the unscheduled task and keeps the one

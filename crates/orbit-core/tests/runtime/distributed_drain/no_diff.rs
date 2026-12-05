@@ -2,6 +2,7 @@
 //!
 //! Scenario bodies only; the shared clean-leaf fixture, stand-in commands
 //! and handoff helpers live in `support` (ORB-17794).
+
 mod support;
 mod task_artifacts;
 

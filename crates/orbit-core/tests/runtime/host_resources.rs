@@ -1,4 +1,5 @@
 //! Host resource observations through the composed runtime's public injection boundary.
+
 use chrono::{Duration, Utc};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::host_resource::{
@@ -15,6 +16,7 @@ use std::sync::{Arc, Mutex};
 /// independent of how long runtime setup took: a sample stamped ten seconds old
 /// before a 16-second setup was already stale at the first read (ORB-15238).
 struct Fixture(Mutex<(Duration, HostResourceSample)>);
+
 impl HostResourceProbe for Fixture {
     fn sample(&self, paths: &[PathBuf]) -> HostResourceSample {
         let (age, mut sample) = self.0.lock().unwrap().clone();

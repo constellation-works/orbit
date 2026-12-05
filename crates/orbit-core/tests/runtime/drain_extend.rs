@@ -20,10 +20,15 @@ use std::sync::Arc;
 use tempfile::TempDir;
 
 const PULL: &str = "workspace_pull_pipeline";
+
 const OWNER: &str = "workspace_auto_pipeline";
+
 const COMPLETED_AUDIT: &str = "pipeline.run.window_extend.completed";
+
 const EXTEND_REQUEST_AUDIT: &str = "pipeline.run.window_extend.requested";
+
 const WORKERS_REQUEST_AUDIT: &str = "pipeline.run.workers.requested";
+
 const WORKERS_COMPLETED_AUDIT: &str = "pipeline.run.workers.completed";
 
 struct Drains {

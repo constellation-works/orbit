@@ -24,6 +24,7 @@ use super::claimed_review::ToOwner;
 use super::*;
 
 const ORIGIN_URL: &str = "https://github.com/owner/repository.git";
+
 const PULL_REQUEST_URL: &str = "https://github.com/owner/repository/pull/7";
 
 /// What GitHub printed for every push during the outage.

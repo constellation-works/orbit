@@ -302,7 +302,9 @@ fn ended_experiments_change_fresh_claims_but_not_captured_workers() {
         );
     }
 }
+
 const OWNER_NOTE: &str = "Keep the change local and the note short.\n";
+
 const SOL_MODEL: &str = orbit_common::model_defaults::CODEX_SOL_MODEL;
 
 /// Drops only the crew-memory policy read. Every other owner call is served,

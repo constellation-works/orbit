@@ -1,4 +1,5 @@
 //! Fresh admission authority is separate from immutable enrollment.
+
 use orbit_core::app::experiment;
 use orbit_core::app::task;
 use orbit_types::workflow::JobRunState;
@@ -12,6 +13,7 @@ struct Fixture {
     experiment: String,
     task: String,
 }
+
 impl Fixture {
     fn new() -> Self {
         let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
@@ -82,6 +84,7 @@ enabled = true
             task,
         }
     }
+
     fn admit(&self, crew: Option<&str>) -> orbit_types::workflow::JobRun {
         let mut input = json!({"task_id":self.task});
         if let Some(crew) = crew {
@@ -104,6 +107,7 @@ enabled = true
         .unwrap();
         orbit_core::app::run::show_job_run_observed(&self.runtime, &submitted.run_id).unwrap()
     }
+
     fn pin(&self) {
         task::update_task_as_human(
             &self.runtime,
@@ -117,6 +121,7 @@ enabled = true
         .unwrap();
     }
 }
+
 fn actor() -> ExperimentActor {
     ExperimentActor {
         actor: "fixture operator".into(),

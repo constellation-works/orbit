@@ -14,6 +14,7 @@ use orbit_types::workflow::automation::{DirectLandingRequest, UNATTRIBUTED_NO_LA
 use super::*;
 
 const REPOSITORY: &str = "owner/repository";
+
 const CONSUMER: &str = "landed-review";
 
 fn frictions(owner: &OrbitRuntime) -> FrictionStore {
