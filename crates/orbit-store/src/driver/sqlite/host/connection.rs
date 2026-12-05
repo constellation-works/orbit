@@ -144,27 +144,28 @@ impl Store {
         self.forward_compatible.as_deref()
     }
 
-    /// Whether `(workspace_id, files_root)` already completed its one-time
-    /// legacy friction import check on this store handle.
-    pub(crate) fn is_friction_workspace_prepared(
+    /// Run the one-time friction import for `(workspace_id, files_root)` once
+    /// across this handle and its clones. `prepare` returns `true` when the
+    /// import check completed and can be memoized, or `false` when it should
+    /// be retried on a later open.
+    pub(crate) fn prepare_friction_workspace_once(
         &self,
         workspace_id: &str,
         files_root: &Path,
-    ) -> bool {
-        self.prepared_frictions
+        prepare: impl FnOnce() -> Result<bool, OrbitError>,
+    ) -> Result<(), OrbitError> {
+        let mut prepared = self
+            .prepared_frictions
             .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .iter()
-            .any(|(ws, root)| ws == workspace_id && root == files_root)
-    }
-
-    /// Record that `(workspace_id, files_root)` completed its one-time legacy
-    /// friction import check on this store handle.
-    pub(crate) fn mark_friction_workspace_prepared(&self, workspace_id: &str, files_root: &Path) {
-        self.prepared_frictions
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert((workspace_id.to_string(), files_root.to_path_buf()));
+            .unwrap_or_else(PoisonError::into_inner);
+        let key = (workspace_id.to_string(), files_root.to_path_buf());
+        if prepared.contains(&key) {
+            return Ok(());
+        }
+        if prepare()? {
+            prepared.insert(key);
+        }
+        Ok(())
     }
 
     /// The scoped refusal for a write attempted against a forward-compatible
