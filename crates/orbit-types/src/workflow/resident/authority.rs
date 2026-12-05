@@ -23,6 +23,22 @@ pub struct ResidentRelay {
     pub session_id: Option<String>,
 }
 
+/// A request to set or widen `resident.default_rights` in one config scope.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ResidentDefaultRightsRequest {
+    /// Target config scope (`"global"` or `"workspace"`).
+    pub scope: String,
+    /// `resident.default_rights` configuration revision when the request was raised.
+    pub config_revision: u64,
+    /// The full list of rights requested for that scope.
+    #[serde(default)]
+    pub target_rights: Vec<ResidentRight>,
+    /// First-write workspace config initialization policy (`"require-existing"`,
+    /// `"seed-from-global"`, or `"fresh"`), when targeting a new workspace file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub init: Option<String>,
+}
+
 /// The exact addition a `resident_authority` decision request asks for.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ResidentGrantRequest {
@@ -33,15 +49,37 @@ pub struct ResidentGrantRequest {
     #[serde(default)]
     pub workspaces: Vec<String>,
     /// The human's words as relayed, verbatim.
+    #[serde(default)]
     pub quote: String,
     /// The session that relayed them.
     pub relay: ResidentRelay,
+    /// Present when this request targets `resident.default_rights` rather than a mandate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_rights: Option<ResidentDefaultRightsRequest>,
 }
 
 impl ResidentGrantRequest {
-    /// Whether this request asks for exactly `rights` in `workspaces`.
+    /// Whether this request asks for exactly `rights` in `workspaces` on a mandate.
     pub fn asks_for(&self, rights: &[ResidentRight], workspaces: &[String]) -> bool {
-        sorted(&self.rights) == sorted(rights) && sorted(&self.workspaces) == sorted(workspaces)
+        self.default_rights.is_none()
+            && sorted(&self.rights) == sorted(rights)
+            && sorted(&self.workspaces) == sorted(workspaces)
+    }
+
+    /// Whether this request asks for the same `resident.default_rights` change.
+    pub fn asks_for_default_rights(
+        &self,
+        scope: &str,
+        config_revision: u64,
+        target_rights: &[ResidentRight],
+        init: Option<&str>,
+    ) -> bool {
+        self.default_rights.as_ref().is_some_and(|req| {
+            req.scope == scope
+                && req.config_revision == config_revision
+                && sorted(&req.target_rights) == sorted(target_rights)
+                && req.init.as_deref() == init
+        })
     }
 }
 
@@ -54,7 +92,7 @@ pub struct ResidentAuthorityEntry {
     pub at: DateTime<Utc>,
     /// Who applied it: the human for a widening, the caller for a narrowing.
     pub by: String,
-    /// How: `operator`, `decision:<request id>` or `narrowing`.
+    /// How: `operator`, `decision:<request id>`, `default_rights` or `narrowing`.
     pub via: String,
     /// Rights added.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -77,6 +115,9 @@ pub struct ResidentAuthorityEntry {
     /// The session that relayed a decided grant request.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relay: Option<ResidentRelay>,
+    /// Configuration revision of `resident.default_rights` when `via` is `default_rights`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub config_revision: Option<u64>,
 }
 
 impl ResidentAuthorityEntry {

@@ -66,7 +66,7 @@ Names lists, in declared order, every app an app or frame module names today in 
 | `experiment` | composing | `task`, `run`, `codebase`, `agent`, `crew_memory` |
 | `plugin` | composing | `skill`, `task` |
 | `auto_task` | composing | `task`, `run`, `automation`, `plugin` |
-| `config` | composing | `task`, `review`, `auto_task` |
+| `config` | composing | `task`, `review`, `auto_task`, `resident` |
 | `lease` | composing | `run` |
 | `routine` | composing | `task`, `run`, `automation`, `review`, `notice`, `resident`, `plugin`, `auto_task` |
 | `attention` | composing | `task`, `run`, `notice`, `resident`, `routine` |

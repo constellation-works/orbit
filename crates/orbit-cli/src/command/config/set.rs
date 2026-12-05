@@ -61,6 +61,16 @@ impl ConfigSetArgs {
         else {
             unreachable!("config set returned an unrelated outcome");
         };
+        if let Some(request) = outcome.request.as_deref() {
+            return Ok(crate::output::config::set_requested_payload(
+                &self.key,
+                outcome.scope,
+                &outcome.path,
+                request,
+                outcome.deduplicated,
+            )
+            .into());
+        }
         let warnings = orbit_cmd::service_environment::crew_env_config_write_warnings_for_root(
             &global_root,
             &self.key,

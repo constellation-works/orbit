@@ -55,6 +55,13 @@ macro_rules! with_housekeeping_keys {
         allowed: format("off, or a duration from 1m to 30d, such as 60m"),
         resolve: resolve_notice_after,
     },
+    resident_default_rights: Vec<orbit_types::workflow::ResidentRight> => Vec<String> {
+        key: "resident.default_rights", value_type: "array<string>",
+        description: "Rights a keeper-opened resident shift starts with.",
+        section: ConfigSection::Housekeeping, order: 97,
+        allowed: each_of(&orbit_types::workflow::ResidentRight::ALL_NAMES),
+        resolve: resolve::resolve_resident_default_rights,
+    },
             ]
     experiments_enabled: bool => bool {
         key: "experiments.enabled", value_type: "bool",
