@@ -48,8 +48,18 @@ as `<SEAT>` in that position. Grant, relay, checkpoint, `stop`, `wake`,
 
 An unfilled seat (`resident_stalled`, `detail.kind` `seat_unfilled`) is not a
 stalled mandate. Its actions are `orbit resident show <SEAT>` and, to hold it,
-`orbit resident control <SEAT> pause --reason '<REASON>'`. A stalled mandate
-is still `orbit resident control <TASK_ID> wake --status-request --reason '<REASON>'`.
+`orbit resident control <SEAT> pause --reason '<REASON>'`.
+
+A stalled mandate (`resident_stalled` on its assignment `<TASK_ID>`) depends on
+whether its cycle routine can fire, which the item's `detail.cycle_routine_disabled`
+reports:
+
+- Routine enabled: `orbit resident control <TASK_ID> wake --status-request --reason '<REASON>'`
+  asks the resident for a status checkpoint.
+- Routine disabled: a wake cannot start a cycle. The operator enables the routine
+  named by `detail.cycle_routine_name` with `orbit routine enable <routine-name>`
+  (enabling needs operator authority, so an agent session is refused). Or stop
+  the mandate with `orbit resident control <TASK_ID> stop --reason '<REASON>'`.
 
 ## File a mandate
 
