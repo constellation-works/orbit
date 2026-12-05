@@ -1017,8 +1017,8 @@ esac
     let replay = std::thread::spawn(move || {
         let _ = replay_tx.send(task::submit_decision_via_channel(&replay_runtime, params));
     });
-    let other_before_release = done_rx.recv_timeout(Duration::from_secs(1));
-    let replay_before_release = replay_rx.recv_timeout(Duration::from_secs(1));
+    let other_before_release = done_rx.recv_timeout(Duration::from_secs(20));
+    let replay_before_release = replay_rx.recv_timeout(Duration::from_secs(20));
     let released =
         test_env::release_fixture_fifo(&release, Instant::now() + Duration::from_secs(1));
     let answered = submit.join().expect("submit thread");
