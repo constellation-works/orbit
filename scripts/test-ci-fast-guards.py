@@ -4579,6 +4579,28 @@ runpy.run_path(sys.argv[1], run_name='__main__')
                 self.git("reset", "-q", "--hard", "HEAD")
                 self.git("clean", "-qfd")
 
+    def test_regex_before_surviving_label_and_comments(self):
+        for pattern in (r'/[/*]/', r'/[\/\*]/g', r'/["/*]/'):
+            with self.subTest(pattern=pattern):
+                result = self.remove_label_keeping({
+                    "js/other.js": f'const pattern = {pattern};\n'
+                                   f'export const heading = "{self.LABEL}";\n',
+                })
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.git("reset", "-q", "--hard", "HEAD")
+
+    def test_regex_and_division_do_not_hide_actual_comments(self):
+        for source in (
+            f'const pattern = /[/*]/; /* "{self.LABEL}" */\n',
+            f'const pattern = /[/*]/; // "{self.LABEL}"\n',
+            f'const ratio = total / count; /* "{self.LABEL}" */\n',
+        ):
+            with self.subTest(source=source):
+                result = self.remove_label_keeping({"js/other.js": source})
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn(f'"{self.LABEL}"', result.stderr)
+                self.git("reset", "-q", "--hard", "HEAD")
+
     def test_removed_dashboard_comments_do_not_supply_labels(self):
         comment_labels = (
             ("js-comments.js", '// `JavaScript comment label`\n'),
