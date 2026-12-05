@@ -58,12 +58,14 @@ On an exceeded estimate, exhausted budget, invalid parity or excessive control s
 
 ## 4. Existing work
 
+The operator archived the four product optimizations below. Reopening any one requires the operator to certify a design for that optimization under §1. Certification of this admission policy alone cannot reopen it.
+
 | Task | Disposition under the proposed policy |
 | --- | --- |
-| ORB-31419, effective config | Keep held. Discuss resolving layers once per request as the first small case. Require unchanged JSON and visibility of an edit on the next read. |
-| ORB-31417, residents API | Keep held. Check that the deployed revision includes the earlier fix. Compare bounded metadata selection and batched history reads, with read counts and response parity. |
-| ORB-31171, grouped task board | Preserve earlier artifacts and the fixture dependency. Verify recoverable source before reconstruction. Certify any present-day optimization separately from a claim about the historical regression. |
-| ORB-31173, doctor | Preserve earlier evidence and the fixture dependency. Discuss reclaim and freshness separately, with representative populated worktrees and stable doctor rows. |
+| ORB-31419, effective config | Archived. A future design could resolve config layers once per request while preserving JSON output and making edits visible on the next read. |
+| ORB-31417, residents API | Archived. A future design should first verify that the measured revision includes the earlier fix, then compare bounded metadata selection and batched history reads using read counts and response parity. |
+| ORB-31171, grouped task board | Archived. Retain the earlier artifacts and historical fixture dependency as evidence. A future design should distinguish a present-day optimization from attribution of the historical regression and identify recoverable source before reconstruction. |
+| ORB-31173, doctor | Archived. Retain the earlier evidence and fixture dependency. A future design should evaluate reclaim and freshness separately, using representative populated worktrees and stable doctor rows. |
 | ORB-31442, historical fixture | Keep proposed with the retained patch and current doctor parity. The historical comparison needs the selected archive locator and digest, or a decision to change the question. |
 | ORB-31603, reset harness | Design a cheaper reset first. Confirm fixture ownership, locator, digest and absence of an active writer. Prove output and filesystem equivalence on disposable scratch, including a negative control, before a budgeted full-scale comparison. |
 | ORB-31402, preparation diagnostics | Preserve its candidate. After hold release, validate capture of the failed prepare output on Linux with xattr-capable rsync and a small fixture. This diagnostic repair needs no full-size timing run. |
@@ -75,7 +77,7 @@ On an exceeded estimate, exhausted budget, invalid parity or excessive control s
 | Bind governed task scope to an accepted design and operator decision | First slice. Persist purpose and approval identity; demonstrate approved, stale, revoked and unresolved cases. Older tasks retain their recorded holds and enter explicit classification before their next governed execution. |
 | Enforce certification at promotion, claim, ship and resume | Depends on the binding. Exercise every entry in §2, including concurrent edits and follower retries. Publish an actionable reason through existing readiness projections. |
 | Run post-implementation measurement with a durable time budget | Depends on admission. Verify pinned inputs, serial reservation, timeout, cancellation, restart accounting, subprocess cleanup and separate treatment of hard and informational results. |
-| Adopt the policy in the performance sweep and RB-13 | Depends on both enforcement slices. Exercise finding → certified implementation → pinned measurement and a known-slow preflight. Activate workspace policy through a separate operator change. Reconcile the seven records in §4 individually. |
+| Adopt the policy in the performance sweep and RB-13 | Depends on both enforcement slices. Exercise finding → certified implementation → pinned measurement and a known-slow preflight. Activate workspace policy through a separate operator change. Verify that adoption leaves the four archived optimizations outside admission. Review the three fixture, harness and diagnostics records individually against their prerequisites in §4. |
 
 ## 6. Concerns & Honest Limitations
 
