@@ -217,42 +217,78 @@ for arm in baseline candidate; do
     || fail "$arm target retained an artifact from the prior invocation"
 done
 
-# --- 2a. A non-directory arm occupant is cleared, not refused -----------------
-# A regular file or dangling symlink at an arm extract or target path cannot
-# contain the source checkout; run_arm's rm -rf clears it before rebuilding.
-# The guard must not pass such occupants to abs_path, which refuses them.
+# --- 2a. An unowned non-directory arm occupant is preserved ------------------
+# A regular file or dangling symlink at an arm slot is caller data. The helper
+# must refuse before any arm log or producer and leave that entry in place.
 
 for occupant in file dangling; do
   for slot in baseline baseline-target candidate candidate-target; do
     work="$TMP/work-occupant-$occupant-$slot"
     mkdir -p "$work"
     case "$occupant" in
-      file) printf 'stale occupant\n' >"$work/$slot" ;;
-      dangling) ln -s "$work/missing-target" "$work/$slot" ;;
+      file) printf 'distinctive-bytes-%s\n' "$slot" >"$work/$slot" ;;
+      dangling) ln -s "missing-$slot" "$work/$slot" ;;
     esac
     out="$TMP/occupant-$occupant-$slot.out"
     status="$(run_helper "$out" --workdir "$work" -- ./probe.sh)"
-    assert_eq "$status" "0" "a $occupant at $slot must be cleared"
-    [[ -d "$work/$slot" && ! -L "$work/$slot" ]] \
-      || fail "a $occupant at $slot must be replaced by that arm's directory"
+    assert_eq "$status" "1" "a $occupant at $slot must be refused"
+    assert_contains "$out" \
+      "refusing to remove an unowned arm path; left in place: $work/$slot" \
+      "the refusal must name the preserved $slot path"
+    assert_absent "$out" "==> " "no arm may run when $slot is an unowned $occupant"
+    [[ ! -e "$work/baseline.log" && ! -L "$work/baseline.log" \
+      && ! -e "$work/candidate.log" && ! -L "$work/candidate.log" ]] \
+      || fail "a refused $occupant at $slot must not write an arm log"
+    case "$occupant" in
+      file)
+        [[ -f "$work/$slot" && ! -L "$work/$slot" ]] \
+          || fail "a regular file at $slot must stay a regular file"
+        assert_eq "$(cat "$work/$slot")" "distinctive-bytes-$slot" \
+          "a regular file at $slot must keep its bytes"
+        ;;
+      dangling)
+        [[ -L "$work/$slot" && ! -e "$work/$slot" ]] \
+          || fail "a dangling symlink at $slot must be left in place"
+        assert_eq "$(readlink "$work/$slot")" "missing-$slot" \
+          "a dangling symlink at $slot must keep its relative target"
+        ;;
+    esac
+    for other in baseline baseline-target candidate candidate-target; do
+      [[ "$other" == "$slot" ]] && continue
+      [[ ! -e "$work/$other" && ! -L "$work/$other" ]] \
+        || fail "refusing $slot must not create $other"
+    done
   done
 done
 
-# The reported layout pairs both shapes at once: a file at one arm and a
-# dangling symlink at another.
+# The reported layout pairs both shapes at once: a regular file at one arm and
+# a relative dangling symlink at another. Neither may be replaced, and the
+# file bytes must survive only at the caller's path.
 work="$TMP/work-occupant-combined"
 mkdir -p "$work"
-printf 'stale occupant\n' >"$work/baseline"
-ln -s "$work/missing-target" "$work/candidate-target"
+printf 'distinctive-baseline-bytes\n' >"$work/baseline"
+ln -s "missing-target" "$work/candidate-target"
 out="$TMP/occupant-combined.out"
 status="$(run_helper "$out" --workdir "$work" -- ./probe.sh)"
-assert_eq "$status" "0" "a file and a dangling symlink at arm paths must be cleared together"
-for slot in baseline baseline-target candidate candidate-target; do
-  [[ -d "$work/$slot" && ! -L "$work/$slot" ]] \
-    || fail "combined occupants must leave $slot as a directory"
-done
-assert_contains "$work/baseline.log" "marker=MARKER_BASELINE" "the cleared baseline arm runs its revision"
-assert_contains "$work/candidate.log" "marker=MARKER_CANDIDATE" "the cleared candidate arm runs its revision"
+assert_eq "$status" "1" "a file and a dangling symlink at arm paths must be refused"
+assert_contains "$out" \
+  "refusing to remove an unowned arm path; left in place: $work/baseline" \
+  "the combined refusal must name the preserved file"
+assert_absent "$out" "==> " "no arm may run when an unowned file occupies a slot"
+[[ ! -e "$work/baseline.log" && ! -L "$work/baseline.log" \
+  && ! -e "$work/candidate.log" && ! -L "$work/candidate.log" ]] \
+  || fail "the combined refusal must not write an arm log"
+[[ -f "$work/baseline" && ! -L "$work/baseline" ]] \
+  || fail "the combined case must leave the caller file in place"
+assert_eq "$(cat "$work/baseline")" "distinctive-baseline-bytes" \
+  "the combined case must preserve the caller file bytes"
+[[ -L "$work/candidate-target" && ! -e "$work/candidate-target" ]] \
+  || fail "the combined case must leave the dangling link in place"
+assert_eq "$(readlink "$work/candidate-target")" "missing-target" \
+  "the combined case must keep the relative dangling link"
+entries="$(cd "$work" && find . -mindepth 1 -print | sort)"
+assert_eq "$entries" "$(printf './baseline\n./candidate-target')" \
+  "the combined refusal must leave only the caller entries"
 
 # --- 2b. An arm writes only a log it owns ------------------------------------
 # A reused workdir's earlier logs are replaced, never appended to.
