@@ -120,6 +120,33 @@ class RelativeImportTests(unittest.TestCase):
             self.assertEqual(result.returncode, 1, result.stdout)
             self.assertIn("must not glob re-export builder", result.stdout)
 
+    def test_runtime_builder_reexports_survive_quotes_in_character_literals(self):
+        runtime = self.root / "crates/orbit-runtime/src"
+        self.check_rejected_exact_rows(runtime, [
+            ("stored/char_quote.rs", "use crate::AfterChar;\n", 1),
+            ("stored/byte_quote.rs", "use crate::AfterByte;\n", 1),
+        ], shared={
+            "lib.rs": (
+                "mod quoted { const QUOTE: char = '\"'; }\n"
+                "pub use builder::AfterChar;\n"
+                "const CHAR_TEXT: &str = \"sentinel\";\n"
+                "mod byte_quoted { const QUOTE: u8 = b'\"'; }\n"
+                "pub use builder::AfterByte;\n"
+                "const BYTE_TEXT: &str = \"sentinel\";\n"
+            ),
+        })
+
+        self.check_files({
+            "lib.rs": (
+                "// pub use builder::CommentExample;\n"
+                "const TEXT: &str = \"pub use builder::StringExample;\";\n"
+                "pub use base::binding::{Partition, CommentExample, StringExample};\n"
+            ),
+            "stored/probe.rs": (
+                "use crate::{Partition, CommentExample, StringExample};\n"
+            ),
+        }, rejected=False, base=runtime)
+
     def test_runtime_mixed_builder_reexports(self):
         runtime = self.root / "crates/orbit-runtime/src"
         for tree, name in (

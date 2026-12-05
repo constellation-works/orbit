@@ -2709,7 +2709,8 @@ source = pathlib.Path(sys.argv[1]).read_text()
 token = re.compile(
     r"(?P<line>//[^\n]*)|(?P<block>/\*)"
     r'|(?P<raw>(?:br|cr|r)(?P<hashes>\#*)")'
-    r'|(?P<literal>(?:b|c)?"(?:\\[\s\S]|[^"\\])*")'
+    r'|(?P<literal>(?:b|c)?"(?:\\[\s\S]|[^"\\])*"'
+    r"|b?'(?:\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F_]+\}|[^\n])|[^'\\\n])')"
     r"|::|r\#[^\W\d]\w*|[^\W\d]\w*|\S"
 )
 tokens = []
