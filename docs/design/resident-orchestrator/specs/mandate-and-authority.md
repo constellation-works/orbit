@@ -1,7 +1,7 @@
 ---
 type: design
 summary: "Spec: the resident mandate artifact, the operator-only authority record, grant requests through a resident_authority decision, and free narrowing"
-last_validated: 2026-11-29
+last_validated: 2026-12-04
 title: Spec — Mandate and authority
 owner: claude
 status: Draft
@@ -9,7 +9,7 @@ feature: resident-orchestrator
 tags: [resident-orchestrator, spec, security]
 related_features: [resident-orchestrator, human-decision-channel, granted-tools]
 related_artifacts: [ORB-21229, ORB-21242, ORB-26832, ORB-26833, ORB-26834, ORB-30761]
-last_updated: 2026-11-29
+last_updated: 2026-12-04
 ---
 
 # Spec: Mandate and authority
@@ -61,7 +61,7 @@ uses a shortened goal for a blank title. `orbit resident grant` never writes it,
 | `workspaces` | Workspaces the mandate is about; must be a superset of the authority's scope. v1: all owned by the assignment's owner host |
 | `watch` | Tasks and tags whose every change wakes the resident, in addition to the state changes of tasks its cycles acted on ([2_design.md §5.1](../2_design.md#51-slice-3-as-implemented)) |
 | `crew` | A registered crew; any provider |
-| `cadence` | `heartbeat_minutes` ≥ `floor_minutes`; `floor_minutes` ≥ max(5, clock cadence), optional, defaulting to `heartbeat_minutes` (set lower only when the operator asks for faster reaction); `sweep_minutes` optional, ≥ `floor_minutes`: with no model cycle started for that long the mandate is due with reason `sweep` and a model starts even when nothing changed (unset: no sweep) |
+| `cadence` | Validated: `heartbeat_minutes` ≥ 5, `floor_minutes` ≥ 5, `heartbeat_minutes` ≥ `floor_minutes`. `floor_minutes` is optional, defaulting to `heartbeat_minutes` (set lower only when the operator asks for faster reaction). The host's clock cadence is not part of validation: the cycle routine's clock checks the floor at each tick, so a floor shorter than the tick interval takes effect at the next tick (a 5-minute floor on a 10-minute clock gives a 10-minute gap). `sweep_minutes` is optional and must be ≥ `floor_minutes`: with no model cycle started for that long the mandate is due with reason `sweep` and a model starts even when nothing changed (unset: no sweep) |
 | `continuity` | `prefer` (resume a provider conversation when the adapter can) or `off` |
 | `probe` | `true` while the mandate is run interactively as a probe |
 

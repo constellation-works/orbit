@@ -2,8 +2,8 @@
 title: Resident Orchestrator — Design
 owner: claude
 created_date: 2026-07-17
-updated_date: 2026-11-27
-last_validated: 2026-11-27
+updated_date: 2026-12-04
+last_validated: 2026-12-04
 status: Draft
 feature: resident-orchestrator
 doc_role: design
@@ -219,8 +219,9 @@ workspace and marks it due when:
 - a control action asks for a cycle (`wake`, `resume`, `release`);
 
 and in every case only when the **cadence floor** has elapsed since the last cycle started (default:
-the heartbeat; minimum 5 min) and no cycle is live. The sweep is an independent reason, not a second
-heartbeat: `sweep_minutes` is at least the floor, and a sweep due with no change starts a model cycle.
+the heartbeat; validated minimum 5 min, checked at clock ticks) and no cycle is live. The sweep is an
+independent reason, not a second heartbeat: `sweep_minutes` is at least the floor, and a sweep due with
+no change starts a model cycle.
 
 A heartbeat makes a mandate due for a scheduling check; it does not promise to start a model
 cycle. When heartbeat is the only due reason and the watched baseline is unchanged, the cycle
@@ -261,8 +262,10 @@ The floor bounds cost when there is something to react to. It defaults to the he
 ([ORB-25105]), so the heartbeat makes a mandate due for a check at that interval even when nothing
 changed. A heartbeat-only check with an unchanged watched baseline can record an `unchanged`
 checkpoint without starting a model cycle. A manager sets a lower floor only when the operator asks
-for faster reaction. The floor cannot go below the clock cadence or 5 min. A busy mandate whose
-qualifying changes arrive on every tick starts one model cycle per floor interval and sees all
+for faster reaction. The validated floor minimum is 5 min; the clock cadence is not part of that check.
+The clock observes the floor at each tick, so the floor takes effect at the first tick at or after it
+elapses. A busy mandate whose qualifying changes arrive on every tick starts one model cycle per floor
+interval and sees all
 accumulated changes together. An idle mandate with `sweep_minutes` set starts one model cycle per
 sweep interval; unchanged heartbeat checks fill the time between sweeps only when the sweep is longer
 than the heartbeat.
@@ -271,8 +274,8 @@ Heartbeat-only due checks per hour at steady state (STD-08 R1): with a 20-minute
 unchanged watched baseline, a mandate may record 3 unchanged checkpoints an hour (60 / heartbeat),
 without starting model cycles. Drain churn on tasks it acted on is not a qualifying change. A planned
 next wake or a qualifying change can start a model cycle sooner, subject to the floor; with an
-explicit 5-minute floor the ceiling is 12 model cycles an hour, only while the resident keeps
-planning early wakes or qualifying changes keep arriving.
+explicit 5-minute floor on a clock that ticks at least every 5 minutes, the ceiling is 12 model cycles an
+hour, only while the resident keeps planning early wakes or qualifying changes keep arriving.
 
 ### 4.4 Ending
 
