@@ -9,7 +9,7 @@
 //!   next tick, or stays stalled when the authorization witness is gone,
 //!   without a second mandate.
 
-use chrono::{FixedOffset, TimeZone, Utc};
+use chrono::{DateTime, Duration, FixedOffset, Local, TimeZone, Timelike, Utc};
 use orbit_core::adapter::command::ToolEntryPoint;
 use orbit_core::app::config::{self, ConfigScope, ConfigWriteInit};
 use orbit_core::app::resident::{
@@ -712,6 +712,69 @@ fn keeper_shift_fixture() -> (tempfile::TempDir, OrbitRuntime) {
     (temp, runtime)
 }
 
+fn due_empty_seat_reports_keeper_tick_and_future_start() {
+    let (_temp, runtime) = keeper_shift_fixture();
+    let due_start = (Local::now() - Duration::minutes(2))
+        .format("%H:%M")
+        .to_string();
+    config::set_key(
+        &runtime,
+        "resident.shift_start",
+        &json!(due_start),
+        ConfigScope::Workspace,
+        ConfigWriteInit::RequireExisting,
+    )
+    .unwrap();
+
+    let listed_due = seat_list_row(&runtime);
+    assert_eq!(listed_due["status"], "between_shifts");
+    assert!(listed_due["next_start"].is_null(), "{listed_due}");
+    assert_eq!(
+        listed_due["reason"],
+        "between shifts (waiting for next keeper tick)"
+    );
+    let shown_due = call(&runtime, "orbit.resident.show", json!({"task_id": "alpha"})).unwrap();
+    assert_eq!(shown_due["state"], "between_shifts");
+    assert!(shown_due["next_start"].is_null(), "{shown_due}");
+    assert_eq!(
+        shown_due["state_reason"],
+        "between shifts (waiting for next keeper tick)"
+    );
+
+    let scheduled = Local::now() + Duration::hours(2);
+    let scheduled = scheduled
+        .with_second(0)
+        .unwrap()
+        .with_nanosecond(0)
+        .unwrap();
+    let future_start = scheduled.format("%H:%M").to_string();
+    config::set_key(
+        &runtime,
+        "resident.shift_start",
+        &json!(future_start),
+        ConfigScope::Workspace,
+        ConfigWriteInit::RequireExisting,
+    )
+    .unwrap();
+
+    let listed_future = seat_list_row(&runtime);
+    let shown_future = call(&runtime, "orbit.resident.show", json!({"task_id": "alpha"})).unwrap();
+    let expected = scheduled.with_timezone(&Utc);
+    for next_start in [
+        listed_future["next_start"]
+            .as_str()
+            .expect("listed future start"),
+        shown_future["next_start"]
+            .as_str()
+            .expect("shown future start"),
+    ] {
+        assert_eq!(
+            next_start.parse::<chrono::DateTime<Utc>>().unwrap(),
+            expected
+        );
+    }
+}
+
 fn shift_tick(runtime: &OrbitRuntime) -> ResidentShiftKeeperDecision {
     let core = orbit_core::composition::core_for_command(runtime.clone());
     let at_start = Utc.with_ymd_and_hms(2026, 12, 5, 7, 5, 0).unwrap();
@@ -722,6 +785,13 @@ fn shift_tick(runtime: &OrbitRuntime) -> ResidentShiftKeeperDecision {
     )
     .unwrap()
     .expect("keeper decision")
+}
+
+fn shift_tick_at(runtime: &OrbitRuntime, now: DateTime<Utc>) -> ResidentShiftKeeperDecision {
+    let core = orbit_core::composition::core_for_command(runtime.clone());
+    run_resident_shift_keeper_tick_in_tz_for_test(&core, now, &Local)
+        .unwrap()
+        .expect("keeper decision")
 }
 
 fn resident_ids(runtime: &OrbitRuntime) -> Vec<String> {
@@ -804,7 +874,19 @@ fn successful_open_audits(runtime: &OrbitRuntime, task_id: &str) -> Vec<Value> {
 /// same opening, and a later tick does not publish another mandate or audit.
 fn interrupted_opening_is_finished_on_the_next_tick() {
     let (_temp, runtime) = keeper_shift_fixture();
-    let failed = with_next_keeper_rights_grant_failure(|| shift_tick(&runtime));
+    let now = Utc::now();
+    let due_start = (now.with_timezone(&Local) - Duration::minutes(2))
+        .format("%H:%M")
+        .to_string();
+    config::set_key(
+        &runtime,
+        "resident.shift_start",
+        &json!(due_start),
+        ConfigScope::Workspace,
+        ConfigWriteInit::RequireExisting,
+    )
+    .unwrap();
+    let failed = with_next_keeper_rights_grant_failure(|| shift_tick_at(&runtime, now));
     let ResidentShiftKeeperDecision::Failed { seat, error } = failed else {
         panic!("expected Failed, got {failed:?}");
     };
@@ -818,6 +900,24 @@ fn interrupted_opening_is_finished_on_the_next_tick() {
     let listed = seat_list_row(&runtime);
     assert_eq!(listed["status"], "fill_failed");
     assert_eq!(listed["stalled"], json!(true));
+    assert!(listed["next_start"].is_null(), "{listed}");
+    assert!(
+        listed["reason"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("retry pending next keeper tick"),
+        "{listed}"
+    );
+    let shown = call(&runtime, "orbit.resident.show", json!({"task_id": task_id})).unwrap();
+    assert_eq!(shown["seat_status"]["status"], "fill_failed");
+    assert!(shown["seat_status"]["next_start"].is_null(), "{shown}");
+    assert!(
+        shown["seat_status"]["reason"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("retry pending next keeper tick"),
+        "{shown}"
+    );
     let stalls = unfilled_stalls(&runtime);
     assert_eq!(stalls.len(), 1, "{stalls:?}");
     assert!(
@@ -828,7 +928,7 @@ fn interrupted_opening_is_finished_on_the_next_tick() {
         "{stalls:?}"
     );
 
-    let opened = shift_tick(&runtime);
+    let opened = shift_tick_at(&runtime, now);
     let ResidentShiftKeeperDecision::Opened {
         seat,
         task_id: opened_id,
@@ -851,7 +951,7 @@ fn interrupted_opening_is_finished_on_the_next_tick() {
     assert_eq!(audits[0]["seat"], "alpha");
 
     assert_eq!(
-        shift_tick(&runtime),
+        shift_tick_at(&runtime, now),
         ResidentShiftKeeperDecision::Skipped {
             seat: "alpha".into(),
             reason: "seat_filled",
@@ -1509,6 +1609,7 @@ crate::scenario_table!(
     one_mandate_per_seat_and_hand_opened_mandate_unchanged,
     competing_seat_writes_wait_for_admission_and_admit_one_live_mandate,
     stopped_seat_stays_stopped_and_keeper_shift_lifecycle,
+    due_empty_seat_reports_keeper_tick_and_future_start,
     interrupted_opening_is_finished_on_the_next_tick,
     interrupted_opening_waits_when_the_witness_is_gone,
     opening_audit_failure_is_retried_without_another_grant,

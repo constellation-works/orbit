@@ -439,9 +439,14 @@ impl ResidentSeats<'_> {
 
         if let Some(live) = scan.live.as_ref() {
             if keeper_opening_unfinished(live, &record) && !record.paused {
-                let reason = match &record.last_fill_error {
+                let failure_reason = match &record.last_fill_error {
                     Some(error) => keeper_fill_failure_reason(&seat.seat, &error.reason),
                     None => attached_opening_pending_reason(&seat.seat),
+                };
+                let reason = if keeper_enabled {
+                    format!("{failure_reason}; retry pending next keeper tick")
+                } else {
+                    failure_reason
                 };
                 return Ok(SeatStatus {
                     seat: seat.seat.clone(),
@@ -454,7 +459,7 @@ impl ResidentSeats<'_> {
                     task_id: Some(live.task_id.clone()),
                     mandate_state: Some(live.state),
                     last_mandate_id: scan.latest.as_ref().map(|entry| entry.task_id.clone()),
-                    next_start: live.mandate.deadline,
+                    next_start: None,
                     stalled: true,
                     stalled_reason: Some(reason),
                 });
@@ -525,7 +530,20 @@ impl ResidentSeats<'_> {
         }
 
         if keeper_enabled && let Some(fill_error) = &record.last_fill_error {
-            let reason = keeper_fill_failure_reason(&seat.seat, &fill_error.reason);
+            let failure_reason = keeper_fill_failure_reason(&seat.seat, &fill_error.reason);
+            let next_start = next_between_shifts_start(
+                &scan.latest,
+                &record,
+                today_start,
+                tomorrow_start,
+                now,
+                keeper_enabled,
+            );
+            let reason = if next_start.is_none() {
+                format!("{failure_reason}; retry pending next keeper tick")
+            } else {
+                failure_reason
+            };
             return Ok(SeatStatus {
                 seat: seat.seat.clone(),
                 crew: seat.crew.clone(),
@@ -537,18 +555,20 @@ impl ResidentSeats<'_> {
                 task_id: None,
                 mandate_state: None,
                 last_mandate_id,
-                next_start: Some(if now < today_start {
-                    today_start
-                } else {
-                    tomorrow_start
-                }),
+                next_start,
                 stalled: true,
                 stalled_reason: Some(reason),
             });
         }
 
-        let next_start =
-            next_between_shifts_start(&scan.latest, &record, today_start, tomorrow_start, now);
+        let next_start = next_between_shifts_start(
+            &scan.latest,
+            &record,
+            today_start,
+            tomorrow_start,
+            now,
+            keeper_enabled,
+        );
         let reason = if !keeper_enabled {
             "between shifts (resident.keeper.enabled is off)".to_string()
         } else if let Some(next) = next_start {
@@ -1070,11 +1090,14 @@ fn next_between_shifts_start(
     today_start: DateTime<Utc>,
     tomorrow_start: DateTime<Utc>,
     now: DateTime<Utc>,
+    keeper_enabled: bool,
 ) -> Option<DateTime<Utc>> {
     if now < today_start {
         Some(today_start)
     } else if let Some(deadline) = covered_by_ended_shift(latest, record, now) {
         Some(deadline)
+    } else if keeper_enabled {
+        None
     } else {
         Some(tomorrow_start)
     }
