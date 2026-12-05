@@ -172,13 +172,9 @@ impl ResidentSeats<'_> {
 
         match self.open_seat_shift(seat, tomorrow_start, now, tz) {
             Ok((task_id, rights, authority_revision)) => {
-                self.remember_completed_grant(
-                    &mut doc,
-                    seat,
-                    &task_id,
-                    &rights,
-                    authority_revision,
-                )?;
+                // A success audit is durable recovery evidence even if the
+                // following seat-state publication fails. If the audit fails,
+                // preserve the grant in seat state before reporting failure.
                 if let Err(error) = self.record_opening_success(
                     seat,
                     &seat.crew,
@@ -187,6 +183,13 @@ impl ResidentSeats<'_> {
                     &rights,
                     authority_revision,
                 ) {
+                    self.remember_completed_grant(
+                        &mut doc,
+                        seat,
+                        &task_id,
+                        &rights,
+                        authority_revision,
+                    )?;
                     return self.record_open_failure(seat, &mut doc, now, tomorrow_start, error);
                 }
                 self.mark_opening_finished(&mut doc, seat, &task_id)?;
@@ -259,11 +262,7 @@ impl ResidentSeats<'_> {
             landed
         } else {
             match DefaultRightsGrant(self.0).grant(&task_id) {
-                Ok(grant) => {
-                    let finished = (grant.authority.rights, grant.authority.revision);
-                    self.remember_completed_grant(doc, seat, &task_id, &finished.0, finished.1)?;
-                    finished
-                }
+                Ok(grant) => (grant.authority.rights, grant.authority.revision),
                 Err(error) => {
                     return self.record_open_failure(seat, doc, now, deadline, error);
                 }
@@ -277,6 +276,7 @@ impl ResidentSeats<'_> {
             &rights,
             authority_revision,
         ) {
+            self.remember_completed_grant(doc, seat, &task_id, &rights, authority_revision)?;
             return self.record_open_failure(seat, doc, now, deadline, error);
         }
         self.mark_opening_finished(doc, seat, &task_id)?;
@@ -367,7 +367,7 @@ impl ResidentSeats<'_> {
         })
     }
 
-    /// Persist the finished default-rights step before its audit is written.
+    /// Preserve a finished grant when its success audit could not be written.
     fn remember_completed_grant(
         &self,
         doc: &mut SeatStateDocument,

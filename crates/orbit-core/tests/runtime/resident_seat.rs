@@ -1206,6 +1206,49 @@ fn set_default_rights(runtime: &OrbitRuntime, rights: Value) {
     .unwrap();
 }
 
+/// A failed seat-state publication must not cause a completed empty grant
+/// to be repeated using later defaults, including when the grant was retried.
+fn observe_only_opening_survives_seat_publication_failure() {
+    for interrupted in [false, true] {
+        let (_temp, runtime) = keeper_shift_fixture();
+        set_default_rights(&runtime, json!([]));
+        if interrupted {
+            assert!(matches!(
+                with_next_keeper_rights_grant_failure(|| shift_tick(&runtime)),
+                ResidentShiftKeeperDecision::Failed { .. }
+            ));
+        }
+        arm_seat_publication_failure(&runtime);
+        let core = orbit_core::composition::core_for_command(runtime.clone());
+        let now = Utc.with_ymd_and_hms(2026, 12, 5, 7, 5, 0).unwrap();
+        assert!(
+            run_resident_shift_keeper_tick_in_tz_for_test(
+                &core,
+                now,
+                &FixedOffset::east_opt(0).unwrap(),
+            )
+            .is_err()
+        );
+        let ids = resident_ids(&runtime);
+        assert_eq!(ids.len(), 1);
+        let task_id = &ids[0];
+        assert_no_default_rights(&runtime, task_id);
+        set_default_rights(&runtime, json!(["dispatch", "recover"]));
+        assert!(matches!(
+            shift_tick(&runtime),
+            ResidentShiftKeeperDecision::Skipped { .. }
+        ));
+        assert_eq!(resident_ids(&runtime), ids);
+        assert_no_default_rights(&runtime, task_id);
+        let shown = call(&runtime, "orbit.resident.show", json!({"task_id": task_id})).unwrap();
+        assert_eq!(shown["authority"]["revision"], 0);
+        let audits = successful_open_audits(&runtime, task_id);
+        assert_eq!(audits.len(), 1, "{audits:?}");
+        assert_eq!(audits[0]["rights"], json!([]));
+        assert_eq!(audits[0]["authority_revision"], 0);
+    }
+}
+
 /// An opening whose default-rights step succeeded without widening stays
 /// observe-only through audit recovery, even after the operator configures
 /// defaults. An opening whose step never completed still takes the current
@@ -2176,6 +2219,7 @@ crate::scenario_table!(
     status_is_stable_around_local_midnight,
     interrupted_opening_waits_when_the_witness_is_gone,
     opening_audit_failure_is_retried_without_another_grant,
+    observe_only_opening_survives_seat_publication_failure,
     observe_only_opening_survives_audit_retry_after_defaults_change,
     pre_upgrade_finished_opening_stays_filled,
     interrupted_opening_survives_a_deadline_narrowing,
