@@ -376,9 +376,13 @@ fn friction_tool_calls_outside_repo_do_not_spawn_git_repeatedly() {
 
             let fixture = Fixture::new();
             let temp = tempfile::tempdir().expect("tempdir");
-            let non_git = temp.path().join("outside-home");
+            // The managed test runner's scratch path is inside its worktree.
+            // Keep these paths under the fixture's non-Git root and cap Git
+            // discovery there so the enclosing worktree cannot be discovered.
+            let fixture_repo = fixture.work.parent().expect("fixture repo root");
+            let non_git = fixture_repo.join("outside-home");
             std::fs::create_dir_all(&non_git).expect("non-git dir");
-            let other_repo = temp.path().join("other-repo");
+            let other_repo = fixture_repo.join("other-repo");
             std::fs::create_dir_all(&other_repo).expect("other repo dir");
             assert!(
                 std::process::Command::new("git")
@@ -397,6 +401,40 @@ fn friction_tool_calls_outside_repo_do_not_spawn_git_repeatedly() {
                     })
                 })
                 .expect("real git on PATH");
+            let git_ceiling = fixture_repo
+                .canonicalize()
+                .expect("canonicalize git ceiling");
+            let git_ceiling_env = git_ceiling.to_str().expect("UTF-8 git ceiling");
+            let probe_git_discovery = |cwd: &std::path::Path| {
+                std::process::Command::new(&real_git)
+                    .args(["rev-parse", "--show-toplevel"])
+                    .current_dir(cwd)
+                    .env("GIT_CEILING_DIRECTORIES", git_ceiling_env)
+                    .output()
+                    .expect("probe git discovery")
+            };
+            let outside_git_probe = probe_git_discovery(&non_git);
+            assert!(
+                !outside_git_probe.status.success(),
+                "non-git fixture must stay outside Git discovery: {}",
+                String::from_utf8_lossy(&outside_git_probe.stderr)
+            );
+            let other_repo_probe = probe_git_discovery(&other_repo);
+            assert!(
+                other_repo_probe.status.success(),
+                "fixture repo must remain discoverable below the Git ceiling: {}",
+                String::from_utf8_lossy(&other_repo_probe.stderr)
+            );
+            assert_eq!(
+                String::from_utf8_lossy(&other_repo_probe.stdout).trim(),
+                other_repo
+                    .canonicalize()
+                    .expect("canonicalize fixture repo")
+                    .display()
+                    .to_string(),
+                "Git must discover the fixture repo itself"
+            );
+
             let shim_dir = temp.path().join("git-shim");
             std::fs::create_dir_all(&shim_dir).expect("shim dir");
             let count_file = temp.path().join("git-spawns");
@@ -423,15 +461,26 @@ fn friction_tool_calls_outside_repo_do_not_spawn_git_repeatedly() {
                 .runtime
                 .env()
                 .vars()
-                .filter(|(key, _)| *key != std::ffi::OsStr::new("PATH"))
+                .filter(|(key, _)| {
+                    *key != std::ffi::OsStr::new("PATH")
+                        && *key != std::ffi::OsStr::new("GIT_CEILING_DIRECTORIES")
+                })
                 .map(|(key, value)| (key.to_os_string(), value.to_os_string()))
                 .collect();
             vars.push((std::ffi::OsString::from("PATH"), joined_path));
+            vars.push((
+                std::ffi::OsString::from("GIT_CEILING_DIRECTORIES"),
+                std::ffi::OsString::from(git_ceiling_env),
+            ));
             let runtime = orbit_core::runtime::OrbitRuntime::from_kernel(
                 (*fixture.runtime)
                     .clone()
                     .with_test_env(orbit_common::Env::from_vars(vars)),
             );
+            let _git_ceiling_guard = orbit_common::test_env::scoped([(
+                "GIT_CEILING_DIRECTORIES",
+                Some(git_ceiling_env),
+            )]);
             let spawn_count = || {
                 std::fs::read_to_string(&count_file)
                     .map(|text| text.lines().count())
