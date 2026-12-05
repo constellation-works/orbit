@@ -24,6 +24,7 @@ use super::test_support::{
 };
 
 const STDOUT_MARKER: &str = "provider-stdout-marker";
+
 const STDERR_MARKER: &str = "provider-stderr-marker";
 
 /// [ORB-14090] A path the Linux post-run guard rejects is still evidenced:

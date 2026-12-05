@@ -139,6 +139,7 @@ fn stage_provider_argv(
         stdin_blob_ref,
     })
 }
+
 pub(in super::super) fn dispatch_prepared_provider(
     process_env: &orbit_common::Env,
     context: CliDispatchContext<'_>,

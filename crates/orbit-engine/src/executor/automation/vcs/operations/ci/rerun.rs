@@ -1,4 +1,5 @@
 //! Authenticate the complete set affected by a workflow-wide failed-jobs retry.
+
 use orbit_common::OrbitError;
 use orbit_types::workflow::{CI_UNREADABLE_LOG_CLASSIFICATION, CiRerunPlan, CiRerunRoot};
 use serde_json::{Value, json};

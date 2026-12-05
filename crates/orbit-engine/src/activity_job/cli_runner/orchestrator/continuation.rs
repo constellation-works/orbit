@@ -27,8 +27,10 @@ use crate::context::Dispatch;
 /// read from the invocation's envelope, or null. Written over any
 /// same-named agent result field.
 pub(super) const REQUEST_OUTPUT_KEY: &str = "incomplete_continuation_request";
+
 /// Step output key recording what continuation did for this dispatch.
 const OUTCOME_OUTPUT_KEY: &str = "incomplete_continuation";
+
 /// Input key a continuation invocation receives.
 const CONTINUATION_INPUT_KEY: &str = "implementation_continuation";
 

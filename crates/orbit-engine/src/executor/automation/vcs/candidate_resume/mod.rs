@@ -126,6 +126,7 @@ pub(in crate::executor::automation) use lookup::candidate_resume;
 /// The settlement step whose failure is the review's verdict on the
 /// candidate, not a fault: the repair starts from its findings.
 const REVIEW_VERDICT_STEP: &str = "review_gate_settle";
+
 /// Steps of the owner and claimed task pipelines that run only after
 /// `implement_bundle` has finished. A preserved candidate from one of these
 /// is a completed implementation and may resume as `resumed_carried`.

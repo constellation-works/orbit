@@ -62,6 +62,7 @@ impl Deadline {
             .map(Self)
             .ok_or_else(|| error("missing completion deadline"))
     }
+
     /// Time to the absolute deadline, without one read's cap: a wait between
     /// reads is bounded by the deadline itself.
     pub(super) fn remaining_uncapped(self) -> Result<u64, OrbitError> {
@@ -70,12 +71,15 @@ impl Deadline {
             .filter(|ms| *ms > 0)
             .ok_or_else(expired)
     }
+
     pub(super) fn remaining(self) -> Result<u64, OrbitError> {
         Ok(self.remaining_uncapped()?.min(DEFAULT_TIMEOUT_MS))
     }
+
     pub(super) fn expired_error(self) -> OrbitError {
         expired()
     }
+
     /// Remaining per-read budget after an admission step that began with
     /// `pre_timeout` ms and spent `elapsed_ms` wall-clock ms. Checks both the
     /// elapsed wall clock and the completion clock so neither a slow probe nor
@@ -95,6 +99,7 @@ impl Deadline {
         }
         Ok(remaining)
     }
+
     /// Run one read bounded by the completion deadline. A read killed because
     /// the deadline arrived is the typed expiry, not a failure of the read; a
     /// read killed at the per-read cap while budget remains keeps its error.

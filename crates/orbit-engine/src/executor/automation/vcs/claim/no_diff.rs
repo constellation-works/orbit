@@ -7,6 +7,7 @@
 //! deferred replay or already-resolved replay. A review, audit or sweep proves
 //! no build, and the owner exempts exactly that checkpoint from required
 //! validation, as its own pipelines skip `validate` for the tag [ORB-15764].
+
 use orbit_common::OrbitError;
 use orbit_common::security::release::sha256_hex;
 use orbit_types::workflow::HostSandboxCommand;

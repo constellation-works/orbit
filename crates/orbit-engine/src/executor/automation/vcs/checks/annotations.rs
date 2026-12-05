@@ -26,6 +26,7 @@ use crate::executor::automation::vcs::git::git_output;
 
 /// Annotations an evidence text lists before it summarizes the rest.
 const MAX_LISTED: usize = 20;
+
 /// Bytes of one annotation's message an evidence text keeps.
 const MAX_MESSAGE_BYTES: usize = 600;
 

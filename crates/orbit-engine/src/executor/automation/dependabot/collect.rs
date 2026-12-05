@@ -9,8 +9,11 @@ use crate::executor::automation::ci::optional_input_string;
 use crate::executor::automation::github_host::AuthStatus;
 
 const SCHEMA_VERSION: u64 = 2;
+
 const DEFAULT_LIMIT: u64 = 100;
+
 const MAX_LIMIT: u64 = 100;
+
 const DEFAULT_LOCATION_LIMIT: u64 = 20;
 
 struct FamilyData {

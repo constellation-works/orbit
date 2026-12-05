@@ -20,15 +20,19 @@ use super::super::super::dispatcher::{DispatchError, DispatchOutcome};
 /// Orbit-owned step output key carrying the rejected reply from the projection
 /// to the loop below, or null. It never leaves the dispatch.
 pub(super) const REQUEST_OUTPUT_KEY: &str = "response_correction_request";
+
 /// Step output key recording what correction did for this dispatch.
 const OUTCOME_OUTPUT_KEY: &str = "response_correction";
+
 /// Input key a correction invocation receives.
 const CORRECTION_INPUT_KEY: &str = "response_correction";
 
 /// `rejection` of a reply that says `success` and carries `error`.
 pub(super) const CONTRADICTORY_REPLY: &str = "contradictory_reply";
+
 /// `rejection` of a clean turn that ended without an envelope.
 pub(super) const MISSING_ENVELOPE: &str = "missing_envelope";
+
 /// `rejection` of Claude's provider-owned structured-output retry exhaustion.
 pub(super) const STRUCTURED_OUTPUT_EXHAUSTED: &str = "structured_output_retry_exhausted";
 

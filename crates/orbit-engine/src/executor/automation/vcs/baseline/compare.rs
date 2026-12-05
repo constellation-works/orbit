@@ -85,6 +85,7 @@ impl BaselineCheck {
                 .as_ref()
                 .is_ok_and(|base| !base.timed_out && !base.host_coverage_refused)
     }
+
     /// Whether a comparable completed base run confirms every failure the
     /// candidate names. Full replays require the same exit status; exact test
     /// replays can differ because they run only part of the selection. Runs

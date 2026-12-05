@@ -11,6 +11,7 @@ use crate::context::PrConfig;
 use crate::executor::automation::vcs::delivery_marker::delivery_markers;
 
 const LANDED_SHA: &str = "5cac195ba9abcdef0123456789abcdef01234567";
+
 const LANDED_SUBJECT: &str =
     "Persist declared script output files as durable bounded run artifacts";
 
