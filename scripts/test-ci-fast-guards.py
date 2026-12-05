@@ -4643,6 +4643,28 @@ runpy.run_path(sys.argv[1], run_name='__main__')
                 self.assertIn(f'"{self.LABEL}"', result.stderr)
                 self.git("reset", "-q", "--hard", "HEAD")
 
+    def test_regex_after_break_or_continue_is_not_a_label(self):
+        for source in (
+            'while (true) {\n'
+            ' break\n'
+            f' /"{self.LABEL}"/.test(value);\n'
+            '}\n',
+            'while (true) {\n'
+            ' continue\n'
+            f' /"{self.LABEL}"/.test(value);\n'
+            '}\n',
+            'outer: while (true) {\n'
+            ' break outer\n'
+            f' /"{self.LABEL}"/.test(value);\n'
+            '}\n',
+        ):
+            with self.subTest(source=source):
+                result = self.remove_label_keeping({"js/other.js": source})
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn(f'"{self.LABEL}"', result.stderr)
+                self.git("reset", "-q", "--hard", "HEAD")
+                self.git("clean", "-qfd")
+
     def test_removed_dashboard_comments_do_not_supply_labels(self):
         comment_labels = (
             ("js-comments.js", '// `JavaScript comment label`\n'),

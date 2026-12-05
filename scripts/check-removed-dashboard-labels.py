@@ -214,7 +214,14 @@ def javascript_regex_end(line, index, prefix):
         # Postfix increment/decrement binds tighter than division: the slash
         # that follows divides, it never opens a regex literal.
         return None
-    if before and before[-1] not in "=(:,[!&|?{};+-*%^~<>" and not re.search(
+    # A `break` or `continue` (with an optional label) ends its statement
+    # when a line break follows it, so a slash opening the next line starts
+    # a new statement and opens a regex literal. The clause check keeps a
+    # member value such as `obj.break` dividing.
+    clause = top_level_clause(before)
+    is_asi_break = re.fullmatch(
+        r"\s*(?:break|continue)(?:\s+[A-Za-z_$][\w$]*)?\s*", clause) is not None
+    if not is_asi_break and before and before[-1] not in "=(:,[!&|?{};+-*%^~<>" and not re.search(
             r"\b(?:return|throw|case|yield|await|typeof|void|delete|instanceof|in|of|else|do)\s*$",
             before) and not _closes_control_header(before):
         return None
