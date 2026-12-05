@@ -29,6 +29,47 @@ fn unknown_field_message_lists_every_projection_field() {
 }
 
 #[test]
+fn unrelated_unknown_selector_ends_after_valid_values() {
+    assert_eq!(
+        unknown_task_show_field_message("not_a_task_field"),
+        format!(
+            "unknown field selector `not_a_task_field`. Valid values: {TASK_SHOW_PROJECTION_FIELDS_CSV}"
+        )
+    );
+}
+
+#[test]
+fn request_parameter_and_pilot_selectors_name_their_sources() {
+    let hints = [
+        (
+            "pilot_assessment",
+            "`pilot_assessment` is not a projection field; read `pilot_warnings`, `pilot_notes` or `readiness` for the pilot's findings, or the `pilot` object and `assessment_artifact` on a task-pilot receipt comment.",
+        ),
+        (
+            "snapshot",
+            "`snapshot` is a boolean request parameter, not a task-record projection field; pass `snapshot: true` with `workspace` to `orbit.task.show` for the bounded versioned snapshot.",
+        ),
+        (
+            "workspace_id",
+            "`workspace_id` is not a projection field; select the `workspace` projection for `{id, name}` or pass the `workspace` filter argument.",
+        ),
+    ];
+    for (selector, recovery) in hints {
+        assert_eq!(
+            unknown_task_show_field_message(selector),
+            format!(
+                "unknown field selector `{selector}`. Valid values: {TASK_SHOW_PROJECTION_FIELDS_CSV}. {recovery}"
+            ),
+            "the `{selector}` refusal must direct callers to its source"
+        );
+        assert!(
+            !TASK_SHOW_PROJECTION_FIELDS.contains(&selector),
+            "`{selector}` must stay outside the projection vocabulary"
+        );
+    }
+}
+
+#[test]
 fn url_selector_message_explains_unprojected_single_task_result() {
     let message = unknown_task_show_field_message("url");
 
