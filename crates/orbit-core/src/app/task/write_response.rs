@@ -696,7 +696,30 @@ pub fn task_detail_with_dashboard_extras(
     status_by_id: &BTreeMap<String, TaskStatus>,
     page: &DashboardPageReads<'_>,
 ) -> Result<Value, OrbitError> {
-    let object = task::observe_task_show_json(runtime, row, status_by_id)?;
+    let mut object = task::observe_task_show_json(runtime, row, status_by_id)?;
+    // A standalone detail keeps the task-show projection for locally stored
+    // decision options. A detail embedded in a board page remains deferred.
+    if page.pull_request_links.is_none()
+        && row
+            .history
+            .iter()
+            .any(|entry| entry.event == orbit_types::task::DECISION_REQUESTED_EVENT)
+    {
+        let requests = task::observe_local_task_decision_requests_in(
+            runtime,
+            &row.task,
+            &row.history,
+            &row.comments,
+            &row.artifacts,
+            chrono::Utc::now(),
+        )?;
+        let open = task::open_decisions_compact_json(&requests);
+        if open.as_array().is_some_and(|items| !items.is_empty()) {
+            object.insert("open_decisions".into(), open);
+        } else {
+            object.remove("open_decisions");
+        }
+    }
     let mut value = with_dashboard_extras_from(runtime, &row.task, object, page)?;
     let attention = match page.delivery_attention {
         Some(map) => map.get(&row.task.id).cloned(),
