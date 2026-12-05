@@ -97,6 +97,9 @@ impl ResidentSeats<'_> {
         now: DateTime<Utc>,
         tz: &Tz,
     ) -> Result<ResidentKeeperDecision, OrbitError> {
+        // A committed pause or resume finishes before this tick treats the
+        // seat as paused or free. The seat lock is already held.
+        self.finish_pending_while_locked()?;
         let mut doc = self.load_state_doc()?;
         let scan = self.scan_seat_mandates(&seat.seat, None)?;
         let stored = doc.seats.get(&seat.seat).cloned().unwrap_or_default();

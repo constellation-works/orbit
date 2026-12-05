@@ -66,10 +66,19 @@ pub fn begin_resident_cycle(
 ) -> Result<Value, OrbitError> {
     rt.ensure_coordination_task_write_permitted()?;
     let task_id = resident_cycle_mandate_of_run(rt, run_id)?;
+    // Finish a committed seat resume or pause before the mandate history is
+    // read. When the seat publication still cannot land, this returns the
+    // error and no cycle starts. A seat that remains paused does not admit
+    // a cycle even if an earlier resume already marked the mandate active.
+    let seats = super::seat::ResidentSeats(rt);
+    seats.recover_seat_control_for_task(&task_id)?;
     let task = task::get_task(rt, &task_id)?;
     let history = task::get_task_history(rt, &task_id)?;
     let view = super::read::resident_view(rt, task.clone(), &history)?;
     let state = view.state().0;
+    if state == ResidentMandateState::Active && seats.task_seat_is_paused(&task_id)? {
+        return Ok(skipped(&task_id, "seat_paused"));
+    }
     if state != ResidentMandateState::Active {
         return skip_inactive_resident_mandate(rt, &task_id, state, &history, now);
     }
@@ -96,6 +105,10 @@ pub fn begin_resident_cycle(
     record_resident_cycle_run_crew(rt, run_id, &mandate)?;
     let worktree_removal_error =
         recover_dead_resident_cycle(rt, &task_id, run_id, due.dead_cycle.as_ref())?;
+    seats.recover_seat_control_for_task(&task_id)?;
+    if seats.task_seat_is_paused(&task_id)? {
+        return Ok(skipped(&task_id, "seat_paused"));
+    }
     let grant = publish_and_grant_resident_cycle(
         rt,
         &task_id,

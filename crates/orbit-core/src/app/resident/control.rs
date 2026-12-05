@@ -113,6 +113,10 @@ pub(crate) struct ResidentControlEntry {
     pub(crate) status_request: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) by_session: Option<String>,
+    /// Seat-control decision that wrote this entry. A replay of that decision
+    /// appends nothing when the id is already in history.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) decision_id: Option<String>,
 }
 
 /// The folded control record.
@@ -190,6 +194,89 @@ pub struct ResidentRelayParams {
     pub request_id: Option<String>,
     /// The resident decision this direction reverses.
     pub reverses: Option<String>,
+}
+
+/// A seat-control decision's mandate write, replayed with the writer and
+/// time recorded when the decision was committed.
+pub(crate) struct RecordedMandateControl {
+    pub(crate) task_id: String,
+    pub(crate) action: ResidentControlAction,
+    pub(crate) reason: String,
+    pub(crate) writer: String,
+    pub(crate) human_actor: bool,
+    pub(crate) decision_id: String,
+    pub(crate) at: DateTime<Utc>,
+}
+
+impl super::seat::ResidentSeats<'_> {
+    /// Append the mandate history for `recorded` when that decision id is not
+    /// already present. A second call updates nothing except the status line,
+    /// which is replaced with the same control either way.
+    pub(super) fn replay_recorded_mandate(
+        &self,
+        recorded: &RecordedMandateControl,
+    ) -> Result<(), OrbitError> {
+        let rt = self.0;
+        let mut entry_for_line = None;
+        rt.stores()
+            .tasks()
+            .with_task_write_lock(&recorded.task_id, &mut || {
+                let history = task::get_task_history(rt, &recorded.task_id)?;
+                if let Some(existing) = control_entry_for_decision(&history, &recorded.decision_id)?
+                {
+                    entry_for_line = Some(existing);
+                    return Ok(());
+                }
+                let task = task::get_task(rt, &recorded.task_id)?;
+                let control =
+                    resident_control_from_history(&history).map_err(OrbitError::Execution)?;
+                let from = if resident_mandate_ended(task.status) {
+                    ResidentControlState::Ended
+                } else {
+                    control.state
+                };
+                let to = transition(recorded.action, from).map_err(|reason| {
+                    OrbitError::Execution(format!(
+                        "resident seat control {} cannot replay: {reason}",
+                        recorded.decision_id
+                    ))
+                })?;
+                let entry = ResidentControlEntry {
+                    action: recorded.action,
+                    state: to,
+                    reason: recorded.reason.clone(),
+                    by: recorded.writer.clone(),
+                    human_actor: recorded.human_actor,
+                    status_request: false,
+                    by_session: None,
+                    decision_id: Some(recorded.decision_id.clone()),
+                };
+                let note = serde_json::to_string(&entry).map_err(|error| {
+                    OrbitError::Execution(format!("serialize control: {error}"))
+                })?;
+                rt.stores().task_records().update(
+                    &recorded.task_id,
+                    TaskRecordUpdateParams {
+                        actor: recorded.writer.clone(),
+                        append_history: vec![
+                            TaskHistoryEntry::new(
+                                recorded.at,
+                                recorded.writer.clone(),
+                                RESIDENT_CONTROL_EVENT,
+                            )
+                            .with_note(Some(note)),
+                        ],
+                        ..Default::default()
+                    },
+                )?;
+                entry_for_line = Some(entry);
+                Ok(())
+            })?;
+        if let Some(entry) = entry_for_line {
+            leave_resident_control_line(rt, &recorded.task_id, &entry);
+        }
+        Ok(())
+    }
 }
 
 /// Read current manager control, rather than the admitted cycle's
@@ -289,6 +376,7 @@ pub fn control_resident(
                         .map(str::trim)
                         .filter(|session| !session.is_empty())
                         .map(str::to_string),
+                    decision_id: None,
                 };
                 let note = serde_json::to_string(&entry).map_err(|error| {
                     OrbitError::Execution(format!("serialize control: {error}"))
@@ -429,6 +517,7 @@ pub(super) fn record_resident_deadline_stop(
             human_actor: false,
             status_request: false,
             by_session: None,
+            decision_id: None,
         };
         let note = serde_json::to_string(&entry)
             .map_err(|error| OrbitError::Execution(format!("serialize control: {error}")))?;
@@ -458,6 +547,7 @@ pub(super) fn record_resident_deadline_stop(
                 human_actor: false,
                 status_request: false,
                 by_session: None,
+                decision_id: None,
             },
         );
     }
@@ -697,6 +787,27 @@ pub fn relay_to_resident(
         "comment": comment,
         "answer": record,
     }))
+}
+
+fn control_entry_for_decision(
+    history: &[TaskHistoryEntry],
+    decision_id: &str,
+) -> Result<Option<ResidentControlEntry>, OrbitError> {
+    for entry in history
+        .iter()
+        .filter(|entry| entry.event == RESIDENT_CONTROL_EVENT)
+    {
+        let note: ResidentControlEntry =
+            serde_json::from_str(entry.note.as_deref().unwrap_or_default()).map_err(|error| {
+                OrbitError::Execution(format!(
+                    "the resident control record is unreadable: {error}"
+                ))
+            })?;
+        if note.decision_id.as_deref() == Some(decision_id) {
+            return Ok(Some(note));
+        }
+    }
+    Ok(None)
 }
 
 /// Fold the control entries in a history. An unreadable entry is an error:
