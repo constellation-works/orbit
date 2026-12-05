@@ -36,8 +36,11 @@ use super::{
 };
 
 const SIGNATURE: &str = "error[vulnerability]: libs-sys: heap buffer overflow";
+
 const HEAD: &str = "9546fa58fbe515904cc7137c64d31f23d23687ef";
+
 const BASE: &str = "1ac571c307e5cd70a83573a9260a89970a1bdc37";
+
 const RECOVERY_RUN: &str = "jrun-20261117-0951-c3";
 
 /// A CI-failure sweep repair whose creation recorded `signature`.

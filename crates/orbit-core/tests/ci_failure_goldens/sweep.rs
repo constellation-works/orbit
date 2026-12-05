@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
 const CHILD_ENV: &str = "ORBIT_TEST_CI_SWEEP_CHILD";
+
 const STATE_ENV: &str = "ORBIT_FAKE_GH_STATE";
 
 const FAKE_GH: &str = r#"#!/bin/sh
@@ -52,6 +53,7 @@ esac
 "#;
 
 pub(crate) const JOB_NAME: &str = "Check / Clippy / Test";
+
 pub(crate) const FAILED_STEP: &str = "Test";
 
 const DECLARED_DOWNLOAD_CONFIG: &str = "[workflow]\nci_infrastructure_signatures = \

@@ -516,6 +516,7 @@ pub(super) fn review_gate_admit(
         orbit_tools::ToolContext::default(),
     )
 }
+
 fn review_gate_settle(
     runtime: &OrbitRuntime,
     action: &str,
@@ -528,6 +529,7 @@ fn review_gate_settle(
         orbit_tools::ToolContext::default(),
     )
 }
+
 pub(super) fn record_reviewer_invocation(
     runtime: &OrbitRuntime,
     request: &ReviewerInvocationRequest,
@@ -537,12 +539,14 @@ pub(super) fn record_reviewer_invocation(
         request,
     )
 }
+
 fn release_review_attempt(
     runtime: &OrbitRuntime,
     request: &ReviewReleaseRequest,
 ) -> Result<(), orbit_common::OrbitError> {
     ReviewGate::release_review_attempt(&orbit_core::test_support::EngineHost::new(runtime), request)
 }
+
 pub(super) fn review_report_correction(
     runtime: &OrbitRuntime,
     request: &orbit_engine::ReviewReportCorrectionRequest,
@@ -552,6 +556,7 @@ pub(super) fn review_report_correction(
         request,
     )
 }
+
 // The persisted lineage key used when preparing a hostile pre-admission ledger.
 pub(super) fn lineage_key(workspace: &str, tasks: &[String], base: &str, run: &str) -> String {
     let mut tasks = tasks.to_vec();

@@ -7,8 +7,11 @@ use orbit_engine::RunLifecycle;
 use super::*;
 
 const LOG_PATH: &str = r"crates\orbit-core\src\application\distributed\entry.rs";
+
 const LOG_MESSAGE: &str = "cannot find `git_sandbox` in `runtime`";
+
 const INDEPENDENT: &str = "error: independent landing regression";
+
 const REPAIRED_DETAIL: &str = "error: repair-covered regression at this checkout";
 
 fn receipts(runtime: &OrbitRuntime, owner: &str, prefix: &str) -> Vec<String> {

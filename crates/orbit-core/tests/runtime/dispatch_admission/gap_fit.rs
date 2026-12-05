@@ -1246,6 +1246,7 @@ fn an_idle_host_admits_one_candidate_too_big_to_fit_per_pass_in_every_mode() {
         assert_eq!(skip.detail, "cpu 180% at +1m");
     }
 }
+
 /// A protected head whose miss stays put over the guard's stuck passes is
 /// reported stuck once: its record names the profile, the miss and
 /// the baseline, one friction names the head, and both last only while it is

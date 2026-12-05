@@ -1,6 +1,7 @@
 //! Initialization, managed asset seeding, and forward-only startup migrations.
 
 pub(crate) mod activity;
+
 /// The host's headless browser kit, shared by `orbit config browser-kit`, onboarding
 /// and `orbit doctor`. Exec owns it because the CLI runner reads it too.
 /// A fixture alias only: production code names `orbit_exec::browser_kit` directly.
@@ -8,6 +9,7 @@ pub(crate) mod activity;
 pub mod browser_kit {
     pub use orbit_exec::browser_kit::*;
 }
+
 pub(crate) mod global_defaults;
 pub mod init;
 pub(crate) mod installed_binary;
@@ -19,6 +21,7 @@ pub mod linux_sandbox_host {
         BUNDLED_BWRAP_PATH, BUNDLED_BWRAP_VERSION, BwrapProbeOutcome, BwrapSource,
     };
 }
+
 pub(crate) mod policy;
 pub mod task_migration;
 pub(crate) mod workspace_authority;

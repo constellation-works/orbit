@@ -25,6 +25,7 @@ const PREP_TARGET: &str = "prepare-release";
 /// The fixture's `qa` step, reusing any passed result. Revision and age are
 /// left to the owner's revalidation, which the predicate cannot relax.
 const REUSE_QA: &str = "    - id: qa\n      target: auto-task:full-qa-sweep\n      require_result: release-readiness/v1\n      reuse_when: \"result.status == 'passed'\"\n";
+
 const PREP: &str = "    - id: prep\n      target: auto-task:prepare-release\n";
 
 fn admit(runtime: &OrbitRuntime, run: &str, step: &str) -> AutoTaskAdmission {

@@ -26,7 +26,9 @@ use super::review_gate_audit::Fixture;
 
 /// The check `held_on_red_base` holds for; it prints `suite::broken` failing.
 const CHECK: &str = "sh check.sh";
+
 const REPAIR_REF_SYSTEM: &str = "baseline-red";
+
 /// A check that passes on any tree.
 const PASSING: &str = "#!/bin/sh\nexit 0\n";
 

@@ -36,9 +36,13 @@ use orbit_types::workflow::{BaselineRedHold, CANDIDATE_HELD_EVENT};
 use super::*;
 
 const BRANCH: &str = "orbit/carried-candidate";
+
 const ORIGIN_URL: &str = "https://github.com/owner/repository.git";
+
 const SECOND: &str = "hm_second";
+
 const CARRIED: &str = "fn work() { carried(); }\n";
+
 /// The candidate an unrelated owner run under the follower leaf's id
 /// preserved; resuming it would be reading the wrong machine's run.
 const UNRELATED: &str = "0123456789abcdef0123456789abcdef01234567";

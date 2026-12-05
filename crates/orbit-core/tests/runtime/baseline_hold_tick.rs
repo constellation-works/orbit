@@ -23,13 +23,19 @@ use super::review_baseline_hold::{git, held_on_red_base};
 use super::review_gate_audit::Fixture;
 
 const SHIPPED_JOB: &str = include_str!("../../assets/jobs/baseline_hold_refresh_pipeline.yaml");
+
 const SHIPPED_ACTIVITY: &str = include_str!("../../assets/activities/refresh_baseline_holds.yaml");
+
 const ROUTINE: &str = "every-minute";
+
 const AUTO_TASK: &str = "every-minute-duty";
+
 /// The marker the base check writes and the FIFO it blocks reading, in the
 /// Git common directory, which every checkout of the repository shares.
 const STARTED: &str = "base-check-started";
+
 const RELEASE: &str = "base-check-release";
+
 const RUNS: &str = "base-check-runs.log";
 
 struct SingleWorkspace(OrbitRuntime);

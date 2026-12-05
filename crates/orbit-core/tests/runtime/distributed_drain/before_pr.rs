@@ -35,6 +35,7 @@ use crate::admission_test_support::{
 };
 
 const REPOSITORY: &str = "owner/repository";
+
 const CONSUMER: &str = "landed-review";
 
 pub(super) fn revision(repo: &Path, spec: &str) -> SourceRevision {

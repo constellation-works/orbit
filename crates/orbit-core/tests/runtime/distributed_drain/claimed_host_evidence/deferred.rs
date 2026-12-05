@@ -12,9 +12,13 @@ use orbit_types::workflow::{FindingDisposition, ReviewEvidenceHold, ReviewFindin
 use super::*;
 
 const BROAD: &str = "cargo test -p orbit-exec --test probe fixture_children -- --nocapture";
+
 const A: &str = "fixture_children::a_killed_parent_takes_its_group_with_it";
+
 const B: &str = "fixture_children::an_overrunning_child_is_killed";
+
 const C: &str = "fixture_children::a_third_child_is_reaped";
+
 const SEATBELT_CONFORMANCE_TABLE: &str =
     "a_config_templated_write_root_outside_scratch_needs_fs_consent_scenarios";
 

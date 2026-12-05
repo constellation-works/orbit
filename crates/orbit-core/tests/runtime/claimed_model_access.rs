@@ -22,7 +22,9 @@ use serde_json::{Value, json};
 use super::provider_failure_hold::{FakeCodex, fixture_in, implementation_job};
 
 const FOLLOWER: &str = "hm_claimed_model_access_follower";
+
 const WONDER: &str = "muse-wonder-full-1.0";
+
 const SPARK: &str = "muse-spark-1.3";
 
 /// `wonder-api` is `wonder`'s model on another provider account.

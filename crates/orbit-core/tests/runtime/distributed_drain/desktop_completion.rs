@@ -33,6 +33,7 @@ use orbit_types::workflow::{
 use super::*;
 
 const PR_URL: &str = "https://github.com/owner/repository/pull/42";
+
 const RECONCILE: &str = "orbit.task.reconcile_review";
 
 #[test]
