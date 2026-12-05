@@ -1184,7 +1184,9 @@ fn seed_delivery_task(
     .expect("seed delivery task")
 }
 
-/// Saves a `task_pr_pipeline` run over `task_ids`, created and finished at `at`.
+/// Saves a `task_pr_pipeline` run over `task_ids`, created and started at `at`.
+/// `finished_at` is also `at`, but only when `state` is terminal: a nonterminal
+/// run, such as `JobRunState::Running`, is saved with no finish timestamp.
 fn seed_delivery_run(
     fixture: &Fixture,
     run_id: &str,
