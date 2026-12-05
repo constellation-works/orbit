@@ -133,8 +133,8 @@ pub(crate) struct SeatControlRecord {
     pub(crate) resumed_after_mandate_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) last_fill_error: Option<SeatFillError>,
-    /// Keeper opening whose rights grant finished. A live keeper mandate
-    /// with another id still needs that grant.
+    /// Keeper opening whose grant and opening audit finished. A live keeper
+    /// mandate with another id still needs recovery.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) opened_task_id: Option<String>,
 }
@@ -424,7 +424,7 @@ impl ResidentSeats<'_> {
             if keeper_opening_unfinished(live, &record) && !record.paused {
                 let reason = match &record.last_fill_error {
                     Some(error) => keeper_fill_failure_reason(&seat.seat, &error.reason),
-                    None => attached_grant_pending_reason(&seat.seat),
+                    None => attached_opening_pending_reason(&seat.seat),
                 };
                 return Ok(SeatStatus {
                     seat: seat.seat.clone(),
@@ -560,8 +560,7 @@ impl ResidentSeats<'_> {
     }
 
     /// `resident_stalled` attention reading for this workspace's seat when the
-    /// keeper could not fill it, including a shift left attached without its
-    /// rights grant.
+    /// keeper could not fill it, including an opening awaiting its grant or audit.
     pub(crate) fn unfilled_seat_stall(
         &self,
         now: DateTime<Utc>,
@@ -595,7 +594,7 @@ impl ResidentSeats<'_> {
                 }));
             }
             let _ = now;
-            let reason = attached_grant_pending_reason(&seat.seat);
+            let reason = attached_opening_pending_reason(&seat.seat);
             return Ok(Some(SeatUnfilledStall {
                 seat: seat.seat,
                 crew: seat.crew,
@@ -956,7 +955,7 @@ impl ResidentSeats<'_> {
     }
 }
 
-/// A live keeper mandate whose rights grant has not finished.
+/// A live keeper mandate whose opening has not finished.
 fn keeper_opening_unfinished(live: &SeatMandateEntry, record: &SeatControlRecord) -> bool {
     live.keeper_opened && record.opened_task_id.as_deref() != Some(live.task_id.as_str())
 }
@@ -965,8 +964,8 @@ fn keeper_fill_failure_reason(seat: &str, error: &str) -> String {
     format!("keeper could not fill seat `{seat}`: {error}")
 }
 
-fn attached_grant_pending_reason(seat: &str) -> String {
-    format!("keeper attached the shift for seat `{seat}` but did not finish its rights grant")
+fn attached_opening_pending_reason(seat: &str) -> String {
+    format!("keeper attached the shift for seat `{seat}` but did not finish its opening")
 }
 
 /// Whether `entry` is an automated deadline expiry stop rather than a human/manager stop.

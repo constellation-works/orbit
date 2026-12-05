@@ -5,8 +5,8 @@
 //! on the next tick at or after its staggered local start time when the seat
 //! has no live mandate, is not paused, and its last mandate did not end by a
 //! human stop. A keeper mandate that was attached and then stopped before its
-//! rights grant is the same opening: the next tick finishes that grant, or
-//! leaves the shift stalled, and does not publish a second mandate.
+//! rights grant or opening audit is the same opening: the next tick finishes
+//! it, or leaves the shift stalled, and does not publish a second mandate.
 
 use chrono::{DateTime, Local, TimeZone, Utc};
 use orbit_common::OrbitError;
@@ -151,13 +151,15 @@ impl ResidentSeats<'_> {
 
         match self.open_seat_shift(seat, tomorrow_start, now, tz) {
             Ok((task_id, rights, authority_revision)) => {
-                self.record_opening_success(
+                if let Err(error) = self.record_opening_success(
                     seat,
                     &task_id,
                     tomorrow_start,
                     &rights,
                     authority_revision,
-                );
+                ) {
+                    return self.record_open_failure(seat, &mut doc, now, tomorrow_start, error);
+                }
                 self.mark_opening_finished(&mut doc, seat, &task_id)?;
                 Ok(ResidentKeeperDecision::Opened {
                     seat: seat.seat.clone(),
@@ -192,9 +194,8 @@ impl ResidentSeats<'_> {
         })
     }
 
-    /// Finish a keeper opening that attached its mandate and then stopped
-    /// before the grant. The same task is granted or reported; nothing new
-    /// is published.
+    /// Finish a keeper opening that stopped before its grant or audit. The
+    /// same task is completed or reported; nothing new is published.
     fn finish_interrupted_opening(
         &self,
         seat: &ConfiguredSeat,
@@ -226,7 +227,11 @@ impl ResidentSeats<'_> {
                     }
                 }
             };
-        self.record_opening_success(seat, &task_id, deadline, &rights, authority_revision);
+        if let Err(error) =
+            self.record_opening_success(seat, &task_id, deadline, &rights, authority_revision)
+        {
+            return self.record_open_failure(seat, doc, now, deadline, error);
+        }
         self.mark_opening_finished(doc, seat, &task_id)?;
         Ok(ResidentKeeperDecision::Opened {
             seat: seat.seat.clone(),
@@ -278,7 +283,7 @@ impl ResidentSeats<'_> {
         deadline: DateTime<Utc>,
         rights: &[ResidentRight],
         authority_revision: u64,
-    ) {
+    ) -> Result<(), OrbitError> {
         let right_names: Vec<&str> = rights.iter().map(|right| right.as_str()).collect();
         self.record_keeper_open_audit(
             Some(task_id),
@@ -292,7 +297,10 @@ impl ResidentSeats<'_> {
                 "authority_revision": authority_revision,
             }),
             None,
-        );
+        )
+        .map_err(|error| {
+            OrbitError::Execution(format!("opening audit for {task_id} failed: {error}"))
+        })
     }
 
     fn mark_opening_finished(
@@ -337,8 +345,8 @@ impl ResidentSeats<'_> {
             changed
         };
         self.save_state_doc(doc)?;
-        if changed {
-            self.record_keeper_open_audit(
+        if changed
+            && let Err(error) = self.record_keeper_open_audit(
                 None,
                 AuditEventStatus::Failure,
                 json!({
@@ -347,7 +355,9 @@ impl ResidentSeats<'_> {
                     "deadline": deadline,
                 }),
                 Some(message.clone()),
-            );
+            )
+        {
+            tracing::warn!(%error, "failed to record resident.keeper.open failure audit event");
         }
         Ok(ResidentKeeperDecision::Failed {
             seat: seat.seat.clone(),
@@ -463,9 +473,9 @@ impl ResidentSeats<'_> {
         status: AuditEventStatus,
         arguments: Value,
         error_message: Option<String>,
-    ) {
+    ) -> Result<(), OrbitError> {
         let workspace_id = self.0.workspace_id().ok();
-        let result = record_system_audit_event(
+        record_system_audit_event(
             self.0,
             SystemAuditEvent {
                 execution_id_prefix: "audit-resident-keeper",
@@ -482,14 +492,7 @@ impl ResidentSeats<'_> {
                 task_id,
                 attribution: AuditRunAttribution::Run(None),
             },
-        );
-        if let Err(error) = result {
-            tracing::warn!(
-                task = ?task_id,
-                %error,
-                "failed to record resident.keeper.open audit event"
-            );
-        }
+        )
     }
 }
 
