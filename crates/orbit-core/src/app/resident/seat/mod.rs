@@ -17,7 +17,9 @@ use orbit_registry::workspace_registry::{
     registry_path_for,
 };
 use orbit_types::task::{TaskArtifact, TaskStatus};
-use orbit_types::workflow::{RESIDENT_MANDATE_ARTIFACT, RESIDENT_TAG, ResidentMandate};
+use orbit_types::workflow::{
+    RESIDENT_MANDATE_ARTIFACT, RESIDENT_TAG, ResidentMandate, ResidentRight,
+};
 use orbit_types::workspace::WorkspaceCheckoutRole;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -155,10 +157,24 @@ pub(crate) struct SeatControlRecord {
     /// mandate with another id still needs recovery.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) opened_task_id: Option<String>,
+    /// Default-rights step that finished for a keeper opening whose audit has
+    /// not been recorded. An observe-only step leaves no history event, so
+    /// this is the only proof it ran.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) completed_grant: Option<SeatCompletedGrant>,
     /// Seat-control decision already published into this record. A decision
     /// file with the same id is complete and is only removed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) control_decision_id: Option<String>,
+}
+
+/// Outcome of a finished default-rights step, kept until the opening audit
+/// lands so a retry reports the original rights and authority revision.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub(crate) struct SeatCompletedGrant {
+    pub(crate) task_id: String,
+    pub(crate) rights: Vec<ResidentRight>,
+    pub(crate) authority_revision: u64,
 }
 
 /// Recorded keeper failure when trying to open a shift for a seat.
