@@ -1756,6 +1756,52 @@ fn superseded_seat_decisions_do_not_block_recovery() {
         1
     );
     seat_control(&runtime, "resume").unwrap();
+
+    // A direct resume and then a direct pause both land after a seat resume
+    // that committed but has not reached the mandate history. Recovery
+    // settles the seat to the newer pause and appends no older resume.
+    use orbit_store::contract::KeyedJobRunAdmission;
+    let (_temp, runtime) = keeper_shift_fixture();
+    let ResidentShiftKeeperDecision::Opened { task_id, .. } = shift_tick(&runtime) else {
+        panic!("expected an opened shift");
+    };
+    seat_control(&runtime, "pause").unwrap();
+    assert!(with_next_seat_mandate_control_failure(|| seat_control(&runtime, "resume")).is_err());
+    assert!(seat_control_decision_exists(&runtime));
+    for action in ["resume", "pause"] {
+        call(
+            &runtime,
+            "orbit.resident.control",
+            json!({"task_id": task_id, "action": action, "reason": "testing"}),
+        )
+        .unwrap();
+    }
+    let KeyedJobRunAdmission::Admitted(run) = runtime
+        .stores()
+        .jobs()
+        .insert_automation_job_run(
+            "resident_cycle_pipeline",
+            json!({"task_ids": [task_id]}),
+            "overtaken-seat-resume",
+        )
+        .unwrap()
+    else {
+        panic!("a fresh cycle run is admitted");
+    };
+    let blocked = resident::begin_resident_cycle(&runtime, &run.run_id, Utc::now()).unwrap();
+    assert_eq!(blocked["cycle_count"], 0, "{blocked}");
+    assert!(!seat_control_decision_exists(&runtime));
+    assert!(assert_seat_and_mandate_agree(&runtime, &task_id));
+    let notes = control_notes(&runtime, &task_id);
+    assert!(
+        notes
+            .iter()
+            .all(|note| note["decision_id"].is_null() || note["action"] != "resume"),
+        "the older seat resume is not appended: {notes:?}"
+    );
+    assert_eq!(notes.last().unwrap()["action"], "pause");
+    seat_control(&runtime, "resume").unwrap();
+    assert!(!assert_seat_and_mandate_agree(&runtime, &task_id));
 }
 
 fn control_notes(runtime: &OrbitRuntime, task_id: &str) -> Vec<Value> {

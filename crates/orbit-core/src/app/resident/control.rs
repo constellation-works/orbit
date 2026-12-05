@@ -213,12 +213,17 @@ impl super::seat::ResidentSeats<'_> {
     /// Append the mandate history for `recorded` when that decision id is not
     /// already present. A second call updates nothing except the status line,
     /// which is replaced with the same control either way.
+    ///
+    /// Returns the mandate state the history already holds when a direct
+    /// control written after the decision overtook it, so the caller settles
+    /// the seat to that state; `None` when the decision's own entry stands.
     pub(super) fn replay_recorded_mandate(
         &self,
         recorded: &RecordedMandateControl,
-    ) -> Result<(), OrbitError> {
+    ) -> Result<Option<ResidentControlState>, OrbitError> {
         let rt = self.0;
         let mut entry_for_line = None;
+        let mut overtaken = None;
         rt.stores()
             .tasks()
             .with_task_write_lock(&recorded.task_id, &mut || {
@@ -236,6 +241,14 @@ impl super::seat::ResidentSeats<'_> {
                 } else {
                     control.state
                 };
+                // A direct control written after the decision committed is
+                // newer, whatever state it left: appending the older entry
+                // would fold over it, even when the states happen to allow it
+                // (a direct resume then pause leaves the mandate paused again).
+                if newer_state_control_after(&history, recorded.at)? {
+                    overtaken = Some(from);
+                    return Ok(());
+                }
                 // A direct mandate control or task completion can overtake a
                 // committed seat decision before its history is appended. The
                 // seat effect still belongs to the decision, but replay must
@@ -296,7 +309,7 @@ impl super::seat::ResidentSeats<'_> {
         if let Some(entry) = entry_for_line {
             leave_resident_control_line(rt, &recorded.task_id, &entry);
         }
-        Ok(())
+        Ok(overtaken)
     }
 }
 
@@ -833,6 +846,29 @@ fn control_entry_for_decision(
         }
     }
     Ok(None)
+}
+
+/// Whether a control that changes mandate state was written after `at`.
+/// A wake only makes an active mandate due, so it never overtakes a decision.
+fn newer_state_control_after(
+    history: &[TaskHistoryEntry],
+    at: DateTime<Utc>,
+) -> Result<bool, OrbitError> {
+    for entry in history
+        .iter()
+        .filter(|entry| entry.event == RESIDENT_CONTROL_EVENT && entry.at > at)
+    {
+        let note: ResidentControlEntry =
+            serde_json::from_str(entry.note.as_deref().unwrap_or_default()).map_err(|error| {
+                OrbitError::Execution(format!(
+                    "the resident control record is unreadable: {error}"
+                ))
+            })?;
+        if note.action != ResidentControlAction::Wake {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Fold the control entries in a history. An unreadable entry is an error:
