@@ -153,7 +153,7 @@ CREATE TABLE process_endpoints (
     registration    TEXT NOT NULL,   -- the owner's participant record name, "<pid>-<nonce>"
     authority_root  TEXT NOT NULL,   -- where that record lives
     bind_id         TEXT NOT NULL,   -- fresh unique token for this listener bind
-    bind_seq        INTEGER NOT NULL, -- host-wide bind order, drawn before the bind (§4)
+    bind_seq        INTEGER NOT NULL, -- host-wide claim sequence, drawn before the bind (§4)
     run_id          TEXT,            -- the run a broker socket serves
     holder_pid      INTEGER,         -- set only when a child process holds the listener
     holder_pidns    TEXT,            -- PID namespace inode the spawner stood in; NULL when unreadable
@@ -191,12 +191,14 @@ CREATE TABLE process_endpoint_seq (  -- one row; never reset, never deleted
   Keep it with that listener for retirement; retries of its record write use the same
   token. The token is opaque: it says whether two claims are the same bind, never which
   is newer. `bound_at` is descriptive, not an identity, an order or a delete guard.
-- **A bind has its own order.** `bind_seq` is a host-wide counter. The owner draws the
-  next value in one transaction on `process_endpoint_seq` before it attempts the bind
+- **A bind claim has its own sequence.** `bind_seq` is a host-wide counter. The owner
+  draws the next value in one transaction on `process_endpoint_seq` before attempting
+  the bind
   (`UPDATE process_endpoint_seq SET last_seq = last_seq + 1 RETURNING last_seq`, seeded
   by the migration) and keeps it with the listener beside `bind_id`. Values only grow;
-  a value drawn for a bind that then fails is simply unused. Order, not identity, is
-  what fences a delayed write (§4 steps 2 and 4).
+  a value drawn for a bind that then fails is simply unused. The sequence, not identity,
+  fences a delayed write (§4 steps 2 and 4). It orders reservations, not successful OS
+  binds, so a later successful bind can carry a lower sequence.
 - **No command line and no secret.**
 
 ## 4. Lifecycle
@@ -206,20 +208,27 @@ It is written when a listener opens or closes and checked on every read.
 
 1. **Record after the bind succeeds.** The bind is the truth; the row follows it. A
    failed bind writes nothing.
-2. **A successful bind replaces the earlier row for that address only if it is newer,**
-   whoever wrote that row and whether or not that owner is still alive. The record write
-   is one conditional upsert:
+2. **A successful bind first tries to replace a row for that address only when its
+   `bind_seq` is greater.** This applies regardless of who wrote the stored row or
+   whether that owner is still alive. The record write is one conditional upsert:
    `INSERT … ON CONFLICT (kind, address) DO UPDATE SET … WHERE excluded.bind_seq >
    process_endpoints.bind_seq`. A write whose `bind_seq` is not greater than the stored
    row's leaves the row untouched and reports zero changes, and the writer then reads
-   the row back: the same `bind_id` means its claim is already stored; any other
-   `bind_id` means a newer bind owns the address, so the writer drops the write and
-   never retries it. Because the fence lives in the write itself, every retry of one
-   bind carries the same `(bind_id, bind_seq)` and a delay of any length is safe. A live earlier owner is not a conflict: it
-   may have closed the listener and kept running, and a Unix socket path can be rebound
-   while the old listener still exists on the unlinked file. The table never reports a
-   conflict. Port conflicts are not one of the needs this serves
-   ([overview §1](./1_overview.md#1-motivation)).
+   the row back. The same `bind_id` means its claim is already stored. For any other
+   `bind_id`, the writer may recover only a row that step 6 would reap: it needs a
+   complete lookup proving that the exact owner registration is gone, and the holder
+   check must allow reaping. It conditionally deletes that exact row using step 4's
+   delete guard, then retries the original `(bind_id, bind_seq)` upsert within the
+   bounded write attempt. After every zero-change upsert, the writer reads the current
+   row and applies the same rules. If a conditional delete finds that the row changed,
+   it re-reads instead of deleting or replacing a row based on an earlier observation.
+   If the current row cannot be proven reapable, the writer drops the write. Any retry
+   still carries the original sequence fence, so a newer claim written between the
+   delete and retry remains in place. A live earlier owner does not by itself prevent a
+   higher-sequence claim from replacing the row: it may have closed the listener and
+   kept running, and a Unix socket path can be rebound while the old listener still
+   exists on the unlinked file. The table never reports a conflict. Port conflicts are
+   not one of the needs this serves ([overview §1](./1_overview.md#1-motivation)).
 
    A bind that is closed before its record lands must not record afterwards. The owner
    keeps one state per listener (`open` → `retired`) under a single guard. A write
@@ -239,7 +248,7 @@ It is written when a listener opens or closes and checked on every read.
    Neither uses `bind_id` for order, and neither alone is enough. The same guard
    protects B from a reader that decided to reap A before B was written.
 
-   **Worked sequence.** A Unix socket path `P` is held by listener A, which drew
+   **Worked Unix sequence.** A Unix socket path `P` is held by listener A, which drew
    `bind_seq = 7` and `bind_id = a1`. A's first record write timed out on a busy store
    and is queued for retry. Meanwhile the path is rebound while A's listener still
    exists on the unlinked file: B draws `bind_seq = 8`, `bind_id = b2`, binds and records.
@@ -248,12 +257,41 @@ It is written when a listener opens or closes and checked on every read.
    |---|---|---|
    | 1 | A binds; its write is delayed | none |
    | 2 | B draws 8, rebinds `P`, writes | `b2`, seq 8 |
-   | 3 | A's retry arrives with `(a1, 7)`. `7 > 8` is false, so zero rows change. Read-back shows `b2`, not `a1`, so A drops the write | `b2`, seq 8 |
+   | 3 | A's retry arrives with `(a1, 7)`. `7 > 8` is false, so zero rows change. Read-back finds `b2`; a complete lookup still finds B's registration, so A cannot reap it and drops the write | `b2`, seq 8 |
    | 4 | A retires. Its state is `retired`, so nothing is pending. The delete matches `a1`, finds `b2`, and removes zero rows | `b2`, seq 8 |
    | 5 | B accepts a connection and is listed until B retires or its registration is gone | `b2`, seq 8 |
 
    If A retires before its retry fires, the retry is cancelled and never runs. In both
    orders A's `a1` never replaces `b2`, and A's retire never removes it.
+
+   **Worked TCP rebind sequence.** A fixed TCP address `127.0.0.1:7878` is initially
+   free. A draws `bind_seq = 7` and `bind_id = a1`, then pauses before binding. B draws
+   `bind_seq = 8` and `bind_id = b2`, binds the address and records its row. B then
+   crashes; its listener closes, but the row remains until a complete participant
+   registry lookup reaps B's gone registration.
+
+   | Step | Event | Row for `(tcp, 127.0.0.1:7878)` |
+   |---|---|---|
+   | 1 | A draws 7 and pauses; B draws 8, binds and records | `b2`, seq 8 |
+   | 2 | B crashes. A binds successfully with its earlier claim `(a1, 7)` | `b2`, seq 8 |
+   | 3 | A's upsert is fenced because `7 > 8` is false. Read-back finds `b2`; the complete owner lookup proves B's registration gone, and the TCP row has no child holder, so the exact row is conditionally reaped | none |
+   | 4 | A retries the same `(a1, 7)` upsert. It inserts into the empty address and A remains listed while its listener is open | `a1`, seq 7 |
+   A's successful bind therefore remains representable after B is reaped, even though
+   A drew first. The retry does not weaken the order fence: a delayed older claim cannot
+   displace a newer row, and a row whose owner or holder cannot be proven gone is not
+   reaped to make room. If the stale row cannot be reaped within the bounded write
+   attempt, A keeps serving but stays unlisted, as in step 7.
+
+   **Delayed TCP write against an active rebind.** On the same fixed address in a
+   separate sequence, A draws 10 with `bind_id = a10`, binds, and has a record write
+   already in flight when the store stalls. A closes its listener and starts retirement;
+   retirement marks A retired but waits for that existing write. While it waits, B draws
+   11 with `bind_id = b11`, binds the now-free address, publishes its row and remains
+   active. When A's in-flight write reaches the upsert, `10 > 11` is false. Read-back
+   finds B's row, but the complete lookup sees B's live registration, so A cannot reap it
+   and drops the write. A's retirement delete still matches only A's `a10` row identity,
+   so it leaves B's active `b11` row intact. Thus stale lower-order work cannot displace
+   a newer active TCP claim.
 5. **Re-exec.** The dashboard's handover closes its listener, removes the lease intake
    socket if one is bound (none is at baseline) and stops its tunnel children before it
    execs the new image. The new image records its own binds, which draw a later `bind_seq` and so replace by address. A
@@ -454,13 +492,15 @@ Each slice is usable alone and is one task to file. None is filed yet.
   practice was not traced.
 - **Which authority roots a host-wide read must visit was not traced.** The registry is
   kept per authority root. How a reader finds every root on a machine is open.
-- **Bind order is drawn before the bind, not at it.** If two processes race to bind
-  one address and the one that drew the lower value binds last, which can happen only
-  where a rebind of the path is allowed (a Unix socket), the stored row names the other
-  bind until it retires or its registration is gone. A TCP address cannot be held by
-  two binds at once. The row is a claim (§8), and no heartbeat or probe repairs
-  it. Drawing after the bind would be worse: a delayed writer would draw a new value
-  after a newer bind's write and replace it.
+- **Bind order is drawn before the bind, not at it.** The draw order can differ from
+  successful bind order even for TCP: one process can draw first, pause before binding,
+  and bind only after a later claim has bound and released the fixed address. If that
+  later claim crashes, step 2 reaps its exact stale row when the complete owner lookup
+  and holder check permit it, then retries the original claim. If the row cannot be
+  proven reapable, the new listener stays unlisted rather than overwriting a live or
+  unresolved claim. The sequence fence remains in every retry, so an intervening newer
+  claim stays in place. Drawing after the bind would be worse: a delayed writer could
+  draw a new value after a newer bind's write and replace it.
 - **Every bind needs the host store once before it binds.** If the draw fails, the
   listener binds and stays unlisted (§4 step 7). The counter is never reset, so a
   recreated store starts empty and cannot reuse a value an older row still holds.
