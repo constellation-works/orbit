@@ -2703,16 +2703,72 @@ fi
 if [[ -f "$runtime_src/lib.rs" ]]; then
   runtime_builder_names="$(python3 - "$runtime_src/lib.rs" <<'PY'
 import pathlib, re, sys
-source = re.sub(r"//[^\n]*", "", pathlib.Path(sys.argv[1]).read_text())
+source = pathlib.Path(sys.argv[1]).read_text()
+# Expand each use tree with its prefix, preserving the bound name of aliases.
+# Ignore comments and string literals so examples do not become exports.
+token = re.compile(
+    r"(?P<line>//[^\n]*)|(?P<block>/\*)"
+    r'|(?P<raw>(?:br|cr|r)(?P<hashes>\#*)")'
+    r'|(?P<literal>(?:b|c)?"(?:\\[\s\S]|[^"\\])*")'
+    r"|::|r\#[^\W\d]\w*|[^\W\d]\w*|\S"
+)
+tokens = []
+index = 0
+while match := token.search(source, index):
+    index = match.end()
+    if match.lastgroup in ("line", "literal"):
+        continue
+    if match.group("block") is not None:
+        depth = 1
+        while depth and (delimiter := re.search(r"/\*|\*/", source[index:])):
+            depth += 1 if delimiter.group() == "/*" else -1
+            index += delimiter.end()
+        if depth:
+            break
+    elif match.group("raw") is not None:
+        end = source.find('"' + match.group("hashes"), index)
+        if end == -1:
+            break
+        index = end + 1 + len(match.group("hashes"))
+    else:
+        tokens.append(match.group())
+
+
+def use_tree(index, prefix=()):
+    while index + 1 < len(tokens) and tokens[index + 1] == "::":
+        prefix += (tokens[index].removeprefix("r#"),)
+        index += 2
+    if index < len(tokens) and tokens[index] == "{":
+        index += 1
+        while index < len(tokens) and tokens[index] != "}":
+            index = use_tree(index, prefix)
+            if index < len(tokens) and tokens[index] == ",":
+                index += 1
+            else:
+                break
+        return index + 1
+    if index >= len(tokens):
+        return index
+    path = prefix + (tokens[index].removeprefix("r#"),)
+    index += 1
+    bound = path[-2] if path[-1] == "self" and len(path) > 1 else path[-1]
+    if index + 1 < len(tokens) and tokens[index] == "as":
+        bound = tokens[index + 1].removeprefix("r#")
+        index += 2
+    relative = path[1:] if path[:1] == ("crate",) else path
+    if relative[:1] == ("builder",) and len(relative) > 1:
+        if relative[-1] == "*":
+            print("builder glob re-export", file=sys.stderr)
+            sys.exit(1)
+        if bound != "_":
+            names.add(bound)
+    return index
+
+
 names = {"builder"}
-for tree in re.findall(r"\buse\s+(?:crate::)?builder::([^;]+);", source):
-    if "*" in tree:
-        print("builder glob re-export", file=sys.stderr)
-        sys.exit(1)
-    for member in re.sub(r"[{}\s]+", " ", tree).split(","):
-        words = member.split()
-        if words and words[-1] != "self":
-            names.add(words[-1])
+for index, value in enumerate(tokens):
+    if value == "use":
+        use_tree(index + 1)
 print("|".join(sorted(names)))
 PY
 )" || {
