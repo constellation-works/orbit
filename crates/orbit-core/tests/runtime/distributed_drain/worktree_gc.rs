@@ -864,11 +864,12 @@ fn replica_gc_looks_each_id_up_on_the_host_its_prefix_names() {
 /// Park an owner task in `someday`, as a human does.
 fn park(pair: &Pair, task: &str) {
     if pair.owner_status(task) == "blocked" {
-        task::requeue_blocked_task(
+        task::requeue_task_as_operator(
             &pair.wire.owner,
             task,
             "operator parks the failed launch",
-            false,
+            task::OperatorRequeueDisposition::Resume,
+            None,
         )
         .expect("resolve the prerequisite hold before parking");
     }

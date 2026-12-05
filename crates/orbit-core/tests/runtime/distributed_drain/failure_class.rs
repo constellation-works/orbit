@@ -1585,11 +1585,12 @@ fn host_failures_hold_the_task_and_suppress_the_host_for_the_window() {
             "{class}: another drain gets unrelated work, never the held task: {other:#}"
         );
         assert_eq!(ctx.status(), "blocked");
-        task::requeue_blocked_task(
+        task::requeue_task_as_operator(
             &ctx.pair.wire.owner,
             &ctx.task,
             "operator resolved the prerequisite",
-            false,
+            task::OperatorRequeueDisposition::Resume,
+            None,
         )
         .expect("operator requeues the held candidate");
         let resumed = replay_pull(&ctx.pair, &format!("operator-requeued-{class}"), true);

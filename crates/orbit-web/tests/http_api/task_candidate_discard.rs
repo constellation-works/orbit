@@ -98,6 +98,25 @@ fn discard_candidate_from_open_states_and_refuse_live_run() {
             step.error_message = Some("published candidate lacks a unique requeue binding".into());
             save_record_step(&fixture, &held, &step);
             let empty = task(&fixture, TaskStatus::Backlog, "without candidate");
+            let empty_review = task(&fixture, TaskStatus::Review, "review without candidate");
+            let done_with_candidate = task(&fixture, TaskStatus::Done, "done with candidate");
+            seed_candidate(
+                &fixture,
+                &done_with_candidate,
+                "jrun-done-candidate",
+                JobRunState::Failed,
+            );
+            let archived_with_candidate =
+                task(&fixture, TaskStatus::Backlog, "archived with candidate");
+            task::archive_task_as_operator(&fixture.runtime, &archived_with_candidate, false)
+                .unwrap();
+            seed_candidate(
+                &fixture,
+                &archived_with_candidate,
+                "jrun-archived-candidate",
+                JobRunState::Failed,
+            );
+            let blocked_plain = task(&fixture, TaskStatus::Blocked, "blocked without discard");
             let parent_running = task(&fixture, TaskStatus::InProgress, "live parent");
             seed_candidate(
                 &fixture,
@@ -144,6 +163,102 @@ fn discard_candidate_from_open_states_and_refuse_live_run() {
             assert_eq!(page["detail"]["published_candidate"], true, "{page}");
             let no_candidate: Value = operator.get(&detail(&empty)).json().unwrap();
             assert_eq!(no_candidate["published_candidate"], false);
+            // Blank reason hits the shared core reason invariant and keeps HTTP 400.
+            let review_history_before = task::get_task_history(&fixture.runtime, &ids[1]).unwrap();
+            let blank = error_code(
+                operator.send(
+                    "POST",
+                    &requeue(&ids[1]),
+                    json!({"reason":"   ", "discard_candidate":true}),
+                ),
+                400,
+                "requeue_reason_required",
+            );
+            assert_eq!(
+                blank["error"],
+                json!(orbit_common::REQUEUE_REASON_REQUIRED_MESSAGE)
+            );
+            assert_eq!(
+                task::get_task_history(&fixture.runtime, &ids[1])
+                    .unwrap()
+                    .len(),
+                review_history_before.len()
+            );
+            // Non-discard requeue stays blocked-only even when a review task has a candidate.
+            error_code(
+                operator.send(
+                    "POST",
+                    &requeue(&ids[1]),
+                    json!({"reason":"resume review", "discard_candidate":false}),
+                ),
+                409,
+                "requeue_refused",
+            );
+            assert_eq!(
+                task::get_task(&fixture.runtime, &ids[1]).unwrap().status,
+                TaskStatus::Review
+            );
+            assert_eq!(
+                task::get_task_history(&fixture.runtime, &ids[1])
+                    .unwrap()
+                    .len(),
+                review_history_before.len()
+            );
+            // Blocked requeue without discard keeps its existing behavior.
+            let blocked_resp = operator.send(
+                "POST",
+                &requeue(&blocked_plain),
+                json!({"reason":"retry blocked", "discard_candidate":false}),
+            );
+            assert_eq!(blocked_resp.status().as_u16(), 200);
+            let blocked_body: Value = blocked_resp.json().unwrap();
+            assert_eq!(blocked_body["status"], json!("backlog"));
+            assert_eq!(blocked_body["candidate_discarded"], json!(false));
+            assert!(blocked_body["discard_closure"].is_null());
+            // Terminal tasks and non-blocked tasks without a candidate stay
+            // refused without changing history.
+            for (refused_id, expected_status, expected_phrase) in [
+                (
+                    &done_with_candidate,
+                    TaskStatus::Done,
+                    "only a blocked task",
+                ),
+                (
+                    &archived_with_candidate,
+                    TaskStatus::Archived,
+                    "only a blocked task",
+                ),
+                (&empty, TaskStatus::Backlog, "no candidate to discard"),
+                (&empty_review, TaskStatus::Review, "no candidate to discard"),
+            ] {
+                let before_history = task::get_task_history(&fixture.runtime, refused_id).unwrap();
+                let payload = error_code(
+                    operator.send(
+                        "POST",
+                        &requeue(refused_id),
+                        json!({"reason":"fresh", "discard_candidate":true}),
+                    ),
+                    409,
+                    "requeue_refused",
+                );
+                assert!(
+                    payload["error"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .contains(expected_phrase),
+                    "{refused_id}: {payload}"
+                );
+                assert_eq!(
+                    task::get_task(&fixture.runtime, refused_id).unwrap().status,
+                    expected_status
+                );
+                assert_eq!(
+                    task::get_task_history(&fixture.runtime, refused_id)
+                        .unwrap()
+                        .len(),
+                    before_history.len()
+                );
+            }
             for id in &ids {
                 let before: Value = operator.get(&detail(id)).json().unwrap();
                 assert_eq!(before["published_candidate"], true, "{before}");
@@ -157,6 +272,19 @@ fn discard_candidate_from_open_states_and_refuse_live_run() {
                     200,
                     "{}",
                     response.text().unwrap()
+                );
+                let body: Value = response.json().unwrap();
+                assert_eq!(body["id"], json!(id));
+                assert_eq!(body["status"], json!("backlog"));
+                assert_eq!(body["candidate_discarded"], json!(true));
+                assert_eq!(body["discard_closure"], json!("settled"));
+                assert!(body["resumes"].is_null());
+                assert!(
+                    body["next_step"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .contains("implements fresh"),
+                    "{body}"
                 );
                 let task = task::get_task(&fixture.runtime, id).unwrap();
                 assert_eq!(task.status, TaskStatus::Backlog);
@@ -266,7 +394,7 @@ fn discard_closes_held_tasks_undelivered_pull_request() {
         "task_candidate_discard::discard_closes_held_tasks_undelivered_pull_request",
         || {
             let fixture = Fixture::new();
-            let id = task(&fixture, TaskStatus::InProgress, "held publication");
+            let id = task(&fixture, TaskStatus::Review, "held publication");
             seed_candidate(&fixture, &id, "jrun-source", JobRunState::Failed);
             let mut held = fixture.seed_run("jrun-held", "task_pr_pipeline", JobRunState::Held);
             held.input = Some(json!({"task_id": id, "task_ids": [id]}));

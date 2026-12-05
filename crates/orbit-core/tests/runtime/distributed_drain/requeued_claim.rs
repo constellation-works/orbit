@@ -144,8 +144,14 @@ fn a_requeued_claimed_review_continues_its_kept_candidate_through_the_bound_work
     // The operator runs the requeue the escalation names, once the failed
     // leaf's worker has exited. It reports the candidate it resumes.
     drop(worker);
-    let requeued = task::requeue_blocked_task(&owner.pair.wire.owner, &task, REQUEUE_REASON, false)
-        .expect("the owner requeues the blocked task");
+    let requeued = task::requeue_task_as_operator(
+        &owner.pair.wire.owner,
+        &task,
+        REQUEUE_REASON,
+        task::OperatorRequeueDisposition::Resume,
+        None,
+    )
+    .expect("the owner requeues the blocked task");
     assert_eq!(owner.pair.owner_status(&task), "backlog");
     assert_eq!(requeued["resumes"]["source"], "claim", "{requeued:#}");
     assert_eq!(

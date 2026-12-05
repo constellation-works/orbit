@@ -82,6 +82,14 @@ pub(super) fn recovery_refusal(error: orbit_common::OrbitError, code: &'static s
             Json(json!({ "error": format!("task not found: {id}{}", guidance.as_deref().unwrap_or_default()), "code": "task_not_found" })),
         )
             .into_response(),
+        orbit_common::OrbitError::RequeueReasonRequired => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({
+                "error": orbit_common::REQUEUE_REASON_REQUIRED_MESSAGE,
+                "code": "requeue_reason_required"
+            })),
+        )
+            .into_response(),
         orbit_common::OrbitError::InvalidInput(message) => (
             StatusCode::CONFLICT,
             Json(json!({ "error": message, "code": code })),
@@ -108,16 +116,6 @@ pub(in crate::api) async fn requeue_task_action(
         Err(message) => return bad_request(message),
     };
     let reason = body.reason.unwrap_or_default();
-    if reason.trim().is_empty() {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(json!({
-                "error": "requeue needs a reason; it is recorded with the decision",
-                "code": "requeue_reason_required"
-            })),
-        )
-            .into_response();
-    }
     let discard = body.discard_candidate;
     let mut meta = WebTaskMutationMeta::new(
         caller,

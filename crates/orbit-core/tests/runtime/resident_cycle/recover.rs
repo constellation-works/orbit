@@ -173,6 +173,67 @@ fn a_cycle_with_dispatch_repilots_and_requeues_and_nothing_else_is_widened() {
             "a refused discard leaves no requeue history"
         );
 
+        // Even on a non-blocked review task with a stopped published candidate,
+        // resident discard stays refused and non-discard stays blocked-only.
+        let review_id = fx.task("Review candidate stays protected from resident");
+        orbit_core::test_support::EngineHost::new(&fx.runtime)
+            .apply_task_automation_update(
+                &review_id,
+                TaskAutomationUpdate {
+                    status: Some(TaskStatus::Review),
+                    ..TaskAutomationUpdate::default()
+                },
+            )
+            .expect("move task to review");
+        let stopped_run = fx
+            .jobs
+            .insert_job_run(
+                "task_pr_pipeline",
+                1,
+                Utc::now(),
+                Some(json!({"task_id": review_id, "task_ids": [review_id]})),
+                None,
+            )
+            .unwrap();
+        orbit_core::app::run::finalize_job_run_with_reservation_cleanup(
+            &fx.runtime,
+            &stopped_run.run_id,
+            JobRunState::Interrupted,
+            Utc::now(),
+            Some(1),
+            orbit_store::TaskReservationReleaseReason::RunTerminal,
+        )
+        .unwrap();
+        let mut pipeline = orbit_types::workflow::PipelineState::new(
+            stopped_run.run_id.clone(),
+            stopped_run.job_id.clone(),
+            json!({"task_id": review_id, "task_ids": [review_id]}),
+        );
+        pipeline.pipeline["push"] = json!({"branch": "orbit/resident-review", "head_sha": "abc"});
+        orbit_core::app::run::write_run_state(&fx.runtime, &stopped_run.run_id, &pipeline).unwrap();
+        let review_before = task::get_task(&fx.runtime, &review_id).unwrap();
+        let review_history_before = task::get_task_history(&fx.runtime, &review_id).unwrap();
+        let error = requeue_discarding_candidate(&fx, &review_id, &workspace)
+            .expect_err("resident discard stays refused on review tasks with candidates");
+        assert!(
+            error.contains("capability denied:") && error.contains("discard_candidate"),
+            "{error}"
+        );
+        let error = requeue(&fx, &review_id, &workspace)
+            .expect_err("resident non-discard requeue stays blocked-only");
+        assert!(
+            error.contains("only a blocked task can be requeued"),
+            "{error}"
+        );
+        assert_eq!(
+            task::get_task(&fx.runtime, &review_id).unwrap(),
+            review_before
+        );
+        assert_eq!(
+            task::get_task_history(&fx.runtime, &review_id).unwrap(),
+            review_history_before
+        );
+
         let repiloted = repilot(&fx, &proposed, &workspace).expect("dispatch re-pilots");
         assert_ledgered(&repiloted, &mandate);
         assert_eq!(pilot_runs(&fx), 1, "{repiloted}");

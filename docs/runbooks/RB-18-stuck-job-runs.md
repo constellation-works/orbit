@@ -960,11 +960,15 @@ reported with its exit: `orbit task update <task-id> --status backlog
 accept `discard_candidate`. That command records the discard, returns the task
 to `backlog` and closes the task's undelivered Orbit-authored pull requests. It
 is the equivalent route to a requeue's discard, without a recorded requeue
-decision. A blocked task's requeue carries the same discard (the dashboard's
-requeue, or `orbit task requeue <task-id> --discard-candidate`), so an
-operator without the CLI update route has one too. In the dashboard, a task
-with a published or retained candidate also offers **Discard candidate** in
-other open statuses. The dashboard requests `detail_candidate=true` for the open
+decision. An operator requeue carries the same discard across CLI, MCP, remote
+and dashboard (`orbit task requeue <task-id> --discard-candidate --reason ...`,
+`orbit.task.recover` action `requeue` with `discard_candidate: true`, or the
+dashboard's requeue), including for any other open task carrying a stopped
+published or retained candidate; terminal tasks (`done`/`archived`), live local
+runs, unsettled claims, and non-blocked tasks with no discardable candidate are
+refused without changing history. In the dashboard, a task
+with a published or retained candidate offers **Discard candidate** in
+open statuses by requesting `detail_candidate=true` for the open
 task. Its detail then reports `published_candidate` when the evidence can be read.
 Confirm the consequences and enter a reason. The action
 records the dashboard actor and reason, discards the candidate, closes its
@@ -2155,8 +2159,8 @@ An operator attempting to recover a held or blocked delivery may meet two common
   orbit task requeue <task-id> --discard-candidate --reason '<reason for fresh run>'
   ```
   (or `orbit task update <task-id> --status backlog --discard-candidate`).
-- **A task in `review` cannot be requeued:**
-  `orbit task requeue` accepts only tasks currently in `blocked` status (`only a blocked task can be requeued; <task-id> is review`).
+- **A task in `review` cannot be requeued without discarding:**
+  `orbit task requeue` without `--discard-candidate` accepts only tasks currently in `blocked` status (`only a blocked task can be requeued; <task-id> is review`).
   When the task's published candidate is unchanged and its PR is open at the
   recorded head with every required check green (or zero required checks
   confirmed by the forge), return it to `backlog` with
@@ -2164,11 +2168,9 @@ An operator attempting to recover a held or blocked delivery may meet two common
   publication.
   To continue editing a held run's published candidate, use
   [explicit source repair](#repair-a-held-runs-published-candidate).
-  To retire the candidate and implement afresh, move the task to `backlog` with
-  `--discard-candidate`.
-  ```bash
-  orbit task update <task-id> --status backlog --discard-candidate
-  ```
+  To retire the stopped candidate and implement afresh, discard it with
+  `orbit task requeue <task-id> --discard-candidate --reason '<reason>'` (or
+  move the task to `backlog` with `orbit task update <task-id> --status backlog --discard-candidate`).
   This discards the preserved candidate, closes any unmerged Orbit pull request, and returns
   the task to `backlog` for fresh execution. If no live run watches the pull request, see
   also [A conflicting or red pull request no run is watching](#a-conflicting-or-red-pull-request-no-run-is-watching).
@@ -2329,7 +2331,8 @@ but a later run may try the same head and blocker while budget remains.
 
 **A held `auto_fix_stopped` task.** The stopped leaf is `held`, not failed, so
 `orbit task update <id> --status backlog` refuses it (`is held, not a conclusively
-stopped failed delivery`), and `orbit task requeue` takes only a blocked task.
+stopped failed delivery`), and `orbit task requeue` without `--discard-candidate`
+takes only a blocked task.
 `orbit run cancel` does not stop a held run: it emits both
 `pipeline.run.cancel.requested` and `pipeline.run.cancel.completed` audit
 records with the same `request_id`. The completion record reports

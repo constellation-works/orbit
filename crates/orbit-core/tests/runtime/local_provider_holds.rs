@@ -196,8 +196,14 @@ model = "muse-spark-1.3"
         .unwrap();
     assert!(message.contains(reason), "{message}");
     assert!(!message.contains("muse login"), "{message}");
-    task::requeue_blocked_task_as(&fx.runtime, &task.id, "retry", false, Some("human:test"))
-        .unwrap();
+    task::requeue_task_as_operator(
+        &fx.runtime,
+        &task.id,
+        "retry",
+        task::OperatorRequeueDisposition::Resume,
+        Some("human:test"),
+    )
+    .unwrap();
 
     let hold = fx.exclusion(&task.id, &[]);
     assert_eq!(hold["reason"], "provider_model_access_hold", "{hold}");
@@ -1409,11 +1415,12 @@ fn unresolved_policy_decision_holds_the_run_and_keeps_the_candidate() {
         "human:test".into(),
     )
     .unwrap();
-    let Err(error) = task::requeue_blocked_task(
+    let Err(error) = task::requeue_task_as_operator(
         &fx.runtime,
         &task,
         "blocker cleared; candidate saved",
-        false,
+        task::OperatorRequeueDisposition::Resume,
+        None,
     ) else {
         panic!("requeue must wait while the held run's owner is still running");
     };

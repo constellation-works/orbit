@@ -12,7 +12,7 @@ use crate::app::task;
 use crate::app::task::TaskAddParams;
 use crate::app::task::TaskRecordUpdateParams;
 use crate::app::task::TaskRecords;
-use crate::app::task::requeue::operator::requeue_blocked_task;
+use crate::app::task::requeue::operator::{OperatorRequeueDisposition, requeue_task_as_operator};
 use crate::app::task::tests::task::{enter_isolated_child, test_runtime};
 use crate::application::contracts::EngineHostPort;
 
@@ -97,8 +97,14 @@ fn requeue_reports_the_candidate_its_stopped_run_held() {
         )
         .expect("record the held candidate");
 
-    let requeued = requeue_blocked_task(&runtime, &task.id, "resume the held candidate", false)
-        .expect("requeue the blocked task");
+    let requeued = requeue_task_as_operator(
+        &runtime,
+        &task.id,
+        "resume the held candidate",
+        OperatorRequeueDisposition::Resume,
+        None,
+    )
+    .expect("requeue the blocked task");
     assert_eq!(requeued["resumes"]["source"], "held", "{requeued:#}");
     assert_eq!(
         requeued["resumes"]["head_sha"],

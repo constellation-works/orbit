@@ -151,11 +151,12 @@ fn a_historical_failed_claim_has_no_recovery_targets_after_a_new_pull() {
         "the current failed claim offers recovery"
     );
 
-    task::requeue_blocked_task(
+    task::requeue_task_as_operator(
         &pair.wire.owner,
         &task,
         "retry the stopped candidate",
-        false,
+        task::OperatorRequeueDisposition::Resume,
+        None,
     )
     .unwrap();
     let next = pair.running_leaf(&drain, 1);

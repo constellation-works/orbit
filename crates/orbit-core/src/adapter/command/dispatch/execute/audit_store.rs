@@ -251,7 +251,8 @@ where
         Err(
             OrbitError::InvalidInput(_)
             | OrbitError::InvalidInputDiagnostic { .. }
-            | OrbitError::UnknownWorkspaceSelector(_),
+            | OrbitError::UnknownWorkspaceSelector(_)
+            | OrbitError::RequeueReasonRequired,
         ) => Some(refused_arguments_json(refused_input)),
         // A denial records the family action and mode the caller sent, and
         // whether the resident cycle was live. Every other argument stays

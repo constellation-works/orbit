@@ -418,7 +418,7 @@ fn record_transient_infra_attempt(
     event: &'static str,
     reason: &str,
 ) -> Result<(), OrbitError> {
-    // Sibling writers (`requeue_blocked_task_as`, `resolves_history_entry`)
+    // Sibling writers (`requeue_task_as_operator`, `resolves_history_entry`)
     // redact error text before it becomes a durable note. Forge and git
     // errors can carry a remote URL with credentials.
     let reason = redact_all(reason.trim());

@@ -463,7 +463,14 @@ fn a_candidateless_local_attempt_reports_distinct_requeue_routes() {
     let follower = host_checkout(&pair, &pair);
     let (_, leaf, head, carry) = committed_then_stopped(&pair, &follower, &base, true);
     assert_eq!(carry["carry"], "durable", "{carry}");
-    task::requeue_blocked_task(&pair.wire.owner, &task, "keep claim A", false).unwrap();
+    task::requeue_task_as_operator(
+        &pair.wire.owner,
+        &task,
+        "keep claim A",
+        task::OperatorRequeueDisposition::Resume,
+        None,
+    )
+    .unwrap();
 
     // B stamps its owner-local binding, then stops before candidate_resume.
     let (local, _) = owner_local_setup(&pair, &task);
@@ -480,11 +487,12 @@ fn a_candidateless_local_attempt_reports_distinct_requeue_routes() {
             },
         )
         .unwrap();
-    let report = task::requeue_blocked_task(
+    let report = task::requeue_task_as_operator(
         &pair.wire.owner,
         &task,
         "local attempt stopped without a candidate",
-        false,
+        task::OperatorRequeueDisposition::Resume,
+        None,
     )
     .unwrap();
 
@@ -526,7 +534,14 @@ fn a_candidateless_local_attempt_reports_distinct_requeue_routes() {
             },
         )
         .unwrap();
-    task::requeue_blocked_task(&pair.wire.owner, &task, "use the claim route", false).unwrap();
+    task::requeue_task_as_operator(
+        &pair.wire.owner,
+        &task,
+        "use the claim route",
+        task::OperatorRequeueDisposition::Resume,
+        None,
+    )
+    .unwrap();
     let drain = pair.run_drain();
     let next = pair.running_leaf(&drain, 1);
     let offered = claim_candidate(&pair, &next).expect("claim admission retains A");
@@ -963,11 +978,12 @@ fn a_requeued_claim_continues_its_published_branch_and_pull_request() {
         recorded.contains(&head) && recorded.contains(&branch) && recorded.contains("#41"),
         "the record names the commit, its branch and pull request: {recorded}"
     );
-    let requeued = task::requeue_blocked_task(
+    let requeued = task::requeue_task_as_operator(
         &pair.wire.owner,
         &task,
         "keep the reviewed candidate",
-        false,
+        task::OperatorRequeueDisposition::Resume,
+        None,
     )
     .expect("the owner requeues the blocked task");
     let resumes = &requeued["resumes"];

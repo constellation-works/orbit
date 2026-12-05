@@ -81,6 +81,7 @@ fn redact_error_with(error: OrbitError, redact: fn(&str) -> String) -> OrbitErro
         }
         OrbitError::NoJobRuns => OrbitError::NoJobRuns,
         OrbitError::GitDeadlineExhausted => OrbitError::GitDeadlineExhausted,
+        OrbitError::RequeueReasonRequired => OrbitError::RequeueReasonRequired,
         OrbitError::TaskDeliveryUnavailable(task_id) => {
             OrbitError::TaskDeliveryUnavailable(redact(&task_id))
         }

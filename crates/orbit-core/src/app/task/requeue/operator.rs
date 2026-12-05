@@ -24,6 +24,30 @@ use crate::app::task::SYSTEM_ACTOR_LABEL;
 use crate::app::task::TaskRecordUpdateParams as StoreTaskUpdateParams;
 use crate::app::task::{TaskRecords, TaskRunReadPort};
 
+/// Whether an explicit operator requeue resumes a preserved candidate or
+/// discards a stopped candidate so the next run implements fresh.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OperatorRequeueDisposition {
+    /// Requeue a blocked task onto its published, held or kept candidate, or
+    /// fresh when none is recorded.
+    Resume,
+    /// Discard a stopped candidate on any open task (or requeue a blocked task
+    /// even without one), close undelivered Orbit pull requests, and implement
+    /// fresh.
+    DiscardCandidate,
+}
+
+impl OperatorRequeueDisposition {
+    /// Map the public `discard_candidate` flag onto a requeue disposition.
+    pub fn from_discard_candidate(discard_candidate: bool) -> Self {
+        if discard_candidate {
+            Self::DiscardCandidate
+        } else {
+            Self::Resume
+        }
+    }
+}
+
 /// Return `task` to the backlog with `requeue`'s records, in one
 /// compare-and-set write. Called under the task write lock. The run the
 /// decision names is the task's current one.
@@ -128,118 +152,80 @@ pub(crate) fn unsettled_run_with(
     Ok(None)
 }
 
-/// Requeue blocked task `id` as an operator decision. Without `discard`,
-/// report names the candidate the task's stopped run published through its
-/// failure handoff, or the latest candidate a claim of the task kept. A
-/// later candidate-less claim does not replace it; a later candidate-less
-/// owner-local binding makes only the next owner-local run implement fresh.
-/// With neither candidate, the next run implements fresh. With `discard`, the
-/// published or kept candidate is discarded, the task's undelivered Orbit
-/// pull requests are closed, and the next run implements fresh.
+/// Requeue task `id` as an explicit operator decision.
+///
+/// Under [`OperatorRequeueDisposition::Resume`], only a blocked task is
+/// eligible: the report names the candidate the task's stopped run published
+/// through its failure handoff, held before stopping, or the latest candidate
+/// a claim of the task kept. A later candidate-less claim does not replace it;
+/// a later candidate-less owner-local binding makes only the next owner-local
+/// run implement fresh. With neither candidate, the next run implements fresh.
+///
+/// Under [`OperatorRequeueDisposition::DiscardCandidate`], any open
+/// (non-terminal) task carrying a stopped discardable candidate — or any
+/// stopped blocked task even without a candidate — is returned to backlog, its
+/// undelivered Orbit pull requests are closed, and the next run implements
+/// fresh. Live local runs, unsettled claims, `done`/`archived` tasks, and
+/// non-blocked tasks with no candidate are refused without changing history.
+///
+/// `actor` records a trusted caller label from a dedicated operator entry
+/// point (such as the dashboard); `None` resolves the ambient operator
+/// identity.
 ///
 /// The publication is authenticated before the task write lock is taken,
 /// since that asks the forge and the remote; under the lock only cheap
 /// invariants are re-checked before the compare-and-set write.
-pub fn requeue_blocked_task(
+pub fn requeue_task_as_operator(
     rt: &OrbitRuntime,
     id: &str,
     reason: &str,
-    discard: bool,
-) -> Result<Value, OrbitError> {
-    requeue_blocked_task_as(rt, id, reason, discard, None)
-}
-
-/// Like [`requeue_blocked_task`], recording `actor` in task history
-/// instead of the ambient identity (the dashboard passes its own label).
-pub fn requeue_blocked_task_as(
-    rt: &OrbitRuntime,
-    id: &str,
-    reason: &str,
-    discard: bool,
+    disposition: OperatorRequeueDisposition,
     actor: Option<&str>,
 ) -> Result<Value, OrbitError> {
-    requeue_blocked_task_by(
-        rt,
-        id,
-        reason,
-        discard,
-        actor,
-        OPERATOR_REQUEUE_LABEL,
-        false,
-    )
-}
-
-/// Discard a stopped task's candidate and return it to the backlog, recording
-/// the dashboard operator's reason. Executing runs and unsettled claims refuse.
-pub fn discard_task_candidate_as(
-    rt: &OrbitRuntime,
-    id: &str,
-    reason: &str,
-    actor: &str,
-) -> Result<Value, OrbitError> {
-    requeue_blocked_task_by(
-        rt,
-        id,
-        reason,
-        true,
-        Some(actor),
-        OPERATOR_REQUEUE_LABEL,
-        true,
-    )
+    requeue_task_by(rt, id, reason, disposition, actor, OPERATOR_REQUEUE_LABEL)
 }
 
 /// A resident cycle's requeue. `agent_actor` is the trusted agent identity
 /// of the cycle's run: the task's history entry and comment name it, never
 /// the host's process actor, and the comment reads `resident requeue` so a
-/// person's requeue stays distinguishable.
+/// person's requeue stays distinguishable. Residents may only resume a
+/// blocked task and never discard a candidate.
 pub(crate) fn requeue_blocked_task_as_resident(
     rt: &OrbitRuntime,
     id: &str,
     reason: &str,
-    discard: bool,
     agent_actor: &str,
 ) -> Result<Value, OrbitError> {
-    requeue_blocked_task_by(
+    requeue_task_by(
         rt,
         id,
         reason,
-        discard,
+        OperatorRequeueDisposition::Resume,
         Some(agent_actor),
         RESIDENT_REQUEUE_LABEL,
-        false,
     )
 }
 
-fn requeue_blocked_task_by(
+fn requeue_task_by(
     rt: &OrbitRuntime,
     id: &str,
     reason: &str,
-    discard: bool,
+    disposition: OperatorRequeueDisposition,
     actor: Option<&str>,
     comment_label: &str,
-    allow_discard_any_status: bool,
 ) -> Result<Value, OrbitError> {
     let reason = redact_all(reason.trim());
     if reason.is_empty() {
-        return Err(OrbitError::InvalidInput(
-            "requeue needs a reason; it is recorded with the decision".into(),
-        ));
+        return Err(OrbitError::RequeueReasonRequired);
     }
+    let discard = disposition == OperatorRequeueDisposition::DiscardCandidate;
     rt.ensure_coordination_task_write_permitted()?;
     let actor = match actor {
         Some(actor) => actor.to_string(),
         None => rt.actor().resolve_write_label(None, None)?,
     };
     let task = task::get_task(rt, id)?;
-    ensure_requeueable(rt, &task, allow_discard_any_status)?;
-    if allow_discard_any_status
-        && task.status != TaskStatus::Blocked
-        && !task_has_discardable_candidate(rt, &task)?
-    {
-        return Err(OrbitError::InvalidInput(
-            "the task has no candidate to discard".into(),
-        ));
-    }
+    ensure_requeueable(rt, &task, disposition)?;
     let receipt = handoff_receipt(rt, &task)?;
     let resume = if discard {
         None
@@ -290,7 +276,7 @@ fn requeue_blocked_task_by(
     let previous_status = task.status;
     let task = task::with_task_write_locked(rt, id, || {
         let current = task::get_task(rt, id)?;
-        ensure_requeueable(rt, &current, allow_discard_any_status)?;
+        ensure_requeueable(rt, &current, disposition)?;
         if current.updated_at != task.updated_at || current.job_run_id != task.job_run_id {
             return Err(OrbitError::InvalidInput(format!(
                 "{id} changed while its requeue was being authenticated; nothing was \
@@ -396,7 +382,7 @@ fn requeue_blocked_task_by(
             &task,
             Some(&reason),
             true,
-            allow_discard_any_status,
+            true,
         ) {
             "settled"
         } else {
@@ -525,16 +511,16 @@ fn requeue_blocked_task_by(
     }))
 }
 
-/// Refuse a requeue unless its status is eligible and its run has
-/// conclusively stopped.
+/// Refuse a requeue unless its status is eligible, its run has conclusively
+/// stopped, and (for non-blocked discard) a discardable candidate exists.
 fn ensure_requeueable(
     rt: &OrbitRuntime,
     task: &Task,
-    allow_discard_any_status: bool,
+    disposition: OperatorRequeueDisposition,
 ) -> Result<(), OrbitError> {
+    let discard = disposition == OperatorRequeueDisposition::DiscardCandidate;
     if task.status != TaskStatus::Blocked
-        && (!allow_discard_any_status
-            || matches!(task.status, TaskStatus::Done | TaskStatus::Archived))
+        && (!discard || matches!(task.status, TaskStatus::Done | TaskStatus::Archived))
     {
         return Err(OrbitError::InvalidInput(
             if task.status == TaskStatus::Review {
@@ -552,8 +538,7 @@ fn ensure_requeueable(
             },
         ));
     }
-    if allow_discard_any_status
-        && let Some((run_id, state)) = crate::app::task::live_local_run_owning(rt, &task.id)?
+    if discard && let Some((run_id, state)) = crate::app::task::live_local_run_owning(rt, &task.id)?
     {
         return Err(OrbitError::InvalidInput(format!(
             "{} cannot be requeued yet: run `{run_id}` is {state}. Nothing was changed; \
@@ -567,6 +552,11 @@ fn ensure_requeueable(
              run has stopped.",
             task.id
         )));
+    }
+    if discard && task.status != TaskStatus::Blocked && !task_has_discardable_candidate(rt, task)? {
+        return Err(OrbitError::InvalidInput(
+            "the task has no candidate to discard".into(),
+        ));
     }
     Ok(())
 }

@@ -3432,7 +3432,7 @@
       },
       {
         "name": "discard_candidate",
-        "description": "requeue: Close kept candidate/PRs and implement fresh.",
+        "description": "requeue: Operator only: discard stopped candidate/PRs (any open task) and implement fresh.",
         "param_type": "boolean",
         "required": false
       },
