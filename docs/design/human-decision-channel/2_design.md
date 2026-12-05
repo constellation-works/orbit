@@ -2,7 +2,7 @@
 title: "Human decision channel — Design"
 owner: claude
 created_date: 2026-10-24
-updated_date: 2026-11-28
+updated_date: 2026-12-05
 last_validated: 2026-11-28
 status: Draft
 feature: human-decision-channel
@@ -1893,7 +1893,13 @@ and whether such a notice waits `notice_after` or is sent at once.
 - **`NoticeStanding` is permanent.** `StateTriggerKind` is a closed, persisted enum (§7), so
   the variant, its query and its settlement rule become core maintenance.
 
+## 14. Board decision summaries and live eligibility
+
+ORB-32134 proposes a [decision read and apply contract](./specs/board-decision-eligibility.md) for the task board. Board reads derive pending requests from local records. Opening a decision resolves its eligible answers. Submission checks the selected answer on the owner before applying it. The spec records the baseline and the dependencies among remote reads.
+
 ## Task References
+
+- ORB-32134 — proposes local board decision summaries and fresh detail and apply eligibility.
 
 - [ORB-30028] — builds the decision-history read contract: list filters, paging, the summary projection and `GET /api/decisions/{id}`.
 - [ORB-30030] — builds the `decision` kind of `orbit.search`.
