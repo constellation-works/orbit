@@ -503,3 +503,201 @@ fn shared_reads_over_an_unimported_partition_report_incomplete_coverage() {
         },
     );
 }
+
+#[test]
+fn origin_filtered_shared_reads_ignore_unrelated_unavailable_checkout() {
+    isolated(
+        "friction_writes::origin_filtered_shared_reads_ignore_unrelated_unavailable_checkout",
+        || {
+            use super::support::add_workspace;
+            use orbit_core::app::task::{self, TaskAddParams, TaskUpdateParams};
+            use orbit_registry::workspace_registry::{load_registry_from, registry_path_for};
+            use orbit_types::task::TaskStatus;
+
+            let fixture = Fixture::new();
+            let healthy = add_workspace(&fixture, "ws_healthy_peer", "healthy-peer");
+            let broken = add_workspace(&fixture, "ws_broken_peer", "broken-peer");
+
+            for (runtime, title) in [
+                (&fixture.runtime, "Local completion"),
+                (&healthy, "Peer completion one"),
+                (&healthy, "Peer completion two"),
+            ] {
+                let task = task::add_task(
+                    runtime,
+                    TaskAddParams {
+                        title: title.into(),
+                        description: "Origin filter isolation fixture".into(),
+                        status: Some(TaskStatus::Backlog),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+                task::force_update_task_with_identity(
+                    runtime,
+                    &task.id,
+                    TaskUpdateParams {
+                        status: Some(TaskStatus::Done),
+                        implemented_by: Some(Some("codex".into())),
+                        ..Default::default()
+                    },
+                    None,
+                    None,
+                )
+                .unwrap();
+            }
+
+            let local_friction = fixture
+                .runtime
+                .run_tool(
+                    "orbit.friction.add",
+                    json!({"body": "Local origin report", "model": "codex"}),
+                )
+                .unwrap();
+            let healthy_friction = healthy
+                .run_tool(
+                    "orbit.friction.add",
+                    json!({"body": "Healthy peer origin report", "model": "codex"}),
+                )
+                .unwrap();
+            let _broken_friction = broken
+                .run_tool(
+                    "orbit.friction.add",
+                    json!({"body": "Broken peer origin report", "model": "codex"}),
+                )
+                .unwrap();
+            drop(healthy);
+            drop(broken);
+
+            let registry = load_registry_from(&registry_path_for(&fixture.global)).unwrap();
+            let broken_checkout = registry
+                .checkouts
+                .iter()
+                .find(|checkout| checkout.workspace_id == "ws_broken_peer")
+                .unwrap()
+                .clone();
+            orbit_common::fs::io::atomic_write_text(
+                &fixture.global.join("workspace-rebind-pending.json"),
+                &serde_json::to_string(&json!({
+                    "schema_version": 1,
+                    "execution_id": "exec_rebind_fixture",
+                    "audit_role": "cli",
+                    "workspace_id": "ws_broken_peer",
+                    "partition_id": "ws_broken_peer",
+                    "slug": "broken-peer",
+                    "old": broken_checkout,
+                    "new": broken_checkout,
+                }))
+                .unwrap(),
+            )
+            .unwrap();
+
+            let server = fixture.server(true);
+            let shared = format!("/api/frictions{WORKSPACE}&scope=shared");
+            let shared_stats = format!("/api/frictions/stats{WORKSPACE}&scope=shared");
+            let shared_search = format!("/api/search{WORKSPACE}&kind=friction&scope=shared");
+
+            for origin in ["ws_http_fixture", "fixture"] {
+                let listed = json_ok(server.get(&format!("{shared}&origin={origin}")));
+                assert_eq!(listed["items"].as_array().unwrap().len(), 1, "{listed}");
+                assert_eq!(
+                    listed["items"][0]["canonical_id"], local_friction["canonical_id"],
+                    "{listed}"
+                );
+                assert_eq!(listed["stats"]["total"], 1, "{listed}");
+                assert_eq!(
+                    listed["stats"]["by_family"]["codex"],
+                    json!({"frictions": 1, "tasks_done": 1, "frictions_per_10_tasks": 10.0}),
+                    "{listed}"
+                );
+
+                let searched = json_ok(server.get(&format!("{shared_search}&origin={origin}")));
+                assert_eq!(
+                    searched["results"].as_array().unwrap().len(),
+                    1,
+                    "{searched}"
+                );
+                assert_eq!(
+                    searched["results"][0]["canonical_id"], local_friction["canonical_id"],
+                    "{searched}"
+                );
+
+                let stats = json_ok(server.get(&format!("{shared_stats}&origin={origin}")));
+                assert_eq!(stats["total"], 1, "{stats}");
+                assert_eq!(
+                    stats["by_family"]["codex"],
+                    json!({"frictions": 1, "tasks_done": 1, "frictions_per_10_tasks": 10.0}),
+                    "{stats}"
+                );
+            }
+
+            for origin in ["ws_healthy_peer", "healthy-peer"] {
+                let listed = json_ok(server.get(&format!("{shared}&origin={origin}")));
+                assert_eq!(listed["items"].as_array().unwrap().len(), 1, "{listed}");
+                assert_eq!(
+                    listed["items"][0]["canonical_id"], healthy_friction["canonical_id"],
+                    "{listed}"
+                );
+                assert_eq!(listed["stats"]["total"], 1, "{listed}");
+                assert_eq!(
+                    listed["stats"]["by_family"]["codex"],
+                    json!({"frictions": 1, "tasks_done": 2, "frictions_per_10_tasks": 5.0}),
+                    "{listed}"
+                );
+
+                let searched = json_ok(server.get(&format!("{shared_search}&origin={origin}")));
+                assert_eq!(
+                    searched["results"].as_array().unwrap().len(),
+                    1,
+                    "{searched}"
+                );
+                assert_eq!(
+                    searched["results"][0]["canonical_id"], healthy_friction["canonical_id"],
+                    "{searched}"
+                );
+
+                let stats = json_ok(server.get(&format!("{shared_stats}&origin={origin}")));
+                assert_eq!(stats["total"], 1, "{stats}");
+                assert_eq!(
+                    stats["by_family"]["codex"],
+                    json!({"frictions": 1, "tasks_done": 2, "frictions_per_10_tasks": 5.0}),
+                    "{stats}"
+                );
+            }
+
+            for origin in ["ws_broken_peer", "broken-peer"] {
+                for url in [
+                    format!("{shared}&origin={origin}"),
+                    format!("{shared_search}&origin={origin}"),
+                    format!("{shared_stats}&origin={origin}"),
+                ] {
+                    let response = server.get(&url);
+                    assert_eq!(response.status(), 500, "{url}");
+                    let body: Value = response.json().unwrap();
+                    let error = body["error"].as_str().unwrap_or_default();
+                    assert!(
+                        error.contains("interrupted checkout rebind"),
+                        "{url}: {body}"
+                    );
+                }
+            }
+            drop(server);
+
+            let restricted = fixture.server(false);
+            for origin in ["ws_broken_peer", "broken-peer", "healthy-peer"] {
+                let listed = json_ok(restricted.get(&format!("{shared}&origin={origin}")));
+                assert_eq!(listed["items"], json!([]), "{listed}");
+                assert_eq!(listed["stats"]["total"], 0, "{listed}");
+
+                let searched = json_ok(restricted.get(&format!("{shared_search}&origin={origin}")));
+                assert_eq!(searched["results"], json!([]), "{searched}");
+
+                let stats = json_ok(restricted.get(&format!("{shared_stats}&origin={origin}")));
+                assert_eq!(stats["total"], 0, "{stats}");
+            }
+            let own = json_ok(restricted.get(&format!("{shared}&origin=ws_http_fixture")));
+            assert_eq!(own["items"].as_array().unwrap().len(), 1, "{own}");
+            assert_eq!(own["stats"]["total"], 1, "{own}");
+        },
+    );
+}
