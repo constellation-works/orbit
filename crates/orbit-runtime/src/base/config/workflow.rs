@@ -261,6 +261,12 @@ impl RuntimeKernel {
         self.base().settings().review_skip_tags()
     }
 
+    /// `[consensus]` as admitted: the operator's overrides of the resident
+    /// consensus lists and their load warnings.
+    pub fn consensus_settings(&self) -> &orbit_config::ConsensusSettings {
+        self.base().settings().consensus()
+    }
+
     /// The mapped review-skip profiles by tag, for capture in a claim's
     /// validation gates.
     pub fn review_skip_profiles(

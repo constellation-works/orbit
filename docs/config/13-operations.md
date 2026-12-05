@@ -94,3 +94,36 @@ A Code scanning repair is confirmed with the repository's local CodeQL procedure
 Code scanning repair briefs ask the executor to attach one `code-scanning-dispositions.json` task artifact with the `orbit.task.artifact:put` action before handoff. The report has `schema_version: 1` and a `dispositions` array with one entry per alert owned by the task. Each entry has a positive, unique `alert_number`, a `disposition` of `fixed`, `already-covered`, or `not-reproducible-in-source`, and an `evidence` string citing what the executor verified in source. An `already-covered` entry also names the full covering commit in `covering_revision`. A `fixed` entry may include that field if the covering commit is already known.
 
 The sweep defers an uncovered alert in `awaiting_post_fix_scan` when its exact repository, ref, and alert number match a `fixed` or `already-covered` entry on a completed (`done`) repair, and authoritative delivery evidence proves that the fix landed on the same branch after the alert's analyzed commit. A reported covering revision must be the landed commit or its ancestor. The sweep records the alert, analyzed SHA, covering task, and landed SHA. New alerts, alerts from a scan containing the fix, and missing or contradictory evidence remain eligible. The sweep reads the legacy execution summary only when the artifact is absent. An unreadable or invalid report supplies no deferral evidence. If the task store rejects the entire bundle as corrupt, the sweep reports a retryable lookup error. Hosted rescans still determine whether the hosted alerts close.
+
+### `[consensus]` — resident consensus lists
+
+Every write a resident cycle makes lands in one list: `no_approval`, `leader_approval`, `quorum_approval` or `operator_only`. Each write is logged with its list, in the cycle's action row (`consensus`) and the log. No call is held or refused because of the lists yet; a mandate's rights still decide what a resident may do. `orbit consensus show` prints the table in effect and marks each line `default` or `override`; `orbit consensus explain <operation> [name=value...]` prints the list one call lands in and the selector that decided it. See [resident consensus](../design/resident-consensus/2_design.md).
+
+```toml
+[consensus]
+quorum = "majority"   # or "all"
+leader = []           # seats preferred as leader, in order
+shadow = true
+
+[consensus.tools]
+leader_approval = ["orbit.pipeline.invoke job_name=store_gc_pipeline"]
+quorum_approval = ["orbit.task.update status=done"]
+
+[consensus.decisions]
+quorum_approval = ["irreversible", "spend"]
+operator_only = ["authority"]
+```
+
+| Key | Default | What it does |
+|---|---|---|
+| `consensus.quorum` | `"majority"` | How many of a quorum panel's seats must agree: `"majority"` or `"all"`. Recorded only until quorum requests are built. |
+| `consensus.leader` | `[]` | Seats preferred as leader, in order. Recorded only until the leader lease is built. |
+| `consensus.shadow` | `true` | Peers record a verdict and the operator still decides. Recorded only until holds are built. |
+| `consensus.tools.<list>` | `[]` | Selectors whose calls land in `<list>`. A selector is an operation id, then optional `name=value` pairs matched against the call's named input; `*` matches any value the call sets. The operation must be a write in the catalogue `orbit consensus show` prints, and each name one of its inputs; anything else fails load naming the entry. A selector sits in one list. |
+| `consensus.decisions.<list>` | `[]` | Decision tags whose requests need `<list>`. A tag sits in one list. Recorded only until decision requests are routed. |
+
+Every operation ships a default list, and the table holds only overrides. Every operation a resident can perform today defaults to `no_approval`. A call takes the most specific selector that matches it: more pairs beat fewer, an exact value beats `*`, a tie goes to the stricter list, and order in the file does not matter. An operation outside the catalogue, such as a plugin tool, needs leader approval. Reads are never classified.
+
+**The floor** is `operator_only` whatever the lists say: granting or widening resident rights, a configuration write to a `consensus` key, changing application credentials, and answering a `resident_authority` decision request. A selector that lists one of these under a weaker list loads with a warning, and `orbit consensus show` repeats it.
+
+Only the operator edits `[consensus]`, by editing `config.toml`: `orbit config set` does not write these keys.

@@ -33,6 +33,19 @@ impl Commands {
                     core_dispatch!(Application),
                 )
             }
+            // Reads the admitted `[consensus]` table; `app::consensus_policy::exec`
+            // audits it.
+            Commands::Consensus(command) => CommandOperation::new(
+                RuntimeNeed::ReadOnly,
+                Some(admin_meta(
+                    "consensus",
+                    Some(command.command.name()),
+                    Some("config"),
+                    None,
+                )),
+                None,
+                core_dispatch!(Consensus),
+            ),
             Commands::Init(_) => CommandOperation::new(
                 RuntimeNeed::Forbidden,
                 Some(admin_meta("init", None, Some("config"), None)),

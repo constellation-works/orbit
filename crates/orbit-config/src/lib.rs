@@ -95,6 +95,7 @@
 
 mod alias;
 mod completion_hold;
+mod consensus_policy;
 mod crew;
 mod crew_defaults;
 mod document;
@@ -130,6 +131,7 @@ use crew::{auto_effort as crew_auto_effort, pools as crew_pools, task_type as cr
 use document::{io as config_io, parse as config_toml, paths as config_document};
 
 pub use alias::{WorkerContainmentMode, deprecated_key_rewrites};
+pub use consensus_policy::{CONSENSUS_KEY, ConsensusQuorum, ConsensusSettings};
 pub use crew_auto_effort::{AUTO_EFFORT_BANDS_KEY, AutoEffortBand, AutoEffortPolicy};
 pub use crew_pools::{
     ComplexityCrewPools, CrewPoolEntry, PurposeCrewPools, TYPE_COMPLEXITY_CREWS_KEY,

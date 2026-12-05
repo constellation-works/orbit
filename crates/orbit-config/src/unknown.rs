@@ -42,6 +42,8 @@ pub fn unknown_config_keys_present(document: &toml::Value) -> Vec<UnknownConfigK
             "runtime.backend",
             "plugins",
             "plugin_enablement",
+            // Admitted strictly by its own reader, which names a bad key.
+            crate::CONSENSUS_KEY,
             crate::tag_instructions::TAG_INSTRUCTIONS_KEY,
             orbit_types::workflow::PILOT_NOTES_KEY,
             orbit_types::task::REVIEW_SKIP_TAGS_KEY,

@@ -117,6 +117,9 @@ pub struct ResolvedConfig {
     /// `[workflow.review_skip_tags.<tag>]`: path allow-list and optional
     /// guard under which a candidate carrying `<tag>` skips agent review.
     pub review_skip_tags: crate::ReviewSkipSettings,
+    /// `[consensus]`: the operator's overrides of the resident consensus
+    /// lists, with the load warnings for floor calls listed weaker.
+    pub consensus: crate::ConsensusSettings,
 }
 
 /// The settings both constructors take from one admitted [`ConfigSnapshot`].
@@ -208,6 +211,7 @@ impl ResolvedConfig {
             legacy_pilot_corpus_mapping: BTreeMap::new(),
             pilot_notes: crate::PilotNoteSettings::default(),
             review_skip_tags: crate::ReviewSkipSettings::default(),
+            consensus: crate::ConsensusSettings::default(),
         }
     }
 
@@ -395,6 +399,12 @@ impl ResolvedConfig {
         let pilot_notes = crate::pilot_note::pilot_notes_from_document(&document, config_path)?;
         let review_skip_tags =
             crate::review_skip_tags::review_skip_tags_from_document(&document, config_path)?;
+        let consensus = crate::consensus_policy::consensus_from_document(&document, config_path)?;
+        if options.emit_compatibility_warnings {
+            for warning in consensus.warnings() {
+                tracing::warn!(path = %config_path.display(), "{warning}");
+            }
+        }
 
         let SnapshotProjection {
             pr,
@@ -430,6 +440,7 @@ impl ResolvedConfig {
             legacy_pilot_corpus_mapping: legacy_pilot_corpus_mapping(&document).unwrap_or_default(),
             pilot_notes,
             review_skip_tags,
+            consensus,
         })
     }
 }

@@ -4,20 +4,20 @@ owner: claude
 created_date: 2026-12-05
 updated_date: 2026-12-05
 status: Accepted
-stage: designing
-next: "Build the first slice, classify and log (ORB-32072); the leader slices wait for seats (ORB-32069)"
+stage: building
+next: "Slice 2, holds to the operator (ORB-32073); the leader slices wait for seats (ORB-32069)"
 feature: resident-consensus
 doc_role: overview
 type: design
 summary: "Lists that say which resident acts and decisions need a second reader, a leader seat or a quorum of seats that answers the held request, and seats that know each other by seat and never by model"
 tags: [resident-consensus, resident-orchestrator, standing-residents, human-decision-channel]
 related_features: [resident-orchestrator, standing-residents, human-decision-channel, operations-as-data, operator-attention]
-related_artifacts: [ORB-32037]
+related_artifacts: [ORB-32037, ORB-32072]
 ---
 
 # Resident Consensus — Overview
 
-Resident consensus lets the residents of one owner host check each other. The operator lists which Orbit operations and which kinds of decision need a second reader. A resident that makes a listed call is held, and the held call becomes a decision request that the **leader** seat, or a **quorum** of seats, answers. What only the operator may settle stays with the operator. This is the design deliverable of [ORB-32037]. Nothing in it is built yet. Its decisions are settled ([§4](#4-decisions)) and the build is filed as tasks.
+Resident consensus lets the residents of one owner host check each other. The operator lists which Orbit operations and which kinds of decision need a second reader. A resident that makes a listed call is held, and the held call becomes a decision request that the **leader** seat, or a **quorum** of seats, answers. What only the operator may settle stays with the operator. This is the design deliverable of [ORB-32037]. Its decisions are settled ([§4](#4-decisions)) and the build is filed as tasks. Slice 1, which classifies and logs every resident write without holding any, is built ([ORB-32072]).
 
 ## 1. Motivation
 
@@ -57,18 +57,18 @@ An earlier draft of this idea placed the gate outside Orbit, as a wrapper around
 
 ## 3. At a Glance
 
-Nothing is implemented. The table maps each concern to where it is designed.
+Only the lists and their classification are built. The table maps each concern to where it is designed.
 
 | Concern | Designed in | Task |
 |---|---|---|
-| The three layers and the configuration | [2_design.md §1 and §2](./2_design.md#1-three-layers) | — |
-| Classifying a call | [2_design.md §3](./2_design.md#3-classifying-a-call) | — |
+| The three layers and the configuration | [2_design.md §1 and §2](./2_design.md#1-three-layers) | [ORB-32072] |
+| Classifying a call | [2_design.md §3](./2_design.md#3-classifying-a-call) | [ORB-32072] |
 | Holds, requests and their lifecycle | [2_design.md §4](./2_design.md#4-holds-and-requests) | — |
 | The reader and the quorum panel | [2_design.md §5 and §6](./2_design.md#5-the-reader) | — |
 | Decisions and tags | [2_design.md §7](./2_design.md#7-decisions-and-tags) | — |
 | The leader lease, dispute and election | [2_design.md §8 and §9](./2_design.md#8-the-leader-lease) | — |
 | Blind seats | [2_design.md §10](./2_design.md#10-blind-seats) | — |
-| The floor, and what the operator reads | [2_design.md §11](./2_design.md#11-the-floor-and-the-operators-view) | — |
+| The floor, and what the operator reads | [2_design.md §11](./2_design.md#11-the-floor-and-the-operators-view) | [ORB-32072], the floor only |
 | New rights for residents | [2_design.md §12](./2_design.md#12-reach-four-new-rights) | — |
 | Recorded decisions this changes | [2_design.md §13](./2_design.md#13-recorded-decisions-this-changes) | — |
 | The evidence for hiding models | [3_vision.md §2](./3_vision.md#2-prior-work) | — |
@@ -90,7 +90,7 @@ Settled 2026-12-05 [ORB-32037]. The operator delegated these decisions to the de
 ## Task References
 
 - [ORB-32037] — wrote this design and the standing-residents design, and settled the decisions in §4
-- [ORB-32072] — builds classify and log
+- [ORB-32072] — built slice 1: the lists, `orbit consensus show` and `explain`, and the logged classification
 - [ORB-32073] — builds the hold as a decision request
 - [ORB-32074] — builds the `jobs` right
 - [ORB-32075] — builds the `auto_task` right

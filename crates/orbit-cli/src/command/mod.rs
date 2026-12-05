@@ -13,6 +13,7 @@ pub mod config;
 
 pub(crate) mod confirmation;
 
+pub mod consensus_policy;
 pub mod decision;
 pub mod doctor;
 pub mod evolution;
@@ -135,6 +136,7 @@ pub enum Commands {
 
     // ── Advanced ──
     Application(application::ApplicationCommand),
+    Consensus(consensus_policy::ConsensusCommand),
     Decision(decision::DecisionCommand),
     Evolution(evolution::EvolutionCommand),
     Experiment(experiment::ExperimentCommand),
