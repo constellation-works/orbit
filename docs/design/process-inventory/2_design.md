@@ -489,16 +489,23 @@ one.
   `claim_pending_job_run_owner` and `adopt_parked_job_run`) record the mark in a new
   nullable column, `pid_start_capture`. It is `verified` only when the procfs check above
   passed for the recorded pid's namespace. Existing rows read NULL. A forward migration
-  adds the column with no backfill. A writer may keep storing the token for the run
-  store's own owner checks; the inventory reads only the mark.
-- A holder token uses `holder_start_capture` (§4), set the same way at spawn.
+  adds the column with no backfill. At inventory time, read both `pid_start_capture` and
+  `pid_start_time`: the mark establishes whether the stored token is trusted, and the
+  token is compared with a start-identity observation from the reader's separately
+  verified procfs view. A writer may also use the token for the run store's own owner
+  checks, but the inventory needs its value for this comparison.
+- A holder token and its `holder_start_capture` (§4) are recorded at spawn using the same
+  verification rule. The inventory reads both and compares the token only when the mark
+  is `verified`.
 
-An unverified token keeps its `pidns=` label as the scope claim. The label is read from
-the writer's own `/proc/self/ns/pid`, not through a procfs mount, so scope is unchanged.
-Rules 4 and 5 treat an unverified token as absent: it never produces `matched`, and it
-never produces `gone` from a differing identity. A zombie read from a verified view still
-produces `gone` under rule 4, because that observation comes from the view and the token
-is not consulted.
+An unverified token keeps its `pidns=` label as the scope claim. The writer reads that
+claim from its own `/proc/self/ns/pid` self-namespace link. This identifies the writer's
+PID namespace; it does not verify which PID namespace governs numeric entries in a procfs
+mount. Verify that mount's numeric PID view separately, as described above. Capture
+provenance does not change the scope claim. Rules 4 and 5 treat an unverified token as
+absent: it never produces `matched`, and it never produces `gone` from a differing
+identity. A zombie read from a verified view still produces `gone` under rule 4, because
+that observation comes from the view and the token is not consulted.
 
 The identity statuses are stricter than `probe_process_liveness`. Evaluate a recorded
 holder in this order; the first rule that applies decides:
@@ -625,7 +632,7 @@ Each slice is usable alone and is one task to file. Slice 1 is built; the others
 | 1 | The public read function over participant records; `orbit ps` listing processes, with image skew | Whether the existing list answers the update need with no new table |
 | 2 | The endpoint table (`process_endpoints`), durable per-address fence (`process_endpoint_fence`) and singleton host-wide reservation counter (`process_endpoint_seq`); the dashboard server records its listeners | Whether record, replace, retire and reap hold across a crash, a `kill -9`, a reboot and a handover |
 | 3 | MCP TCP, broker sockets, tunnel children with their holder identity | Every recorded listener on one screen |
-| 4 | The `job_runs` join, with the capture mark its writers record (§6) | Which run a `drain` process serves, before it is stopped |
+| 4 | The `job_runs` join, gated by its verified capture mark and matching the stored token to the reader's verified start-identity observation (§6) | Which run a `drain` process serves, before it is stopped |
 | 5 | The dashboard view, local and through the host forward | The same answer for a registered host |
 
 ## 10. Concerns & Honest Limitations
