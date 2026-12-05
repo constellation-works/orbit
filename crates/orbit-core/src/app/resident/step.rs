@@ -651,6 +651,8 @@ fn resident_brief(
         // or the directory is not one this run can prove it created.
         "workspace_path": worktree.map(|path| path.display().to_string()),
         "cycle": grant.cycle,
+        "seat": mandate.seat,
+        "seats": rt.current_resident_seats().seats.into_keys().collect::<Vec<_>>(),
         "crew": mandate.crew,
         "continuity": continuity,
         "conversation_ref": conversation_ref,
@@ -675,6 +677,7 @@ fn resident_brief(
     if let Some(shift_handoff) = shift_handoff {
         brief["shift_handoff"] = shift_handoff;
     }
+    super::BlindSeats(rt).project_consensus(&mut brief);
     Ok(brief)
 }
 

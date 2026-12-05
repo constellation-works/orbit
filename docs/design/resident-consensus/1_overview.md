@@ -5,7 +5,7 @@ created_date: 2026-12-05
 updated_date: 2026-12-05
 status: Accepted
 stage: building
-next: "Finish slice 3 with auto_task (ORB-32075) and config (ORB-32076). The leader slices wait for seats (ORB-32069)."
+next: "Finish slice 3 with auto_task (ORB-32075) and config (ORB-32076). Build the leader lease and shadow reader in slice 5 (ORB-32078)."
 feature: resident-consensus
 doc_role: overview
 type: design
@@ -57,7 +57,7 @@ An earlier draft of this idea placed the gate outside Orbit, as a wrapper around
 
 ## 3. At a Glance
 
-Slices 1 and 2 (lists, classification, and held calls to the operator) are built. Slice 3 has delivered the `jobs` right.
+Slices 1 and 2 (lists, classification, and held calls to the operator) are built. Slice 3 has delivered the `jobs` right. Slice 4 has delivered blind seat views for resident cycles.
 
 | Concern | Designed in | Task |
 |---|---|---|
@@ -95,7 +95,7 @@ Settled 2026-12-05 [ORB-32037]. The operator delegated these decisions to the de
 - [ORB-32074] — built the `jobs` right
 - [ORB-32075] — builds the `auto_task` right
 - [ORB-32076] — builds the `config` right
-- [ORB-32077] — builds blind seats
+- [ORB-32077] — built blind seats for resident cycle reads and consensus text checks
 - [ORB-32078] — builds the leader lease and the reader, in shadow
 - [ORB-32079] — builds the quorum panel, sealed ballots and decision tags
 - [ORB-32080] — builds dispute and election
