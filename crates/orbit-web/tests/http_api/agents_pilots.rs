@@ -1371,8 +1371,9 @@ fn pilots_settle_held_warnings_from_history() {
                 "four settled assessments are below the minimum of ten"
             );
             assert_eq!(
-                warden["raw"], 0,
-                "provisional terms stay out of the score: {warden}"
+                warden["raw"],
+                Value::Null,
+                "provisional terms leave a zero-unit row unjudged: {warden}"
             );
 
             let facts = orbit_core::app::agent::agent_scan(&fixture.runtime).unwrap();

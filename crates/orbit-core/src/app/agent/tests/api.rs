@@ -630,6 +630,52 @@ fn grade(assessments: Vec<PilotAssessment>) -> Vec<Graded> {
 }
 
 #[test]
+fn pilot_warning_only_row_below_support_is_unjudged() {
+    use crate::app::agent::role::pilot_warnings::{Assessment, Outcome, Warnings};
+
+    let now = Utc::now();
+    let at = plus_minutes(now, -30);
+    let mut tasks: Vec<TaskFacts> = (0..3)
+        .map(|index| minimal_task(&format!("warning-only-{index}"), at))
+        .collect();
+    for task in &mut tasks {
+        task.warnings = Warnings {
+            assessments: vec![Assessment {
+                at,
+                operation_id: format!("op-{}", task.id),
+                run_id: None,
+                held: Vec::new(),
+                outcome: Outcome::Confirmed,
+                settled: Some((at, "settled".into())),
+                run: Some(pilot_run(
+                    &format!("run-{}", task.id),
+                    "pilot-model",
+                    "pilot",
+                )),
+                mode: "full".into(),
+                escalated: false,
+            }],
+            triaged: Vec::new(),
+        };
+    }
+
+    let facts = scan_tasks(now, tasks);
+    let payload = agent_scorecard(&facts, AgentRole::Pilots, &week_query(10), Duration::ZERO);
+    let pilot = model_row(&payload, "pilot-model");
+
+    assert_eq!(pilot["units"], json!(0));
+    assert_eq!(pilot["term_units"]["confirmed_warnings"], json!(3));
+    assert!(
+        pilot["term_units"]["confirmed_warnings"].as_u64().unwrap()
+            < payload["warning_min_support"].as_u64().unwrap()
+    );
+    assert_eq!(pilot["unjudged"], json!(true));
+    assert!(pilot["raw"].is_null());
+    assert!(pilot["score"].is_null());
+    assert!(payload["fleet_average"].is_null());
+}
+
+#[test]
 fn pilot_rows_keep_each_rounds_own_effort() {
     use orbit_types::identity::ReasoningEffort::{High, Medium};
     let now = Utc::now();
