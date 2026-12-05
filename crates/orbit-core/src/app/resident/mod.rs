@@ -105,11 +105,13 @@ pub(crate) use default_right::{
     save_default_rights_record, sync_default_rights_holder_after_commit,
 };
 pub(crate) use due::{ResidentDue, resident_due};
+#[cfg(unix)]
+pub(crate) use guard::live_cycle_home_grant;
 pub(crate) use guard::{
     ResidentActionTicket, ResidentCallAdmission, ResidentCallClass, admit_resident_cycle_call,
     clear_failed_resident_action_key, close_resident_action, is_live_resident_cycle_run,
     resident_cycle_attention_scope, resident_cycle_drain_status_allowed,
-    resident_recovery_workspace, resident_workspace_is_local,
+    resident_workspace_is_local, resident_write_workspace,
 };
 pub(crate) use mandate::{RESIDENT_CYCLE_ROUTINE_TARGET, ResidentMandateState};
 use mandate::{resident_cycle_routine_disabled_reason, resident_mandate_ended};
@@ -136,7 +138,7 @@ pub use grant::{
 };
 pub use guard::take_failed_resident_action_key;
 pub use mandate::ResidentEffectiveAuthority;
-pub use orbit_runtime::authorization::route_resident_delivery_recovery_to_broker;
+pub use orbit_runtime::authorization::route_resident_workspace_write_to_broker;
 
 #[cfg(feature = "test-support")]
 #[doc(hidden)]

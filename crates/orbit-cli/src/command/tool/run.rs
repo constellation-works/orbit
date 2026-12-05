@@ -7,7 +7,7 @@ use orbit_common::governance::task::select_fields;
 use orbit_common::observability::audit_id::audit_execution_id;
 use orbit_common::protocol::tool_input::optional_csv_or_string_list_alias;
 use orbit_core::Core;
-use orbit_core::app::resident::route_resident_delivery_recovery_to_broker;
+use orbit_core::app::resident::route_resident_workspace_write_to_broker;
 use orbit_core::app::task::{TaskListResultPolicy, TaskListResultProfile, artifact_put_result};
 use orbit_core::app::tool::{self, CliWorkspaceBinding, Command, ToolEntryPoint};
 use orbit_types::task::is_task_show_projection_field;
@@ -141,8 +141,7 @@ impl ToolRunArgs {
     /// with the bootstrap error before `execute` can report the input error.
     pub(crate) fn bootstrap_route(&self, env: &Env) -> Result<ToolRunBootstrap, OrbitError> {
         let value = self.parsed_input()?;
-        if route_resident_delivery_recovery_to_broker(env, tool_operation_name(&self.name, &value))
-        {
+        if route_resident_workspace_write_to_broker(env, tool_operation_name(&self.name, &value)) {
             return Ok(ToolRunBootstrap::CwdWorkspace);
         }
         if let Some(selector) = trimmed_string_field(&value, "workspace") {
@@ -220,7 +219,7 @@ impl ToolRunArgs {
         // another workspace. Keep the named selector in the call's input.
         let bound = if claimed_owner_call
             || self.name == "orbit.attention"
-            || route_resident_delivery_recovery_to_broker(
+            || route_resident_workspace_write_to_broker(
                 env,
                 tool_operation_name(&self.name, &input),
             ) {

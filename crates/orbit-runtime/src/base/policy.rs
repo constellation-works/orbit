@@ -6,6 +6,7 @@ use orbit_common::governance::authorization::{
 use orbit_config::{CodexExecutionPolicy, ExecutionEnvPolicy};
 use orbit_policy::PolicyEngine;
 use orbit_types::tool::{McpCapability, ToolSessionContext};
+use orbit_types::workflow::ResidentRight;
 use std::collections::BTreeSet;
 
 /// Canonical tool name of the delegated-human decision submission, named once for its admission.
@@ -48,16 +49,14 @@ pub(crate) const DRAIN_CLAIMS_OPERATION_ID: &str = "orbit.drain.claims";
 /// rights instead: ship, re-pilot and requeue under `dispatch`, land under
 /// `merge`, refresh under `refresh`, delivery recovery and the recovery of an
 /// expired claim with no live run under `recover`, and a qualifying
-/// final-recovery triage answer under `answer_triage`. Every other operator
-/// row, the other recover actions included, holds a cycle to the operator
-/// capability.
-const RESIDENT_CYCLE_RIGHT_GATED_OPERATIONS: [&str; 8] = [
+/// final-recovery triage answer under `answer_triage`. Cross-workspace
+/// writes are listed in `resident_workspace_write_right`.
+const RESIDENT_CYCLE_RIGHT_GATED_OPERATIONS: &[&str] = &[
     WORKFLOW_SHIP_OPERATION_ID,
     WORKFLOW_LAND_OPERATION_ID,
     WORKFLOW_REFRESH_OPERATION_ID,
     TASK_REPILOT_OPERATION_ID,
     TASK_REQUEUE_OPERATION_ID,
-    TASK_RESUME_DELIVERY_OPERATION_ID,
     TASK_RECOVER_CLAIM_OPERATION_ID,
     DECISION_ANSWER_OPERATION_ID,
 ];
@@ -97,6 +96,7 @@ pub struct OperatorAuthorizer {
 /// its mandate's rights rather than the operator capability.
 pub fn is_resident_cycle_right_gated_operation(tool: &str) -> bool {
     RESIDENT_CYCLE_RIGHT_GATED_OPERATIONS.contains(&tool)
+        || resident_workspace_write_right(tool).is_some()
 }
 
 /// The read-only workflow status call a live resident may use in scope.
@@ -120,10 +120,19 @@ pub fn is_drain_claims_read(tool: &str) -> bool {
     tool == DRAIN_CLAIMS_OPERATION_ID
 }
 
-/// Routing hint for a nested client. The resident broker authenticates the
-/// caller and resolves the target workspace against the live cycle's grant.
-pub fn route_resident_delivery_recovery_to_broker(env: &orbit_common::Env, tool: &str) -> bool {
-    tool == TASK_RESUME_DELIVERY_OPERATION_ID
+/// The grant needed for a brokered write that can target another workspace.
+pub fn resident_workspace_write_right(tool: &str) -> Option<ResidentRight> {
+    match tool {
+        TASK_RESUME_DELIVERY_OPERATION_ID => Some(ResidentRight::Recover),
+        "orbit.pipeline.invoke" | "orbit.pipeline.cancel" => Some(ResidentRight::Jobs),
+        _ => None,
+    }
+}
+
+/// Route a cross-workspace write through the resident's home broker so it
+/// can authenticate the cycle and verify coverage before opening the target.
+pub fn route_resident_workspace_write_to_broker(env: &orbit_common::Env, tool: &str) -> bool {
+    resident_workspace_write_right(tool).is_some()
         && env.orbit_plugin_broker().is_some()
         && crate::base::managed_env::managed_run_context_run_id_from_env(env).is_some()
 }

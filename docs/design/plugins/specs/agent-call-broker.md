@@ -537,15 +537,15 @@ service side regardless.
 - The request is refused with `plugin_broker_refused` when its `cwd` does not resolve inside
   the run's worktree, it names a workspace other than the run's (the run's own workspace is accepted under any of its spellings: logical id, registered name or task-partition id; a run with no recorded workspace accepts none), it asks for a dry run (the
   nested `orbit` answers those itself), or it names a tool outside the plugin tools, the
-  five read-only `github.*` tools, `CLAIMED_OWNER_TOOLS` and a resident cycle's guarded ship, decision raise, landing, refresh, re-pilot, requeue, delivery recovery and move to `done`
+  five read-only `github.*` tools, `CLAIMED_OWNER_TOOLS` and a resident cycle's guarded ship, decision raise, landing, refresh, re-pilot, requeue, delivery recovery, job invocation, run cancellation and move to `done`
   (§3). Claimed-owner calls also pass
   the claim-specific scope checks described above.
-- `orbit.task.resume_delivery` is exempt from the run-workspace check in that bullet. The broker
-  passes no workspace to `checked_cwd` for it, so its `cwd` must still lie in the worktree. Its
-  target is the call's input `workspace`, resolved by `resident_recovery_workspace`
+- `orbit.task.resume_delivery`, `orbit.pipeline.invoke` and `orbit.pipeline.cancel` use the
+  call's input `workspace` as their target, resolved by `resident_write_workspace`
   (`crates/orbit-core/src/app/resident/guard.rs`). A call that names no workspace stays in
-  the run's own workspace. A named workspace needs the grant's `recover` right (`resident_right_refused`
-  otherwise) and must resolve to one local owner workspace the grant covers on this host. One it
+  the run's own workspace. The broker still verifies that `cwd` lies inside the run's worktree.
+  Recovery requires `recover`, and invocation and cancellation require `jobs`. A named workspace
+  must resolve to one local owner workspace the grant covers on this host. One it
   does not cover is refused with a `resident_scope_refused` message. That message reaches the
   agent as `plugin_broker_refused`, because every `PolicyDenied` maps to that code
   (`crates/orbit-runtime/src/host/plugin/broker/protocol.rs`).

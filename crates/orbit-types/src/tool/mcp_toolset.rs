@@ -39,7 +39,7 @@ pub enum McpToolset {
     Runs,
     /// Workflow dispatch: ship, land, auto, refresh and run resume.
     Dispatch,
-    /// Direct catalog pipeline invocation (`orbit.pipeline.invoke`).
+    /// Catalog job invocation and pipeline run cancellation.
     Pipelines,
     /// Routine status and enablement controls (`orbit.routine.control`).
     Routines,

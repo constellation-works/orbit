@@ -43,7 +43,7 @@ impl Tool for OrbitPipelineInvokeTool {
             ),
             crate::tool::tool_param(
                 "default_input",
-                "Run no-input catalog job (operator; no input).",
+                "Run a catalog job with its default input.",
                 "boolean",
                 false,
             ),
@@ -51,8 +51,11 @@ impl Tool for OrbitPipelineInvokeTool {
 
         ToolSchema {
             name: "orbit.pipeline.invoke".to_string(),
-            description: "Submit a durable pipeline run and return immediately with its run ID. Public submissions require an operator; managed runs may invoke only a host-authorized child pipeline admission."
-                .to_string(),
+            description:
+                "Submit a catalog pipeline job and return its run ID. Requires an operator, \
+                a host-authorized child admission, or a resident with the jobs right in the target \
+                workspace. Residents cannot invoke drain or resident cycle jobs."
+                    .to_string(),
             parameters,
             builtin: true,
         }
@@ -62,7 +65,17 @@ impl Tool for OrbitPipelineInvokeTool {
         let mut schema = Value::Object(orbit_common::governance::tool_schema::tool_input_schema(
             &self.schema(),
         ));
-        schema["allOf"] = json!([{"if":{"required":["default_input"],"properties":{"default_input":{"const":true}}},"then":{"required":["workspace"],"propertyNames":{"enum":["workspace","job_name","default_input"]}},"else":{"required":["input"]}}]);
+        schema["allOf"] = json!([{
+            "if": {
+                "required": ["default_input"],
+                "properties": {"default_input": {"const": true}}
+            },
+            "then": {
+                "required": ["workspace"],
+                "propertyNames": {"enum": ["workspace", "job_name", "default_input", "consensus"]}
+            },
+            "else": {"required": ["input"]}
+        }]);
         Some(schema)
     }
 

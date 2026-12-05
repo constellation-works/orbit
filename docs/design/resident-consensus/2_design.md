@@ -68,7 +68,7 @@ operator_only   = ["authority", "security", "release"]
 
 - **An entry under `tools` is a selector:** an operation id, then optional `name=value` pairs matched against the call's named input. `*` matches any value the call sets; a call that does not set the input does not match it. As built, the operations are the governed-operations catalogue (`GOVERNED_OPERATIONS`, `crates/orbit-common/src/governance/authorization/catalog/operation.rs`) plus every builtin tool the operation registry declares, so the writes a resident makes today (`orbit.task.update`, `orbit.friction.add` and the rest), which the governed catalogue does not hold, can be listed too (`crates/orbit-common/src/governance/consensus_policy/catalog.rs`). An input name is one of the tool's declared parameters or aliases. A dashboard setting change is `config.set key=<key>`; there is no `orbit.config.set` tool. A selector naming an unknown operation, a read, or an input the operation does not take fails load with the entry, and so does a selector or tag listed twice.
 - **An entry under `decisions` is a tag.** The values are the operator's. Orbit's five risk tiers are included, so a request raised today routes without retagging.
-- **Orbit ships a default list for each of its own operations.** A governed operation carries it as its `consensus` field; a registry tool outside that catalogue ships `no_approval`. Every operation a resident can perform today ships `no_approval`, and the floor's whole operations ship `operator_only`. The configuration holds only the operator's differences. A new operation arrives with its label, so a release does not flood the leader. `orbit consensus show` prints the effective table and marks each line as a default or an override.
+- **Orbit ships a default list for each of its own operations.** A governed operation carries it as its `consensus` field. A registry tool outside that catalogue ships `no_approval`. The shipped `store_gc_pipeline` invocation selector is more specific than the `orbit.pipeline.invoke` default and uses `leader_approval`. The floor's whole operations ship `operator_only`. The configuration holds the operator's overrides. `orbit consensus show` prints the effective table and marks each line as a default or an override.
 - **Timings are constants, not keys.** Starting values, none measured: a leader request goes to the operator after 1 hour, a quorum request after 2, and an approval is usable for 6 hours or until the requester's shift ends, whichever is first.
 - **Only the operator edits `[consensus]`.** A change is on the floor (§11).
 
@@ -236,12 +236,12 @@ Consensus adds holds. These rights add reach, and are separate slices that amend
 
 | Right | Operations | Starting list |
 |---|---|---|
-| `jobs` | Invoke a catalog job; cancel a run | No approval, except `store_gc_pipeline`: leader |
+| `jobs` | Invoke a directly runnable catalog job with `orbit.pipeline.invoke` or cancel a run with `orbit.pipeline.cancel` in a covered workspace on the owner host | No approval, except `store_gc_pipeline` invocation needs leader approval |
 | `auto_task` | Mint or update an auto-task | Leader |
 | `config` | Set one key, with the old value as its binding | Leader. Keys on the floor: never |
 | `drain` | Start, stop or resize a drain | `operator_only`. With the standing-drain keeper on, a resident has no need to start one |
 
-- **Each is refused to a resident today.** `orbit.pipeline.invoke` and drain control are operator-only even with rights, the auto-task tools are on the cycle activity's disallow list, and configuration edits are not grantable in v1.
+- **As built for `jobs`.** The authenticated resident broker verifies the grant and routes both operations to the covered workspace. A resident cannot invoke or cancel a resident cycle or drain job. Drain controls stay with the operator. The bundled auto-task tools remain on the cycle activity's disallow list, and configuration edits are not grantable in v1.
 - **Rescue and hand repair are unchanged.** The `recover` and `refresh` rights start a recovery leaf. A resident does not edit files.
 - **Deploys are out of scope.** A resident cannot reach a host, and no Orbit operation updates a binary. Until a deploy job exists, a deploy is a decision request to the operator.
 
@@ -278,7 +278,7 @@ The subject, the guard, the store, the wake, the queue and the log are all Orbit
 |---|---|---|
 | 1 | **Classify and log** ([ORB-32072], built). Default labels in the catalogue, `[consensus]`, `orbit consensus show` and `explain`. Every resident write is logged with its list. Nothing is held | How many calls a day each list would hold |
 | 2 | **Hold, to the operator** ([ORB-32073], built). Held calls become requests in the operator's queue. The record, bindings, run-once, `in_doubt` | The lifecycle, with the reader the operator trusts |
-| 3 | **Rights.** `jobs` ([ORB-32074]), `auto_task` ([ORB-32075]), `config` ([ORB-32076]) | Residents reach the delegated acts |
+| 3 | **Rights.** `jobs` ([ORB-32074], built), `auto_task` ([ORB-32075]), `config` ([ORB-32076]) | Residents reach the delegated acts |
 | 4 | **Blind seats** ([ORB-32077]). Seat names on consensus surfaces, redaction by caller, the text check | No model name in anything a reader sees |
 | 5 | **Leader, in shadow** ([ORB-32078]). The lease, terms, the addressed wake, `checked` | Agreement between leader and operator, split by `same_family` |
 | 6 | **Live** ([ORB-32078]). `shadow = false` for the leader list | Requests that no longer reach the operator |

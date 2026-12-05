@@ -257,16 +257,35 @@ impl OrbitRuntime {
         // a task to `done` are brokered because they reach the forge with the
         // host's `gh` credentials.
         #[cfg(unix)]
+        let resident_workspace_right =
+            crate::runtime::authorization::resident_workspace_write_right(name);
+        #[cfg(unix)]
         let resident_call = (crate::runtime::plugin::broker::is_brokered_resident_tool(name)
             || crate::runtime::plugin::broker::is_brokered_resident_completion(name, &input)
             || crate::runtime::authorization::is_resident_drain_observation_call(name, &input))
-            && (self.env_names_resident_cycle(env)
-                || (name
-                    == crate::runtime::plugin::broker::BROKERED_RESIDENT_RESUME_DELIVERY_TOOL
-                    && crate::runtime::run_input::managed_run_context_run_id_from_env(env)
-                        .is_some_and(|run_id| {
-                            resident::is_live_resident_cycle_run(self, &run_id)
-                        })));
+            && {
+                let run_id = crate::runtime::run_input::managed_run_context_run_id_from_env(env);
+                if resident_workspace_right == Some(orbit_types::workflow::ResidentRight::Jobs) {
+                    // A cycle known to lack jobs keeps the ordinary operator
+                    // refusal. Otherwise let its broker check the live grant.
+                    run_id
+                        .as_deref()
+                        .and_then(|run_id| resident::live_cycle_home_grant(self, run_id))
+                        .map(|(_, grant)| {
+                            !grant.observe_only
+                                && grant
+                                    .rights
+                                    .contains(&orbit_types::workflow::ResidentRight::Jobs)
+                        })
+                        .unwrap_or_else(|| self.env_names_resident_cycle(env))
+                } else {
+                    self.env_names_resident_cycle(env)
+                        || (resident_workspace_right.is_some()
+                            && run_id.is_some_and(|run_id| {
+                                resident::is_live_resident_cycle_run(self, &run_id)
+                            }))
+                }
+            };
         #[cfg(unix)]
         if let Some(socket) = env.orbit_plugin_broker()
             && session_context.application.is_none()

@@ -14,6 +14,12 @@ use super::catalog::{consensus_operation, consensus_operations, is_derived_input
 use super::floor::{floor_reachable, floor_reason};
 use super::selector::Selector;
 
+/// Shipped selectors that are more specific than an operation's default.
+const INPUT_DEFAULTS: &[(ConsensusList, &str)] = &[(
+    ConsensusList::LeaderApproval,
+    "orbit.pipeline.invoke job_name=store_gc_pipeline",
+)];
+
 /// Where an effective rule comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RuleSource {
@@ -106,6 +112,17 @@ impl ConsensusTable {
                 rules.push(ConsensusRule {
                     selector: bare,
                     list: operation.default_list,
+                    source: RuleSource::Default,
+                });
+            }
+        }
+        for (list, text) in INPUT_DEFAULTS {
+            let selector = Selector::parse(text)
+                .unwrap_or_else(|error| panic!("invalid shipped consensus selector: {error}"));
+            if !rules.iter().any(|rule| rule.selector == selector) {
+                rules.push(ConsensusRule {
+                    selector,
+                    list: *list,
                     source: RuleSource::Default,
                 });
             }

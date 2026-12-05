@@ -137,7 +137,9 @@ busy queue makes the floor the interval.
 ## Relay grants verbatim
 
 Authority rights are `dispatch`, `promote`, `merge`, `plugin_upgrade`,
-`refresh`, `recover`, `promote_held` and `answer_triage`. Grant `promote_held`
+`refresh`, `recover`, `promote_held`, `answer_triage` and `jobs`. Grant `jobs`
+to let the resident invoke catalog jobs and cancel runs in covered workspaces.
+Grant `promote_held`
 to let a mandate approve eligible `no-auto-approve` proposals with a current
 clean pilot. Grant `answer_triage` to let it answer a final-recovery triage
 request with its recommended answer when every answer is low risk and

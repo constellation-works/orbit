@@ -227,7 +227,16 @@ pub const GOVERNED_OPERATIONS: &[GovernedOperation] = &[
         surface: OperationSurface::Tool,
         consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Operator, McpCapability::Runner],
-        rationale: "public pipeline submission requires an operator; sanctioned runners retain only their host-authorized child admission path",
+        rationale: "pipeline submission requires an operator, a host-authorized child admission, \
+                    or a resident jobs grant through the cycle broker",
+    },
+    GovernedOperation {
+        id: "orbit.pipeline.cancel",
+        surface: OperationSurface::Tool,
+        consensus: ConsensusList::NoApproval,
+        allowed: &[McpCapability::Operator],
+        rationale: "pipeline cancellation requires an operator or a resident jobs grant \
+                    through the cycle broker",
     },
     GovernedOperation {
         id: "orbit.workflow.auto",

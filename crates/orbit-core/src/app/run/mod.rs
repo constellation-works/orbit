@@ -225,6 +225,7 @@ pub(crate) use pipeline_action::{
     record_pipeline_results_audit, reserve_locks, resolve_delivery_job, validate_bundles,
     wait_success_status,
 };
+pub(crate) use pipeline_command::validate_resident_job_call;
 pub use pr_repair::{TaskAutoFixError, TaskAutoFixRefusal};
 pub(crate) use pr_repair::{
     admit_ci_rerun, admit_handoff_base_update, admit_pr_auto_fix, admit_pr_base_update,

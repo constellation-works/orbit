@@ -440,17 +440,19 @@ fn execute_admitted(
             ),
         )
         .map(friction::Outcome::into_value),
-        OrbitBuiltinAction::PipelineInvoke => run::exec(
-            core,
-            run::Command::pipeline_invoke(
-                input,
-                agent,
-                model,
-                reservation_owner,
-                submission_trigger(session_context),
-            ),
-        )
-        .map(|outcome| outcome.value),
+        OrbitBuiltinAction::PipelineInvoke => {
+            let trigger = submission_trigger(session_context);
+            let command = if resident_action_key.is_some() && input["default_input"] == true {
+                run::Command::resident_catalog_invoke_default(input, agent.or(model), trigger)
+            } else {
+                run::Command::pipeline_invoke(input, agent, model, reservation_owner, trigger)
+            };
+            run::exec(core, command).map(|outcome| outcome.value)
+        }
+        OrbitBuiltinAction::PipelineCancel => {
+            run::exec(core, run::Command::pipeline_cancel(input, agent.or(model)))
+                .map(|outcome| outcome.value)
+        }
         OrbitBuiltinAction::PipelineWait => {
             run::exec(core, run::Command::pipeline_wait(input, agent, model))
                 .map(|outcome| outcome.value)

@@ -13,13 +13,12 @@ use crate::output::common::table::{Column, Table};
 #[derive(Args)]
 #[command(
     about = "Show which resident writes need a second reader",
-    long_about = "Show which resident writes need a second reader.\n\nEvery write a resident \
-                  cycle makes lands in one list: no_approval, leader_approval, quorum_approval \
-                  or operator_only. Each operation ships a default list; [consensus.tools] in \
-                  config.toml overrides it. A resident write classified as leader_approval, \
-                  quorum_approval or operator_only is refused with consensus_held and opens a \
-                  consensus_call request. no_approval calls and orbit.resident.checkpoint are \
-                  not held.",
+    long_about = "Show which resident writes need a second reader.\n\nOrbit checks the mandate's \
+                  rights before classifying a write. A write in leader_approval, quorum_approval \
+                  or operator_only returns consensus_held and opens a consensus_call request for \
+                  the operator. no_approval calls and orbit.resident.checkpoint proceed without \
+                  a consensus hold. Use [consensus.tools] in config.toml to override the shipped \
+                  lists.",
     subcommand_required = true
 )]
 pub struct ConsensusCommand {

@@ -109,6 +109,7 @@ fn builtin_annotations(canonical_name: &str) -> Option<McpToolAnnotations> {
         | "orbit.task.reconcile_review"
         | "orbit.task.resume_delivery"
         | "orbit.pipeline.invoke"
+        | "orbit.pipeline.cancel"
         | "orbit.workflow.auto"
         | "orbit.routine.control"
         | "orbit.command.exec"

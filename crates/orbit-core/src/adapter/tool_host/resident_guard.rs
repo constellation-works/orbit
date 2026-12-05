@@ -5,7 +5,8 @@
 //! spec: `dispatch` starts or requeues runs and drains, `promote` moves a
 //! task to `backlog`, `merge` lands reviewed work, `recover` resumes a held
 //! delivery or recovers an expired claim with no live run, `answer_triage`
-//! answers a qualifying final-recovery triage request. Filing a `proposed` task,
+//! answers a qualifying final-recovery triage request, and `jobs` invokes
+//! catalog jobs or cancels runs. Filing a `proposed` task,
 //! comments, artifacts, friction, decision requests, notices and the
 //! checkpoint need no right; everything else that writes is refused.
 
@@ -65,9 +66,9 @@ fn task_update_class(input: &Value) -> ResidentCallClass {
 /// What a resident cycle's grant must hold for this call.
 pub(super) fn resident_guard_class(action: OrbitBuiltinAction, input: &Value) -> ResidentCallClass {
     use ResidentCallClass::{Gated, Open, Read, Refused};
-    use ResidentRight::{AnswerTriage, Dispatch, Merge, Promote, Recover, Refresh};
+    use ResidentRight::{AnswerTriage, Dispatch, Jobs, Merge, Promote, Recover, Refresh};
     match action {
-        OrbitBuiltinAction::PipelineInvoke => Gated(Dispatch),
+        OrbitBuiltinAction::PipelineInvoke | OrbitBuiltinAction::PipelineCancel => Gated(Jobs),
         OrbitBuiltinAction::PipelineWait
         | OrbitBuiltinAction::DesktopRead
         | OrbitBuiltinAction::DesktopTaskSnapshot => Read,
