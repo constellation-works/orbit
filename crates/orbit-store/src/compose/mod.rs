@@ -91,31 +91,30 @@ pub fn prepare_workspace_frictions(
     // A store that cannot write can never persist the import, so attempting it
     // would only repeat a doomed write transaction (and its warning) on every
     // open. The next writable open imports and persists it.
-    if store.is_read_only() || store.is_friction_workspace_prepared(workspace_id, files_root) {
+    if store.is_read_only() {
         return Ok(());
     }
-    let _span = orbit_common::tracing::trace_span!(
-        target: "orbit.store.friction_import_check",
-        "friction_import_check"
-    )
-    .entered();
-    match import_workspace_frictions(store, workspace_id, files_root) {
-        Ok(_) => {
-            store.mark_friction_workspace_prepared(workspace_id, files_root);
-            Ok(())
+    store.prepare_friction_workspace_once(workspace_id, files_root, || {
+        let _span = orbit_common::tracing::trace_span!(
+            target: "orbit.store.friction_import_check",
+            "friction_import_check"
+        )
+        .entered();
+        match import_workspace_frictions(store, workspace_id, files_root) {
+            Ok(_) => Ok(true),
+            Err(error) if error.is_readonly_or_access_failure() => {
+                orbit_common::tracing::warn!(
+                    target: "orbit.store.friction",
+                    workspace_id,
+                    root = %files_root.display(),
+                    error = %error,
+                    "skipped incidental legacy-friction import persistence"
+                );
+                Ok(false)
+            }
+            Err(error) => Err(error),
         }
-        Err(error) if error.is_readonly_or_access_failure() => {
-            orbit_common::tracing::warn!(
-                target: "orbit.store.friction",
-                workspace_id,
-                root = %files_root.display(),
-                error = %error,
-                "skipped incidental legacy-friction import persistence"
-            );
-            Ok(())
-        }
-        Err(error) => Err(error),
-    }
+    })
 }
 
 /// Prove the store database is open-able *and writable by this binary*.
