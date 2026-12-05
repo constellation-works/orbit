@@ -47,8 +47,12 @@ impl PsCommand {
             ),
             Err(error) => (None, Some(error.to_string())),
         };
-        let roots = orbit_core::app::update::admission_authorities(root_override, workspace_root)?;
-        let list = inventory::list(
+        let (roots, errors) = orbit_core::app::update::observed_admission_authorities(
+            env,
+            root_override,
+            workspace_root,
+        );
+        let mut list = inventory::list(
             env,
             ProcessRequest {
                 roots: &roots,
@@ -56,6 +60,8 @@ impl PsCommand {
                 all: self.all,
             },
         );
+        list.reasons.extend(errors);
+        list.complete = list.reasons.is_empty();
         Ok(payload(&list).into())
     }
 }

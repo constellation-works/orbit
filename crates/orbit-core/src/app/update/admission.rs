@@ -252,6 +252,36 @@ pub fn admission_authorities(
     Ok(roots)
 }
 
+/// Resolve the same authorities for a read-only inventory, retaining each
+/// readable root when another cannot be resolved or validated.
+pub fn observed_admission_authorities(
+    env: &orbit_common::Env,
+    root_override: Option<&Path>,
+    workspace_root: Option<&Path>,
+) -> (Vec<PathBuf>, Vec<String>) {
+    let candidates = [
+        Some(crate::runtime::resolve_generation_root(env, root_override)),
+        Some(crate::runtime::resolve_global_root(env)),
+        workspace_root.map(|root| Ok(root.to_path_buf())),
+    ];
+    let mut roots = Vec::with_capacity(3);
+    let mut errors = Vec::new();
+    for candidate in candidates.into_iter().flatten() {
+        match candidate {
+            Ok(root) => {
+                if let Err(error) = push_unique_authority(&mut roots, root.clone()) {
+                    errors.push(format!(
+                        "generation authority '{}' cannot be read: {error}",
+                        root.display()
+                    ));
+                }
+            }
+            Err(error) => errors.push(format!("generation authority cannot be resolved: {error}")),
+        }
+    }
+    (roots, errors)
+}
+
 fn push_unique_authority(roots: &mut Vec<PathBuf>, root: PathBuf) -> Result<(), OrbitError> {
     let identity = orbit_common::fs::generation::authority_root(&root)?;
     for existing in roots.iter() {
