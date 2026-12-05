@@ -1,0 +1,53 @@
+//! Already-landed fixtures whose test path contains `commit::already`.
+
+pub mod already {
+    #[test]
+    fn absorbed_baseline_repairs() {
+        use crate::commit_verifier::absorbed_scope as scope;
+
+        crate::git_fixture::isolated(module_path!(), "absorbed_baseline_repairs", || {
+            crate::git_fixture::run_scenarios(&[
+                (
+                    "empty scope repair lands and records its file",
+                    scope::absorbed_empty_scope_repair_lands_and_records_its_file,
+                ),
+                (
+                    "declared matching scope is not widened again",
+                    scope::declared_matching_scope_is_not_widened_again,
+                ),
+                (
+                    "empty scope without own candidate stays refused",
+                    scope::empty_scope_without_own_candidate_stays_refused,
+                ),
+                (
+                    "non-ancestor covering stays refused",
+                    scope::non_ancestor_covering_stays_refused,
+                ),
+                (
+                    "unmarked covering stays refused",
+                    scope::unmarked_covering_stays_refused,
+                ),
+                (
+                    "anchored path edited after landing stays refused",
+                    scope::anchored_path_edited_after_landing_stays_refused,
+                ),
+                (
+                    "differing candidate content is not absorbed",
+                    scope::differing_candidate_content_is_not_absorbed,
+                ),
+                (
+                    "irregular candidate paths stay refused",
+                    scope::irregular_candidate_paths_stay_refused,
+                ),
+                (
+                    "stale resume is not absorbed",
+                    scope::stale_resume_is_not_absorbed,
+                ),
+                (
+                    "mixed declared scope is not extended",
+                    scope::mixed_declared_scope_is_not_extended,
+                ),
+            ]);
+        });
+    }
+}

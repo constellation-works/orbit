@@ -4,12 +4,19 @@
 //!
 //! `covering_task_id` names this task (same-task retry) or a sibling whose
 //! covering commit already landed the required change on the pinned HEAD.
+//!
+//! When this run's resumed candidate is already that covering commit's
+//! content, an empty declaration is widened from the candidate's own paths
+//! before the covering-scope check. The empty-scope refusal stays when no
+//! such candidate is absorbed.
 
 mod covering_hunk;
 
 use orbit_common::OrbitError;
 use orbit_common::fs::selector::{anchor_path, overlaps};
-use orbit_types::task::Task;
+use orbit_types::task::{
+    CONTEXT_FILES_WIDENED_EVENT, ContextFilesWidening, ContextWideningStep, Task,
+};
 use orbit_types::workflow::handoff::{
     AlreadyLandedEvidence as Evidence, already_landed_scope as scope, already_landed_scope_matches,
 };
@@ -26,6 +33,7 @@ use super::super::checkpoint::pinned_object_id;
 use super::super::clean_tree::{Specification, Verifier};
 use super::super::no_diff;
 use crate::context::{HostEnvironment, RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::executor::automation::vcs::commit::scope::{self as commit_scope, WideningProvenance};
 use crate::executor::automation::vcs::git;
 
 pub(in crate::executor::automation::vcs::commit) const ARTIFACT: &str = "already-landed.json";
@@ -167,9 +175,15 @@ impl AlreadyLanded {
             ));
         }
         let comments = host.get_task_comments(&task.id)?;
-        let expected_scope = scope(task, &comments);
-        if !already_landed_scope_matches(&evidence.scope, task, &comments, supplied_regression_from)
-        {
+        if let Some(comparable) = scope_mismatch_after_run_widening(
+            host,
+            &evidence.scope,
+            task,
+            &comments,
+            supplied_regression_from,
+            run_id,
+        )? {
+            let expected_scope = scope(&comparable, &comments);
             let refused = Self::refused(scope_changed(&evidence.scope, &expected_scope));
             return Err(match (scope_change, refused) {
                 (ScopeChange::StaleEvidence, OrbitError::Execution(message)) => {
@@ -192,8 +206,11 @@ impl AlreadyLanded {
             return Err(Self::refused("tested HEAD is not the owner-observed base"));
         }
 
+        // One env serves both ancestry reads. A further `.process_env()` here
+        // would raise the architecture ratchet, which admits no new call.
+        let process_env = host.process_env();
         git::git_success(
-            &host.process_env(),
+            &process_env,
             workspace,
             &[
                 "--no-replace-objects",
@@ -209,7 +226,7 @@ impl AlreadyLanded {
             ))
         })?;
         let message = git::git_output(
-            &host.process_env(),
+            &process_env,
             workspace,
             &[
                 "--no-replace-objects",
@@ -224,7 +241,11 @@ impl AlreadyLanded {
                 "covering commit has no matching task delivery marker",
             ));
         }
-        verify_covering_scope(&host.process_env(), task, workspace, &covering, &head)?;
+        // Anchor an empty declaration from this run's absorbed candidate
+        // before the covering-scope check. A declaration that is already
+        // present stays as the task recorded it.
+        let scoped = task_with_absorbed_anchors(host, task, workspace, run_id, &head, &covering)?;
+        verify_covering_scope(&host.process_env(), &scoped, workspace, &covering, &head)?;
         let validation_provenance = verify_checks(host, &evidence, task)?;
 
         Ok(json!({
@@ -239,6 +260,167 @@ impl AlreadyLanded {
             "validation_provenance": validation_provenance,
         }))
     }
+}
+
+/// `None` when the reported scope matches the task, or matches it once the
+/// selectors this run's `git_commit` widening appended are removed. `Some`
+/// is the task those selectors were removed from, for the scope diagnostic.
+///
+/// Exact equality is tried first, so a declaration whose evidence already
+/// names its files is unchanged. The evidence artifact itself is not rewritten.
+fn scope_mismatch_after_run_widening<H: RunLifecycle + ?Sized>(
+    host: &H,
+    reported: &Value,
+    task: &Task,
+    comments: &[orbit_types::task::TaskComment],
+    supplied_regression_from: &[String],
+    run_id: &str,
+) -> Result<Option<Task>, OrbitError> {
+    if already_landed_scope_matches(reported, task, comments, supplied_regression_from) {
+        return Ok(None);
+    }
+    let restored = task_without_run_widening(host, task, run_id)?;
+    if already_landed_scope_matches(reported, &restored, comments, supplied_regression_from) {
+        return Ok(None);
+    }
+    Ok(Some(restored))
+}
+
+/// The task with this run's `git_commit` widening selectors removed.
+fn task_without_run_widening<H: RunLifecycle + ?Sized>(
+    host: &H,
+    task: &Task,
+    run_id: &str,
+) -> Result<Task, OrbitError> {
+    let widened = run_widened_selectors(host, &task.id, run_id)?;
+    let mut restored = task.clone();
+    if !widened.is_empty() {
+        restored
+            .context_files
+            .retain(|selector| !widened.contains(selector));
+    }
+    Ok(restored)
+}
+
+/// Selectors this run appended while committing, from its widening history.
+fn run_widened_selectors<H: RunLifecycle + ?Sized>(
+    host: &H,
+    task_id: &str,
+    run_id: &str,
+) -> Result<BTreeSet<String>, OrbitError> {
+    let history = host.get_task_history(task_id)?;
+    let mut selectors = BTreeSet::new();
+    for entry in history {
+        if entry.event != CONTEXT_FILES_WIDENED_EVENT {
+            continue;
+        }
+        let Some(widening) = ContextFilesWidening::from_entry(&entry) else {
+            continue;
+        };
+        if widening.run_id != run_id || widening.activity != "git_commit" {
+            continue;
+        }
+        selectors.extend(widening.selectors);
+    }
+    Ok(selectors)
+}
+
+/// The task `verify_covering_scope` should see.
+///
+/// An empty declaration whose resumed candidate is absorbed by `covering`
+/// is widened through the delivery commit's governed widening. A claim host
+/// that persists nothing still verifies against those anchors. Any
+/// declaration that already has selectors is left unchanged, so a mixed or
+/// stale scope keeps today's refusal.
+fn task_with_absorbed_anchors<H: RunLifecycle + RuntimeHostProcessEnvironment + ?Sized>(
+    host: &H,
+    task: &Task,
+    workspace: &Path,
+    run_id: &str,
+    tested_head: &str,
+    covering: &str,
+) -> Result<Task, OrbitError> {
+    let Some(candidate) = resumed_absorbed_candidate(host, run_id, tested_head)? else {
+        return Ok(task.clone());
+    };
+    let Some(paths) = commit_scope::absorbed_candidate_anchors(
+        &host.process_env(),
+        workspace,
+        &candidate,
+        covering,
+    )?
+    else {
+        return Ok(task.clone());
+    };
+    if !task.context_files.is_empty() {
+        return Ok(task.clone());
+    }
+    let anchors = anchor_selectors(&paths);
+    commit_scope::attribute_candidate_paths(
+        host,
+        WideningProvenance {
+            run_id,
+            step: ContextWideningStep::Implement,
+            activity: "git_commit",
+        },
+        &paths.into_iter().collect::<BTreeSet<_>>(),
+        workspace,
+        std::slice::from_ref(task),
+        true,
+    );
+    let reloaded = host.get_task(&task.id)?;
+    if !reloaded.context_files.is_empty() {
+        return Ok(reloaded);
+    }
+    let mut synthetic = reloaded;
+    synthetic.context_files = anchors.into_iter().collect();
+    Ok(synthetic)
+}
+
+/// Sorted `file:` selectors for repository-relative candidate paths.
+fn anchor_selectors(paths: &[String]) -> BTreeSet<String> {
+    let mut selectors = BTreeSet::new();
+    for path in paths {
+        let relative = path.strip_prefix("./").unwrap_or(path.as_str());
+        if relative.is_empty() {
+            continue;
+        }
+        selectors.insert(format!("file:{relative}"));
+    }
+    selectors
+}
+
+/// This run's resumed candidate when resumption found it already on the
+/// tested head. Any other resume, including a note in task history, is not
+/// a candidate.
+fn resumed_absorbed_candidate<H: RunLifecycle + ?Sized>(
+    host: &H,
+    run_id: &str,
+    tested_head: &str,
+) -> Result<Option<String>, OrbitError> {
+    let Some(state) = host.read_run_state(run_id)? else {
+        return Ok(None);
+    };
+    if state.run_id != run_id {
+        return Ok(None);
+    }
+    let Some(resume) = state
+        .pipeline
+        .get("resume_candidate")
+        .filter(|value| value.is_object())
+    else {
+        return Ok(None);
+    };
+    if resume.get("reason_code").and_then(Value::as_str) != Some("already_on_base") {
+        return Ok(None);
+    }
+    if resume.get("base_sha").and_then(Value::as_str) != Some(tested_head) {
+        return Ok(None);
+    }
+    let Some(source_sha) = resume.get("source_sha").and_then(Value::as_str) else {
+        return Ok(None);
+    };
+    Ok(pinned_object_id(source_sha).ok())
 }
 
 /// Refusal for a report whose `scope` is not the task's current scope. It
