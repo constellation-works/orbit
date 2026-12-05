@@ -161,11 +161,14 @@ where
 
     let observed_remote_sha = remote_branch_sha(&host.process_env(), workspace, &head)?;
     if observed_remote_sha.as_deref() != Some(published_head_sha.as_str()) {
-        return Err(OrbitError::Execution(format!(
-            "pr_complete: published branch 'origin/{head}' moved away from completion checkpoint \
-             '{published_head_sha}'; refusing to replace stale or concurrently updated candidate \
-             while pull request #{pr_number} stays in review"
-        )));
+        return Err(OrbitError::DeliveryRefused {
+            refusal: DeliveryRefusal::HeadChanged,
+            message: format!(
+                "pr_complete: published branch 'origin/{head}' moved away from completion checkpoint \
+                 '{published_head_sha}'; refusing to replace stale or concurrently updated candidate \
+                 while pull request #{pr_number} stays in review"
+            ),
+        });
     }
 
     let base_ref = resolve_worktree_start_point(

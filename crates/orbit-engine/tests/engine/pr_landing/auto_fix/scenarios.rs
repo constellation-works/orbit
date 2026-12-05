@@ -1227,6 +1227,112 @@ fn auto_fix_resume_publishes_source_admitted_local_repair_safely() {
     );
 }
 
+/// [ORB-32230] A local check repair ready to publish while `origin/<head>`
+/// moved away from the authorized head holds as `HeadChanged`: the
+/// `auto_fix_stopped:` diagnostic is preserved and nothing is pushed.
+#[test]
+fn publish_local_repair_moved_remote_holds_as_head_changed() {
+    auto_fix_table(
+        "auto_fix::publish_local_repair_moved_remote_holds_as_head_changed",
+        "moved",
+        |case, row| {
+            let (fx, host) = auto_fix_resume_fixture(row);
+            fs::write(fx.repo.join("repair.txt"), "repair\n").unwrap();
+            git(&fx.repo, &["add", "repair.txt"]);
+            git(&fx.repo, &["commit", "-m", "admitted repair"]);
+            let repair = fx.head();
+            host.require_commands(&["test -f repair.txt"]);
+            // Another writer moves the published branch after the repair commit.
+            git(&fx.repo, &["push", "origin", BRANCH]);
+            fx.commit("foreign.txt", "foreign\n");
+            git(&fx.repo, &["reset", "--hard", &repair]);
+            fx.script_checks(&["success"]);
+            let remote_before = fx.remote_tip(BRANCH);
+            assert_ne!(
+                remote_before, fx.candidate,
+                "{case}: the remote moved away from the authorized head"
+            );
+            let error = action(&host, "pr_complete", &auto_fix_input(&fx)).expect_err(case);
+            let refusal = DeliveryRefusal::HeadChanged;
+            assert_refusal(&error, refusal, case);
+            assert!(
+                error.to_string().contains("auto_fix_stopped:"),
+                "{case}: {error}"
+            );
+            assert!(error.to_string().contains("moved away"), "{case}: {error}");
+            assert_held_refusal(&error, refusal, case);
+            assert_eq!(
+                fx.remote_tip(BRANCH),
+                remote_before,
+                "{case}: the held repair pushes nothing"
+            );
+            assert!(
+                repair_pushes(&host).is_empty(),
+                "{case}: the held repair records no push"
+            );
+            assert_no_merge_or_landing(&fx, &host, TaskStatus::Review, case);
+            assert_eq!(repair_attempts(&host).len(), 1, "{case}");
+        },
+    );
+}
+
+/// [ORB-32230] A conflicting pull request whose published branch moved away
+/// from the completion checkpoint holds as `HeadChanged`, while an unrelated
+/// fetch failure stays an unheld failure.
+#[test]
+fn conflicting_pr_moved_remote_holds_as_head_changed() {
+    auto_fix_table(
+        "auto_fix::conflicting_pr_moved_remote_holds_as_head_changed",
+        "moved_remote fetch_failure",
+        |case, row| {
+            let (fx, host) = opened_review(row);
+            fx.script_checks(&["dirty"]);
+            let remote_before = if case == "moved_remote" {
+                let moved = advance_remote_branch(&fx, BRANCH);
+                // Provider metadata still reports the published head, so the
+                // refresh's own ownership read is what observes the move.
+                fx.script_heads(&[fx.candidate.as_str()], Some(fx.candidate.as_str()));
+                moved
+            } else {
+                git(
+                    &fx.repo,
+                    &[
+                        "remote",
+                        "set-url",
+                        "origin",
+                        "/nonexistent-orbit-remote.git",
+                    ],
+                );
+                fx.remote_tip(BRANCH)
+            };
+            let input = fx.complete_ungated_input();
+            let error = action(&host, "pr_complete", &input).expect_err(case);
+            if case == "moved_remote" {
+                let refusal = DeliveryRefusal::HeadChanged;
+                assert_refusal(&error, refusal, case);
+                assert!(
+                    error.to_string().contains("pr_complete:"),
+                    "{case}: {error}"
+                );
+                assert!(error.to_string().contains("moved away"), "{case}: {error}");
+                assert_held_refusal(&error, refusal, case);
+            } else {
+                assert!(
+                    !matches!(&error, OrbitError::DeliveryRefused { .. }),
+                    "{case}: an unrelated fetch failure stays unheld, got {error}"
+                );
+                assert!(error.to_string().contains("ls-remote"), "{case}: {error}");
+            }
+            assert_eq!(
+                fx.remote_tip(BRANCH),
+                remote_before,
+                "{case}: the remote is untouched"
+            );
+            assert_no_merge_or_landing(&fx, &host, TaskStatus::Review, case);
+        },
+    );
+}
+
 /// [ORB-23445] A repaired head adopted or published after the original
 /// push checkpoint must be re-evaluated against `completion.hold` before
 /// any merge: the original head changes only a safe file, while the
