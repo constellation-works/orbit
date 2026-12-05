@@ -735,9 +735,9 @@ function coveredBySeat(payload, mandate) {
   if (!mandate?.seat || !configuredSeatNames(payload).has(mandate.seat)) return false;
   if (mandate.state === "ended") return mandate.latest_checkpoint?.outcome === "handoff";
   const seat = (payload?.seats || []).find(item => item.seat === mandate.seat);
-  return Boolean(seat)
-    && seat.status === "filled"
-    && (!seat.task_id || seat.task_id === mandate.task_id);
+  if (!seat) return false;
+  if (seat.status === "filled") return !seat.task_id || seat.task_id === mandate.task_id;
+  return seat.status === "fill_failed" && seat.task_id === mandate.task_id;
 }
 
 function mandateForSeat(payload, seat) {
@@ -747,6 +747,14 @@ function mandateForSeat(payload, seat) {
     if (named) return named;
   }
   return mandates.find(mandate => mandate.seat === seat.seat && mandate.state !== "ended") || null;
+}
+
+function liveMandateForSeat(payload, seat) {
+  if (seat.status === "filled") return mandateForSeat(payload, seat);
+  if (seat.status !== "fill_failed" || !seat.task_id) return null;
+  return (payload?.mandates || []).find(mandate =>
+    mandate.task_id === seat.task_id && mandate.state !== "ended",
+  ) || null;
 }
 
 function seatRouteId(seat) {
@@ -793,6 +801,7 @@ function shiftUnderSeat(payload, seat, mandate) {
       fact("Next wake", wake.text, wake.title),
     ]),
     warnings.length ? el("p", { class: "resident-stalled resident-card-warning", text: warnings[0] }) : null,
+    seat.status === "fill_failed" ? seatReasonNode(seat) : null,
     seat.paused && seat.reason ? el("p", {
       class: seat.reason.length > 96 ? "resident-muted resident-reason-line" : "resident-muted",
       text: seat.reason.length > 96 ? `${seat.reason.slice(0, 96).trimEnd()}…` : seat.reason,
@@ -821,7 +830,7 @@ function emptySeatBody(seat) {
 }
 
 function seatCard(payload, seat) {
-  const mandate = seat.status === "filled" ? mandateForSeat(payload, seat) : null;
+  const mandate = liveMandateForSeat(payload, seat);
   const workspace = seat.seat || "Seat";
   const label = SEAT_STATUS_LABEL[seat.status] || seat.status || "unknown";
   const card = el("article", {
@@ -836,7 +845,7 @@ function seatCard(payload, seat) {
       el("span", { class: "resident-row-state" }, [seatPill(seat)]),
       el("span", { class: "resident-id", text: seat.crew || "No crew" }),
     ]),
-    seat.status === "filled" ? shiftUnderSeat(payload, seat, mandate) : emptySeatBody(seat),
+    seat.status === "filled" || mandate ? shiftUnderSeat(payload, seat, mandate) : emptySeatBody(seat),
   ]);
   card.dataset.task = mandate ? mandate.task_id : seatRouteId(seat);
   return card;
@@ -1541,7 +1550,7 @@ function renderEmptySeatDialog(dialog, payload, deliberate) {
     clearMissingDetail();
     return;
   }
-  const mandate = seat.status === "filled" ? mandateForSeat(payload, seat) : null;
+  const mandate = liveMandateForSeat(payload, seat);
   if (mandate) {
     openResidentDetailRoute(mandate.task_id);
     return;
