@@ -627,6 +627,58 @@ fn covering_rename_of_anchor_repo() -> RepairRepo {
     }
 }
 
+/// The covering commit moves and edits the anchor plus a second file, and the
+/// repository's `diff.renameLimit` is 1, so Git exits zero, skips exhaustive
+/// rename detection and reports no rename. The anchor's absence is then no
+/// proof of deletion.
+fn covering_inexact_rename_over_limit_repo() -> RepairRepo {
+    let temp = tempfile::tempdir().expect("create tempdir");
+    let repo = temp.path();
+    init_git_repo(repo);
+    git_output(repo, &["config", "diff.renameLimit", "1"]);
+    let body = |name: &str| {
+        (0..20)
+            .map(|n| format!("{name} line {n}\n"))
+            .collect::<String>()
+    };
+    std::fs::write(repo.join(GONE_PATH), body("anchor")).unwrap();
+    std::fs::write(repo.join("other.txt"), body("other")).unwrap();
+    git_output(repo, &["add", "--", GONE_PATH, "other.txt"]);
+    git_output(repo, &["commit", "-q", "-m", "add the files"]);
+
+    let branch = git_output(repo, &["rev-parse", "--abbrev-ref", "HEAD"]);
+    git_output(repo, &["checkout", "-q", "-b", "candidate"]);
+    git_output(repo, &["rm", "-q", "--", GONE_PATH]);
+    git_output(repo, &["commit", "-q", "-m", "candidate deletion"]);
+    let candidate = git_head(repo);
+
+    git_output(repo, &["checkout", "-q", &branch]);
+    git_output(repo, &["mv", "--", GONE_PATH, "moved.txt"]);
+    git_output(repo, &["mv", "--", "other.txt", "other-moved.txt"]);
+    for path in ["moved.txt", "other-moved.txt"] {
+        let mut text = std::fs::read_to_string(repo.join(path)).unwrap();
+        text.push_str("edited\n");
+        std::fs::write(repo.join(path), text).unwrap();
+        git_output(repo, &["add", "--", path]);
+    }
+    git_output(
+        repo,
+        &[
+            "commit",
+            "-q",
+            "-m",
+            &format!("move and edit past the rename limit [{COVERING_TASK}]"),
+        ],
+    );
+    let covering = git_head(repo);
+    RepairRepo {
+        temp,
+        head: covering.clone(),
+        covering,
+        candidate,
+    }
+}
+
 pub(super) fn absorbed_regular_file_deletion_lands_and_records_its_file() {
     let repair = deletion_repo();
     let task = empty_task();
@@ -669,6 +721,19 @@ pub(super) fn absorbed_deletion_matching_rename_status_is_recorded() {
 
 pub(super) fn covering_rename_of_absent_anchor_stays_refused() {
     let repair = covering_rename_of_anchor_repo();
+    let task = empty_task();
+    let host = VerifierHost::new(repair.path(), task.clone());
+    remember_resume(&host, &repair.head, &repair.candidate, "already_on_base");
+    attach(&host, repair.path(), &task, &repair.head, &repair.covering);
+
+    expect_refused(
+        run(&host, repair.path(), &repair.head),
+        "scope anchor is unavailable",
+    );
+}
+
+pub(super) fn covering_inexact_rename_past_limit_stays_refused() {
+    let repair = covering_inexact_rename_over_limit_repo();
     let task = empty_task();
     let host = VerifierHost::new(repair.path(), task.clone());
     remember_resume(&host, &repair.head, &repair.candidate, "already_on_base");

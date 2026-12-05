@@ -673,7 +673,8 @@ fn verify_covering_scope(
 /// existing ancestor resolves inside the workspace, and it must be named
 /// exactly by the covering commit's own delivered paths. A moved file, a
 /// directory or an anchor the covering commit never touched is not evidence.
-/// A path the covering commit renamed away is a move, which stays refused.
+/// A path the covering commit renamed away is a move, which stays refused, and
+/// so is an incomplete rename check (Git skipped detection past its limit).
 fn deleted_by_covering(
     process_env: &orbit_common::Env,
     workspace: &Path,
@@ -708,26 +709,46 @@ fn deleted_by_covering(
     // rename source is a move, not a deletion. With `--name-status -z`, Git
     // emits status, source, destination records; parse the status separately
     // so a filename such as `R100` cannot be mistaken for a status field.
-    let renames = git::git_output_bytes(
-        process_env,
-        workspace,
-        &[
-            "--no-replace-objects",
-            "diff-tree",
-            "--root",
-            "--no-commit-id",
-            "--name-status",
-            "--find-renames",
-            "--diff-filter=R",
-            "--no-relative",
-            "--ignore-submodules=none",
-            "-r",
-            "--first-parent",
-            "-m",
-            "-z",
-            covering,
-        ],
-    )?;
+    let rename_args = [
+        "--no-replace-objects",
+        "diff-tree",
+        "--root",
+        "--no-commit-id",
+        "--name-status",
+        "--find-renames",
+        "--diff-filter=R",
+        "--no-relative",
+        "--ignore-submodules=none",
+        "-r",
+        "--first-parent",
+        "-m",
+        "-z",
+        covering,
+    ];
+    let renames = git::git_run_bytes(process_env, workspace, &rename_args, None)?;
+    if renames.timed_out {
+        return Err(git::git_timeout_error(
+            workspace,
+            &rename_args,
+            renames.timeout_ms,
+            &renames.stderr,
+        ));
+    }
+    if !renames.success {
+        return Err(git::git_failure_error(
+            workspace,
+            &rename_args,
+            renames.exit_code,
+            &renames.stderr,
+        ));
+    }
+    // Past `diff.renameLimit` Git exits zero with partial or empty stdout and
+    // only warns on stderr, so an empty answer would read as "no rename".
+    // The runner pins `LC_ALL=C`, which keeps the warning text stable.
+    if rename_detection_skipped(&renames.stderr) {
+        return Ok(false);
+    }
+    let renames = renames.stdout;
     if rename_output_contains_path(&renames, path.as_bytes()) != Some(false) {
         return Ok(false);
     }
@@ -749,6 +770,13 @@ fn deleted_by_covering(
         }
     }
     Ok(true)
+}
+
+/// Whether Git's stderr says it skipped exhaustive rename detection, which
+/// leaves the rename answer incomplete.
+fn rename_detection_skipped(stderr: &str) -> bool {
+    let stderr = stderr.to_ascii_lowercase();
+    stderr.contains("rename detection was skipped") || stderr.contains("diff.renamelimit")
 }
 
 /// Whether a NUL-delimited `diff-tree --name-status -z --diff-filter=R`
