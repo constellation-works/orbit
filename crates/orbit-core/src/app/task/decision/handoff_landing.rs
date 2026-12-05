@@ -28,6 +28,7 @@ const HANDOFF_DECISION_MERGE_STEP: &str = "decision.handoff_land";
 pub(super) struct AdmittedHandoffLanding<'rt> {
     rt: &'rt OrbitRuntime,
     request: DecisionRequest,
+    answer_id: String,
     task: Task,
     number: u64,
     head_sha: String,
@@ -38,7 +39,11 @@ pub(super) struct AdmittedHandoffLanding<'rt> {
 impl AdmittedHandoffLanding<'_> {
     /// Phases 2 and 3 of a landing answer; the caller holds no lock. The
     /// forge reads, preflight, completion-hold diff and the exact-head merge
-    /// run unlocked, and every refusal still precedes the merge. Completion,
+    /// run unlocked, and every refusal still precedes the merge. Just before
+    /// the merge, the answer is admitted again under the task lock on a fresh
+    /// read, so a competing answer or task change that committed during the
+    /// unlocked reads refuses the merge; the lock is released before the
+    /// forge call. Completion,
     /// human sign-off and the resolution `compose` returns then share one
     /// store write under the task lock, judged again on a fresh read: the
     /// request still open and the task still `blocked`. When a concurrent
@@ -52,6 +57,7 @@ impl AdmittedHandoffLanding<'_> {
         let Self {
             rt,
             request,
+            answer_id,
             task,
             number,
             head_sha,
@@ -114,6 +120,39 @@ impl AdmittedHandoffLanding<'_> {
             &head_sha,
             number,
         );
+        #[cfg(feature = "test-support")]
+        super::answer_checkpoint::notify_landing_merge();
+        // The pre-merge fence: admit the answer again on a fresh read under
+        // the task lock — the request still open and offering it, every
+        // local refusal still clear and the receipt still binding the exact
+        // candidate judged above. Nothing is written, and the lock is
+        // released before the forge call.
+        rt.stores()
+            .tasks()
+            .with_task_write_lock(&request.task_id, &mut || {
+                let current = task::get_task_decision_requests(rt, &request.task_id)?
+                    .into_iter()
+                    .find(|candidate| candidate.id == request.id)
+                    .ok_or_else(|| {
+                        handoff_answer_refused(
+                            "the decision request was withdrawn before the merge",
+                        )
+                    })?;
+                super::answering::ensure_request_answerable(&current, &answer_id)?;
+                let admitted = admit_handoff_landing(rt, &current, &answer_id)?;
+                if (
+                    admitted.number,
+                    &admitted.head_sha,
+                    &admitted.branch,
+                    &admitted.run_id,
+                ) != (number, &head_sha, &branch, &run_id)
+                {
+                    return Err(handoff_answer_refused(
+                        "the handoff candidate changed before the merge",
+                    ));
+                }
+                Ok(())
+            })?;
         let merge_commit = match audited_forge_merge(
             rt,
             forge,
@@ -392,6 +431,7 @@ pub(super) fn admit_handoff_landing<'rt>(
     Ok(AdmittedHandoffLanding {
         rt,
         request: request.clone(),
+        answer_id: answer_id.to_string(),
         task,
         number,
         head_sha: receipt.head_sha,

@@ -540,7 +540,9 @@ pub use blocked_recovery::{
 #[doc(hidden)]
 pub use candidate_checkpoint::install_candidate_selection_checkpoint;
 #[cfg(feature = "test-support")]
-pub use decision::answer_checkpoint::with_decision_answer_checkpoint;
+pub use decision::answer_checkpoint::{
+    with_decision_answer_checkpoint, with_handoff_landing_merge_checkpoint,
+};
 #[cfg(feature = "test-support")]
 pub use decision::raise::AgentDecisionRaise;
 #[cfg(feature = "test-support")]
