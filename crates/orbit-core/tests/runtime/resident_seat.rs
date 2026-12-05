@@ -18,7 +18,7 @@ use orbit_core::app::resident::{
     resident_seat_status_in_tz_for_test, run_resident_shift_keeper_tick_in_tz_for_test,
     with_next_keeper_rights_grant_failure, with_next_seat_mandate_control_failure,
     with_resident_activation_signal_for_test, with_seat_admission_arrival_signal_for_test,
-    with_seat_admission_for_test,
+    with_seat_admission_for_test, with_seat_control_gap_hook_for_test,
 };
 use orbit_core::app::task::{self, TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::OrbitRuntime;
@@ -1407,12 +1407,74 @@ fn assert_seat_and_mandate_agree(runtime: &OrbitRuntime, task_id: &str) -> bool 
     seat_paused
 }
 
-/// With a live mandate, pausing and resuming the seat moves the seat record
-/// and the mandate together, concurrent controls never leave them split, and
-/// a mandate write that fails leaves the seat unchanged so a retry completes.
-fn seat_pause_and_resume_keep_the_live_mandate_consistent() {
-    use std::sync::Barrier;
+/// Park `holder` between its mandate write and its seat write, start `rival`
+/// through the same dispatch, and prove the rival does not run until the
+/// holder finishes. Every wait is bounded. Returns the settled seat paused flag
+/// and mandate state after both controls succeed.
+fn race_seat_controls_in_the_gap(
+    runtime: &OrbitRuntime,
+    core: &orbit_core::Core,
+    holder: &str,
+    rival: &str,
+) -> (bool, String) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Mutex, mpsc};
+    use std::time::Duration;
 
+    let bound = Duration::from_secs(60);
+    let task_id = resident_ids(runtime).remove(0);
+    let (gap_tx, gap_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel::<()>();
+    let (arrived_tx, arrived_rx) = mpsc::channel();
+    let (holder_tx, holder_rx) = mpsc::channel();
+    let (rival_tx, rival_rx) = mpsc::channel();
+    let release_rx = Mutex::new(release_rx);
+    let parked = AtomicBool::new(false);
+    let hook = move || {
+        if !parked.swap(true, Ordering::SeqCst) {
+            gap_tx.send(()).unwrap();
+            let _ = release_rx.lock().unwrap().recv_timeout(bound);
+        }
+    };
+    std::thread::scope(|scope| {
+        with_seat_control_gap_hook_for_test(core, hook, || {
+            scope.spawn(|| holder_tx.send(seat_control(runtime, holder)).unwrap());
+            gap_rx
+                .recv_timeout(bound)
+                .expect("the holder reaches the gap between its two writes");
+            with_seat_admission_arrival_signal_for_test(core, arrived_tx, || {
+                scope.spawn(|| rival_tx.send(seat_control(runtime, rival)).unwrap());
+                arrived_rx
+                    .recv_timeout(bound)
+                    .expect("the rival reaches the seat boundary");
+                assert!(
+                    rival_rx.recv_timeout(Duration::from_millis(300)).is_err(),
+                    "`{rival}` ran while `{holder}` was between its two writes"
+                );
+            });
+            // Dropping the sender releases the parked holder, on a failed
+            // assertion above too.
+            drop(release_tx);
+        });
+    });
+    holder_rx
+        .recv_timeout(bound)
+        .unwrap()
+        .expect("holder control");
+    rival_rx
+        .recv_timeout(bound)
+        .unwrap()
+        .expect("rival control");
+    let (paused, mandate) = seat_and_mandate_state(runtime, &task_id);
+    assert_eq!(paused, mandate == "paused", "{paused} vs {mandate}");
+    (paused, mandate)
+}
+
+/// With a live mandate, pausing and resuming the seat moves the seat record
+/// and the mandate together. A control that arrives mid-control waits and
+/// never sees them split, and a mandate write that fails leaves the seat
+/// unchanged so a retry completes.
+fn seat_pause_and_resume_keep_the_live_mandate_consistent() {
     let (_temp, runtime) = keeper_shift_fixture();
     let ResidentShiftKeeperDecision::Opened { task_id, .. } = shift_tick(&runtime) else {
         panic!("expected an opened shift");
@@ -1425,38 +1487,20 @@ fn seat_pause_and_resume_keep_the_live_mandate_consistent() {
     seat_control(&runtime, "resume").unwrap();
     assert!(!assert_seat_and_mandate_agree(&runtime, &task_id));
 
-    // Concurrent pause and resume: whichever order wins, the records agree and
-    // match one serial ordering of the successful operations.
-    for _ in 0..8 {
-        let paused_before = assert_seat_and_mandate_agree(&runtime, &task_id);
-        let barrier = Barrier::new(2);
-        let (pause, resume) = std::thread::scope(|scope| {
-            let pause = scope.spawn(|| {
-                barrier.wait();
-                seat_control(&runtime, "pause")
-            });
-            let resume = scope.spawn(|| {
-                barrier.wait();
-                seat_control(&runtime, "resume")
-            });
-            (pause.join().unwrap(), resume.join().unwrap())
-        });
-        let paused_after = assert_seat_and_mandate_agree(&runtime, &task_id);
-        match (paused_before, pause.is_ok(), resume.is_ok()) {
-            // Unpaused: resume alone is refused; pause then resume succeeds
-            // twice and ends unpaused, resume then pause is refused first.
-            (false, true, true) => assert!(!paused_after),
-            (false, true, false) => assert!(paused_after),
-            // Paused: pause alone is refused when it runs first on a paused
-            // seat; resume then pause succeeds twice and ends paused.
-            (true, true, true) => assert!(paused_after),
-            (true, false, true) => assert!(!paused_after),
-            other => panic!("not a serial ordering: {other:?}, pause={pause:?} resume={resume:?}"),
-        }
-        if paused_after {
-            seat_control(&runtime, "resume").unwrap();
-        }
-    }
+    // A rival control arrives while the holder is between its two effects.
+    // It waits for the holder, so each starting pair ends in the one state the
+    // serial holder-then-rival order gives, with both controls successful.
+    let core = orbit_core::composition::core_for_command(runtime.clone());
+    assert_eq!(
+        race_seat_controls_in_the_gap(&runtime, &core, "pause", "resume"),
+        (false, "active".to_string())
+    );
+    seat_control(&runtime, "pause").unwrap();
+    assert_eq!(
+        race_seat_controls_in_the_gap(&runtime, &core, "resume", "pause"),
+        (true, "paused".to_string())
+    );
+    seat_control(&runtime, "resume").unwrap();
     assert!(!assert_seat_and_mandate_agree(&runtime, &task_id));
 
     // A mandate write that fails during pause leaves the seat unpaused; the
