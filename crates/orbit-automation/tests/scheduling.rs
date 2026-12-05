@@ -238,6 +238,10 @@ fn at(value: &str) -> DateTime<Utc> {
         .with_timezone(&Utc)
 }
 
+fn sweep_deadline() -> std::time::Instant {
+    std::time::Instant::now() + std::time::Duration::from_secs(300)
+}
+
 /// Re-exec only the requested test, without the enclosing managed run's authority.
 /// The shared child-test hang guard kills and reaps the child on overrun.
 fn isolated(test: &str) -> bool {
@@ -809,8 +813,15 @@ fn scheduler_ticks_collapse_catch_up_and_wait_for_terminal_overlap() {
                 JobRunState::Running
             },
         );
-        let reports =
-            run_sweep_core(&store, &collection, &host, SweepOptions::default(), at(now)).unwrap();
+        let reports = run_sweep_core(
+            &store,
+            &collection,
+            &host,
+            SweepOptions::default(),
+            at(now),
+            sweep_deadline(),
+        )
+        .unwrap();
         assert_eq!(
             reports[0].action, action,
             "routine tick {now}, terminal={terminal}: {:?}",

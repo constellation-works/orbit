@@ -76,8 +76,7 @@ allowed_internal_deps() {
       echo "orbit-agent orbit-common orbit-engine orbit-exec orbit-store orbit-tools orbit-types"
       ;;
     orbit-automation)
-      # The sweep pass re-exports the clock's tick budget [ORB-22688].
-      echo "orbit-clock orbit-common orbit-store orbit-types"
+      echo "orbit-common orbit-store orbit-types"
       ;;
     orbit-runtime)
       # The runtime kernel sits below Core's use cases. It reaches them only

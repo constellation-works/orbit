@@ -548,7 +548,7 @@ rendering and install, pause and resume, cadence, convergence, inspection and he
 `clock.toml` settings, the tick budget `TICK_DEADLINE` and the three unit templates moved
 into a new `orbit-clock` crate. It names only `orbit-common`. Core re-exports the clock operations through
 `app::routine` and shared settings through `application::contracts`. `orbit-automation` re-exports the tick budget, so the constant still has
-one definition. The 19 clock unit tests moved with their code, unchanged.
+one definition. The 19 clock unit tests moved with their code, unchanged. (Later, `orbit-automation` dropped that re-export and its `orbit-clock` dependency so `orbit-core` reads `orbit_clock::TICK_DEADLINE` directly and passes the resolved deadline into `run_sweep_core`.)
 
 Conditions: base `edadacb73` against the same tree with this change, the full selection
 (`cargo test --workspace --lib --bins --tests --examples --no-run` under

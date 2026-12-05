@@ -17,7 +17,7 @@ Scheduling domain for routines and auto-tasks: definition validation, due evalua
 
 ## Dependencies
 
-- Depends on (internal, production): `orbit-clock`, `orbit-common`, `orbit-store`, `orbit-types`.
+- Depends on (internal, production): `orbit-common`, `orbit-store`, `orbit-types`.
 - Depended on by: `orbit-core`.
 
 Enforced by `scripts/check-dependency-direction.sh`; table in `ARCHITECTURE.md`.
@@ -39,4 +39,4 @@ Design intent: [docs/design/auto-tasks/](../../docs/design/auto-tasks/) — this
 - `excluded_prefix`: Shared covered-prefix eligibility predicates and retirement projection; imports `orbit-types` only.
 - `members`: State consumers sharing the sweep, generation-fenced store, and receipt path; imports `error`, `checkpoint`, `delivery`, `orbit-store`, and `orbit-types`.
 - `review`: Shared before-PR review coverage rules; imports `error`, `delivery`, `orbit-common`, and `orbit-types`.
-- `routines`: Routine discovery and deterministic sweep policy; imports `condition`, `definition_directory`, `orbit-clock`, `orbit-common`, `orbit-store`, and `orbit-types`.
+- `routines`: Routine discovery and deterministic sweep policy; imports `condition`, `definition_directory`, `orbit-common`, `orbit-store`, and `orbit-types`.

@@ -8,7 +8,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use chrono::Utc;
-use orbit_automation::routines::sweep::{TICK_DEADLINE, run_sweep_core};
+use orbit_automation::routines::sweep::run_sweep_core;
+use orbit_clock::TICK_DEADLINE;
 use orbit_common::OrbitError;
 use orbit_common::observability::log_rotation::{self, LogRotationConfig};
 use orbit_store::Store;
@@ -486,7 +487,7 @@ fn run_work_admission(
         source_cache: SourceCache::default(),
     };
 
-    let mut reports = run_sweep_core(store, collection, &dispatch, options, now_utc)?;
+    let mut reports = run_sweep_core(store, collection, &dispatch, options, now_utc, deadline)?;
     skipped_workspaces.extend(
         reports
             .iter()
