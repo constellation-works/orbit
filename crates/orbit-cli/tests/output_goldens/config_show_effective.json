@@ -357,6 +357,13 @@
       "path": null,
       "shadowed_by": []
     },
+    "resident.default_rights": {
+      "scope": "built-in",
+      "state": "default",
+      "tier": "standard",
+      "path": null,
+      "shadowed_by": []
+    },
     "retention.audit_days": {
       "scope": "built-in",
       "state": "default",

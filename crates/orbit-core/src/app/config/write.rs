@@ -42,16 +42,24 @@ mod write_gate {
     }
 }
 
+use orbit_common::{Env, OrbitError};
+use orbit_config::{
+    ConfigRoots, ConfigScope, ConfigStore, ConfigValueSourceKind, WorkspaceInitMode,
+    admit_config_key, load_effective_config,
+};
+use orbit_types::task::DecisionRequest;
+use orbit_types::workflow::ResidentRight;
+use serde_json::{Map, Value as JsonValue, json};
 use std::path::PathBuf;
 
-use orbit_common::OrbitError;
-use orbit_config::{
-    ConfigScope, ConfigStore, ConfigValueSourceKind, WorkspaceInitMode, admit_config_key,
-    load_effective_config,
+use crate::app::resident::{
+    DefaultRightsCommit, DefaultRightsPlanInput, DefaultRightsWritePlan,
+    RESIDENT_DEFAULT_RIGHTS_KEY, ResidentGrantCaller, plan_default_rights_change,
+    raise_default_rights_grant_request, save_default_rights_record,
+    sync_default_rights_holder_after_commit,
 };
-use serde_json::{Map, Value as JsonValue, json};
-
 use crate::runtime::OrbitRuntime;
+use crate::{ActorIdentity, Core};
 
 use super::path::{config_roots, global_config_path, workspace_config_path};
 use super::provenance::fallback_preserves_effective;
@@ -106,6 +114,11 @@ pub struct ConfigWriteOutcome {
     pub path: PathBuf,
     /// The re-resolved rows for the keys this write touched.
     pub rows: Vec<JsonValue>,
+    /// Open or deduplicated `resident_authority` request when widening
+    /// `resident.default_rights` from a non-operator caller changed nothing on disk.
+    pub request: Option<Box<DecisionRequest>>,
+    /// `true` when `request` reused an already-open equivalent request.
+    pub deduplicated: bool,
 }
 
 /// Why a guarded config removal refused to clear a key.
@@ -129,12 +142,15 @@ pub enum GuardedConfigUnset {
 }
 
 enum ConditionalEdit<T, R> {
-    Save(T),
+    Save {
+        value: T,
+        default_rights_commit: Option<Box<DefaultRightsCommit>>,
+    },
     Abort(R),
 }
 
 enum ConditionalWrite<T, R> {
-    Saved(Box<ConfigStore>, T),
+    Saved(Box<ConfigStore>, T, Option<Box<DefaultRightsCommit>>),
     Aborted(R),
 }
 
@@ -149,8 +165,22 @@ enum FallbackLock {
     Hold,
 }
 
+struct DefaultRightsEditArgs<'a, T> {
+    env: &'a Env,
+    roots: &'a ConfigRoots,
+    actor: &'a ActorIdentity,
+    caller: &'a ResidentGrantCaller,
+    key: &'a str,
+    scope: ConfigScope,
+    init_mode: WorkspaceInitMode,
+    before_layer_rights: Vec<ResidentRight>,
+    before_effective: &'a JsonValue,
+    old_value: T,
+}
+
 /// Write one key into `scope`'s file, admitting it exactly as `orbit config
 /// set` would.
+#[cfg(feature = "test-support")]
 pub fn set_key(
     runtime: &OrbitRuntime,
     key: &str,
@@ -158,14 +188,35 @@ pub fn set_key(
     scope: ConfigScope,
     init: ConfigWriteInit,
 ) -> Result<ConfigWriteOutcome, OrbitError> {
+    let core = crate::composition::core_for_command(runtime.clone());
+    set_key_for_caller(
+        &core,
+        &ResidentGrantCaller::default(),
+        key,
+        value,
+        scope,
+        init,
+    )
+}
+
+/// Write one key into `scope`'s file with caller context for policy-gated keys.
+pub fn set_key_for_caller(
+    core: &Core,
+    caller: &ResidentGrantCaller,
+    key: &str,
+    value: &JsonValue,
+    scope: ConfigScope,
+    init: ConfigWriteInit,
+) -> Result<ConfigWriteOutcome, OrbitError> {
     admit_config_key(key)?;
     let literal = toml_literal(value)?;
-    set_key_literal(runtime, key, &literal, scope, init)
+    set_key_literal_for_caller(core, caller, key, &literal, scope, init)
 }
 
 /// Write a raw TOML literal, falling back to a plain string when it does not
 /// parse as one. This preserves the local CLI's value syntax while sharing
 /// the typed JSON write's admission, transaction, and outcome.
+#[cfg(feature = "test-support")]
 pub fn set_key_literal(
     runtime: &OrbitRuntime,
     key: &str,
@@ -173,45 +224,140 @@ pub fn set_key_literal(
     scope: ConfigScope,
     init: ConfigWriteInit,
 ) -> Result<ConfigWriteOutcome, OrbitError> {
-    admit_config_key(key)?;
-    let (store, old_value) = write_store(runtime, scope, init, |store| {
-        let old_value = effective_value(runtime, key)?;
+    let core = crate::composition::core_for_command(runtime.clone());
+    set_key_literal_for_caller(
+        &core,
+        &ResidentGrantCaller::default(),
+        key,
+        literal,
+        scope,
+        init,
+    )
+}
+
+/// Write a raw TOML literal with caller context for policy-gated keys such as
+/// `resident.default_rights`.
+pub fn set_key_literal_for_caller(
+    core: &Core,
+    caller: &ResidentGrantCaller,
+    key: &str,
+    literal: &str,
+    scope: ConfigScope,
+    init: ConfigWriteInit,
+) -> Result<ConfigWriteOutcome, OrbitError> {
+    write_scalar_key_for_caller(core, caller, key, scope, init, |store, roots| {
         store.set_value(key, literal)?;
         match scope {
             ConfigScope::Global => {
                 store.validate()?;
-                store.validate_global_for_set(key, &runtime.shared_root())?;
+                store.validate_global_for_set(key, roots.workspace())
             }
-            ConfigScope::Workspace => {
-                let global_root = runtime.global_root();
-                store.validate_workspace_for_set(key, &global_root)?;
-            }
+            ConfigScope::Workspace => store.validate_workspace_for_set(key, roots.global()),
         }
-        Ok(old_value)
-    })?;
-    write_outcome(runtime, scope, &store, old_value, &[key.to_string()])
+    })
 }
 
 /// Clear one key from `scope`'s file so the layer below takes over again.
+#[cfg(feature = "test-support")]
 pub fn unset_key(
     runtime: &OrbitRuntime,
     key: &str,
     scope: ConfigScope,
 ) -> Result<ConfigWriteOutcome, OrbitError> {
-    admit_config_key(key)?;
-    let (store, old_value) =
-        write_store(runtime, scope, ConfigWriteInit::RequireExisting, |store| {
-            let old_value = effective_value(runtime, key)?;
+    let core = crate::composition::core_for_command(runtime.clone());
+    unset_key_for_caller(&core, &ResidentGrantCaller::default(), key, scope)
+}
+
+/// Clear one key from `scope`'s file with caller context for policy-gated keys.
+pub fn unset_key_for_caller(
+    core: &Core,
+    caller: &ResidentGrantCaller,
+    key: &str,
+    scope: ConfigScope,
+) -> Result<ConfigWriteOutcome, OrbitError> {
+    write_scalar_key_for_caller(
+        core,
+        caller,
+        key,
+        scope,
+        ConfigWriteInit::RequireExisting,
+        |store, roots| {
             if !store.unset_value(key)? {
                 return Err(OrbitError::InvalidInput(format!(
                     "'{key}' is not set in the {} config; nothing to clear",
                     scope.label()
                 )));
             }
-            validate_store(runtime, scope, store)?;
-            Ok(old_value)
-        })?;
-    write_outcome(runtime, scope, &store, old_value, &[key.to_string()])
+            validate_store(roots, scope, store)
+        },
+    )
+}
+
+fn write_scalar_key_for_caller(
+    core: &Core,
+    caller: &ResidentGrantCaller,
+    key: &str,
+    scope: ConfigScope,
+    init: ConfigWriteInit,
+    mutate: impl FnOnce(&mut ConfigStore, &ConfigRoots) -> Result<(), OrbitError>,
+) -> Result<ConfigWriteOutcome, OrbitError> {
+    admit_config_key(key)?;
+    let runtime = core.runtime();
+    let roots = config_roots(runtime);
+    let result = write_store_conditional(
+        runtime,
+        scope,
+        init,
+        default_rights_fallback_lock(key),
+        |store| {
+            let old_value = effective_value(runtime, key)?;
+            let before_layer_rights = default_rights_layer_before(key, store)?;
+            mutate(store, &roots)?;
+            finish_default_rights_edit(
+                DefaultRightsEditArgs {
+                    env: runtime.env(),
+                    roots: &roots,
+                    actor: runtime.actor(),
+                    caller,
+                    key,
+                    scope,
+                    init_mode: init.mode(),
+                    before_layer_rights,
+                    before_effective: &old_value,
+                    old_value: old_value.clone(),
+                },
+                store,
+            )
+        },
+    )?;
+    match result {
+        ConditionalWrite::Saved(store, old_value, commit) => {
+            if let Some(commit) = &commit {
+                sync_default_rights_holder_after_commit(core, commit);
+            }
+            write_outcome(
+                runtime,
+                scope,
+                store.path().to_path_buf(),
+                old_value,
+                &[key.to_string()],
+                None,
+                false,
+            )
+        }
+        ConditionalWrite::Aborted((old_value, plan)) => {
+            let (request, deduplicated) = raise_default_rights_grant_request(core, caller, plan)?;
+            write_outcome(
+                runtime,
+                scope,
+                scope_config_path(&roots, scope),
+                old_value,
+                &[key.to_string()],
+                Some(Box::new(request)),
+                deduplicated,
+            )
+        }
+    }
 }
 
 /// Clear one key from `scope`'s file only when its admitted current effective
@@ -225,10 +371,11 @@ pub fn unset_key(
 /// An unknown (`None`) or mismatched fallback refuses without modifying the
 /// file.
 pub fn unset_key_preserving_effective(
-    runtime: &OrbitRuntime,
+    core: &Core,
     key: &str,
     scope: ConfigScope,
 ) -> Result<GuardedConfigUnset, OrbitError> {
+    let runtime = core.runtime();
     admit_config_key(key)?;
     let expected_layer = match scope {
         ConfigScope::Workspace if runtime.shared_root() != runtime.global_root() => {
@@ -294,6 +441,7 @@ pub fn unset_key_preserving_effective(
                 }));
             }
             let old_value = entry.value.clone();
+            let before_layer_rights = default_rights_layer_before(key, store)?;
             if !store.unset_value(key)? {
                 return Err(OrbitError::InvalidInput(format!(
                     "'{key}' is not set in the {} config; nothing to clear",
@@ -316,7 +464,8 @@ pub fn unset_key_preserving_effective(
             if scope == ConfigScope::Workspace && !store.staged_workspace_sets_policy() {
                 return Ok(ConditionalEdit::Abort(effective_change_refusal()));
             }
-            validate_store(runtime, scope, store)?;
+            let roots = config_roots(runtime);
+            validate_store(&roots, scope, store)?;
             if scope == ConfigScope::Workspace {
                 let staged_value =
                     store.staged_workspace_effective_value(key, &runtime.global_root())?;
@@ -324,17 +473,48 @@ pub fn unset_key_preserving_effective(
                     return Ok(ConditionalEdit::Abort(effective_change_refusal()));
                 }
             }
-            Ok(ConditionalEdit::Save(old_value))
+            let caller = ResidentGrantCaller::default();
+            match finish_default_rights_edit(
+                DefaultRightsEditArgs {
+                    env: runtime.env(),
+                    roots: &roots,
+                    actor: runtime.actor(),
+                    caller: &caller,
+                    key,
+                    scope,
+                    init_mode: WorkspaceInitMode::RequireExisting,
+                    before_layer_rights,
+                    before_effective: &old_value,
+                    old_value: (),
+                },
+                store,
+            )? {
+                ConditionalEdit::Save {
+                    default_rights_commit,
+                    ..
+                } => Ok(ConditionalEdit::Save {
+                    value: old_value,
+                    default_rights_commit,
+                }),
+                ConditionalEdit::Abort(_) => Ok(ConditionalEdit::Abort(effective_change_refusal())),
+            }
         },
     )?;
     match result {
-        ConditionalWrite::Saved(store, old_value) => Ok(GuardedConfigUnset::Unset(write_outcome(
-            runtime,
-            scope,
-            &store,
-            old_value,
-            &[key.to_string()],
-        )?)),
+        ConditionalWrite::Saved(store, old_value, commit) => {
+            if let Some(commit) = &commit {
+                sync_default_rights_holder_after_commit(core, commit);
+            }
+            Ok(GuardedConfigUnset::Unset(write_outcome(
+                runtime,
+                scope,
+                store.path().to_path_buf(),
+                old_value,
+                &[key.to_string()],
+                None,
+                false,
+            )?))
+        }
         ConditionalWrite::Aborted(refusal) => Ok(GuardedConfigUnset::Refused(refusal)),
     }
 }
@@ -371,7 +551,7 @@ pub fn set_crew(
                 store.set_value(&key, &toml_literal(value)?)?;
             }
         }
-        validate_store(runtime, scope, store)?;
+        validate_store(&config_roots(runtime), scope, store)?;
         for key in &keys {
             match scope {
                 ConfigScope::Global => {
@@ -385,7 +565,15 @@ pub fn set_crew(
         }
         Ok(old_value)
     })?;
-    write_outcome(runtime, scope, &store, old_value, &keys)
+    write_outcome(
+        runtime,
+        scope,
+        store.path().to_path_buf(),
+        old_value,
+        &keys,
+        None,
+        false,
+    )
 }
 
 /// Delete one crew table, refusing while a `workflow.*` key still names it.
@@ -429,23 +617,31 @@ pub fn delete_crew(
                     scope.label()
                 )));
             }
-            validate_store(runtime, scope, store)?;
+            validate_store(&config_roots(runtime), scope, store)?;
             Ok(old_value)
         })?;
-    write_outcome(runtime, scope, &store, old_value, &[])
+    write_outcome(
+        runtime,
+        scope,
+        store.path().to_path_buf(),
+        old_value,
+        &[],
+        None,
+        false,
+    )
 }
 
 fn validate_store(
-    runtime: &OrbitRuntime,
+    roots: &ConfigRoots,
     scope: ConfigScope,
     store: &ConfigStore,
 ) -> Result<(), OrbitError> {
     match scope {
         ConfigScope::Global => {
             store.validate()?;
-            store.validate_global_with_workspace(&runtime.shared_root())
+            store.validate_global_with_workspace(roots.workspace())
         }
-        ConfigScope::Workspace => store.validate_workspace_with_global(&runtime.global_root()),
+        ConfigScope::Workspace => store.validate_workspace_with_global(roots.global()),
     }
 }
 
@@ -460,9 +656,14 @@ fn write_store<T>(
     edit: impl FnOnce(&mut ConfigStore) -> Result<T, OrbitError>,
 ) -> Result<(ConfigStore, T), OrbitError> {
     match write_store_conditional(runtime, scope, init, FallbackLock::Skip, |store| {
-        edit(store).map(ConditionalEdit::<T, std::convert::Infallible>::Save)
+        edit(store).map(
+            |value| ConditionalEdit::<T, std::convert::Infallible>::Save {
+                value,
+                default_rights_commit: None,
+            },
+        )
     })? {
-        ConditionalWrite::Saved(store, value) => Ok((*store, value)),
+        ConditionalWrite::Saved(store, value, _) => Ok((*store, value)),
         ConditionalWrite::Aborted(never) => match never {},
     }
 }
@@ -512,7 +713,10 @@ fn write_store_conditional<T, R>(
                 )?,
             };
             match edit(&mut store)? {
-                ConditionalEdit::Save(edited) => {
+                ConditionalEdit::Save {
+                    value: edited,
+                    default_rights_commit,
+                } => {
                     #[cfg(feature = "test-support")]
                     write_gate::wait(
                         env,
@@ -522,7 +726,14 @@ fn write_store_conditional<T, R>(
                         },
                     );
                     store.save()?;
-                    Ok(ConditionalWrite::Saved(Box::new(store), edited))
+                    if let Some(commit) = &default_rights_commit {
+                        save_default_rights_record(commit)?;
+                    }
+                    Ok(ConditionalWrite::Saved(
+                        Box::new(store),
+                        edited,
+                        default_rights_commit,
+                    ))
                 }
                 ConditionalEdit::Abort(refusal) => Ok(ConditionalWrite::Aborted(refusal)),
             }
@@ -543,9 +754,11 @@ fn write_store_conditional<T, R>(
 fn write_outcome(
     runtime: &OrbitRuntime,
     scope: ConfigScope,
-    store: &ConfigStore,
+    path: PathBuf,
     old_value: JsonValue,
     keys: &[String],
+    request: Option<Box<DecisionRequest>>,
+    deduplicated: bool,
 ) -> Result<ConfigWriteOutcome, OrbitError> {
     let effective = load_effective_config(
         runtime.execution_env_policy().process_env(),
@@ -572,9 +785,94 @@ fn write_outcome(
         old_value,
         new_value,
         scope: scope.label(),
-        path: store.path().to_path_buf(),
+        path,
         rows,
+        request,
+        deduplicated,
     })
+}
+
+fn scope_config_path(roots: &ConfigRoots, scope: ConfigScope) -> PathBuf {
+    match scope {
+        ConfigScope::Global => roots.global().join("config.toml"),
+        ConfigScope::Workspace => roots.workspace().join("config.toml"),
+    }
+}
+
+fn default_rights_fallback_lock(key: &str) -> FallbackLock {
+    if key == RESIDENT_DEFAULT_RIGHTS_KEY {
+        FallbackLock::Hold
+    } else {
+        FallbackLock::Skip
+    }
+}
+
+fn default_rights_layer_before(
+    key: &str,
+    store: &ConfigStore,
+) -> Result<Vec<ResidentRight>, OrbitError> {
+    if key != RESIDENT_DEFAULT_RIGHTS_KEY {
+        return Ok(Vec::new());
+    }
+    Ok(store.snapshot()?.resident_default_rights)
+}
+
+fn rights_from_json(value: &JsonValue) -> Result<Vec<ResidentRight>, OrbitError> {
+    if value.is_null() {
+        return Ok(Vec::new());
+    }
+    serde_json::from_value(value.clone()).map_err(|err| {
+        OrbitError::InvalidInput(format!(
+            "invalid {RESIDENT_DEFAULT_RIGHTS_KEY} value: {err}"
+        ))
+    })
+}
+
+fn finish_default_rights_edit<T>(
+    args: DefaultRightsEditArgs<'_, T>,
+    store: &ConfigStore,
+) -> Result<ConditionalEdit<T, (T, DefaultRightsWritePlan)>, OrbitError> {
+    if args.key != RESIDENT_DEFAULT_RIGHTS_KEY {
+        return Ok(ConditionalEdit::Save {
+            value: args.old_value,
+            default_rights_commit: None,
+        });
+    }
+    let after_layer_rights = store.snapshot()?.resident_default_rights;
+    let (before_rights, after_effective_rights) = match args.scope {
+        ConfigScope::Global => (args.before_layer_rights, after_layer_rights.clone()),
+        ConfigScope::Workspace => {
+            let before_rights = rights_from_json(args.before_effective)?;
+            let after_effective_rights =
+                match store.staged_workspace_effective_value(args.key, args.roots.global())? {
+                    Some(value) => rights_from_json(&value)?,
+                    None => after_layer_rights.clone(),
+                };
+            (before_rights, after_effective_rights)
+        }
+    };
+    let plan = plan_default_rights_change(
+        args.caller,
+        DefaultRightsPlanInput {
+            env: args.env,
+            roots: args.roots,
+            actor: args.actor,
+            scope: args.scope,
+            init_mode: args.init_mode,
+            before_rights: &before_rights,
+            after_effective_rights: &after_effective_rights,
+            after_layer_rights: &after_layer_rights,
+        },
+    )?;
+    match plan {
+        DefaultRightsWritePlan::Apply(commit) => Ok(ConditionalEdit::Save {
+            value: args.old_value,
+            default_rights_commit: Some(Box::new(commit)),
+        }),
+        plan @ DefaultRightsWritePlan::RaiseRequest { .. } => {
+            Ok(ConditionalEdit::Abort((args.old_value, plan)))
+        }
+    }
 }
 
 /// Render a JSON value as the TOML literal `ConfigStore::set_value` parses.

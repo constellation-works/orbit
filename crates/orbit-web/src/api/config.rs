@@ -253,15 +253,22 @@ async fn apply_dashboard_write(
         Ok(Ok(Outcome::DashboardWritten(DashboardConfigWriteResult::Applied {
             target,
             outcome,
-        }))) => Json(json!({
-            "key": target,
-            "scope": outcome.scope,
-            "path": outcome.path.display().to_string(),
-            "old_value": outcome.old_value,
-            "new_value": outcome.new_value,
-            "rows": outcome.rows,
-        }))
-        .into_response(),
+        }))) => {
+            let mut body = json!({
+                "key": target,
+                "scope": outcome.scope,
+                "path": outcome.path.display().to_string(),
+                "old_value": outcome.old_value,
+                "new_value": outcome.new_value,
+                "rows": outcome.rows,
+            });
+            if let Some(request) = &outcome.request {
+                body["outcome"] = json!("requested");
+                body["request_id"] = json!(request.id);
+                body["deduplicated"] = json!(outcome.deduplicated);
+            }
+            Json(body).into_response()
+        }
         Ok(Ok(Outcome::DashboardWritten(DashboardConfigWriteResult::Refused(refusal)))) => (
             StatusCode::CONFLICT,
             Json(json!({

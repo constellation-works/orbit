@@ -45,6 +45,17 @@ impl ResidentRight {
         Self::PromoteHeld,
         Self::AnswerTriage,
     ];
+    /// Every right name, in contract order.
+    pub const ALL_NAMES: [&'static str; 8] = [
+        "dispatch",
+        "promote",
+        "merge",
+        "plugin_upgrade",
+        "refresh",
+        "recover",
+        "promote_held",
+        "answer_triage",
+    ];
     /// The right names, for refusal messages.
     pub const NAMES: &'static str =
         "dispatch, promote, merge, plugin_upgrade, refresh, recover, promote_held or answer_triage";

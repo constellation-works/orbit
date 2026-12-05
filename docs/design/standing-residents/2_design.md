@@ -10,12 +10,12 @@ type: design
 summary: "Seats, the shift keeper, default rights, the handoff between shifts, condition wakes read from attention items, the hold, the heartbeat and sweep split, and the would-wake log"
 tags: [standing-residents, resident-orchestrator, standing-drain, operator-attention, routines]
 related_features: [resident-orchestrator, standing-drain, operator-attention, resident-consensus, routines]
-related_artifacts: [ORB-32037, ORB-32065, ORB-32067]
+related_artifacts: [ORB-32037, ORB-32065, ORB-32067, ORB-32068]
 ---
 
 # Standing Residents — Design
 
-This doc proposes how a workspace keeps a resident at all times and how that resident is woken. It changes nothing about what a resident is: a `resident_cycle_pipeline` run on the owner host, guarded by its mandate's rights ([resident-orchestrator/2_design.md](../resident-orchestrator/2_design.md)). As of [ORB-32065] and [ORB-32067], only the would-wake log (§8) and `cadence.sweep_minutes` (§7) are built; condition wakes, the hold, default rights, seats and shift handoff are not yet built. Who may approve a resident's acts is a separate feature, [resident consensus](../resident-consensus/1_overview.md), which builds on the seat defined here.
+This doc proposes how a workspace keeps a resident at all times and how that resident is woken. It changes nothing about what a resident is: a `resident_cycle_pipeline` run on the owner host, guarded by its mandate's rights ([resident-orchestrator/2_design.md](../resident-orchestrator/2_design.md)). As of [ORB-32065], [ORB-32067], and [ORB-32068], the would-wake log (§8), `cadence.sweep_minutes` (§7), and `resident.default_rights` (§4) are built; condition wakes, the hold, seats and shift handoff are not yet built. Who may approve a resident's acts is a separate feature, [resident consensus](../resident-consensus/1_overview.md), which builds on the seat defined here.
 
 ## 1. Seats
 
@@ -193,7 +193,7 @@ The standing-drain keeper is built and off by default, and enabling it is the op
 |---|---|---|
 | 1 | The would-wake log ([ORB-32065], built) | Wakes a day the rule would give, beside the hourly cycles |
 | 2 | Condition items and the hold ([ORB-32066]); sweep ([ORB-32067], built) | Reaction time, and model minutes per seat per day |
-| 3 | `resident.default_rights` ([ORB-32068]) | A mandate opened with rights and no per-mandate decision |
+| 3 | `resident.default_rights` ([ORB-32068], key & authority grant built; keeper shift opening is Slice 4) | A mandate opened with rights and no per-mandate decision |
 | 4 | Seats and the keeper ([ORB-32069]); dashboard seats view ([ORB-32071]) | Days with no mandate opened by hand |
 | 5 | The handoff to the next shift ([ORB-32070]) | Days with no handoff reviewed by hand |
 
@@ -205,7 +205,7 @@ The standing-drain keeper is built and off by default, and enabling it is the op
 | Rights choose the kinds | A mandate without `merge` is not woken by `review_waiting` |
 | The sweep runs | With nothing changed for the sweep period, a model cycle starts. Between sweeps an unchanged heartbeat starts none |
 | The keeper grants only the key | With `resident.default_rights` empty, a keeper-opened shift is observe-only |
-| Only the human widens the key | A change to `resident.default_rights` from an MCP session raises a `resident_authority` request and changes nothing |
+| Only the human widens the key | Adding a right to `resident.default_rights` from any caller other than the human at a terminal raises a `resident_authority` request and changes nothing (Orbit has no `orbit.config.set` MCP tool) |
 | One mandate per seat | Opening a second mandate on a filled seat is refused |
 | A stopped seat stays stopped | After `orbit resident control stop`, the keeper opens no shift until the seat is resumed |
 | A routine handoff does not wait | A shift that ends at its deadline with no blocking request closes, and its notes are in the next shift's brief |
@@ -228,7 +228,7 @@ The standing-drain keeper is built and off by default, and enabling it is the op
 - [ORB-32065] — built the would-wake log (`resident.wake.would`), `orbit resident show` reporting, cache-only `ci_red` due reads, and verified the §6 right-to-kind table against each right's tools
 - [ORB-32067] — built `cadence.sweep_minutes`
 - [ORB-32066] — builds condition wakes and the hold
-- [ORB-32068] — builds default rights
+- [ORB-32068] — built `resident.default_rights` (`Vec<ResidentRight>`), caller-gated config widening via `resident_authority` on a `someday` holder task tagged `resident-default-rights`, revisioned witness state, and `grant_resident_authority_from_default_rights` (`via: default_rights` with `config_revision` and human author)
 - [ORB-32069] — builds seats and the keeper
 - [ORB-32070] — builds shift handoff
 - [ORB-32071] — builds the seats dashboard

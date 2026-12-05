@@ -912,3 +912,25 @@ pub(super) fn resolve_standing_drain_concurrency(
     })
     .transpose()
 }
+
+/// `resident.default_rights`: canonicalized rights from [`ResidentRight`],
+/// refusing any unknown entry. Empty when unset.
+pub(super) fn resolve_resident_default_rights(
+    raw: Option<Vec<String>>,
+) -> Result<Vec<orbit_types::workflow::ResidentRight>, OrbitError> {
+    let Some(entries) = raw else {
+        return Ok(Vec::new());
+    };
+    let mut rights = Vec::new();
+    for entry in entries {
+        let right = orbit_types::workflow::ResidentRight::parse(&entry).ok_or_else(|| {
+            OrbitError::InvalidInput(format!(
+                "resident.default_rights has invalid entry '{}'; expected one of: {}",
+                entry.trim(),
+                orbit_types::workflow::ResidentRight::NAMES
+            ))
+        })?;
+        rights.push(right);
+    }
+    Ok(orbit_types::workflow::canonical_rights(&rights))
+}

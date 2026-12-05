@@ -41,6 +41,8 @@ mod cycle_tool;
 
 mod dashboard;
 
+mod default_right;
+
 mod digest;
 
 mod due;
@@ -93,6 +95,11 @@ pub(crate) use control::{
     ResidentControlState, hand_off_stopped_resident_at, resident_control_state,
 };
 pub(crate) use cycle_tool::resident_cycle_granted_tools;
+pub(crate) use default_right::{
+    DefaultRightsCommit, DefaultRightsPlanInput, DefaultRightsWritePlan,
+    RESIDENT_DEFAULT_RIGHTS_KEY, plan_default_rights_change, raise_default_rights_grant_request,
+    save_default_rights_record, sync_default_rights_holder_after_commit,
+};
 pub(crate) use due::{ResidentDue, resident_due};
 pub(crate) use guard::{
     ResidentActionTicket, ResidentCallAdmission, ResidentCallClass, admit_resident_cycle_call,
@@ -113,6 +120,8 @@ pub(crate) use view::resident_mandate_from_artifact;
 
 #[cfg(not(feature = "test-support"))]
 pub(crate) use control::expire_resident_mandates_past_deadline;
+#[cfg(not(feature = "test-support"))]
+pub(crate) use grant::ResidentGrantCaller;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use step::{begin_resident_cycle, finish_resident_cycle};
 
@@ -138,7 +147,10 @@ pub use control::{
 pub use cycle::{set_resident_live_cycle, with_resident_cycle_admission_checkpoint};
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
-pub use grant::grant_resident_authority_as_dashboard_operator;
+pub use default_right::grant_resident_authority_from_default_rights;
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use grant::{ResidentGrantCaller, grant_resident_authority_as_dashboard_operator};
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use guard::with_resident_action_close_failure;

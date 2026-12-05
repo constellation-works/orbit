@@ -35,8 +35,16 @@ pub const RESIDENT_AUTHORITY_SCHEMA: &str = "resident.authority/v1";
 pub const RESIDENT_AUTHORITY_CHANGED_EVENT: &str = "resident_authority_changed";
 /// The `via` of a grant an operator applied directly.
 pub const RESIDENT_VIA_OPERATOR: &str = "operator";
+
+/// The `via` of a grant applied from `resident.default_rights`.
+pub const RESIDENT_VIA_DEFAULT_RIGHTS: &str = "default_rights";
+
 /// The `via` of a narrowing.
 pub const RESIDENT_VIA_NARROWING: &str = "narrowing";
+
+/// Tag carried by the `someday` holder task that stores `resident_authority`
+/// decision requests for `resident.default_rights`.
+pub const RESIDENT_DEFAULT_RIGHTS_TASK_TAG: &str = "resident-default-rights";
 /// Most exit criteria a mandate holds.
 pub const RESIDENT_MAX_EXIT_CRITERIA: usize = 8;
 /// Smallest cadence floor a mandate may declare, in minutes.
