@@ -476,7 +476,8 @@ fn has_git_entry(path: &Path) -> bool {
 /// [`crate::base::path::paths::resolve_main_repo_from_worktree_gitfile`]) proves the
 /// ancestor is an owned linked worktree. When no ancestor holds a `.git` entry
 /// at all (and no git location override is set), the directory is outside any
-/// Git repository. Every other shape — a `.git` directory, a submodule gitfile,
+/// Git repository. The walk stops below a `GIT_CEILING_DIRECTORIES` entry, as
+/// Git's discovery does. Every other shape — a `.git` directory, a submodule gitfile,
 /// a worktree of another repository, or a registered checkout that is itself
 /// linked (whose main root differs from `canonical_repo_root`) — falls back to
 /// the git probes and stays identical to them.
@@ -488,7 +489,13 @@ fn linked_worktree_root_from_gitfile(
     if crate::base::path::paths::git_location_override_set(env) {
         return GitfileResolution::NeedsGitProbe;
     }
+    let ceilings = git_ceiling_directories(env);
     for ancestor in canonical_cwd.ancestors() {
+        // Like Git, never examine a ceiling directory or anything above it.
+        // The starting directory is always examined.
+        if ancestor != canonical_cwd && ceilings.iter().any(|ceiling| ceiling == ancestor) {
+            break;
+        }
         let git_path = ancestor.join(".git");
         match git_path.symlink_metadata() {
             Ok(meta) => {
@@ -521,6 +528,30 @@ fn linked_worktree_root_from_gitfile(
         }
     }
     GitfileResolution::NoGitAncestor
+}
+
+/// The absolute entries of `GIT_CEILING_DIRECTORIES`, resolved as Git does:
+/// relative entries are ignored, and entries before the first empty entry are
+/// symlink-resolved (an unresolvable one is dropped) while later ones are
+/// taken as written.
+fn git_ceiling_directories(env: &orbit_common::Env) -> Vec<PathBuf> {
+    let Some(raw) = env.var("GIT_CEILING_DIRECTORIES") else {
+        return Vec::new();
+    };
+    let mut seen_empty = false;
+    let mut ceilings = Vec::new();
+    for entry in std::env::split_paths(raw) {
+        if entry.as_os_str().is_empty() {
+            seen_empty = true;
+        } else if entry.is_absolute() {
+            if seen_empty {
+                ceilings.push(entry);
+            } else if let Ok(resolved) = entry.canonicalize() {
+                ceilings.push(resolved);
+            }
+        }
+    }
+    ceilings
 }
 
 /// The checkout `path` sits in; a git failure, timeout (logged) or malformed
