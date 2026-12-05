@@ -147,25 +147,26 @@ impl Store {
     /// Run the one-time friction import for `(workspace_id, files_root)` once
     /// across this handle and its clones. `prepare` returns `true` when the
     /// import check completed and can be memoized, or `false` when it should
-    /// be retried on a later open.
+    /// be retried on a later open. Returns whether the check has completed.
     pub(crate) fn prepare_friction_workspace_once(
         &self,
         workspace_id: &str,
         files_root: &Path,
         prepare: impl FnOnce() -> Result<bool, OrbitError>,
-    ) -> Result<(), OrbitError> {
+    ) -> Result<bool, OrbitError> {
         let mut prepared = self
             .prepared_frictions
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         let key = (workspace_id.to_string(), files_root.to_path_buf());
         if prepared.contains(&key) {
-            return Ok(());
+            return Ok(true);
         }
-        if prepare()? {
+        let complete = prepare()?;
+        if complete {
             prepared.insert(key);
         }
-        Ok(())
+        Ok(complete)
     }
 
     /// The scoped refusal for a write attempted against a forward-compatible

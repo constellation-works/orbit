@@ -167,6 +167,7 @@ pub(super) fn workspace_search(
                 limit,
                 scope,
             )?;
+            notes.extend(scope.and_then(|(scope, _)| scope.coverage_note()));
             if listing && truncated {
                 notes.push(format!(
                     "friction listing truncated at {limit} records; narrow it with a `friction:` status or a tag"

@@ -58,6 +58,10 @@ impl ReadOptions {
                 .next()
         });
         let mut origins = BTreeMap::from([(own.clone(), current)]);
+        let mut roots = BTreeMap::from([(
+            own.clone(),
+            crate::runtime::stored::friction::files_root(runtime),
+        )]);
         if shared
             && hub_granted
             && let Some(catalog) = runtime.workspace_catalog()
@@ -69,7 +73,11 @@ impl ReadOptions {
                 }
                 let owner = catalog.open_observational(&target)?;
                 if !owner.role().is_replica() && !owner.role().is_worker() {
-                    origins.entry(owner.workspace_id()?).or_insert(Some(target));
+                    let id = owner.workspace_id()?;
+                    roots
+                        .entry(id.clone())
+                        .or_insert_with(|| crate::runtime::stored::friction::files_root(&owner));
+                    origins.entry(id).or_insert(Some(target));
                 }
             }
         }
@@ -93,9 +101,28 @@ impl ReadOptions {
         if self.applies_to.is_some() && applies_to.is_none() {
             origins.clear();
         }
+        // An observational open never imports a partition's legacy corpus, so
+        // bring each admitted partition up to date before the shared query.
+        let mut pending = Vec::new();
+        for (id, target) in &origins {
+            let ready = match roots.get(id) {
+                Some(root) => {
+                    crate::runtime::stored::friction::prepare_partition(runtime, id, root)?
+                }
+                None => false,
+            };
+            if !ready {
+                pending.push(
+                    target
+                        .as_ref()
+                        .map_or_else(|| runtime.workspace_label(), |target| target.name.clone()),
+                );
+            }
+        }
         Ok(ReadScope {
             origins,
             applies_to,
+            pending,
         })
     }
 }
@@ -103,11 +130,25 @@ impl ReadOptions {
 pub(crate) struct ReadScope {
     pub(crate) origins: BTreeMap<String, Option<FederatedWorkspaceTarget>>,
     pub(crate) applies_to: Option<String>,
+    /// Names of admitted workspaces whose legacy reports are not yet imported,
+    /// so the rows read for them are incomplete.
+    pub(crate) pending: Vec<String>,
 }
 
 impl ReadScope {
     pub(crate) fn partitions(&self) -> Vec<String> {
         self.origins.keys().cloned().collect()
+    }
+
+    /// A note naming each admitted workspace the read could not fully cover.
+    pub(crate) fn coverage_note(&self) -> Option<String> {
+        (!self.pending.is_empty()).then(|| {
+            format!(
+                "incomplete friction coverage: legacy reports in {} are not imported yet; \
+                 a writable friction read in that workspace imports them",
+                self.pending.join(", ")
+            )
+        })
     }
 }
 

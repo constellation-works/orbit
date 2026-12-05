@@ -74,6 +74,32 @@ pub fn import_workspace_frictions(
     })
 }
 
+/// Whether `source_root` holds legacy reports that no completed import of
+/// `workspace_id` covers. Read-only: it never writes the marker. A corpus
+/// this process cannot inspect counts as pending, since its size is unknown.
+pub fn legacy_import_pending(
+    store: &Store,
+    workspace_id: &str,
+    source_root: &Path,
+) -> Result<bool, OrbitError> {
+    let source_key = source_key(source_root);
+    if completed_marker(store.read()?.connection(), workspace_id, &source_key)?.is_some() {
+        return Ok(false);
+    }
+    let Ok(canonical_root) = resolve_import_root(source_root) else {
+        return Ok(true);
+    };
+    let Some(corpus_root) = canonical_root else {
+        return Ok(false);
+    };
+    let files = FileStore::new(LegacyFrictionDir { root: corpus_root });
+    Ok(files
+        .read()
+        .friction()
+        .paths()
+        .map_or(true, |paths| !paths.is_empty()))
+}
+
 fn completed_marker(
     conn: &Connection,
     workspace_id: &str,

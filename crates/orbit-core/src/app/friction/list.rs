@@ -75,7 +75,7 @@ fn list_in(
         let query = filter.q.clone();
         let read = FrictionReadFilter {
             page: filter,
-            applicable_workspace_id: scope.applies_to,
+            applicable_workspace_id: scope.applies_to.clone(),
             ..Default::default()
         };
         let records = runtime
@@ -88,7 +88,19 @@ fn list_in(
             .into_iter()
             .map(|row| crate::unit::friction::shared_record_json(row, &scope.origins, &names))
             .collect::<Result<Vec<_>, OrbitError>>()?;
-        return Ok(list_payload(records, query.as_deref(), with_notes));
+        // The bare array has no place to say a partition is missing, so it
+        // refuses rather than pass a partial page off as the whole one.
+        let coverage = scope.coverage_note();
+        if let Some(note) = coverage.as_ref().filter(|_| !with_notes) {
+            return Err(OrbitError::Migration(format!(
+                "{note}; request `response_mode` `{FRICTION_LIST_RESPONSE_MODE_WITH_NOTES}` to read the partial list"
+            )));
+        }
+        let mut payload = list_payload(records, query.as_deref(), with_notes);
+        if let (Some(note), Some(notes)) = (coverage, payload["notes"].as_array_mut()) {
+            notes.push(json!(note));
+        }
+        return Ok(payload);
     }
     let stored = store.list(&filter)?;
     let ids = stored

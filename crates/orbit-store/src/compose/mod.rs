@@ -83,38 +83,48 @@ pub struct CoordinatedWorkspaceBackends {
 /// skips the import; the next writable open performs it. Once this store
 /// handle has observed a completed import for `(workspace_id, files_root)`,
 /// later reads skip the `friction_import_state` check.
+///
+/// Returns `true` when the partition's rows cover its legacy corpus, and
+/// `false` when legacy reports exist that this handle could not import, so a
+/// read over the partition would undercount.
 pub fn prepare_workspace_frictions(
     store: &Store,
     workspace_id: &str,
     files_root: &std::path::Path,
-) -> Result<(), orbit_common::OrbitError> {
+) -> Result<bool, orbit_common::OrbitError> {
     // A store that cannot write can never persist the import, so attempting it
     // would only repeat a doomed write transaction (and its warning) on every
     // open. The next writable open imports and persists it.
-    if store.is_read_only() {
-        return Ok(());
-    }
-    store.prepare_friction_workspace_once(workspace_id, files_root, || {
-        let _span = orbit_common::tracing::trace_span!(
-            target: "orbit.store.friction_import_check",
-            "friction_import_check"
-        )
-        .entered();
-        match import_workspace_frictions(store, workspace_id, files_root) {
-            Ok(_) => Ok(true),
-            Err(error) if error.is_readonly_or_access_failure() => {
-                orbit_common::tracing::warn!(
-                    target: "orbit.store.friction",
-                    workspace_id,
-                    root = %files_root.display(),
-                    error = %error,
-                    "skipped incidental legacy-friction import persistence"
-                );
-                Ok(false)
+    let imported = !store.is_read_only()
+        && store.prepare_friction_workspace_once(workspace_id, files_root, || {
+            let _span = orbit_common::tracing::trace_span!(
+                target: "orbit.store.friction_import_check",
+                "friction_import_check"
+            )
+            .entered();
+            match import_workspace_frictions(store, workspace_id, files_root) {
+                Ok(_) => Ok(true),
+                Err(error) if error.is_readonly_or_access_failure() => {
+                    orbit_common::tracing::warn!(
+                        target: "orbit.store.friction",
+                        workspace_id,
+                        root = %files_root.display(),
+                        error = %error,
+                        "skipped incidental legacy-friction import persistence"
+                    );
+                    Ok(false)
+                }
+                Err(error) => Err(error),
             }
-            Err(error) => Err(error),
-        }
-    })
+        })?;
+    if imported {
+        return Ok(true);
+    }
+    Ok(!crate::migrate::friction::legacy_import_pending(
+        store,
+        workspace_id,
+        files_root,
+    )?)
 }
 
 /// Prove the store database is open-able *and writable by this binary*.
