@@ -19,7 +19,9 @@ use super::status::{
 };
 
 const LAUNCHD_PLIST_TEMPLATE: &str = include_str!("../assets/clock/com.orbit.sweep.plist");
+
 const SYSTEMD_SERVICE_TEMPLATE: &str = include_str!("../assets/clock/orbit-sweep.service");
+
 const SYSTEMD_TIMER_TEMPLATE: &str = include_str!("../assets/clock/orbit-sweep.timer");
 
 const CLOCK_ENV_TEMPLATE: &str = "\
