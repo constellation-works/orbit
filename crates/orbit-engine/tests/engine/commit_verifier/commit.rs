@@ -64,6 +64,10 @@ pub mod already {
                     scope::covering_rename_of_absent_anchor_stays_refused,
                 ),
                 (
+                    "covering inexact rename past the limit stays refused",
+                    scope::covering_inexact_rename_past_limit_stays_refused,
+                ),
+                (
                     "deleted irregular anchors stay refused",
                     scope::deleted_irregular_anchors_stay_refused,
                 ),
