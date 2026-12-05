@@ -142,9 +142,10 @@ const SHOW: OperationSpec<ResidentVerb> = OperationSpec {
     cli_path: &["show"],
     tool_name: "orbit.resident.show",
     tool_description: concat!(
-        "Show one mandate task or configured seat, including authority, checkpoint, ",
-        "live cycle and state. An unfilled seat reports between_shifts, paused, ",
-        "stopped or fill_failed with task_id null. Read-only.",
+        "Show one mandate task or configured seat with authority, checkpoint and state. ",
+        "An empty seat reports between_shifts, paused, stopped or fill_failed with task_id null. ",
+        "A live mandate is returned with its task_id and seat_status, which may be fill_failed ",
+        "while its opening is unfinished. Read-only.",
     ),
     cli_about: "Show a resident mandate or standing seat, with its authority and state",
     cli_help: CliHelp::NONE,

@@ -2579,7 +2579,7 @@
   },
   {
     "name": "orbit.resident.show",
-    "description": "Show one mandate task or configured seat, including authority, checkpoint, live cycle and state. An unfilled seat reports between_shifts, paused, stopped or fill_failed with task_id null. Read-only.",
+    "description": "Show one mandate task or configured seat with authority, checkpoint and state. An empty seat reports between_shifts, paused, stopped or fill_failed with task_id null. A live mandate is returned with its task_id and seat_status, which may be fill_failed while its opening is unfinished. Read-only.",
     "enabled": true,
     "active": true,
     "status": "active",
