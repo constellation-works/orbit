@@ -4601,6 +4601,27 @@ runpy.run_path(sys.argv[1], run_name='__main__')
                 self.assertIn(f'"{self.LABEL}"', result.stderr)
                 self.git("reset", "-q", "--hard", "HEAD")
 
+    def test_regex_in_unbraced_control_body_keeps_visible_label(self):
+        for header in ("if (ready)", "if(ready)", "while (ready)"):
+            with self.subTest(header=header):
+                result = self.remove_label_keeping({
+                    "js/other.js": f'{header} /[/*]/.test(input) && showWarning();\n'
+                                   f'node.textContent = "{self.LABEL}";\n',
+                })
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.git("reset", "-q", "--hard", "HEAD")
+
+    def test_division_after_parenthesized_expression_still_reports_comment(self):
+        for source in (
+            f'const ratio = (total) / count; /* "{self.LABEL}" */\n',
+            f'const ratio = foo(total) / count; /* "{self.LABEL}" */\n',
+        ):
+            with self.subTest(source=source):
+                result = self.remove_label_keeping({"js/other.js": source})
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn(f'"{self.LABEL}"', result.stderr)
+                self.git("reset", "-q", "--hard", "HEAD")
+
     def test_postfix_increment_division_keeps_visible_label(self):
         source = (
             f'const rate = count++ / 2; node.textContent = "{self.LABEL}"; '
