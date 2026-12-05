@@ -273,10 +273,10 @@ With `decision_channel.enabled` on, work held on a human decision raises a
 
 | Command | Purpose |
 |---|---|
-| `orbit resident show <task>` \| `list` | Show a [mandate](/reference/resident-mandates/) with its authority and grant history, or list mandates. |
+| `orbit resident show <task-or-seat>` \| `list` | Show a [mandate or standing seat](/reference/resident-mandates/#standing-seats) with its authority and state, or list mandates and configured seats. An empty seat is `between_shifts`, `paused`, `stopped` or `fill_failed`. |
 | `orbit resident grant <task>` | Widen (`--add`, `--add-workspace`) or narrow (`--remove`, `--drop-workspace`, `--deadline`) a mandate's authority. |
 | `orbit resident relay <task> --quote <words> --source <json>` | Relay a human's words to a resident, verbatim. It never changes authority. |
-| `orbit resident control <task> <pause\|resume\|stop\|wake\|takeover\|release> --reason <why>` | Change whether a resident fires. `stop` ends the mandate. |
+| `orbit resident control <task-or-seat> <pause\|resume\|stop\|wake\|takeover\|release> --reason <why>` | Change whether a resident fires. `pause` and `resume` accept a seat name; the other actions need the mandate's task id. `stop` ends the mandate and leaves its seat empty until `resume` names the seat. |
 | `orbit resident checkpoint <task> --record <json>` | Append the live cycle's checkpoint record. |
 | `orbit resident metrics\|digest` | Report the resident [metrics or digest](/reference/resident-mandates/#digest-and-metrics): interventions, escalations, reversals, top pains and open proposals. |
 | `orbit consensus show` | Print the consensus list each resident write lands in, marking each line `default` or `override` (`[consensus]` in `config.toml`). A resident write classified as `leader_approval`, `quorum_approval` or `operator_only` is refused with `consensus_held` and opens a `consensus_call` request. `no_approval` calls and `orbit.resident.checkpoint` are not held. |
