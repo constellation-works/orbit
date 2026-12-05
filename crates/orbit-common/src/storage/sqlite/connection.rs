@@ -3,7 +3,7 @@
 use rusqlite::{Connection, OpenFlags};
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use super::errors::{
@@ -229,6 +229,8 @@ fn apply_default_pragmas_inner(
 /// main file without a wal-index is accepted as a degraded read; see
 /// `observation_currency`.
 pub fn open_observational(path: &Path) -> Result<OpenedConnection, OrbitError> {
+    let path = resolved_observation_path(path)?;
+    let path = path.as_path();
     let metadata =
         fs::symlink_metadata(path).map_err(|error| sqlite_path_error("inspect", path, error))?;
     if !metadata.is_file() || metadata.file_type().is_symlink() {
@@ -288,6 +290,27 @@ pub fn open_observational(path: &Path) -> Result<OpenedConnection, OrbitError> {
         read_only: true,
         currency,
     })
+}
+
+/// Resolve the directory symlinks of `path`, leaving its final component alone.
+///
+/// SQLite's `NOFOLLOW` open refuses a symlink anywhere in the path, not only at
+/// the database file, so a root reached through one (macOS temp directories
+/// live under the `/var` link) fails with `SQLITE_CANTOPEN_SYMLINK`. Resolving
+/// the parent matches `open_private`; the database file itself is still
+/// rejected when it is a symlink. Nothing is created.
+fn resolved_observation_path(path: &Path) -> Result<PathBuf, OrbitError> {
+    let (Some(parent), Some(file_name)) = (path.parent(), path.file_name()) else {
+        return Ok(path.to_path_buf());
+    };
+    let parent = if parent.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        parent
+    };
+    let canonical_parent = fs::canonicalize(parent)
+        .map_err(|error| sqlite_path_error("resolve parent for", parent, error))?;
+    Ok(canonical_parent.join(file_name))
 }
 
 /// Open an existing database for reads that write nothing.
