@@ -46,7 +46,7 @@ impl ExecuteCore for ConsensusCommand {
 pub enum ConsensusSubcommand {
     /// Print the effective table, marking each line default or override
     Show,
-    /// Print the list a call lands in and the selector that decided it
+    /// Print the list a call lands in and the selector that decided it; a read is not classified
     Explain(ExplainArgs),
 }
 

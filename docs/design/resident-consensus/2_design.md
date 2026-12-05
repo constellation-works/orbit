@@ -81,7 +81,7 @@ operator_only   = ["authority", "security", "release"]
 5. **No match needs leader approval.** With shipped defaults this happens only for an operation a plugin adds.
 6. **The floor cannot be configured** (§11).
 
-`orbit consensus explain <operation> [name=value…]` prints the list a call lands in and the selector that decided it, so a rule can be checked before a resident meets it.
+`orbit consensus explain <operation> [name=value…]` prints the list a call lands in and the selector that decided it, so a rule can be checked before a resident meets it. A read is not classified, as rule 1 says: `explain` reports it with `decided_by` `read` and no list (`list` is `null` in JSON).
 
 **As built (slice 1).** The resident guard classifies each write after its rights check and records the list and the deciding rule on the call's action row (`consensus` in the `resident_action` history entry) and in the log. The checkpoint is classified and logged but writes no action row, as before. A decision answer is classified with its request's `gate`, which core reads from the request, so `orbit.decision.answer gate=…` is a valid selector. Nothing is held: the list changes no outcome.
 
