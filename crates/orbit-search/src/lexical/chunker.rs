@@ -4,6 +4,7 @@
 //! whitespace between words (tabs, newlines, repeated spaces) is preserved
 //! exactly. The substring supplement searches chunk text for raw substrings;
 //! re-joining words with single spaces would lose those matches.
+
 pub(super) fn chunk_text(text: &str) -> Vec<String> {
     const WORDS: usize = 256;
     const OVERLAP: usize = 32;
