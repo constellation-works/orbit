@@ -400,8 +400,7 @@ pub(crate) use requeue::{
 };
 #[cfg(not(feature = "test-support"))]
 pub(crate) use requeue::{
-    discard_task_candidate_as, requeue_blocked_task, requeue_blocked_task_as,
-    task_has_discardable_candidate,
+    OperatorRequeueDisposition, requeue_task_as_operator, task_has_discardable_candidate,
 };
 pub(crate) use resident_port::{
     DisabledCycleRoutine, ResidentMandateAttachment, TaskResidentPort, TaskResidentTicket,
@@ -601,8 +600,7 @@ pub use provider_limit::{provider_limits_view, short_time};
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use requeue::{
-    discard_task_candidate_as, requeue_blocked_task, requeue_blocked_task_as,
-    task_has_discardable_candidate,
+    OperatorRequeueDisposition, requeue_task_as_operator, task_has_discardable_candidate,
 };
 #[cfg(feature = "test-support")]
 #[doc(hidden)]

@@ -22,10 +22,13 @@ operator can resume that candidate with
 action `requeue`); while the run is live the requeue is refused, since its
 failure handoff may still be publishing.
 
-`--discard-candidate` closes the task's undelivered Orbit PRs and reruns fresh,
-which a changed task specification requires; `orbit task update <task-id>
---status backlog --discard-candidate` does the same without a recorded requeue
-decision.
+`--discard-candidate` (operator only, on CLI, MCP, remote or dashboard) closes
+the task's undelivered Orbit PRs and reruns fresh, which a changed task
+specification requires; it also discards a stopped candidate on any other open
+task (refusing live local runs, unsettled claims, `done`/`archived` tasks, and
+non-blocked tasks with no candidate). `orbit task update <task-id> --status
+backlog --discard-candidate` is the separate update transaction without a
+recorded requeue decision.
 
 A claimed leaf that failed or escalated with a committed candidate publishes no
 `[BLOCKED]` PR; the owner keeps its candidate (history event

@@ -137,7 +137,7 @@ pub(super) fn dispatch(
                 ));
             }
             let id = input.required_string("id")?;
-            let reason = input.required_string("reason")?;
+            let reason = input.optional_raw_string("reason")?.unwrap_or_default();
             let discard = input
                 .as_value()
                 .get("discard_candidate")
@@ -155,9 +155,15 @@ pub(super) fn dispatch(
                         "a resident requeue needs the cycle run's agent identity".into(),
                     )
                 })?;
-                task::requeue_blocked_task_as_resident(runtime, &id, &reason, discard, &family)?
+                task::requeue_blocked_task_as_resident(runtime, &id, &reason, &family)?
             } else {
-                task::requeue_blocked_task(runtime, &id, &reason, discard)?
+                task::requeue_task_as_operator(
+                    runtime,
+                    &id,
+                    &reason,
+                    task::OperatorRequeueDisposition::from_discard_candidate(discard),
+                    None,
+                )?
             };
             Ok((response, Some(id)))
         }

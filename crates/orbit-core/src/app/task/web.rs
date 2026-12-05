@@ -131,11 +131,13 @@ fn apply(
             reason,
             discard_candidate,
             actor,
-        } => if discard_candidate {
-            task::discard_task_candidate_as(runtime, &id, &reason, actor)
-        } else {
-            task::requeue_blocked_task_as(runtime, &id, &reason, false, Some(actor))
-        }
+        } => task::requeue_task_as_operator(
+            runtime,
+            &id,
+            &reason,
+            task::OperatorRequeueDisposition::from_discard_candidate(discard_candidate),
+            Some(actor),
+        )
         .map(|answer| outcome(Outcome::Answer(answer))),
         DashboardAction::AnswerDecision {
             id,

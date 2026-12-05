@@ -55,8 +55,10 @@
 //! command records the discard, returns the task to the backlog so the next
 //! run implements fresh, and closes the task's undelivered Orbit pull requests.
 //! A blocked task's requeue carries the same discard (`orbit task requeue
-//! <id> --discard-candidate`). The dashboard also offers it for candidates on
-//! other open tasks, refusing live runs and claims, and a block-triage decision
+//! <id> --discard-candidate`), and explicit operator requeue with discard
+//! (CLI, MCP, remote or dashboard) also discards a stopped candidate on any
+//! other open task, refusing live runs, unsettled claims, terminal tasks, and
+//! non-blocked tasks with no candidate. A block-triage decision
 //! answer whose rewrite changes the specification discards the candidate with
 //! it, so the answer is not refused.
 //!
@@ -81,7 +83,7 @@ pub(crate) use candidate::{
     preserved_candidate_bound_with, rewrite_strands_candidate, rewrite_strands_candidate_with,
     run_published_through_pipeline,
 };
-pub use operator::{discard_task_candidate_as, requeue_blocked_task, requeue_blocked_task_as};
+pub use operator::{OperatorRequeueDisposition, requeue_task_as_operator};
 pub(crate) use operator::{
     requeue_blocked_task_as_resident, unsettled_run, unsettled_run_with, write_candidate_requeue,
 };

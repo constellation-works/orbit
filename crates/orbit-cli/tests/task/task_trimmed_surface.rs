@@ -1226,3 +1226,359 @@ fn lock_and_audit_administration() {
         check(&workspace);
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn requeue_discard_candidate_shares_operator_admission() {
+    use orbit_core::app::{run as core_run, task as core_task};
+    use orbit_core::test_support::fixture_engine::{RunLifecycle, TaskAutomationUpdate};
+    use orbit_types::task::ExternalRef;
+    use orbit_types::workflow::{JobRunState, PipelineState};
+    use std::os::unix::fs::PermissionsExt;
+
+    let workspace = workspace();
+    let runtime =
+        orbit_cmd::test_support::open_resolved_roots(orbit_core::runtime::OrbitRuntimeRoots {
+            global_root: workspace.home.join(".orbit"),
+            shared_root: workspace.work.join(".orbit"),
+            local_root: workspace.work.join(".orbit"),
+        })
+        .map(orbit_core::composition::Opening::into_runtime)
+        .expect("open CLI fixture runtime");
+
+    let add_with_status = |title: &str, status: TaskStatus| -> String {
+        let initial = if status == TaskStatus::Archived {
+            TaskStatus::Backlog
+        } else {
+            status
+        };
+        let id = core_task::add_task(
+            &runtime,
+            core_task::TaskAddParams {
+                title: title.into(),
+                description: "CLI requeue parity fixture".into(),
+                status: Some(initial),
+                ..Default::default()
+            },
+        )
+        .expect("seed task")
+        .id;
+        if status == TaskStatus::Archived {
+            core_task::archive_task_as_operator(&runtime, &id, false).expect("archive task");
+        }
+        id
+    };
+    let seed_published_candidate = |id: &str, state: JobRunState, pr_number: Option<&str>| {
+        let run = runtime
+            .stores()
+            .jobs()
+            .insert_job_run(
+                "task_pr_pipeline",
+                1,
+                Utc::now(),
+                Some(json!({"task_id": id, "task_ids": [id]})),
+                None,
+            )
+            .expect("insert run");
+        if state == JobRunState::Running {
+            runtime
+                .stores()
+                .jobs()
+                .mark_job_run_running(
+                    &run.run_id,
+                    Utc::now() - chrono::Duration::seconds(60),
+                    std::process::id(),
+                )
+                .expect("mark running run");
+        } else {
+            runtime
+                .stores()
+                .jobs()
+                .finalize_job_run(&run.run_id, state, Utc::now(), Some(1))
+                .expect("finalize run");
+        }
+        let mut pipeline = PipelineState::new(
+            run.run_id.clone(),
+            run.job_id.clone(),
+            json!({"task_id": id, "task_ids": [id]}),
+        );
+        pipeline.pipeline["push"] = json!({
+            "branch": format!("orbit/{id}-aaaa1111"),
+            "head_sha": "abc",
+        });
+        core_run::write_run_state(&runtime, &run.run_id, &pipeline).expect("write pipeline state");
+        if let Some(pr) = pr_number {
+            orbit_core::test_support::EngineHost::new(&runtime)
+                .apply_task_automation_update(
+                    id,
+                    TaskAutomationUpdate {
+                        job_run_id: Some(run.run_id),
+                        external_refs: vec![ExternalRef::github_pr(pr.to_string()).unwrap()],
+                        ..Default::default()
+                    },
+                )
+                .expect("record PR ref");
+        }
+    };
+
+    let review_id = add_with_status("Stopped review candidate", TaskStatus::Review);
+    seed_published_candidate(&review_id, JobRunState::Interrupted, Some("17"));
+
+    let live_owner_id = add_with_status("Live owner review candidate", TaskStatus::Review);
+    seed_published_candidate(&live_owner_id, JobRunState::Running, None);
+
+    let live_parent_id = add_with_status("Live parent review candidate", TaskStatus::Review);
+    seed_published_candidate(&live_parent_id, JobRunState::Interrupted, None);
+    let parent = runtime
+        .stores()
+        .jobs()
+        .insert_job_run(
+            "task_auto_pipeline",
+            1,
+            Utc::now(),
+            Some(json!({"task_ids": [live_parent_id]})),
+            None,
+        )
+        .expect("insert parent");
+    runtime
+        .stores()
+        .jobs()
+        .mark_job_run_running(
+            &parent.run_id,
+            Utc::now() - chrono::Duration::seconds(60),
+            std::process::id(),
+        )
+        .expect("mark live parent");
+
+    let done_id = add_with_status("Done candidate", TaskStatus::Done);
+    seed_published_candidate(&done_id, JobRunState::Interrupted, None);
+    let archived_id = add_with_status("Archived candidate", TaskStatus::Archived);
+    seed_published_candidate(&archived_id, JobRunState::Interrupted, None);
+    let empty_review_id = add_with_status("Review without candidate", TaskStatus::Review);
+    let blocked_id = add_with_status("Blocked plain requeue", TaskStatus::Blocked);
+
+    let bin = workspace.home.join("stub-bin");
+    fs::create_dir_all(&bin).expect("create stub bin");
+    let closed_pr = workspace.home.join("closed-pr");
+    let script = format!(
+        r##"#!/bin/sh
+case "$1 $2" in
+ 'pr list') printf '%s\n' '[{{"number":17,"headRefName":"orbit/{review_id}-aaaa1111","body":"Delivers {review_id}.","author":{{"login":"orbit-bot"}}}}]' ;;
+ 'api user') echo orbit-bot ;;
+ 'pr close') printf '%s\n' "$3" > '{closed}' ;;
+ 'pr view') echo '{{"number":17,"state":"OPEN"}}' ;;
+ *) exit 1 ;;
+esac
+"##,
+        closed = closed_pr.display()
+    );
+    fs::write(bin.join("gh"), script).expect("write gh stub");
+    fs::set_permissions(bin.join("gh"), fs::Permissions::from_mode(0o755)).expect("chmod gh");
+
+    let run_cli_env = |args: &[&str], extra_env: &[(&str, &str)]| -> Output {
+        let mut command = cargo_bin_cmd!("orbit");
+        test_env::clear_inherited_authority(|name| {
+            command.env_remove(name);
+        });
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let mut paths = vec![bin.clone()];
+        paths.extend(std::env::split_paths(&path));
+        command
+            .current_dir(&workspace.work)
+            .env("HOME", &workspace.home)
+            .env("USERPROFILE", &workspace.home)
+            .env("PATH", std::env::join_paths(paths).expect("join PATH"))
+            .args(args);
+        for (key, value) in extra_env {
+            command.env(key, value);
+        }
+        command.output().expect("run local CLI requeue")
+    };
+    let run_cli = |args: &[&str]| -> Output { run_cli_env(args, &[("ORBIT_OPERATOR", "1")]) };
+
+    // A non-operator caller stays refused before changing history.
+    let review_history_before = core_task::get_task_history(&runtime, &review_id).unwrap();
+    let unauth = run_cli_env(
+        &[
+            "task",
+            "requeue",
+            &review_id,
+            "--discard-candidate",
+            "--reason",
+            "unauth attempt",
+        ],
+        &[],
+    );
+    assert!(!unauth.status.success());
+    assert!(
+        String::from_utf8_lossy(&unauth.stderr).contains("capability denied"),
+        "{}",
+        String::from_utf8_lossy(&unauth.stderr)
+    );
+    assert_eq!(
+        core_task::get_task_history(&runtime, &review_id)
+            .unwrap()
+            .len(),
+        review_history_before.len()
+    );
+
+    // Blank reason hits the shared core reason invariant without mutating history.
+    let blank = run_cli(&[
+        "task",
+        "requeue",
+        &review_id,
+        "--discard-candidate",
+        "--reason",
+        "   ",
+    ]);
+    assert!(!blank.status.success());
+    assert!(
+        String::from_utf8_lossy(&blank.stderr)
+            .contains(orbit_common::REQUEUE_REASON_REQUIRED_MESSAGE),
+        "{}",
+        String::from_utf8_lossy(&blank.stderr)
+    );
+    assert_eq!(
+        core_task::get_task_history(&runtime, &review_id)
+            .unwrap()
+            .len(),
+        review_history_before.len()
+    );
+
+    // Non-discard requeue stays blocked-only on a review task with a candidate.
+    let no_discard = run_cli(&["task", "requeue", &review_id, "--reason", "resume review"]);
+    assert!(!no_discard.status.success());
+    assert!(
+        String::from_utf8_lossy(&no_discard.stderr).contains("only a blocked task can be requeued"),
+        "{}",
+        String::from_utf8_lossy(&no_discard.stderr)
+    );
+    assert_eq!(
+        core_task::get_task(&runtime, &review_id).unwrap().status,
+        TaskStatus::Review
+    );
+    assert_eq!(
+        core_task::get_task_history(&runtime, &review_id)
+            .unwrap()
+            .len(),
+        review_history_before.len()
+    );
+
+    // Explicit discard on the stopped review candidate returns to backlog,
+    // records the reason, and closes PR #17.
+    let discarded = run_cli(&[
+        "task",
+        "requeue",
+        &review_id,
+        "--discard-candidate",
+        "--reason",
+        "discard stale review from CLI",
+        "--json",
+    ]);
+    assert!(
+        discarded.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&discarded.stdout),
+        String::from_utf8_lossy(&discarded.stderr)
+    );
+    let body: Value = serde_json::from_slice(&discarded.stdout).expect("requeue JSON");
+    assert_eq!(body["id"], json!(review_id));
+    assert_eq!(body["status"], json!("backlog"));
+    assert_eq!(body["candidate_discarded"], json!(true));
+    assert_eq!(body["discard_closure"], json!("settled"));
+    assert!(body["resumes"].is_null(), "{body}");
+    assert!(
+        body["next_step"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("implements fresh"),
+        "{body}"
+    );
+    assert_eq!(fs::read_to_string(&closed_pr).unwrap().trim(), "17");
+    let task_after = core_task::get_task(&runtime, &review_id).unwrap();
+    assert_eq!(task_after.status, TaskStatus::Backlog);
+    assert!(!core_task::task_has_discardable_candidate(&runtime, &task_after).unwrap());
+    let history_after = core_task::get_task_history(&runtime, &review_id).unwrap();
+    assert!(
+        history_after
+            .iter()
+            .any(|e| e.event == "candidate_discarded")
+    );
+    assert!(history_after.iter().any(|e| {
+        e.event == "operator_requeued"
+            && e.note
+                .as_deref()
+                .unwrap_or_default()
+                .contains("discard stale review from CLI")
+    }));
+    assert!(
+        history_after
+            .iter()
+            .any(|e| e.event == "pull_request_closed")
+    );
+    assert!(
+        core_task::get_task_comments(&runtime, &review_id)
+            .unwrap()
+            .iter()
+            .any(|c| c.message.contains("discard stale review from CLI"))
+    );
+
+    // Live owners, terminal tasks, and non-blocked tasks with no candidate are
+    // refused without changing history.
+    for (id, expected_status, expected_phrase) in [
+        (&live_owner_id, TaskStatus::Review, "cannot be requeued yet"),
+        (
+            &live_parent_id,
+            TaskStatus::Review,
+            "cannot be requeued yet",
+        ),
+        (&done_id, TaskStatus::Done, "only a blocked task"),
+        (&archived_id, TaskStatus::Archived, "only a blocked task"),
+        (
+            &empty_review_id,
+            TaskStatus::Review,
+            "no candidate to discard",
+        ),
+        (&review_id, TaskStatus::Backlog, "no candidate to discard"),
+    ] {
+        let before_history = core_task::get_task_history(&runtime, id).unwrap();
+        let refused = run_cli(&[
+            "task",
+            "requeue",
+            id,
+            "--discard-candidate",
+            "--reason",
+            "should refuse",
+        ]);
+        assert!(!refused.status.success(), "{id} must be refused");
+        let stderr = String::from_utf8_lossy(&refused.stderr);
+        assert!(stderr.contains(expected_phrase), "{id}: {stderr}");
+        assert_eq!(
+            core_task::get_task(&runtime, id).unwrap().status,
+            expected_status
+        );
+        assert_eq!(
+            core_task::get_task_history(&runtime, id).unwrap().len(),
+            before_history.len()
+        );
+    }
+
+    // Blocked requeue without discard keeps its existing behavior.
+    let blocked_out = run_cli(&[
+        "task",
+        "requeue",
+        &blocked_id,
+        "--reason",
+        "retry blocked from CLI",
+        "--json",
+    ]);
+    assert!(
+        blocked_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&blocked_out.stderr)
+    );
+    let blocked_body: Value = serde_json::from_slice(&blocked_out.stdout).expect("blocked JSON");
+    assert_eq!(blocked_body["status"], json!("backlog"));
+    assert_eq!(blocked_body["candidate_discarded"], json!(false));
+    assert!(blocked_body["discard_closure"].is_null());
+}

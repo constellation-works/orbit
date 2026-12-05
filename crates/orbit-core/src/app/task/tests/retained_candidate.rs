@@ -186,8 +186,14 @@ fn stopped_uncommitted_candidates_refuse_plain_requeue() {
         )
         .expect("block");
         if clean {
-            let result = task::requeue_blocked_task(&runtime, &task.id, "clean checkout", false)
-                .expect("clean requeue");
+            let result = task::requeue_task_as_operator(
+                &runtime,
+                &task.id,
+                "clean checkout",
+                task::OperatorRequeueDisposition::Resume,
+                None,
+            )
+            .expect("clean requeue");
             assert!(result["resumes"].is_null(), "{result}");
             continue;
         }
@@ -241,9 +247,15 @@ fn stopped_uncommitted_candidates_refuse_plain_requeue() {
             );
         }
         let before = task::get_task(&runtime, &task.id).expect("task");
-        let error = task::requeue_blocked_task(&runtime, &task.id, "continue", false)
-            .expect_err("dirty work must be protected")
-            .to_string();
+        let error = task::requeue_task_as_operator(
+            &runtime,
+            &task.id,
+            "continue",
+            task::OperatorRequeueDisposition::Resume,
+            None,
+        )
+        .expect_err("dirty work must be protected")
+        .to_string();
         for expected in [
             &run.run_id,
             path.to_str().expect("utf8"),
@@ -255,14 +267,26 @@ fn stopped_uncommitted_candidates_refuse_plain_requeue() {
         assert_eq!(task::get_task(&runtime, &task.id).expect("task"), before);
         let moved = path.with_extension("unavailable");
         std::fs::rename(&path, &moved).expect("hide checkout");
-        let unavailable = task::requeue_blocked_task(&runtime, &task.id, "continue", false)
-            .expect_err("missing checkout must be protected")
-            .to_string();
+        let unavailable = task::requeue_task_as_operator(
+            &runtime,
+            &task.id,
+            "continue",
+            task::OperatorRequeueDisposition::Resume,
+            None,
+        )
+        .expect_err("missing checkout must be protected")
+        .to_string();
         assert!(unavailable.contains("no longer exists"), "{unavailable}");
         assert_eq!(task::get_task(&runtime, &task.id).expect("task"), before);
         std::fs::rename(&moved, &path).expect("restore checkout");
-        task::requeue_blocked_task(&runtime, &task.id, "explicitly start fresh", true)
-            .expect("discard");
+        task::requeue_task_as_operator(
+            &runtime,
+            &task.id,
+            "explicitly start fresh",
+            task::OperatorRequeueDisposition::DiscardCandidate,
+            None,
+        )
+        .expect("discard");
         assert_eq!(
             task::get_task(&runtime, &task.id).expect("task").status,
             TaskStatus::Backlog

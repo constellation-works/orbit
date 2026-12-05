@@ -339,6 +339,14 @@ pub(super) fn map_runtime_error(e: orbit_common::OrbitError) -> Response {
         error @ orbit_common::OrbitError::ForceOverridable(_) => {
             force_overridable_response(error)
         }
+        orbit_common::OrbitError::RequeueReasonRequired => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({
+                "error": orbit_common::REQUEUE_REASON_REQUIRED_MESSAGE,
+                "code": "requeue_reason_required"
+            })),
+        )
+            .into_response(),
         orbit_common::OrbitError::InvalidInput(msg)
         | orbit_common::OrbitError::ClaimRefused { message: msg, .. } => bad_request_shown(msg),
         orbit_common::OrbitError::UnknownWorkspaceSelector(unknown) => {

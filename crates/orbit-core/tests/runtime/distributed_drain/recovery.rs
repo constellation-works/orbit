@@ -839,11 +839,12 @@ fn an_exhausted_claimed_review_requeues_onto_a_new_claim() {
     );
 
     // The operator runs the requeue the action names.
-    task::requeue_blocked_task(
+    task::requeue_task_as_operator(
         &pair.wire.owner,
         &task,
         "requeue after the claimed leaf exhausted its review budget",
-        false,
+        task::OperatorRequeueDisposition::Resume,
+        None,
     )
     .expect("the owner requeues the blocked task");
     assert_eq!(pair.owner_status(&task), "backlog");
@@ -914,8 +915,14 @@ fn a_claimed_requeue_resumes_only_a_kept_candidate_the_task_still_answers_to() {
     pair.pass_over(&drain, json!({"window_expired": true}));
     assert_eq!(pair.owner_status(&task), "blocked");
     assert_eq!(kept_records(&task), 0, "no candidate, no record");
-    let requeued = task::requeue_blocked_task(&pair.wire.owner, &task, "nothing to keep", false)
-        .expect("the owner requeues the blocked task");
+    let requeued = task::requeue_task_as_operator(
+        &pair.wire.owner,
+        &task,
+        "nothing to keep",
+        task::OperatorRequeueDisposition::Resume,
+        None,
+    )
+    .expect("the owner requeues the blocked task");
     assert!(requeued["resumes"].is_null(), "{requeued:#}");
     assert!(
         requeued["next_step"]
@@ -971,8 +978,14 @@ fn a_claimed_requeue_resumes_only_a_kept_candidate_the_task_still_answers_to() {
         "human:fixture".into(),
     )
     .expect("the operator edits the task");
-    let refused = task::requeue_blocked_task(&pair.wire.owner, &task, "keep the candidate", false)
-        .expect_err("a candidate the task outgrew is not resumed");
+    let refused = task::requeue_task_as_operator(
+        &pair.wire.owner,
+        &task,
+        "keep the candidate",
+        task::OperatorRequeueDisposition::Resume,
+        None,
+    )
+    .expect_err("a candidate the task outgrew is not resumed");
     let refused = refused.to_string();
     assert!(
         refused.contains("specification changed")
@@ -1000,11 +1013,12 @@ fn a_claimed_requeue_resumes_only_a_kept_candidate_the_task_still_answers_to() {
         "a spec-changed candidate is discardable"
     );
 
-    let discarded = task::requeue_blocked_task(
+    let discarded = task::requeue_task_as_operator(
         &pair.wire.owner,
         &task,
         "start over on the rewritten task",
-        true,
+        task::OperatorRequeueDisposition::DiscardCandidate,
+        None,
     )
     .expect("the owner discards the candidate");
     assert!(discarded["resumes"].is_null(), "{discarded:#}");
@@ -1019,8 +1033,14 @@ fn a_claimed_requeue_resumes_only_a_kept_candidate_the_task_still_answers_to() {
             .unwrap(),
         "a discarded candidate is no longer discardable"
     );
-    let repeated = task::discard_task_candidate_as(owner, &task, "again", "dashboard")
-        .expect_err("a repeated discard has nothing to discard");
+    let repeated = task::requeue_task_as_operator(
+        owner,
+        &task,
+        "again",
+        task::OperatorRequeueDisposition::DiscardCandidate,
+        Some("dashboard"),
+    )
+    .expect_err("a repeated discard has nothing to discard");
     assert!(
         repeated.to_string().contains("no candidate to discard"),
         "{repeated}"
@@ -1091,9 +1111,14 @@ fn a_later_candidateless_claim_requeues_onto_the_kept_candidate() {
     pair.pass_over(&drain, json!({"window_expired": true}));
     assert_eq!(pair.owner_status(&task), "blocked");
 
-    let kept =
-        task::requeue_blocked_task(&pair.wire.owner, &task, "keep the pushed candidate", false)
-            .expect("the owner requeues onto the candidate claim A kept");
+    let kept = task::requeue_task_as_operator(
+        &pair.wire.owner,
+        &task,
+        "keep the pushed candidate",
+        task::OperatorRequeueDisposition::Resume,
+        None,
+    )
+    .expect("the owner requeues onto the candidate claim A kept");
     assert_eq!(kept["resumes"]["source"], "claim", "{kept:#}");
     assert_eq!(kept["resumes"]["head_sha"], head.as_str(), "{kept:#}");
     assert_eq!(kept["resumes"]["branch"], branch.as_str(), "{kept:#}");
@@ -1118,11 +1143,12 @@ fn a_later_candidateless_claim_requeues_onto_the_kept_candidate() {
     pair.pass_over(&drain, json!({"window_expired": true}));
     assert_eq!(pair.owner_status(&task), "blocked");
 
-    let again = task::requeue_blocked_task(
+    let again = task::requeue_task_as_operator(
         &pair.wire.owner,
         &task,
         "the later claim kept nothing",
-        false,
+        task::OperatorRequeueDisposition::Resume,
+        None,
     )
     .expect("requeue still names the candidate the next claim resumes");
     assert_eq!(again["resumes"]["source"], "claim", "{again:#}");
@@ -1169,8 +1195,14 @@ fn a_later_candidateless_claim_requeues_onto_the_kept_candidate() {
         "human:fixture".into(),
     )
     .expect("the operator edits the task");
-    let refused = task::requeue_blocked_task(&pair.wire.owner, &task, "keep the candidate", false)
-        .expect_err("a candidate the task outgrew is not resumed");
+    let refused = task::requeue_task_as_operator(
+        &pair.wire.owner,
+        &task,
+        "keep the candidate",
+        task::OperatorRequeueDisposition::Resume,
+        None,
+    )
+    .expect_err("a candidate the task outgrew is not resumed");
     let refused = refused.to_string();
     assert!(
         refused.contains("specification changed")
@@ -1180,11 +1212,12 @@ fn a_later_candidateless_claim_requeues_onto_the_kept_candidate() {
     );
     assert_eq!(pair.owner_status(&task), "blocked", "nothing was changed");
 
-    let discarded = task::requeue_blocked_task(
+    let discarded = task::requeue_task_as_operator(
         &pair.wire.owner,
         &task,
         "start over on the rewritten task",
-        true,
+        task::OperatorRequeueDisposition::DiscardCandidate,
+        None,
     )
     .expect("the owner discards the candidate");
     assert!(discarded["resumes"].is_null(), "{discarded:#}");

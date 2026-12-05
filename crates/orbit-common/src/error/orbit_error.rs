@@ -11,6 +11,13 @@ use super::{
 };
 use crate::governance::authorization::AuthorizationDenial;
 
+/// Reader-facing message when an explicit requeue omits or leaves blank its
+/// audited reason. Shared across CLI, MCP, remote and HTTP surfaces so the
+/// invariant lives in one place while HTTP keeps its 400
+/// `requeue_reason_required` contract.
+pub const REQUEUE_REASON_REQUIRED_MESSAGE: &str =
+    "requeue needs a reason; it is recorded with the decision";
+
 #[derive(Debug, Error, Serialize)]
 #[non_exhaustive]
 /// Keep this widely propagated error below its 128-byte size budget. Box the
@@ -682,6 +689,13 @@ pub enum OrbitError {
     #[error("invalid input: {}", .0.message())]
     #[serde(untagged, serialize_with = "serialize_unknown_workspace_selector")]
     UnknownWorkspaceSelector(Box<UnknownWorkspaceSelector>),
+    /// An explicit requeue omitted or left blank its audited reason. Displays,
+    /// reports and serializes identically to [`Self::InvalidInput`]; HTTP maps
+    /// this variant to 400 `requeue_reason_required` rather than 409
+    /// `requeue_refused`.
+    #[error("invalid input: {REQUEUE_REASON_REQUIRED_MESSAGE}")]
+    #[serde(untagged, serialize_with = "serialize_requeue_reason_required")]
+    RequeueReasonRequired,
 }
 
 const _: () = assert!(
@@ -952,6 +966,7 @@ impl OrbitError {
             }
             value @ Self::TaskDeliveryUnavailable(..) => value,
             value @ Self::UnknownWorkspaceSelector(..) => value,
+            value @ Self::RequeueReasonRequired => value,
         }
     }
 
@@ -1093,6 +1108,12 @@ fn serialize_unknown_workspace_selector<S: serde::Serializer>(
     serializer: S,
 ) -> Result<S::Ok, S::Error> {
     OrbitError::InvalidInput(unknown.message()).serialize(serializer)
+}
+
+fn serialize_requeue_reason_required<S: serde::Serializer>(
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    OrbitError::InvalidInput(REQUEUE_REASON_REQUIRED_MESSAGE.to_string()).serialize(serializer)
 }
 
 fn serialize_footprint_unavailable<S: serde::Serializer>(

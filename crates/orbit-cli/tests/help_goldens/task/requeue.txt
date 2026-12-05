@@ -1,10 +1,10 @@
-Requeue a blocked task onto its published candidate
+Requeue a blocked task onto its published or kept candidate, or discard a stopped candidate on any open task (operator only) and return it to backlog.
 
 Usage: orbit task requeue [OPTIONS] --reason <REASON> <ID>
 
 Arguments:
   <ID>
-          Blocked task to requeue
+          Task to requeue (blocked, or any open task with --discard-candidate)
 
 Options:
       --host <HOST>
@@ -14,7 +14,7 @@ Options:
           Explanation recorded with the operator decision
 
       --discard-candidate
-          Discard the published or kept candidate and rerun from scratch
+          Operator only: discard a stopped candidate on any open task (or a blocked task), close undelivered PRs and rerun from scratch
 
   -h, --help
           Print help (see a summary with '-h')

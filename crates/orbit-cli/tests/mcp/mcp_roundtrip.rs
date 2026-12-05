@@ -6095,3 +6095,315 @@ fn mcp_scheduled_range_is_inclusive_and_validates_bounds() {
 fn invocation_response_envelope_failure_remains_observable() {
     an_invocation_without_a_response_envelope_fails_with_its_reason();
 }
+
+#[cfg(unix)]
+#[test]
+fn mcp_operator_requeue_shares_discard_admission() {
+    use chrono::Utc;
+    use orbit_core::app::run as core_run;
+    use orbit_core::test_support::fixture_engine::{RunLifecycle, TaskAutomationUpdate};
+    use orbit_types::task::{ExternalRef, TaskStatus};
+    use orbit_types::workflow::{JobRunState, PipelineState};
+    use std::os::unix::fs::PermissionsExt;
+
+    let workspace = McpWorkspace::init();
+    let runtime =
+        orbit_cmd::test_support::open_resolved_roots(orbit_core::runtime::OrbitRuntimeRoots {
+            global_root: workspace.home.join(".orbit"),
+            shared_root: workspace.work.join(".orbit"),
+            local_root: workspace.work.join(".orbit"),
+        })
+        .map(orbit_core::composition::Opening::into_runtime)
+        .expect("open MCP fixture runtime");
+
+    let add_with_status = |title: &str, status: TaskStatus| -> String {
+        let initial = if status == TaskStatus::Archived {
+            TaskStatus::Backlog
+        } else {
+            status
+        };
+        let id = task::add_task(
+            &runtime,
+            task::TaskAddParams {
+                title: title.into(),
+                description: "MCP requeue parity fixture".into(),
+                status: Some(initial),
+                ..Default::default()
+            },
+        )
+        .expect("seed task")
+        .id;
+        if status == TaskStatus::Archived {
+            task::archive_task_as_operator(&runtime, &id, false).expect("archive task");
+        }
+        id
+    };
+    let seed_published_candidate = |id: &str, state: JobRunState, pr_number: Option<&str>| {
+        let run = runtime
+            .stores()
+            .jobs()
+            .insert_job_run(
+                "task_pr_pipeline",
+                1,
+                Utc::now(),
+                Some(json!({"task_id": id, "task_ids": [id]})),
+                None,
+            )
+            .expect("insert run");
+        if state == JobRunState::Running {
+            runtime
+                .stores()
+                .jobs()
+                .mark_job_run_running(
+                    &run.run_id,
+                    Utc::now() - chrono::Duration::seconds(60),
+                    std::process::id(),
+                )
+                .expect("mark live run");
+        } else {
+            runtime
+                .stores()
+                .jobs()
+                .finalize_job_run(&run.run_id, state, Utc::now(), Some(1))
+                .expect("finalize run");
+        }
+        let mut pipeline = PipelineState::new(
+            run.run_id.clone(),
+            run.job_id.clone(),
+            json!({"task_id": id, "task_ids": [id]}),
+        );
+        pipeline.pipeline["push"] =
+            json!({"branch": format!("orbit/{id}-aaaa1111"), "head_sha": "abc"});
+        core_run::write_run_state(&runtime, &run.run_id, &pipeline).expect("write pipeline state");
+        if let Some(pr) = pr_number {
+            orbit_core::test_support::EngineHost::new(&runtime)
+                .apply_task_automation_update(
+                    id,
+                    TaskAutomationUpdate {
+                        job_run_id: Some(run.run_id),
+                        external_refs: vec![ExternalRef::github_pr(pr.to_string()).unwrap()],
+                        ..Default::default()
+                    },
+                )
+                .expect("record PR ref");
+        }
+    };
+
+    let review_id = add_with_status("MCP stopped review candidate", TaskStatus::Review);
+    seed_published_candidate(&review_id, JobRunState::Interrupted, Some("17"));
+
+    let live_owner_id = add_with_status("MCP live owner review", TaskStatus::Review);
+    seed_published_candidate(&live_owner_id, JobRunState::Running, None);
+
+    let live_parent_id = add_with_status("MCP live parent review", TaskStatus::Review);
+    seed_published_candidate(&live_parent_id, JobRunState::Interrupted, None);
+    let parent = runtime
+        .stores()
+        .jobs()
+        .insert_job_run(
+            "task_auto_pipeline",
+            1,
+            Utc::now(),
+            Some(json!({"task_ids": [live_parent_id]})),
+            None,
+        )
+        .expect("insert parent");
+    runtime
+        .stores()
+        .jobs()
+        .mark_job_run_running(
+            &parent.run_id,
+            Utc::now() - chrono::Duration::seconds(60),
+            std::process::id(),
+        )
+        .expect("mark live parent");
+
+    let done_id = add_with_status("MCP done candidate", TaskStatus::Done);
+    seed_published_candidate(&done_id, JobRunState::Interrupted, None);
+    let archived_id = add_with_status("MCP archived candidate", TaskStatus::Archived);
+    seed_published_candidate(&archived_id, JobRunState::Interrupted, None);
+    let empty_review_id = add_with_status("MCP review without candidate", TaskStatus::Review);
+    let blocked_id = add_with_status("MCP blocked plain requeue", TaskStatus::Blocked);
+
+    let bin = McpWorkspace::stub_bin_dir(&workspace.home);
+    std::fs::create_dir_all(&bin).expect("create stub bin");
+    let closed_pr = workspace.home.join("closed-pr");
+    let script = format!(
+        r##"#!/bin/sh
+case "$1 $2" in
+ 'pr list') printf '%s\n' '[{{"number":17,"headRefName":"orbit/{review_id}-aaaa1111","body":"Delivers {review_id}.","author":{{"login":"orbit-bot"}}}}]' ;;
+ 'api user') echo orbit-bot ;;
+ 'pr close') printf '%s\n' "$3" > '{closed}' ;;
+ 'pr view') echo '{{"number":17,"state":"OPEN"}}' ;;
+ *) exit 1 ;;
+esac
+"##,
+        closed = closed_pr.display()
+    );
+    std::fs::write(bin.join("gh"), script).expect("write gh stub");
+    std::fs::set_permissions(bin.join("gh"), std::fs::Permissions::from_mode(0o755))
+        .expect("chmod gh");
+
+    let mut client = workspace.serve_with_args(&["--operator"]);
+
+    // Blank reason hits the shared core reason invariant and keeps tool error shape.
+    let review_history_before = task::get_task_history(&runtime, &review_id).unwrap();
+    let blank = client.assert_tool_error(
+        "orbit_task_recover",
+        json!({
+            "action": "requeue",
+            "id": review_id,
+            "reason": "   ",
+            "discard_candidate": true
+        }),
+        "invalid_input",
+    );
+    assert!(
+        blank["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains(orbit_common::REQUEUE_REASON_REQUIRED_MESSAGE),
+        "{blank}"
+    );
+    assert_eq!(
+        task::get_task_history(&runtime, &review_id).unwrap().len(),
+        review_history_before.len()
+    );
+
+    // Non-discard requeue stays blocked-only.
+    let no_discard = client.assert_tool_error(
+        "orbit_task_recover",
+        json!({
+            "action": "requeue",
+            "id": review_id,
+            "reason": "resume review",
+            "discard_candidate": false
+        }),
+        "invalid_input",
+    );
+    assert!(
+        no_discard["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("only a blocked task can be requeued"),
+        "{no_discard}"
+    );
+    assert_eq!(
+        task::get_task(&runtime, &review_id).unwrap().status,
+        TaskStatus::Review
+    );
+    assert_eq!(
+        task::get_task_history(&runtime, &review_id).unwrap().len(),
+        review_history_before.len()
+    );
+
+    // Discard on the stopped review candidate moves to backlog, records reason, and closes PR #17.
+    let discarded = client.call_tool_ok(
+        "orbit_task_recover",
+        json!({
+            "action": "requeue",
+            "id": review_id,
+            "reason": "discard stale review over MCP",
+            "discard_candidate": true
+        }),
+    );
+    assert_eq!(discarded["id"], json!(review_id));
+    assert_eq!(discarded["status"], json!("backlog"));
+    assert_eq!(discarded["candidate_discarded"], json!(true));
+    assert_eq!(discarded["discard_closure"], json!("settled"));
+    assert!(discarded["resumes"].is_null(), "{discarded}");
+    assert!(
+        discarded["next_step"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("implements fresh"),
+        "{discarded}"
+    );
+    assert_eq!(std::fs::read_to_string(&closed_pr).unwrap().trim(), "17");
+    let task_after = task::get_task(&runtime, &review_id).unwrap();
+    assert_eq!(task_after.status, TaskStatus::Backlog);
+    assert!(!task::task_has_discardable_candidate(&runtime, &task_after).unwrap());
+    let history_after = task::get_task_history(&runtime, &review_id).unwrap();
+    assert!(
+        history_after
+            .iter()
+            .any(|e| e.event == "candidate_discarded")
+    );
+    assert!(history_after.iter().any(|e| {
+        e.event == "operator_requeued"
+            && e.note
+                .as_deref()
+                .unwrap_or_default()
+                .contains("discard stale review over MCP")
+    }));
+    assert!(
+        history_after
+            .iter()
+            .any(|e| e.event == "pull_request_closed")
+    );
+    assert!(
+        task::get_task_comments(&runtime, &review_id)
+            .unwrap()
+            .iter()
+            .any(|c| c.message.contains("discard stale review over MCP"))
+    );
+
+    // Live owners, terminal tasks, and non-blocked tasks with no candidate are
+    // refused without history changes.
+    for (id, expected_status, expected_phrase) in [
+        (&live_owner_id, TaskStatus::Review, "cannot be requeued yet"),
+        (
+            &live_parent_id,
+            TaskStatus::Review,
+            "cannot be requeued yet",
+        ),
+        (&done_id, TaskStatus::Done, "only a blocked task"),
+        (&archived_id, TaskStatus::Archived, "only a blocked task"),
+        (
+            &empty_review_id,
+            TaskStatus::Review,
+            "no candidate to discard",
+        ),
+        (&review_id, TaskStatus::Backlog, "no candidate to discard"),
+    ] {
+        let before_history = task::get_task_history(&runtime, id).unwrap();
+        let refused = client.assert_tool_error(
+            "orbit_task_recover",
+            json!({
+                "action": "requeue",
+                "id": id,
+                "reason": "should refuse",
+                "discard_candidate": true
+            }),
+            "invalid_input",
+        );
+        assert!(
+            refused["message"]
+                .as_str()
+                .unwrap_or_default()
+                .contains(expected_phrase),
+            "{id}: {refused}"
+        );
+        assert_eq!(
+            task::get_task(&runtime, id).unwrap().status,
+            expected_status
+        );
+        assert_eq!(
+            task::get_task_history(&runtime, id).unwrap().len(),
+            before_history.len()
+        );
+    }
+
+    // Blocked requeue without discard keeps its existing behavior.
+    let blocked = client.call_tool_ok(
+        "orbit_task_recover",
+        json!({
+            "action": "requeue",
+            "id": blocked_id,
+            "reason": "retry blocked over MCP"
+        }),
+    );
+    assert_eq!(blocked["status"], json!("backlog"));
+    assert_eq!(blocked["candidate_discarded"], json!(false));
+    assert!(blocked["discard_closure"].is_null());
+}

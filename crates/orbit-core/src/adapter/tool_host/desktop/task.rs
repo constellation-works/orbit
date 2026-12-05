@@ -80,6 +80,7 @@ pub(in crate::adapter::tool_host) fn write(
             error @ (OrbitError::InvalidInput(_)
             | OrbitError::InvalidInputDiagnostic { .. }
             | OrbitError::UnknownWorkspaceSelector(_)
+            | OrbitError::RequeueReasonRequired
             | OrbitError::ClaimRefused { .. }
             | OrbitError::CapabilityDenied(_)),
         ) => Some((
@@ -105,6 +106,7 @@ pub(in crate::adapter::tool_host) fn write(
             error @ (OrbitError::InvalidInput(_)
             | OrbitError::InvalidInputDiagnostic { .. }
             | OrbitError::UnknownWorkspaceSelector(_)
+            | OrbitError::RequeueReasonRequired
             | OrbitError::ClaimRefused { .. }
             | OrbitError::CapabilityDenied(_)),
         ) => {

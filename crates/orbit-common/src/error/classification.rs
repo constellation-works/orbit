@@ -82,6 +82,7 @@ impl OrbitError {
             OrbitError::InvalidInput(_)
             | OrbitError::UnknownWorkspaceSelector(_)
             | OrbitError::TaskDeliveryUnavailable(_)
+            | OrbitError::RequeueReasonRequired
             | OrbitError::InvalidInputDiagnostic { .. }
             | OrbitError::ClaimRefused { .. } => const { RemoteToolCode::InvalidInput.as_str() },
             OrbitError::TaskCompletionLiveRun { .. } => "task_completion_live_run",

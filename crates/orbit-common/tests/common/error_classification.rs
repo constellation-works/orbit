@@ -491,7 +491,10 @@ fn unknown_workspace_selector_is_typed_and_reads_as_invalid_input() {
         .expect("bound guidance must preserve UnknownWorkspaceSelector identity");
     assert_eq!(bound_details.selector, selector);
     assert_eq!(
-        bound_details.bound.as_ref().map(|bound| bound.name.as_str()),
+        bound_details
+            .bound
+            .as_ref()
+            .map(|bound| bound.name.as_str()),
         Some("bound-example")
     );
     let legacy_bound = OrbitError::InvalidInput(format!(
@@ -536,4 +539,23 @@ fn unknown_workspace_selector_is_typed_and_reads_as_invalid_input() {
             "quoted or distinct InvalidInput must not classify as UnknownWorkspaceSelector: {non_unknown}"
         );
     }
+}
+
+#[test]
+fn requeue_reason_required_keeps_invalid_input_wire_and_serde_contract() {
+    let typed = OrbitError::RequeueReasonRequired;
+    let legacy = OrbitError::InvalidInput(orbit_common::REQUEUE_REASON_REQUIRED_MESSAGE.into());
+
+    assert_eq!(typed.wire_code(), legacy.wire_code());
+    assert_eq!(typed.wire_details(), legacy.wire_details());
+    assert_eq!(typed.to_string(), legacy.to_string());
+    assert_eq!(
+        serde_json::to_value(&typed).expect("serialize typed"),
+        serde_json::to_value(&legacy).expect("serialize legacy"),
+        "RequeueReasonRequired must serialize identically to InvalidInput"
+    );
+    assert!(matches!(
+        orbit_common::security::redaction::redact_all_error(typed),
+        OrbitError::RequeueReasonRequired
+    ));
 }
