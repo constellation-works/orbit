@@ -256,6 +256,23 @@ class RelativeImportTests(unittest.TestCase):
             "host/direct.rs": "use crate::{Foundation::binding::Partition};\nuse crate::Binding::Thing;\n",
         }, rejected=False, base=runtime)
 
+    def test_runtime_chained_builder_reexports_are_directional(self):
+        runtime = self.root / "crates/orbit-runtime/src"
+        for reverse in (False, True):
+            bindings = ["pub use crate::builder as assembly;", "pub use crate::assembly::Composed;"]
+            if reverse:
+                bindings.reverse()
+            with self.subTest(reverse=reverse):
+                self.check_rejected_exact_rows(
+                    runtime, [("stored/probe.rs", "pub use crate::Composed;\n", 1)],
+                    shared={"lib.rs": "\n".join(bindings) + "\n"},
+                )
+                allowed = [binding.replace("builder", "base") for binding in bindings]
+                self.check_files({
+                    "lib.rs": "\n".join(allowed) + "\n",
+                    "stored/probe.rs": "pub use crate::Composed;\n",
+                }, rejected=False, base=runtime)
+
     def test_engine_context_dispatch_contract_direction(self):
         # RuntimeHost owns the contracts below dispatch, including its null
         # host and test fixtures. Shared orbit-types paths remain legal.

@@ -2717,10 +2717,10 @@ fi
 # it owns that `lib.rs` re-exports at the crate root (`crate::Name` resolves to
 # `builder::Name`). An alias of the builder module itself (`pub use
 # crate::builder as Name;`) is one of those names too [ORB-32629]. The names
-# are derived from `lib.rs`, so a new builder export is covered without being
-# listed. A re-export of an item another layer owns, such as `base::binding`,
-# is not builder-owned and stays legal. A glob re-export of the builder cannot
-# be enumerated and fails the guard.
+# are derived from `lib.rs`, including chains through root aliases, so a new
+# builder export is covered without being listed. A re-export of an item
+# another layer owns, such as `base::binding`, stays legal. A glob re-export
+# of the builder cannot be enumerated and fails the guard.
 if [[ -f "$runtime_src/lib.rs" ]]; then
   runtime_builder_names="$(python3 - "$runtime_src/lib.rs" <<'PY'
 import pathlib, re, sys
@@ -2781,18 +2781,11 @@ def use_tree(index, prefix=()):
     relative = path
     while relative[:1] in (("crate",), ("self",)) and len(relative) > 1:
         relative = relative[1:]
-    # A one-segment `builder` path binds the module itself, so its alias
-    # (`pub use crate::builder as Name;`) names the builder as well.
-    if relative[:1] == ("builder",):
-        if relative[-1] == "*":
-            print("builder glob re-export", file=sys.stderr)
-            sys.exit(1)
-        if bound != "_":
-            names.add(bound)
+    bindings.append((relative, bound))
     return index
 
 
-names = {"builder"}
+bindings = []
 # Only `use` items at the crate root bind crate-root names. A `use` inside an
 # inline module (or any brace block) binds its names there, so it must not
 # widen the crate-root builder set. Braces inside a collected crate-root `use`
@@ -2810,6 +2803,20 @@ while index < len(tokens):
     elif value == "}":
         depth = max(0, depth - 1)
     index += 1
+# Resolve all root bindings to a fixed point: a later binding can provide an
+# alias used by an earlier one, and any number of aliases can form a chain.
+names = {"builder"}
+while True:
+    previous = len(names)
+    for relative, bound in bindings:
+        if relative and relative[0] in names:
+            if relative[-1] == "*":
+                print("builder glob re-export", file=sys.stderr)
+                sys.exit(1)
+            if bound != "_":
+                names.add(bound)
+    if len(names) == previous:
+        break
 print("|".join(sorted(names)))
 PY
 )" || {
