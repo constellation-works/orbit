@@ -69,6 +69,12 @@ import {
   beginRunDetailFetch,
   runDetailFetchCurrent,
   completeRunDetailFetch,
+  renderRunDetailEmpty,
+  renderRunDetailMeta,
+  renderRunSteps,
+  renderRunKnowledge,
+  renderRunGantt,
+  renderRunEvents,
 } from './js/run-detail.js';
 
 const STATUS_ORDER = [
