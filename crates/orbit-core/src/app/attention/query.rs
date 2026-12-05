@@ -46,8 +46,9 @@ pub(super) const ATTENTION_SOURCE_TIMEOUT_SECONDS: u64 = 10;
 const ATTENTION_PER_WORKSPACE_ITEM_CAP: usize = 200;
 
 /// Read-only candidate attention query for resident due checks: reads runtime
-/// sources for covered workspaces and reads `ci_red` only from cached
-/// attention results without calling any provider.
+/// sources for covered workspaces and reads forge-backed kinds (`ci_red`,
+/// `review_delivery_stalled`) only from cached observations, without calling
+/// any provider.
 pub struct ResidentDueAttention<'a>(pub &'a OrbitRuntime);
 
 impl ResidentDueAttention<'_> {
@@ -65,7 +66,7 @@ impl ResidentDueAttention<'_> {
             input,
             &ToolSessionContext::default(),
             Some(covered_workspaces),
-            true,
+            source::ProviderRead::CacheOnly,
         )?;
         Ok(response.items)
     }
@@ -79,7 +80,7 @@ impl AttentionQueryExec<'_> {
         input: Value,
         session_context: &ToolSessionContext,
         resident_scope: Option<&BTreeSet<String>>,
-        ci_cache_only: bool,
+        provider_read: source::ProviderRead,
     ) -> Result<AttentionEnvelope, OrbitError> {
         let runtime = self.0;
         let filter = AttentionFilter::parse(input)?;
@@ -268,6 +269,7 @@ impl AttentionQueryExec<'_> {
                 &filter,
                 now,
                 &open_tasks,
+                provider_read,
             ) {
                 Ok(candidates) => candidates,
                 Err(error) => {
@@ -304,7 +306,7 @@ impl AttentionQueryExec<'_> {
                 session_context,
                 &mut candidates,
                 &open_tasks,
-                ci_cache_only,
+                provider_read == source::ProviderRead::CacheOnly,
             );
             if reads_runtime && filter.selected(AttentionKind::HostUnhealthy) {
                 let owner = selected.stored().task().reads_visible();
@@ -442,8 +444,12 @@ pub(crate) fn attention_query(
     session_context: &ToolSessionContext,
     resident_scope: Option<&BTreeSet<String>>,
 ) -> Result<Value, OrbitError> {
-    let response =
-        AttentionQueryExec(runtime).envelope(input, session_context, resident_scope, false)?;
+    let response = AttentionQueryExec(runtime).envelope(
+        input,
+        session_context,
+        resident_scope,
+        source::ProviderRead::Live,
+    )?;
     serde_json::to_value(response)
         .map_err(|error| OrbitError::Execution(format!("serialize attention response: {error}")))
 }

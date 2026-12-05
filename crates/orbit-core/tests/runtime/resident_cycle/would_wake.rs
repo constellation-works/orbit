@@ -604,3 +604,175 @@ fn would_wake_reads_cached_ci_red_without_provider_calls() {
         "due check must read only cached CI state and make no provider call"
     );
 }
+
+#[test]
+fn would_wake_reads_cached_review_delivery_without_calls() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::would_wake::would_wake_reads_cached_review_delivery_without_calls",
+    ) {
+        return;
+    }
+    let fx = fixture();
+    git(&fx.repo, &["config", "user.email", "test@example.test"]);
+    git(&fx.repo, &["config", "user.name", "Test"]);
+    git(
+        &fx.repo,
+        &["remote", "add", "origin", "git@github.com:acme/orbit.git"],
+    );
+
+    let state = fx._root.path().join("gh-state");
+    let bin = fx._root.path().join("bin");
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::create_dir_all(&bin).unwrap();
+    let script = format!(
+        "#!/bin/sh\nstate='{state_dir}'\nprintf '%s\\n' \"$*\" >> \"$state/calls\"\ncase \"$1 ${{2:-}}\" in\n  \"auth status\") exit 0 ;;\n  \"api graphql\") cat \"$state/pull.json\" ;;\n  \"api repos/acme/orbit/activity\") cat \"$state/activity.json\" ;;\n  *) exit 2 ;;\nesac\n",
+        state_dir = state.display()
+    );
+    let gh = bin.join("gh");
+    std::fs::write(&gh, script).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let mut paths = vec![bin];
+    paths.extend(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    ));
+    let joined_path = std::env::join_paths(paths).unwrap();
+    drop(fx.env.borrow_mut().take());
+    let mut env_pairs: Vec<(&str, Option<&str>)> = TOOL_ENV.iter().map(|&k| (k, None)).collect();
+    env_pairs.push(("PATH", Some(joined_path.to_str().unwrap())));
+    *fx.env.borrow_mut() = Some(orbit_common::test_env::scoped(env_pairs));
+
+    let head = "a".repeat(40);
+    let idle = (Utc::now() - Duration::minutes(45)).to_rfc3339();
+    std::fs::write(state.join("calls"), "").unwrap();
+    std::fs::write(
+        state.join("pull.json"),
+        json!({
+            "data": {
+                "repository": {
+                    "pullRequest": {
+                        "state": "OPEN",
+                        "headRefOid": head,
+                        "headRefName": "agent/review-delivery",
+                        "headRepository": {"nameWithOwner": "acme/orbit"},
+                        "mergeable": "MERGEABLE",
+                        "baseRef": {
+                            "branchProtectionRule": null,
+                            "target": {"statusCheckRollup": null}
+                        },
+                        "commits": {
+                            "nodes": [{
+                                "commit": {
+                                    "oid": head,
+                                    "statusCheckRollup": {
+                                        "contexts": {
+                                            "pageInfo": {"hasNextPage": false},
+                                            "nodes": [{
+                                                "__typename": "CheckRun",
+                                                "name": "CI",
+                                                "status": "COMPLETED",
+                                                "conclusion": "FAILURE",
+                                                "completedAt": idle,
+                                                "isRequired": true
+                                            }]
+                                        }
+                                    }
+                                }
+                            }]
+                        }
+                    }
+                }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        state.join("activity.json"),
+        json!([{
+            "after": head,
+            "ref": "refs/heads/agent/review-delivery",
+            "timestamp": idle
+        }])
+        .to_string(),
+    )
+    .unwrap();
+
+    let watched = fx.task("Watched review delivery");
+    let mandate = fx.mandate(&watched);
+    fx.grant(&mandate, &["recover", "refresh", "merge"]);
+    fx.add_task(TaskAddParams {
+        title: "Stalled review delivery".into(),
+        description: "A review task with a recorded pull request.".into(),
+        acceptance_criteria: vec!["The due check does not call the forge.".into()],
+        status: Some(TaskStatus::Review),
+        external_refs: vec![orbit_types::task::ExternalRef::github_pr("42").unwrap()],
+        ..Default::default()
+    });
+    let now = Utc::now();
+    fx.complete_cycle_at(&mandate, "review-cycle-1", now);
+    let covered = BTreeSet::from([fx.runtime.workspace_id().unwrap()]);
+    let calls = state.join("calls");
+
+    let uncached = orbit_core::app::attention::ResidentDueAttention(&fx.runtime)
+        .query(json!({"kind": ["review_delivery_stalled"]}), &covered)
+        .unwrap();
+    assert!(uncached.is_empty(), "{uncached:?}");
+    evaluate_routine(
+        &fx.automation_runtime(),
+        &routine(),
+        false,
+        now + Duration::minutes(15),
+    )
+    .unwrap();
+    let uncached_calls = std::fs::read_to_string(&calls).unwrap();
+    assert!(
+        uncached_calls.is_empty(),
+        "due check must make no provider call when review delivery is uncached: {uncached_calls}"
+    );
+
+    let populated = call(
+        &fx.runtime,
+        "orbit.attention",
+        json!({"kind": "review_delivery_stalled"}),
+        McpCapability::Operator,
+    )
+    .unwrap();
+    assert_eq!(
+        populated["items"].as_array().unwrap().len(),
+        1,
+        "{populated}\ncalls: {}",
+        std::fs::read_to_string(&calls).unwrap()
+    );
+    assert!(
+        !std::fs::read_to_string(&calls).unwrap().is_empty(),
+        "a live attention read fills the review-delivery cache through the forge"
+    );
+
+    std::fs::write(&calls, "").unwrap();
+    let cached = orbit_core::app::attention::ResidentDueAttention(&fx.runtime)
+        .query(json!({"kind": ["review_delivery_stalled"]}), &covered)
+        .unwrap();
+    assert_eq!(cached.len(), 1, "{cached:?}");
+    assert_eq!(
+        cached[0].kind,
+        orbit_types::tool::AttentionKind::ReviewDeliveryStalled
+    );
+    assert_eq!(cached[0].detail["blocker"], "failed_checks");
+    assert_eq!(cached[0].refs["pr_number"], "42");
+    evaluate_routine(
+        &fx.automation_runtime(),
+        &routine(),
+        false,
+        now + Duration::minutes(20),
+    )
+    .unwrap();
+    let cached_calls = std::fs::read_to_string(&calls).unwrap();
+    assert!(
+        cached_calls.is_empty(),
+        "due check must read only cached review delivery and make no provider call: {cached_calls}"
+    );
+}
