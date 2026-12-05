@@ -2694,6 +2694,36 @@ if ! super_chains_into "$runtime_src" host "$runtime_run_names" crate-root; then
   fail=1
 fi
 
+# The builder is composition-only: a lower layer must not name it, nor an item
+# it owns that `lib.rs` re-exports at the crate root (`crate::Name` resolves to
+# `builder::Name`). The names are derived from `lib.rs`, so a new builder export
+# is covered without being listed. A re-export of an item another layer owns,
+# such as `base::binding`, is not builder-owned and stays legal. A glob
+# re-export of the builder cannot be enumerated and fails the guard.
+if [[ -f "$runtime_src/lib.rs" ]]; then
+  runtime_builder_names="$(python3 - "$runtime_src/lib.rs" <<'PY'
+import pathlib, re, sys
+source = re.sub(r"//[^\n]*", "", pathlib.Path(sys.argv[1]).read_text())
+names = {"builder"}
+for tree in re.findall(r"\buse\s+(?:crate::)?builder::([^;]+);", source):
+    if "*" in tree:
+        print("builder glob re-export", file=sys.stderr)
+        sys.exit(1)
+    for member in re.sub(r"[{}\s]+", " ", tree).split(","):
+        words = member.split()
+        if words and words[-1] != "self":
+            names.add(words[-1])
+print("|".join(sorted(names)))
+PY
+)" || {
+    echo "orbit-runtime lib.rs must not glob re-export builder: name each item so lower layers cannot reach it"
+    fail=1
+    runtime_builder_names=builder
+  }
+else
+  runtime_builder_names=builder
+fi
+
 # Inherent methods can hide upward edges from module-path scans. Check
 # accessor dispatch as well as the composition-only builder module.
 for layer in base stored host; do
@@ -2702,8 +2732,8 @@ for layer in base stored host; do
     stored) forbidden_accessors='host|host_mut|run|run_mut|task_pr_forge' ;;
     host) forbidden_accessors='run|run_mut' ;;
   esac
-  if ! super_chains_into "$runtime_src" "$layer" builder crate-root include-tests; then
-    echo "orbit-runtime ${layer} must not name builder"
+  if ! super_chains_into "$runtime_src" "$layer" "$runtime_builder_names" crate-root include-tests; then
+    echo "orbit-runtime ${layer} must not name builder or its crate-root re-exports"
     fail=1
   fi
   if ! super_chains_into "$runtime_src" "$layer" "$forbidden_accessors" accessors include-tests; then

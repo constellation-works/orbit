@@ -92,6 +92,34 @@ class RelativeImportTests(unittest.TestCase):
             "host/allowed.rs": "fn f(worker: Worker) { Worker::run(worker); }\n",
         }, rejected=False, base=runtime)
 
+    def test_runtime_lower_layers_cannot_reach_builder_owned_root_reexports(self):
+        # A crate-root re-export of a builder-owned item is the builder edge
+        # under another name [ORB-32565]; the guard derives it from `lib.rs`.
+        runtime = self.root / "crates/orbit-runtime/src"
+        owned = {"lib.rs": "pub use builder::{Composed, Other as Renamed};\n"}
+        self.check_rejected_exact_rows(runtime, [
+            (f"{layer}/probe_{index}.rs", source, 1)
+            for index, (layer, source) in enumerate((
+                ("stored", "use crate::builder::Composed;\n"),
+                ("stored", "use crate::Composed;\n"),
+                ("stored", "use crate::{Renamed};\n"),
+                ("base", "fn f() { let _ = crate::Composed::new(); }\n"),
+                ("host", "use crate::{Composed as Alias};\n"),
+            ))
+        ], shared=owned)
+        # A root re-export of an item `base::binding` owns is a valid lower path.
+        self.check_files({
+            "lib.rs": "pub use base::binding::Partition;\npub use builder::Composed;\n",
+            "stored/direct.rs": "use crate::base::binding::Partition;\n",
+            "stored/reexported.rs": "use crate::Partition;\n",
+            "host/reexported.rs": "use crate::{Partition};\n",
+        }, rejected=False, base=runtime)
+        # A glob re-export cannot be enumerated, so the guard fails closed.
+        with self.fixture_files(runtime, {"lib.rs": "pub use builder::*;\n"}):
+            result = self.run_guard()
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn("must not glob re-export builder", result.stdout)
+
     def test_engine_context_dispatch_contract_direction(self):
         # RuntimeHost owns the contracts below dispatch, including its null
         # host and test fixtures. Shared orbit-types paths remain legal.
