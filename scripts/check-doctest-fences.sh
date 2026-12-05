@@ -42,6 +42,8 @@ def is_runnable_open(info):
     tokens = [token.strip().lower() for token in re.split(r"[,\s]+", info) if token.strip()]
     if any(token == "ignore" for token in tokens):
         return False
+    if any(token.startswith("ignore-") for token in tokens):
+        return True
     if not info.strip():
         return True
     first = tokens[0] if tokens else ""

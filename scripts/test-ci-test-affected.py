@@ -3,9 +3,11 @@
 
 import contextlib
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import select
 import socket
 import shutil
@@ -125,6 +127,45 @@ def assert_phase_sums(testcase, summary):
             testcase.assertTrue(all(isinstance(part, int) and part >= 0 for part in parts))
         else:
             testcase.assertTrue(all(part is None for part in parts))
+
+
+def undeclared_markdown_reads(repo, readers):
+    """Find literal Markdown paths in common Cargo test read and path operations."""
+    expression = re.compile(r'(?:include_str!|include_bytes!|\.join|(?:read_to_string|read|open))\s*\(\s*"([^"\n]+\.md)"')
+    issues = []
+    sources = [*(repo / "crates").glob("*/tests/**/*.rs"),
+               *(repo / "crates").glob("*/src/**/*.rs")]
+    for source in sources:
+        crate = source.relative_to(repo).parts[1]
+        for literal in expression.findall(source.read_text(encoding="utf-8")):
+            if "/" not in literal:
+                continue  # A fixture-local filename has no repository path.
+            for base in (source.parent, repo / "crates" / crate, repo):
+                target = (base / literal).resolve()
+                if not target.is_relative_to(repo) or not target.is_file():
+                    continue
+                path = target.relative_to(repo)
+                if path.parts[0] == "crates":
+                    break
+                if not any(path.is_relative_to(prefix) and crate in names
+                           for prefix, names in readers):
+                    issues.append((source.relative_to(repo), path, crate))
+                break
+    return issues
+
+
+class MarkdownReaderDeclarationTests(unittest.TestCase):
+    def test_literal_cargo_markdown_reads_are_declared(self):
+        repo = SCRIPTS.parent
+        spec = importlib.util.spec_from_file_location("ci_test_affected", SCRIPTS / "ci-test-affected.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        self.assertEqual(undeclared_markdown_reads(repo, module.FILE_READERS), [])
+        # The check must catch an omitted reader, including the two former gaps.
+        for path in ("docs/config/01-environment.md", "website/src/content/docs/reference/resident-mandates.md"):
+            with self.subTest(path=path):
+                readers = [(prefix, names) for prefix, names in module.FILE_READERS if prefix != Path(path)]
+                self.assertTrue(any(str(target) == path for _, target, _ in undeclared_markdown_reads(repo, readers)))
 
 
 class AffectedTestGateTests(unittest.TestCase):
@@ -438,6 +479,12 @@ exit "${GUARD_TEST_MACOS_EXIT:-0}"
         self.assertEqual(self.selected(), sorted(set(self.core_dependents + ["orbit-engine"])))
 
     def test_repository_readers_select_their_cargo_tests(self):
+        metadata = json.loads(self.metadata.read_text())
+        metadata["workspace_members"].append("orbit-types")
+        metadata["packages"].append(dict(
+            id="orbit-types", name="orbit-types", manifest_path=str(self.root / "crates/orbit-types/Cargo.toml"),
+            dependencies=[], targets=[dict(name="orbit-types", kind=["lib"], doctest=False)]))
+        self.metadata.write_text(json.dumps(metadata))
         readers = {
             "scripts/test-qa-full-sweep.py": self.core_dependents,
             "scripts/ci-test-affected.py": self.core_dependents,
@@ -453,7 +500,10 @@ exit "${GUARD_TEST_MACOS_EXIT:-0}"
             "docs/development/examples/release-readiness/scripts/release-readiness.yaml": sorted({*self.core_dependents, "orbit-engine"}),
             "docs/design/auto-tasks/1_overview.md": self.core_dependents,
             "docs/development/qa.md": ["orbit-cli"],
-            "plugin/skills/orbit-setup/references/auto-tasks-authoring.md": self.core_dependents,
+            "docs/config/01-environment.md": ["orbit-cli"],
+            "website/src/content/docs/reference/resident-mandates.md": self.core_dependents,
+            "plugin/skills/orbit-setup/references/auto-tasks-authoring.md": sorted([*self.core_dependents, "orbit-types"]),
+            "crates/orbit-core/assets/skills/orbit/SKILL.md": sorted([*self.core_dependents, "orbit-types"]),
             "crates/orbit-tools/tests/fixtures/plugins/uv-example/plugin.yaml": ["orbit-cli", "orbit-tools"],
         }
         for relative, expected in readers.items():

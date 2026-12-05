@@ -1400,11 +1400,11 @@ print(json.dumps(dict(workspace_members=sorted(graph), packages=[
         # Markdown compiled into a crate or mirrored into the plugin is code,
         # and orbit-cli's tests read the configuration reference page.
         # Every selection adds the always-run security and recovery crates.
-        self.assertEqual(self.pull_request("docs/guide.md", "crates/orbit-core/assets/skills/x.md"),
-                         "affected:orbit-auth,orbit-cli,orbit-cmd,orbit-core,orbit-exec,orbit-policy,orbit-store,orbit-web")
-        # default_catalog reads setup reference pages in the generated mirror.
+        # orbit-types reads both sources; its reverse dependents cover the
+        # recorded workspace graph, so the scope must be the full suite.
+        self.assertEqual(self.pull_request("docs/guide.md", "crates/orbit-core/assets/skills/x.md"), "full")
+        self.assertEqual(self.pull_request("plugin/skills/x.md"), "full")
         core_scope = self.pull_request("crates/orbit-core/src/lib.rs")
-        self.assertEqual(self.pull_request("plugin/skills/x.md"), core_scope)
         self.assertEqual(self.pull_request("plugin/plugin.json"), "full")
         # A governed tool added to orbit-tools still selects orbit-mcp's
         # task_route boundary test and orbit-cli's tool goldens.

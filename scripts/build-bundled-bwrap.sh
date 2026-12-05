@@ -117,7 +117,8 @@ strip --strip-all "$binary"
 chmod 0755 "$binary"
 
 # Refuse a result Orbit would refuse, or that would not run everywhere.
-if readelf -d "$binary" 2>/dev/null | grep -q NEEDED; then
+dynamic_section=$(readelf -d "$binary") || fail "readelf failed for $binary"
+if printf '%s\n' "$dynamic_section" | grep -q NEEDED; then
   fail "$binary is dynamically linked"
 fi
 "$binary" --version | grep -qx "bubblewrap ${BWRAP_VERSION}" \

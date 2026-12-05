@@ -147,10 +147,11 @@ registered_translator_crate() {
 # `tests/` modules, crate-root `tests/`, examples, benches).
 rust_sources() {
   local crate_filter="$1" # crate name, or "" for all crates
-  find "$crates_dir" -name '*.rs' -path '*/src/*' \
-    ! -path '*/tests/*' ! -path '*/examples/*' ! -path '*/benches/*' -print0 |
+  (cd "$crates_dir" && find . -name '*.rs' -path '*/src/*' \
+    ! -path '*/tests/*' ! -path '*/examples/*' ! -path '*/benches/*' -print0) |
     while IFS= read -r -d '' file; do
-      local rel="${file#"$crates_dir"/}"
+      local rel="${file#./}"
+      file="$crates_dir/$rel"
       local crate="${rel%%/*}"
       if [[ -z "$crate_filter" || "$crate" == "$crate_filter" ]]; then
         printf '%s\0' "$file"

@@ -154,9 +154,20 @@ def outbox_records(value):
     elif isinstance(value, dict):
         if "value" in value:
             yield from outbox_records(value["value"])
-        for event in value.get("history", []):
+        history = value.get("history", [])
+        if not isinstance(history, list):
+            raise ValueError("invalid corpus history")
+        for event in history:
+            if not isinstance(event, dict):
+                raise ValueError("invalid corpus history event")
             if event.get("event") == "agent_corpus_append" and event.get("by") == "system":
-                yield json.loads(event["note"])
+                note = event.get("note")
+                if not isinstance(note, str):
+                    raise ValueError("invalid corpus append note")
+                record = json.loads(note)
+                if not isinstance(record, dict):
+                    raise ValueError("invalid corpus append record")
+                yield record
 
 
 def materialize(repo, corpus, sources, rows):

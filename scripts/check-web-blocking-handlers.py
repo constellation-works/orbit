@@ -256,6 +256,8 @@ def handler_paths(repo_root: Path) -> list[Path]:
     paths = []
     api = repo_root / "crates/orbit-web/src/api"
     health = repo_root / "crates/orbit-web/src/health.rs"
+    if not api.is_dir():
+        raise RuntimeError(f"missing handler directory: {api}")
     if api.is_dir():
         paths.extend(
             path
@@ -347,6 +349,15 @@ pub(super) async fn after_lifetime_handler(State(state): State<DashboardState>) 
         raise RuntimeError(f"fixture flagged an offloaded hosts call: {hits!r}")
 
 
+def verify_missing_api_fails() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        try:
+            handler_paths(Path(tmp))
+        except RuntimeError:
+            return
+    raise RuntimeError("missing handler directory was accepted")
+
+
 def verify_nested_discovery() -> None:
     fixture = """
 pub(super) async fn nested_handler(State(state): State<DashboardState>) -> Response {
@@ -372,6 +383,7 @@ def main() -> int:
     try:
         verify_fixture_reporting()
         verify_nested_discovery()
+        verify_missing_api_fails()
         hits = scan_tree(repo_root)
     except (OSError, RuntimeError) as error:
         print(f"check-web-blocking-handlers: {error}", file=sys.stderr)

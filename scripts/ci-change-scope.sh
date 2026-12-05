@@ -88,7 +88,7 @@ docs_only() {
         docs/agents/records/qa/path-leases-listener-sudo.md | docs/standards/* | AGENTS.md | CLAUDE.md) return 1 ;;
       *.md)
         # Exact file or any Markdown under a directory prefix. Derived from
-        # FILE_READERS so a new Cargo-read page cannot stay docs-only.
+        # FILE_READERS so a declared Cargo-read page is not docs-only.
         while IFS= read -r prefix; do
           [ -n "$prefix" ] || continue
           case "$path" in

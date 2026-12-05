@@ -276,6 +276,16 @@ class DashboardLastItemStretchTests(unittest.TestCase):
         finally:
             self.task_detail.write_text(original, encoding="utf-8")
 
+    def test_descendant_alignment_does_not_align_the_grid(self):
+        source = self.task_detail.read_text(encoding="utf-8")
+        self.task_detail.write_text(source.replace(
+            ".artifacts-list { display: grid; align-content: start; }",
+            ".artifacts-list { display: grid; }\n.artifacts-list > .row { align-content: start; }",
+        ), encoding="utf-8")
+        result = self.run_guard()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(".artifacts-list needs align-content:start", result.stderr)
+
     def test_rejects_shared_card_growth_and_grid_row_stretch(self):
         components = self.root / "crates/orbit-web/assets/dashboard/css/components.css"
         components.write_text(".card { flex-grow: 1; }\n", encoding="utf-8")

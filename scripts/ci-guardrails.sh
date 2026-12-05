@@ -292,6 +292,7 @@ elif [[ "$fast" == true || ("$guards" == true && "${CI_SELF_TESTS:-all}" == chan
           break
           ;;
         scripts/* | .github/* | Makefile | .cargo/* | Cargo.toml | Cargo.lock | \
+          rust-toolchain.toml | rustfmt.toml | desktop/rustfmt.toml | clippy.toml | \
           .config/nextest.toml | \
           crates/orbit-engine/tests/engine/pr_landing/infrastructure/fixtures/legacy-codeql.yml | \
           install.sh | RELEASING.md | docs/runbooks/RB-15-release.md | \
