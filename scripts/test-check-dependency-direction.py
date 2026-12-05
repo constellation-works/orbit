@@ -120,6 +120,29 @@ class RelativeImportTests(unittest.TestCase):
             self.assertEqual(result.returncode, 1, result.stdout)
             self.assertIn("must not glob re-export builder", result.stdout)
 
+    def test_runtime_raw_identifier_builder_alias_is_rejected(self):
+        # [ORB-32630] `r#type` names the same item as `type`. The crate-root
+        # scan split the raw identifier into `r` and `#`, so a builder alias
+        # spelled `r#type` escaped the lower-layer check.
+        runtime = self.root / "crates/orbit-runtime/src"
+        owned = {"lib.rs": "pub use builder::Composed as r#type;\n"}
+        self.check_rejected_exact_rows(runtime, [
+            (f"{layer}/probe_{index}.rs", source, 1)
+            for index, (layer, source) in enumerate((
+                ("stored", "pub use crate::r#type;\n"),
+                ("stored", "use crate::{r#type};\n"),
+                ("host", "use crate::{Other, r#type as Alias};\n"),
+                ("base", "fn f() { let _ = crate::r#type::new(); }\n"),
+            ))
+        ], shared=owned)
+        # Raw identifiers that name no builder alias stay legal in lower paths.
+        self.check_files({
+            "lib.rs": "pub use builder::Composed as r#type;\n",
+            "stored/prefix.rs": "use crate::r#types::Thing;\n",
+            "stored/nested.rs": "use crate::base::r#type::Thing;\n",
+            "host/reexported.rs": "use crate::{r#other as Alias};\n",
+        }, rejected=False, base=runtime)
+
     def test_runtime_mixed_builder_reexports(self):
         runtime = self.root / "crates/orbit-runtime/src"
         for tree, name in (
@@ -1679,6 +1702,16 @@ class RelativeImportTests(unittest.TestCase):
                 f"super::super::super::{module}::Probe",
                 f"super::super::super::{{{module}::Probe}}",
             )
+        ], rejected=True)
+        # [ORB-32630] `r#bootstrap` names the module `bootstrap`; a longer raw
+        # name is a different module and stays legal.
+        self.check_rows([
+            ("workspace/sync.rs", "use crate::{r#bootstrap_probe::Probe};\n"),
+            ("workspace/sync.rs", "use crate::r#compositions::Probe;\n"),
+        ], rejected=False)
+        self.check_rows([
+            ("workspace/sync.rs", f"use crate::{tree};\n")
+            for tree in ("r#bootstrap::Probe", "{r#composition::Probe}")
         ], rejected=True)
 
     def test_inherent_calls_into_bootstrap_and_composition_rejected(self):
