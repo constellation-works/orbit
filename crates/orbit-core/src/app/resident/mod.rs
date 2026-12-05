@@ -103,7 +103,7 @@ use mandate::{resident_cycle_routine_disabled_reason, resident_mandate_ended};
 pub(crate) use notice_port::NoticePort;
 pub(crate) use read::{resident_cycle_routine_disabled, resident_stall_of, resident_view};
 pub(crate) use routine_status_port::ResidentRoutineStatusPort;
-pub(crate) use step::{record_resident_continuity_rebuilt_for_run, resident_cycle_id};
+pub(crate) use step::{record_resident_cycle_event_for_run, resident_cycle_id};
 pub(crate) use task_port::TaskPort;
 use view::ResidentView;
 pub(crate) use view::resident_mandate_from_artifact;

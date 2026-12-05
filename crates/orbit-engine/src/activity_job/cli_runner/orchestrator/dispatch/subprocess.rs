@@ -105,6 +105,7 @@ where
         host,
         run_id,
         input,
+        activity_name,
         audit,
         ..
     } = context;
@@ -210,6 +211,11 @@ where
         provider,
     )
     .and_then(|mut spawned| {
+        if activity_name == "resident_cycle"
+            && let Err(error) = host.record_resident_model_launch(run_id)
+        {
+            tracing::error!(%error, %run_id, "could not record resident model launch");
+        }
         let registered = host
             .register_worker_process(spawned.child.pid())
             .and_then(|()| {

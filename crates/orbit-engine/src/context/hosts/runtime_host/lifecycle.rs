@@ -13,6 +13,11 @@ use crate::context::hosts::{
 /// Run, job-run and task records: plugin broker and worker registration,
 /// direct landings, job-run persistence, and task reads and writes.
 pub trait RunLifecycle: Send + Sync {
+    /// Record a resident provider launch after its process is spawned.
+    fn record_resident_model_launch(&self, _run_id: &str) -> Result<(), OrbitError> {
+        Ok(())
+    }
+
     /// Start this run's plugin broker before a sandboxed provider is spawned.
     ///
     /// `Ok(None)` means the host offers no broker. An error names why a

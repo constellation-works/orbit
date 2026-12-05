@@ -152,7 +152,7 @@ impl Dispatch for EngineHost<'_> {
     }
 
     fn record_resident_continuity_rebuilt(&self, run_id: &str) -> Result<(), OrbitError> {
-        resident::record_resident_continuity_rebuilt_for_run(self.runtime, run_id)
+        resident::record_resident_cycle_event_for_run(self.runtime, run_id, false)
     }
 
     fn steering_gate(
