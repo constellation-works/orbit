@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 SCRIPTS = Path(__file__).resolve().parent
@@ -250,7 +251,10 @@ def check(root):
         capture_output=True,
         text=True,
     )
-    return [line for line in completed.stderr.splitlines() if ": R" in line]
+    findings = [line for line in completed.stderr.splitlines() if ": R" in line]
+    if completed.returncode != (1 if findings else 0):
+        raise AssertionError(f"checker exited {completed.returncode}: {completed.stdout}{completed.stderr}")
+    return findings
 
 
 def fix(root, *args):
@@ -292,6 +296,12 @@ def rustfmt_check(test, root, path):
 
 class SourceStyleRules(unittest.TestCase):
     """R12's mod block, R27's use groups and the fixer, read by the checker itself."""
+
+    def test_checker_crash_is_not_a_passing_fixture(self):
+        failed = subprocess.CompletedProcess([], 2, "", "Traceback: checker failed")
+        with patch("subprocess.run", return_value=failed):
+            with self.assertRaisesRegex(AssertionError, "checker exited 2"):
+                check(ROOT)
 
     def test_conforming_fixtures_pass(self):
         root = scratch_repo(self, PASSING)
@@ -1006,7 +1016,9 @@ class SourceStyleDiffGate(unittest.TestCase):
     def test_snapshot_is_removed(self):
         root, base = make_repo(self)
         commit(root, {"src/clean.rs": NO_BLANK}, "seed a blank-line violation")
-        gate(root, base)
+        result = gate(root, base)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("R12", result.stderr)
         self.assertEqual(list((root / ".orbit/tmp").glob("source-style.*")), [])
 
 

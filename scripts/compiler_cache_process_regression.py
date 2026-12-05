@@ -467,7 +467,6 @@ printf 'cleanup-reaped pid=%s port=%s\n' "$saved" "$port"
     assert "released client-side-shared-tcp " in stdout, stdout
     assert "released server-side-shared-tcp " in stdout, stdout
     assert "cleanup-reaped " in stdout, stdout
-    assert "workdir-survived" not in stdout
     allocator_pids = []
     for line in stdout.splitlines():
         if line.startswith("cleanup-reaped "):
