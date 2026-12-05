@@ -121,6 +121,10 @@ fn context_files(host: &VerifierHost) -> Vec<String> {
         .clone()
 }
 
+fn history_len(host: &VerifierHost) -> usize {
+    host.history.lock().unwrap().len()
+}
+
 fn bind_claim(host: &mut VerifierHost) {
     host.worker = Some(WorkerInvocation {
         owner_machine_id: "owner".into(),
@@ -177,10 +181,50 @@ pub(super) fn absorbed_empty_scope_repair_lands_and_records_its_file() {
         vec![format!("file:{REPAIR_PATH}")],
         "anchors come from the candidate, not the covering commit's extra file"
     );
+    assert_eq!(
+        history_len(&host),
+        1,
+        "the candidate paths are recorded once"
+    );
 
     let recheck = run(&host, repair.path(), &repair.head).expect("recheck after widening");
     assert_eq!(recheck["decision"], "verified_already_landed");
     assert_eq!(context_files(&host), vec![format!("file:{REPAIR_PATH}")]);
+    assert_eq!(history_len(&host), 1, "a recheck does not widen again");
+}
+
+pub(super) fn absorbed_candidate_with_rejected_validation_leaves_scope_unchanged() {
+    let repair = repair_repo();
+    let task = empty_task();
+    let host = VerifierHost::new(repair.path(), task.clone());
+    remember_resume(&host, &repair.head, &repair.candidate, "already_on_base");
+    attach(&host, repair.path(), &task, &repair.head, &repair.covering);
+
+    let mut report = super::evidence_fixture::verifier_already_landed_report(&repair.head);
+    report["covering_commit"] = json!(repair.covering);
+    report["covering_task_id"] = json!(COVERING_TASK);
+    report["scope"] = already_landed_scope(&task, &[]);
+    host.set_artifacts(
+        TASK_ID,
+        vec![super::artifact("already-landed.json", report)],
+    );
+    let message = run(&host, repair.path(), &repair.head)
+        .expect_err("a missing validation log must refuse the candidate")
+        .to_string();
+    assert!(
+        !message.contains("covering scope"),
+        "scope verification passes before validation is rejected: {message}"
+    );
+    assert!(
+        context_files(&host).is_empty(),
+        "a rejected candidate persists no selectors, got {:?}",
+        context_files(&host)
+    );
+    assert_eq!(
+        history_len(&host),
+        0,
+        "a rejected candidate adds no history"
+    );
 }
 
 pub(super) fn declared_matching_scope_is_not_widened_again() {
@@ -277,10 +321,15 @@ pub(super) fn anchored_path_edited_after_landing_stays_refused() {
     let host = VerifierHost::new(repo, task.clone());
     remember_resume(&host, &head, &repair.candidate, "already_on_base");
     attach(&host, repo, &task, &head, &repair.covering);
-    expect_refused(run(&host, repo, &head), "the file changed after landing");
-    assert_eq!(context_files(&host), vec![format!("file:{REPAIR_PATH}")]);
-    expect_refused(run(&host, repo, &head), "the file changed after landing");
-    assert_eq!(context_files(&host), vec![format!("file:{REPAIR_PATH}")]);
+    for _ in 0..2 {
+        expect_refused(run(&host, repo, &head), "the file changed after landing");
+        assert!(
+            context_files(&host).is_empty(),
+            "a covering-scope refusal persists no selectors, got {:?}",
+            context_files(&host)
+        );
+        assert_eq!(history_len(&host), 0, "a refusal adds no widening history");
+    }
 }
 
 pub(super) fn differing_candidate_content_is_not_absorbed() {

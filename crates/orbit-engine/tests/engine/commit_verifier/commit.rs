@@ -12,6 +12,10 @@ pub mod already {
                     scope::absorbed_empty_scope_repair_lands_and_records_its_file,
                 ),
                 (
+                    "absorbed candidate with rejected validation leaves scope unchanged",
+                    scope::absorbed_candidate_with_rejected_validation_leaves_scope_unchanged,
+                ),
+                (
                     "declared matching scope is not widened again",
                     scope::declared_matching_scope_is_not_widened_again,
                 ),
