@@ -16,7 +16,8 @@ use orbit_core::app::resident::{
     self, ResidentShiftKeeperDecision, create_resident_mandate_for_test,
     resident_seat_status_in_tz_for_test, run_resident_shift_keeper_tick_in_tz_for_test,
     with_next_keeper_rights_grant_failure, with_next_seat_mandate_control_failure,
-    with_resident_activation_signal_for_test, with_seat_admission_for_test,
+    with_resident_activation_signal_for_test, with_seat_admission_arrival_signal_for_test,
+    with_seat_admission_for_test,
 };
 use orbit_core::app::task::{self, TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::OrbitRuntime;
@@ -411,48 +412,64 @@ fn competing_seat_writes_wait_for_admission_and_admit_one_live_mandate() {
     let core = orbit_core::composition::core_for_command(runtime.clone());
     let (created_tx, created_rx) = mpsc::channel();
     let (attached_tx, attached_rx) = mpsc::channel();
+    let (arrived_tx, arrived_rx) = mpsc::channel();
+    let bound = Duration::from_secs(60);
     let holder_id = std::thread::scope(|scope| {
         with_seat_admission_for_test(&core, || {
-            let runtime = &runtime;
-            let core = &core;
-            let draft = draft.clone();
-            scope.spawn(move || {
-                created_tx
-                    .send(create_resident_mandate_for_test(core, draft).map_err(|e| e.to_string()))
-                    .unwrap();
-            });
-            scope.spawn(move || {
-                attached_tx
-                    .send(attach_mandate(
-                        runtime,
-                        Some("alpha"),
-                        &["alpha"],
-                        "2030-01-03T07:30:00Z",
-                    ))
-                    .unwrap();
-            });
-            // Neither competitor can decide while the boundary is held.
-            assert!(created_rx.recv_timeout(Duration::from_millis(300)).is_err());
-            assert!(
-                attached_rx
-                    .recv_timeout(Duration::from_millis(300))
-                    .is_err()
-            );
-            // The holder publishes its mandate under the same boundary.
-            Ok(
-                attach_mandate(runtime, Some("alpha"), &["alpha"], "2030-01-04T07:30:00Z")
-                    .expect("holder publishes the seat's mandate"),
-            )
+            // Installed once the holder owns the boundary, so only the
+            // competitors' arrivals are signalled.
+            with_seat_admission_arrival_signal_for_test(&core, arrived_tx, || {
+                let runtime = &runtime;
+                let core = &core;
+                let draft = draft.clone();
+                scope.spawn(move || {
+                    created_tx
+                        .send(
+                            create_resident_mandate_for_test(core, draft)
+                                .map_err(|e| e.to_string()),
+                        )
+                        .unwrap();
+                });
+                scope.spawn(move || {
+                    attached_tx
+                        .send(attach_mandate(
+                            runtime,
+                            Some("alpha"),
+                            &["alpha"],
+                            "2030-01-03T07:30:00Z",
+                        ))
+                        .unwrap();
+                });
+                // Both competitors reach the admission boundary before the
+                // holder publishes, so each one's check comes after it.
+                for _ in 0..2 {
+                    arrived_rx
+                        .recv_timeout(bound)
+                        .expect("a competitor reaches seat admission");
+                }
+                // Neither competitor can decide while the boundary is held.
+                assert!(created_rx.recv_timeout(Duration::from_millis(300)).is_err());
+                assert!(
+                    attached_rx
+                        .recv_timeout(Duration::from_millis(300))
+                        .is_err()
+                );
+                // The holder publishes its mandate under the same boundary.
+                Ok(
+                    attach_mandate(runtime, Some("alpha"), &["alpha"], "2030-01-04T07:30:00Z")
+                        .expect("holder publishes the seat's mandate"),
+                )
+            })
         })
         .unwrap()
     });
 
     for outcome in [
         created_rx
-            .recv_timeout(Duration::from_secs(60))
+            .recv_timeout(bound)
             .unwrap()
             .map(|created| created.to_string()),
-        attached_rx.recv_timeout(Duration::from_secs(60)).unwrap(),
+        attached_rx.recv_timeout(bound).unwrap(),
     ] {
         let error = outcome.expect_err("a competitor must see the published mandate");
         assert!(
