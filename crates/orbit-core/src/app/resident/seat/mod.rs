@@ -1200,6 +1200,26 @@ pub fn run_resident_shift_keeper_tick_in_tz_for_test<Tz: TimeZone>(
     ResidentSeats(core.runtime()).run_keeper_tick_in_tz(now, tz)
 }
 
+/// This workspace's seat status as the `list` and `show` readers project it
+/// at `now` in timezone `tz`, as JSON. `None` when it has no seat.
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub fn resident_seat_status_in_tz_for_test<Tz: TimeZone>(
+    core: &crate::Core,
+    now: DateTime<Utc>,
+    tz: &Tz,
+) -> Result<Option<Value>, OrbitError> {
+    let seats = ResidentSeats(core.runtime());
+    let settings = core.runtime().current_resident_seats();
+    let Some(seat) = seats.seat_for_workspace(&settings)? else {
+        return Ok(None);
+    };
+    let status = seats.seat_status_at(&seat, settings.keeper_enabled, tz, now)?;
+    serde_json::to_value(status)
+        .map(Some)
+        .map_err(|error| OrbitError::Execution(format!("serialize seat status: {error}")))
+}
+
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub fn validate_resident_seats_owned_for_test(

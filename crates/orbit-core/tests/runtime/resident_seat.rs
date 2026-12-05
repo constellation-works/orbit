@@ -14,9 +14,9 @@ use orbit_core::adapter::command::ToolEntryPoint;
 use orbit_core::app::config::{self, ConfigScope, ConfigWriteInit};
 use orbit_core::app::resident::{
     self, ResidentShiftKeeperDecision, create_resident_mandate_for_test,
-    run_resident_shift_keeper_tick_in_tz_for_test, with_next_keeper_rights_grant_failure,
-    with_next_seat_mandate_control_failure, with_resident_activation_signal_for_test,
-    with_seat_admission_for_test,
+    resident_seat_status_in_tz_for_test, run_resident_shift_keeper_tick_in_tz_for_test,
+    with_next_keeper_rights_grant_failure, with_next_seat_mandate_control_failure,
+    with_resident_activation_signal_for_test, with_seat_admission_for_test,
 };
 use orbit_core::app::task::{self, TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::OrbitRuntime;
@@ -712,19 +712,16 @@ fn keeper_shift_fixture() -> (tempfile::TempDir, OrbitRuntime) {
     (temp, runtime)
 }
 
+/// A due start is clamped to the current local day so the public readers, which
+/// project at the real date, never see it as tomorrow's; a future start needs
+/// room left in the day. Near a date rollover the fixed-instant scenario
+/// `status_is_stable_around_local_midnight` covers the same projections.
 fn due_empty_seat_reports_keeper_tick_and_future_start() {
     let (_temp, runtime) = keeper_shift_fixture();
-    let due_start = (Local::now() - Duration::minutes(2))
-        .format("%H:%M")
-        .to_string();
-    config::set_key(
-        &runtime,
-        "resident.shift_start",
-        &json!(due_start),
-        ConfigScope::Workspace,
-        ConfigWriteInit::RequireExisting,
-    )
-    .unwrap();
+    let now = Local::now();
+    let day_start = now.with_hour(0).unwrap().with_minute(0).unwrap();
+    let due = (now - Duration::minutes(2)).max(day_start);
+    set_shift_start(&runtime, &due.format("%H:%M").to_string());
 
     let listed_due = seat_list_row(&runtime);
     assert_eq!(listed_due["status"], "between_shifts");
@@ -741,21 +738,21 @@ fn due_empty_seat_reports_keeper_tick_and_future_start() {
         "between shifts (waiting for next keeper tick)"
     );
 
-    let scheduled = Local::now() + Duration::hours(2);
-    let scheduled = scheduled
+    // The middle of what is left of today, so a start later today exists.
+    let now = Local::now();
+    let end_of_day = now.with_hour(23).unwrap().with_minute(59).unwrap();
+    let remaining = end_of_day - now;
+    if remaining < Duration::minutes(4) {
+        // Too close to the date rollover for any later start today; the
+        // fixed-instant scenario covers the future start there.
+        return;
+    }
+    let scheduled = (now + remaining / 2)
         .with_second(0)
         .unwrap()
         .with_nanosecond(0)
         .unwrap();
-    let future_start = scheduled.format("%H:%M").to_string();
-    config::set_key(
-        &runtime,
-        "resident.shift_start",
-        &json!(future_start),
-        ConfigScope::Workspace,
-        ConfigWriteInit::RequireExisting,
-    )
-    .unwrap();
+    set_shift_start(&runtime, &scheduled.format("%H:%M").to_string());
 
     let listed_future = seat_list_row(&runtime);
     let shown_future = call(&runtime, "orbit.resident.show", json!({"task_id": "alpha"})).unwrap();
@@ -775,6 +772,82 @@ fn due_empty_seat_reports_keeper_tick_and_future_start() {
     }
 }
 
+fn set_shift_start(runtime: &OrbitRuntime, start: &str) {
+    config::set_key(
+        runtime,
+        "resident.shift_start",
+        &json!(start),
+        ConfigScope::Workspace,
+        ConfigWriteInit::RequireExisting,
+    )
+    .unwrap();
+}
+
+/// The status projection at fixed instants on both sides of a date rollover, in
+/// a fixed-offset zone: a start shortly before midnight is due just after it
+/// only on the day it belongs to, and a start shortly after midnight is still
+/// ahead before it.
+fn status_is_stable_around_local_midnight() {
+    let (_temp, runtime) = keeper_shift_fixture();
+    let core = orbit_core::composition::core_for_command(runtime.clone());
+    let tz = FixedOffset::east_opt(2 * 3600).unwrap();
+    let status_at = |now: DateTime<Utc>| {
+        resident_seat_status_in_tz_for_test(&core, now, &tz)
+            .unwrap()
+            .expect("seat status")
+    };
+
+    // 00:01 local on Dec 6 is 22:01 UTC on Dec 5.
+    let just_after_midnight = Utc.with_ymd_and_hms(2026, 12, 5, 22, 1, 0).unwrap();
+    set_shift_start(&runtime, "23:59");
+    let ahead = status_at(just_after_midnight);
+    assert_eq!(
+        ahead["next_start"],
+        json!("2026-12-06T21:59:00Z"),
+        "23:59 applies to the current local day: {ahead}"
+    );
+    set_shift_start(&runtime, "00:00");
+    let due = status_at(just_after_midnight);
+    assert_eq!(due["status"], "between_shifts");
+    assert!(due["next_start"].is_null(), "{due}");
+    assert_eq!(
+        due["reason"],
+        "between shifts (waiting for next keeper tick)"
+    );
+
+    // 22:30 local on Dec 5: today's 00:30 already passed, so it is due, and
+    // tomorrow's 00:30 is not reported as the next start.
+    let late_evening = Utc.with_ymd_and_hms(2026, 12, 5, 20, 30, 0).unwrap();
+    set_shift_start(&runtime, "00:30");
+    let late = status_at(late_evening);
+    assert!(late["next_start"].is_null(), "{late}");
+    set_shift_start(&runtime, "23:30");
+    let evening = status_at(late_evening);
+    assert_eq!(evening["next_start"], json!("2026-12-05T21:30:00Z"));
+
+    // The keeper reads the same window: 23:59 is still ahead at 00:01 local,
+    // and a 00:00 start is open at 00:01 and records its mandate.
+    let tick = |now: DateTime<Utc>| {
+        run_resident_shift_keeper_tick_in_tz_for_test(&core, now, &tz)
+            .unwrap()
+            .expect("keeper decision")
+    };
+    set_shift_start(&runtime, "23:59");
+    assert_eq!(
+        tick(just_after_midnight),
+        ResidentShiftKeeperDecision::Skipped {
+            seat: "alpha".into(),
+            reason: "before_shift_start",
+        }
+    );
+    assert!(resident_ids(&runtime).is_empty());
+    set_shift_start(&runtime, "00:00");
+    assert!(matches!(
+        tick(just_after_midnight),
+        ResidentShiftKeeperDecision::Opened { .. }
+    ));
+}
+
 fn shift_tick(runtime: &OrbitRuntime) -> ResidentShiftKeeperDecision {
     let core = orbit_core::composition::core_for_command(runtime.clone());
     let at_start = Utc.with_ymd_and_hms(2026, 12, 5, 7, 5, 0).unwrap();
@@ -785,13 +858,6 @@ fn shift_tick(runtime: &OrbitRuntime) -> ResidentShiftKeeperDecision {
     )
     .unwrap()
     .expect("keeper decision")
-}
-
-fn shift_tick_at(runtime: &OrbitRuntime, now: DateTime<Utc>) -> ResidentShiftKeeperDecision {
-    let core = orbit_core::composition::core_for_command(runtime.clone());
-    run_resident_shift_keeper_tick_in_tz_for_test(&core, now, &Local)
-        .unwrap()
-        .expect("keeper decision")
 }
 
 fn resident_ids(runtime: &OrbitRuntime) -> Vec<String> {
@@ -874,19 +940,7 @@ fn successful_open_audits(runtime: &OrbitRuntime, task_id: &str) -> Vec<Value> {
 /// same opening, and a later tick does not publish another mandate or audit.
 fn interrupted_opening_is_finished_on_the_next_tick() {
     let (_temp, runtime) = keeper_shift_fixture();
-    let now = Utc::now();
-    let due_start = (now.with_timezone(&Local) - Duration::minutes(2))
-        .format("%H:%M")
-        .to_string();
-    config::set_key(
-        &runtime,
-        "resident.shift_start",
-        &json!(due_start),
-        ConfigScope::Workspace,
-        ConfigWriteInit::RequireExisting,
-    )
-    .unwrap();
-    let failed = with_next_keeper_rights_grant_failure(|| shift_tick_at(&runtime, now));
+    let failed = with_next_keeper_rights_grant_failure(|| shift_tick(&runtime));
     let ResidentShiftKeeperDecision::Failed { seat, error } = failed else {
         panic!("expected Failed, got {failed:?}");
     };
@@ -928,7 +982,7 @@ fn interrupted_opening_is_finished_on_the_next_tick() {
         "{stalls:?}"
     );
 
-    let opened = shift_tick_at(&runtime, now);
+    let opened = shift_tick(&runtime);
     let ResidentShiftKeeperDecision::Opened {
         seat,
         task_id: opened_id,
@@ -951,7 +1005,7 @@ fn interrupted_opening_is_finished_on_the_next_tick() {
     assert_eq!(audits[0]["seat"], "alpha");
 
     assert_eq!(
-        shift_tick_at(&runtime, now),
+        shift_tick(&runtime),
         ResidentShiftKeeperDecision::Skipped {
             seat: "alpha".into(),
             reason: "seat_filled",
@@ -1678,6 +1732,7 @@ crate::scenario_table!(
     stopped_seat_stays_stopped_and_keeper_shift_lifecycle,
     due_empty_seat_reports_keeper_tick_and_future_start,
     interrupted_opening_is_finished_on_the_next_tick,
+    status_is_stable_around_local_midnight,
     interrupted_opening_waits_when_the_witness_is_gone,
     opening_audit_failure_is_retried_without_another_grant,
     seat_pause_and_resume_keep_the_live_mandate_consistent,
