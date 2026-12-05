@@ -94,8 +94,14 @@ read the returned measures.
   three `incomplete` checkpoints in a row, or its workspace's cycle routine
   disabled — no cycle can fire at all then, however recently it
   checkpointed) and a handed-off mandate waiting
-  in `review` (`review_waiting`). Read `degraded` before trusting an empty
-  result; see [Attention](attention-reading.md).
+  in `review` (`review_waiting`). A configured seat the keeper could not fill
+  is the same kind with `detail.kind` `seat_unfilled`: it names the seat, not
+  a task. Show that seat (`orbit resident show <SEAT>`). The other action is
+  to pause the seat (`orbit resident control <SEAT> pause --reason '<REASON>'`)
+  until its configuration is fixed. That pause is not the stalled-mandate
+  wake, and the mandate wake is not offered for an unfilled seat. Read
+  `degraded` before trusting an empty result; see
+  [Attention](attention-reading.md).
 
 If the latest checkpoint is staler than the human wants, ask for a fresh one
 with `orbit.resident.control` action `wake` and `status_request: true`; the
@@ -104,17 +110,30 @@ next cycle then checkpoints even when idle. The cadence floor still applies.
 ## Control a resident, and take one over
 
 `orbit.resident.control` takes `task_id` (a mandate task id, or a configured
-seat name for `pause` and `resume`), `action`, a non-empty `reason`
-(recorded as a history entry with the caller), optional `status_request` (only
-with `wake`: makes the cycle checkpoint even when idle) and optional
-`by_session`. Pausing a seat stops the shift keeper opening its next shift and
-pauses any active live mandate on that seat. Stopping a seat's mandate via
-`stop` keeps the seat empty until `resume` is called on the seat. Any caller that can write the assignment may call it; every action
-narrows or restores firing under the existing authority and none widens it.
-Output is `{task_id, action, state, effective_at, by}`. `state` is the control
-state the action left (`active`, `paused`, `taken_over` or `ended`), and `by` is
-the caller recorded with the reason. A `stop` also returns `handoff`, which is
-explained below the table.
+seat name for `pause` and `resume` only), `action`, a non-empty `reason`,
+optional `status_request` (only with `wake`: makes the cycle checkpoint even
+when idle) and optional `by_session`. `stop`, `wake`, `takeover` and `release`
+need the mandate's task id; a seat name is refused for those actions.
+
+Pausing a seat stops the shift keeper opening its next shift and pauses any
+active live mandate on that seat. Stopping that mandate (`stop` on its task
+id) keeps the seat empty until `resume` is called on the seat name. Resume
+after a stop lifts that block so the keeper may open the next shift. Any
+caller that can write the assignment may call control; every action narrows
+or restores firing under the existing authority and none widens it.
+
+On a mandate task id, the reason is a history entry on that assignment, and
+the output is `{task_id, action, state, effective_at, by}`. `state` is the
+control state the action left (`active`, `paused`, `taken_over` or `ended`),
+and `by` is the caller recorded with the reason. A `stop` also returns
+`handoff`, explained below the table.
+
+On a seat name, the output also includes `seat`. When pause or resume moves a
+live mandate, `task_id` is that mandate and the reason is recorded in its
+history as well as on the seat. When no live mandate is moved, the reason is
+stored on the seat, not in a task history, and `task_id` is null. `state` is
+`paused` after pause and `active` after resume, meaning the seat block is set
+or lifted.
 
 | Action | From | Effect |
 |---|---|---|
