@@ -4632,6 +4632,16 @@ runpy.run_path(sys.argv[1], run_name='__main__')
                 self.git("reset", "-q", "--hard", "HEAD")
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_regex_after_control_header_survives_truncated_earlier_expression(self):
+        # The bounded previous-code buffer can start inside an earlier
+        # parenthesized expression, leaving a `)` with no opener.
+        source = ("consume(\n" + "a" * 2100 + "\n);\n"
+                  "if (ready) /[/*]/.test(input);\n"
+                  f'node.textContent = "{self.LABEL}";\n')
+        result = self.remove_label_keeping({"js/other.js": source})
+        self.git("reset", "-q", "--hard", "HEAD")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_division_across_lines_before_block_comment_does_not_keep_label(self):
         for source in (
             f'const ratio = (ready\n    && pending) / 2; /* "{self.LABEL}" */\n',

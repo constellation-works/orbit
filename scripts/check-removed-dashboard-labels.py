@@ -224,9 +224,9 @@ def _closes_control_header(before):
         elif char == "(":
             stack.append(cursor)
         elif char == ")":
-            if not stack:
-                return False
-            opened = stack.pop()
+            # The bounded buffer can start inside an earlier expression, so a
+            # `)` with no opener is a truncated leftover, not a verdict.
+            opened = stack.pop() if stack else None
             if cursor == len(before) - 1:
                 match_open = opened
         cursor += 1
