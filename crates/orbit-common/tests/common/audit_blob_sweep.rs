@@ -2,6 +2,7 @@
 //  its publication and the sweep's removal keeps every blob a row may name.
 
 const GRACE: Duration = Duration::from_secs(24 * 60 * 60);
+
 const MARKER_TTL: Duration = Duration::from_secs(60 * 24 * 60 * 60);
 
 struct Fixture {

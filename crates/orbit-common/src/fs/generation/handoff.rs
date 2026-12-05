@@ -19,8 +19,10 @@ use crate::process::run_bounded_capped_complete_typed;
 
 /// An `orbit mcp serve` process resumes its stdio session across the exec.
 pub const RESUME_MCP_STDIO: &str = "mcp-stdio-v1";
+
 /// A drain coordinator re-attaches to the run it was coordinating.
 pub const RESUME_DRAIN_ADOPT: &str = "drain-adopt-v1";
+
 /// Every resume capability this binary implements, as `update --contract`
 /// reports them.
 pub const RESUME_CAPABILITIES: &[&str] = &[RESUME_MCP_STDIO, RESUME_DRAIN_ADOPT];

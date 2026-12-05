@@ -52,6 +52,7 @@ pub fn host_load() -> String {
     }
     format!("host load average unavailable; {cpus} CPUs")
 }
+
 /// Run a freshly written fixture executable once, under
 /// [`FIXTURE_STEP_DEADLINE`], before code with its own shorter timeout runs
 /// it. Only the run matters, not its outcome.
@@ -91,6 +92,7 @@ pub fn wait_until(what: &str, mut ready: impl FnMut() -> bool) {
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
 }
+
 /// Pin `path` to `0o700`, making a fixture directory independent of the
 /// ambient umask.
 ///

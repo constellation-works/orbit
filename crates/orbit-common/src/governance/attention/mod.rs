@@ -1,6 +1,7 @@
 //! The read-only attention operation, shared by CLI and MCP, and the
 //! semantics every responder applies: filters, the delta cursor and the
 //! public page.
+
 pub mod cursor;
 pub mod filter;
 pub mod page;

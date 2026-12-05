@@ -12,6 +12,7 @@ pub use crate::env_vars::ORBIT_ATTENTION_WAIT_TOKEN as ATTENTION_WAIT_TOKEN_ENV;
 /// The MCP client name the federated aggregator initializes its hops with.
 /// A destination honours `candidate_read` only from a session that names it.
 pub const ATTENTION_AGGREGATOR_CLIENT: &str = "orbit-federated-mux";
+
 /// Attention's root CLI and tool declaration.
 pub const ATTENTION: NounSpec<AttentionVerb> = NounSpec {
     cli_name: "attention",
@@ -23,6 +24,7 @@ pub const ATTENTION: NounSpec<AttentionVerb> = NounSpec {
     cli_groups: &[],
     operations: ATTENTION_OPERATIONS,
 };
+
 const KINDS: &[EnumValue] = &[
     EnumValue::plain("pilot_warning"),
     EnumValue::plain("pilot_hold"),
@@ -45,12 +47,14 @@ const KINDS: &[EnumValue] = &[
     EnumValue::plain("held_ready"),
     EnumValue::plain("provider_limit_wait"),
 ];
+
 const SEVERITIES: &[EnumValue] = &[
     EnumValue::plain("low"),
     EnumValue::plain("medium"),
     EnumValue::plain("high"),
     EnumValue::plain("critical"),
 ];
+
 const QUERY: OperationSpec<AttentionVerb> = OperationSpec {
     verb: AttentionVerb::Query,
     cli_path: &["query"],

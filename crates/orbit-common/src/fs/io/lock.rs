@@ -360,6 +360,7 @@ fn resolved_lock_path(target_path: &Path) -> io::Result<PathBuf> {
         _ => Ok(lock_path),
     }
 }
+
 pub(crate) fn classify_lock_io(path: &Path, err: io::Error) -> io::Error {
     match write_access_error_message(path, &err) {
         Some(message) => io::Error::new(err.kind(), message),

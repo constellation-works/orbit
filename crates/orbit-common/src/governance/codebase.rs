@@ -26,6 +26,7 @@ const WINDOWS: &[EnumValue] = &[
     EnumValue::plain("90d"),
     EnumValue::plain("all"),
 ];
+
 const ROLLUPS: &[EnumValue] = &[
     EnumValue::plain("file"),
     EnumValue::plain("dir"),
@@ -75,6 +76,7 @@ const NATURES: &[EnumValue] = &[
     EnumValue::plain("unclassified"),
     EnumValue::plain("absent"),
 ];
+
 const ESCAPES: &[EnumValue] = &[
     EnumValue::plain("no_test"),
     EnumValue::plain("test_not_selected"),
@@ -85,6 +87,7 @@ const ESCAPES: &[EnumValue] = &[
     EnumValue::plain("unclassified"),
     EnumValue::plain("absent"),
 ];
+
 const DETECTORS: &[EnumValue] = &[
     EnumValue::plain("delivery_review"),
     EnumValue::plain("security_review"),
@@ -208,6 +211,7 @@ const RELATED_SELECTION: &[ParamSpec] = &[
         "10",
     ),
 ];
+
 const RELATED: OperationSpec<CodebaseVerb> = OperationSpec {
     verb: CodebaseVerb::Related,
     cli_path: &["related"],

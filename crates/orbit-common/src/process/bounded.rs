@@ -26,10 +26,12 @@ pub(super) use super::supervisor::seam::{SupervisionFailure, with_supervision_fa
 
 /// How long a SIGTERM may take before the group is SIGKILL'd.
 const TERM_GRACE: Duration = Duration::from_millis(200);
+
 /// After the child is gone, keep pulling pipes only this long, and never past
 /// the caller's deadline. Dropping the read end then unblocks a writer the
 /// group signal did not reach.
 const DRAIN_AFTER_EXIT: Duration = Duration::from_millis(500);
+
 /// Stdout, stderr, and exit status of a child that finished before the deadline.
 #[derive(Debug)]
 pub struct CapturedOutput {

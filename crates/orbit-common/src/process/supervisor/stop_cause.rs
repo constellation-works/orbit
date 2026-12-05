@@ -2,10 +2,13 @@
 
 /// Prefix of the supervisor note when output capture stops a process.
 pub const OUTPUT_CAPTURE_LIMIT_NOTE: &str = "process output capture limit exceeded on ";
+
 /// Prefix of the supervisor note when an incoming signal stops a process.
 pub const INTERRUPTED_SIGNAL_NOTE: &str = "process interrupted by signal ";
+
 /// Prefix of the supervisor note when a child terminates without an exit code.
 pub const TERMINATION_STATUS_NOTE: &str = "process terminated with ";
+
 /// Supervisor note when a periodic check stops a process.
 pub const PERIODIC_STOP_NOTE: &str = "process stopped by a periodic supervision check";
 
