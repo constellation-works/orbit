@@ -194,6 +194,9 @@ CREATE TABLE process_endpoint_seq (  -- one row; never reset, never deleted
   namespace, or by a spawner that cannot read its namespace, records `holder_pidns` NULL.
   The token goes in `holder_start` as STD-03 §R14 requires. When no token can be read at
   spawn, `holder_start` stays NULL, and the holder is judged by §6 without a token.
+  A Linux procfs-derived token is recorded only after verifying that the procfs PID
+  view used to read it matches the spawner's namespace as specified in §6; the
+  existing token probe alone does not establish that view.
 - **One visible row per address.** `(kind, address)` holds the latest claim. The
   separate fence retains the highest published sequence and its bind identity even
   after that row is retired or reaped. Readers never display fence rows. Fence rows
@@ -391,24 +394,43 @@ observation:
 A `job_runs` owner has no `holder_pidns` column. Its scope is the `pidns=` field of its
 token alone, and a tokenless or namespace-less owner is `indeterminate`.
 
-Only `same` lets an absence or a token mismatch count as an exit. Under `same` the
-reader's presence check looks at the PID table the holder lived in. Under `foreign` or
-`indeterminate` the same answer is about some other process, or about nothing.
+Only `same` lets a kernel absence, zombie observation or token mismatch count as an
+exit. It establishes the scope of a kernel signal check, but does **not** establish the
+PID view of a mounted procfs: numeric entries use the PID namespace of the process
+that mounted that procfs. The reader can share the holder's namespace while seeing an
+ancestor's procfs.
+
+**Verify the procfs view separately.** Before using a Linux procfs-derived zombie or
+start-identity result, both at spawn and at read time, establish that the procfs mount's
+PID namespace equals the recorded namespace (at spawn, the spawner's namespace). One
+way is to open and pin the procfs root, verify it is procfs, and read `1/ns/pid` through
+that root: PID 1 is the init of the mount's PID namespace. Compare its namespace identity
+with the independently read caller and recorded namespace identities. Resolve the PID 1
+namespace and the numeric PID's stat through that same pinned mount, rejecting nested
+overmounts or substitutions; do not reuse a cached verdict across a changed mount or
+namespace. If the mount, namespace identity, or safe resolution cannot be verified,
+the procfs view is unverified. Missing, unreadable or malformed procfs entries are not
+proof of absence. The identity token's `pidns=` field describes the caller, not proof
+of the mount view. In particular, the existing `process_is_alive` and
+`probe_process_start_identity` primitives cannot alone establish this evidence; the
+implementation needs a probe that exposes the kernel presence result separately and
+binds procfs observations to a verified view.
 
 The identity statuses are stricter than `probe_process_liveness`. Evaluate a recorded
 holder in this order; the first rule that applies decides:
 
 1. Scope is not `same`, including a host that cannot probe and every host without Linux
    PID namespaces: `inconclusive`. Keep the row, whatever the PID does.
-2. Scope is `same` and the PID is absent, meaning the presence check returns no such
-   process (`ESRCH`), or the process is a zombie, which `process_is_alive` already
-   counts as not running: `gone`. No token is needed.
-3. Scope is `same`, the PID is visible, and there is no `holder_start`: `unresolved`.
-4. Scope is `same`, the PID is visible, and a start identity read now equals the stored
-   token: `matched`. This is the only status shown as verified. If it differs, `gone`.
-5. Scope is `same` and the identity probe cannot run, fails, or says no process after
-   the presence check saw the PID: `unresolved`. A presence error other than `ESRCH`,
-   such as `EPERM`, is also `unresolved`.
+2. Scope is `same` and a kernel signal-0 presence check returns `ESRCH`: `gone`.
+   This check uses the caller's PID namespace and needs no token or procfs-view proof.
+3. Otherwise, a presence error such as `EPERM` or an unknown error is `unresolved`.
+   A procfs view that differs from the recorded namespace or cannot be verified also
+   yields `unresolved`, regardless of its numeric entry's state or start token.
+4. With a verified same-namespace procfs view, a successfully read zombie state is
+   `gone`. If the PID is visible and there is no `holder_start`, it is `unresolved`.
+5. With that verified view, a successful start-identity read equal to the stored token
+   is `matched`. A successful differing identity is `gone`. An unavailable, malformed
+   or missing observation, including a race after the presence check, is `unresolved`.
 
 Do not reuse `probe_process_liveness` for a holder. It reads a tokenless PID as local
 and reports an absent one as `Exited`, because only a `Foreign` token short-circuits
@@ -419,10 +441,12 @@ Reaping uses the single predicate in §4. These cases show how the observations 
 | Case | Observation | Result when the owner's registration is completely observed gone |
 |---|---|---|
 | No child holder was recorded (`holder_pid` is absent) | There is no recorded child PID to check | Reap the row. |
-| A holder was recorded, and its scope is `foreign` or `indeterminate` | The answer for the recorded PID, visible or absent, is not evidence about the holder | `inconclusive`; keep the row. |
-| A holder was recorded in `same` scope, and its PID is absent | The shared PID table has no such process: the holder exited | `gone`; reap the row, with or without a token. |
-| A holder was recorded in `same` scope, and a start identity read now differs from the token | The PID was reused: the holder exited | `gone`; reap the row. |
-| A holder was recorded in `same` scope, its PID is visible, and there is no `holder_start` | There is nothing to compare | `unresolved`; keep the row. |
+| A holder was recorded, and its scope is `foreign` or `indeterminate` | The answer for the recorded PID is not evidence about the holder | `inconclusive`; keep the row. |
+| A holder was recorded in `same` scope, and signal 0 returns `ESRCH` | The shared PID namespace has no such process | `gone`; reap the row, with or without a token or verified procfs view. |
+| A live holder was recorded in namespace N; the reader is in N but uses an ancestor procfs | The ancestor's numeric entry for the same PID is a zombie or has a different start token | `unresolved`; keep the row. Neither observation identifies N's holder. |
+| A holder was recorded in `same` scope, and the procfs view is unverifiable | The numeric entry cannot be attributed to the recorded PID | `unresolved`; keep the row, even if that entry is missing, a zombie or has a different token. |
+| A holder was recorded in `same` scope and a verified procfs view reports a zombie or a different start identity | The observation is attributable to the recorded PID | `gone`; reap the row. |
+| A holder was recorded in `same` scope, its PID is visible, and there is no `holder_start` | There is nothing to compare | `unresolved`; keep the row unless the verified view shows a zombie. |
 | A holder was recorded in `same` scope, and the identity probe fails, or a presence check errors other than `ESRCH` | The probe failed or raced; no exit is confirmed | `unresolved`; keep the row. |
 
 If the owner's registration lookup cannot establish a complete result, report the owner
@@ -430,10 +454,10 @@ as `unreadable` and keep the row, even when no holder is recorded or a holder ap
 gone. The same applies to a partial registry scan; an incomplete list is not evidence
 that the registration is absent.
 
-A read needs the probe's parts (`probe_process_start_identity` and the token
-comparison), or a new function beside the existing one. Either takes the recorded
-namespace as its own input (`holder_pidns` for an endpoint holder), not only the token's
-`pidns=` field, and returns the statuses in the order above.
+A read needs a new probe or extended primitives that expose signal presence and verify
+the procfs view as above. It takes the recorded namespace as its own input
+(`holder_pidns` for an endpoint holder), not only the token's `pidns=` field, and
+returns the statuses in the order above.
 
 What an observation does not prove:
 
