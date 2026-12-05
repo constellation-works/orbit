@@ -356,7 +356,7 @@ pub(super) fn live_participants(
 ///
 /// A record is live when its lock is held. Nothing is removed, rewritten or
 /// locked beyond an instant's shared probe: an abandoned record stays for the
-/// next registration to collect. Unlike [`live_participants`], a root,
+/// next registration to collect. Unlike `live_participants`, a root,
 /// directory, record or decode that cannot be read is named in
 /// [`ParticipantLookup::unread`] instead of reading as no participant. A root
 /// with no participants directory is complete and empty.
