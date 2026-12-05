@@ -293,15 +293,13 @@ def file_labels(text, path):
             elif path.endswith('.js') and line.startswith('//', index):
                 break
             elif path.endswith('.js') and line[index] == '/':
-                current = ''.join(clean)
-                if current.strip():
-                    effective = current
-                else:
-                    # A slash opening the line continues the previous line's
-                    # expression: without a terminator it divides and never
-                    # opens a regex (e.g. `count` newline `/ 2;`). Only a
-                    # file-leading slash starts an expression.
-                    effective = previous_code + current
+                # The expression before this slash may start on an earlier line:
+                # a control header's `)` can close here while its `(` opened on a
+                # previous one. A slash opening the line continues the previous
+                # line's expression: without a terminator it divides and never
+                # opens a regex (e.g. `count` newline `/ 2;`). Only a file-leading
+                # slash starts an expression.
+                effective = previous_code + "\n" + ''.join(clean)
                 end = javascript_regex_end(line, index, effective)
                 if end is not None:
                     # Regex content is neither a comment nor a visible label.
