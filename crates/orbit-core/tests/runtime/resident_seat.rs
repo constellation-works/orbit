@@ -18,7 +18,8 @@ use orbit_core::app::resident::{
     resident_seat_status_in_tz_for_test, run_resident_shift_keeper_tick_in_tz_for_test,
     with_next_keeper_opening_audit_interrupt, with_next_keeper_rights_grant_failure,
     with_next_seat_mandate_control_failure, with_resident_activation_signal_for_test,
-    with_seat_admission_arrival_signal_for_test, with_seat_admission_for_test,
+    with_seat_admission_arrival_hook_for_test, with_seat_admission_arrival_signal_for_test,
+    with_seat_admission_for_test, with_seat_admission_probe_for_test,
     with_seat_control_gap_hook_for_test,
 };
 use orbit_core::app::task::{self, TaskAddParams, TaskUpdateParams};
@@ -1688,6 +1689,9 @@ fn race_seat_controls_in_the_gap(
     let (arrived_tx, arrived_rx) = mpsc::channel();
     let (holder_tx, holder_rx) = mpsc::channel();
     let (rival_tx, rival_rx) = mpsc::channel();
+    let (contended_tx, contended_rx) = mpsc::channel();
+    let (proceed_tx, proceed_rx) = mpsc::channel::<()>();
+    let proceed_rx = Mutex::new(proceed_rx);
     let release_rx = Mutex::new(release_rx);
     let parked = AtomicBool::new(false);
     let hook = move || {
@@ -1702,16 +1706,42 @@ fn race_seat_controls_in_the_gap(
             gap_rx
                 .recv_timeout(bound)
                 .expect("the holder reaches the gap between its two writes");
-            with_seat_admission_arrival_signal_for_test(core, arrived_tx, || {
-                scope.spawn(|| rival_tx.send(seat_control(runtime, rival)).unwrap());
-                arrived_rx
-                    .recv_timeout(bound)
-                    .expect("the rival reaches the seat boundary");
-                assert!(
-                    rival_rx.recv_timeout(Duration::from_millis(300)).is_err(),
-                    "`{rival}` ran while `{holder}` was between its two writes"
-                );
-            });
+            with_seat_admission_probe_for_test(
+                core,
+                move |contended| {
+                    contended_tx.send(contended).unwrap();
+                },
+                || {
+                    with_seat_admission_arrival_signal_for_test(core, arrived_tx, || {
+                        with_seat_admission_arrival_hook_for_test(
+                            core,
+                            move || {
+                                proceed_rx
+                                    .lock()
+                                    .unwrap()
+                                    .recv_timeout(bound)
+                                    .expect("release rival");
+                            },
+                            || {
+                                scope
+                                    .spawn(|| rival_tx.send(seat_control(runtime, rival)).unwrap());
+                                arrived_rx
+                                    .recv_timeout(bound)
+                                    .expect("the rival reaches seat admission");
+                                // Defer the rival after arrival while the holder is parked.
+                                proceed_tx.send(()).unwrap();
+                                let contended = contended_rx
+                                    .recv_timeout(bound)
+                                    .expect("the rival attempts the seat lock");
+                                assert!(
+                                    contended,
+                                    "the rival did not encounter the holder's seat lock"
+                                );
+                            },
+                        );
+                    });
+                },
+            );
             // Dropping the sender releases the parked holder, on a failed
             // assertion above too.
             drop(release_tx);

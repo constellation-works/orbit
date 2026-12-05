@@ -191,8 +191,9 @@ pub use seat::{
     ResidentKeeperDecision as ResidentShiftKeeperDecision, resident_seat_status_in_tz_for_test,
     run_resident_shift_keeper_tick_in_tz_for_test, validate_resident_seats_owned_for_test,
     with_next_keeper_opening_audit_interrupt, with_next_keeper_rights_grant_failure,
-    with_next_seat_mandate_control_failure, with_seat_admission_arrival_signal_for_test,
-    with_seat_admission_for_test, with_seat_control_gap_hook_for_test,
+    with_next_seat_mandate_control_failure, with_seat_admission_arrival_hook_for_test,
+    with_seat_admission_arrival_signal_for_test, with_seat_admission_for_test,
+    with_seat_admission_probe_for_test, with_seat_control_gap_hook_for_test,
 };
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
