@@ -1,7 +1,7 @@
 ---
 type: design
 summary: "Spec: operator-registered remote hosts — the host file, orbit host add/list/show/rename/remove, dashboard Observe › Fleet, live identity probe, retired destinations file recovery"
-last_validated: 2026-11-29
+last_validated: 2026-12-05
 title: Spec — Host commands
 owner: opus
 status: Draft
@@ -9,7 +9,7 @@ feature: host-registry
 tags: [host-registry, federated-mcp, distributed-drain, spec]
 related_features: [host-registry, federated-mcp, distributed-drain]
 related_artifacts: [ORB-14448, ORB-14449, ORB-14451, ORB-14447, ORB-14261, ORB-12725, ORB-30351]
-last_updated: 2026-11-29
+last_updated: 2026-12-05
 ---
 
 # Spec: Host commands
@@ -370,11 +370,15 @@ The view is Observe › Fleet (`#fleet`). Legacy `#config/hosts` links normalize
   drain state through `/api/on/<host>/host/resources` and
   `/api/on/<host>/fleet/drains`. The selected host shares the topbar's in-flight
   resource read or its result received within the last second; switching hosts clears it.
-  Other hosts read resources independently, and every panel refresh rereads drain state.
-  A missing workspace row shows drain unavailable rather than idle. Older remote
+  Other hosts read resources independently, and every panel refresh rereads drain state
+  for hosts that are not already known unreachable. A missing workspace row shows drain
+  unavailable rather than idle. Older remote
   hosts without the aggregate or its independent drain/pull fields retain the
   per-workspace readiness compatibility path until they are upgraded. The serving host is answered locally. The Hosts list shows CPU load/utilization, memory, disk and I/O (Linux PSI full avg60), with stale or unavailable readings left unknown. The diagnostic drawer shows drain warnings; use the host picker to switch the dashboard to a host. Unreachable or unprobed hosts are not asked for health readings,
-  and a failed reading is shown without suppressing other hosts. These readings remain view
+  and a failed reading is shown without suppressing other hosts. The dashboard fleet poll
+  uses the same rule for `/api/on/<host>/fleet/drains`: a remote known unreachable stays
+  in the registry, is shown as unreachable, and is not requested again until ten minutes
+  have passed or a probe reports it reachable. These readings remain view
   state and do not change the host file.
 
 ### Freshness

@@ -141,8 +141,9 @@ function aggregateWorkspaceOptions(fleet) {
 // still lists it. A replica whose row failed, and a host whose fleet read
 // failed outright (one row with no workspace), are kept with the role
 // "unknown": either may hold the workspace and the card must be able to show
-// its error. A host with no row for the workspace holds no replica and is not
-// listed.
+// its error. A host known unreachable stays listed as "unreachable" and is
+// not read again here. A host with no row for the workspace holds no replica
+// and is not listed.
 function aggregateWorkspaceHosts(fleet, workspaceId, ownerFallback) {
   const items = fleet?.items || [];
   const rows = items.filter(row => row.workspace_id === workspaceId && !row.pending);
@@ -153,14 +154,18 @@ function aggregateWorkspaceHosts(fleet, workspaceId, ownerFallback) {
       if (owner) break;
     }
   }
+  const unreachable = new Set(items.filter(hostUnreachable).map(row => row.host));
   const entries = [];
   const add = (host, role) => {
-    if (host && !entries.some(entry => entry.host === host)) entries.push({ host, role });
+    if (host && !entries.some(entry => entry.host === host)) {
+      entries.push({ host, role: unreachable.has(host) ? "unreachable" : role });
+    }
   };
   add(owner || ownerFallback, "owner");
   for (const row of rows) add(row.host, row.error ? "unknown" : "pull");
   for (const row of items) {
-    if (hostFleetFailure(row)) add(row.host, "unknown");
+    if (hostUnreachable(row)) add(row.host, "unreachable");
+    else if (hostFleetFailure(row)) add(row.host, "unknown");
   }
   return entries;
 }
@@ -168,6 +173,10 @@ function aggregateWorkspaceHosts(fleet, workspaceId, ownerFallback) {
 // carry their own `error` and are left to the readiness read.
 function hostFleetFailure(row) {
   return Boolean(row?.host && row.error && !row.workspace_id && !row.pending);
+}
+// A known-unreachable host: state, not a failed request. It has no workspace rows.
+function hostUnreachable(row) {
+  return Boolean(row?.host && row.unreachable && !row.workspace_id && !row.pending);
 }
 // One option per workspace-host pair, so a pair with no replica cannot be
 // formed. The workspace name is the part shortened (the group label and the
@@ -334,6 +343,8 @@ function drainReadinessPath(hostName, workspaceId, detailTaskId) {
 // Readiness, connection and refusal for one chosen host. All workspaces and a
 // concrete board's follower use this; the owner's own board does not.
 async function loadScopedDrainReadiness({ fleet, workspace, hostName, generation, mode, stillCurrent }) {
+  const down = (fleet?.items || []).find(item => item.host === hostName && hostUnreachable(item));
+  if (down) return { capacity: { drain_phase: "unreachable" }, host_unreachable: true, host_name: hostName };
   const failure = (fleet?.items || []).find(item => item.host === hostName && hostFleetFailure(item));
   if (failure) throw new Error(failure.error);
   const row = (fleet?.items || []).find(item => item.host === hostName && item.workspace_id === workspace.id);
@@ -691,9 +702,25 @@ function retargetDrainLinks(body, scope) {
   }
 }
 
+function renderUnreachableDrain(payload) {
+  const body = $("auto-drain-body");
+  if (!body) return;
+  body.textContent = "";
+  delete body.dataset.drainFollower;
+  renderAutoDrainHead(payload);
+  body.append(el("p", { class: "operations-readonly-note", text: "Unreachable. This host stays registered and is checked again later." }));
+  clearStartCard("auto-drain-quick-start");
+}
+
 function renderAutoDrain(payload, generation = drainScopeGeneration) {
   const scope = aggregateDrainScopes.get(payload) || null;
   if (generation !== drainScopeGeneration || scope?.isCurrent() === false) return;
+  if (payload?.host_unreachable) {
+    operationsState.lastAutoDrain = payload;
+    setDrainReadiness({});
+    renderUnreachableDrain(payload);
+    return;
+  }
   operationsState.lastAutoDrain = payload;
   // A scoped card (All workspaces, or a follower on the owner's board) is that
   // host's drain, not the task list's readiness snapshot.
