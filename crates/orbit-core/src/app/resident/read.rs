@@ -180,10 +180,27 @@ fn resident_status_line_json(rt: &OrbitRuntime, task_id: &str) -> Value {
 
 /// `orbit.resident.show`: the mandate, its effective authority, the
 /// authority record with its grant history, open grant requests, live
-/// cycle, latest parsed checkpoint and the mandate's state.
+/// cycle, latest parsed checkpoint and the mandate's state. Accepts either
+/// a mandate task id or a configured seat name.
 pub fn show_resident_mandate(rt: &OrbitRuntime, task_id: &str) -> Result<Value, OrbitError> {
-    let row = task::get_task_row(rt, task_id.trim())?;
+    let target = task_id.trim();
     let now = chrono::Utc::now();
+    let row = match task::get_task_row(rt, target) {
+        Ok(row) => row,
+        Err(error @ (OrbitError::NotFound { .. } | OrbitError::InvalidInput(_))) => {
+            if let Some((seat_rt, seat, settings)) =
+                super::seat::ResidentSeats(rt).resolve_seat_target(target)?
+            {
+                return super::seat::ResidentSeats(&seat_rt).show_seat(
+                    &seat,
+                    settings.keeper_enabled,
+                    now,
+                );
+            }
+            return Err(error);
+        }
+        Err(error) => return Err(error),
+    };
     let (view, _requests) = resident_view_in(rt, row.task, &row.history, &row.comments, now)?;
     let cycle_routine_disabled = resident_cycle_routine_disabled(rt);
     let stall = resident_stall_in(
@@ -203,6 +220,16 @@ pub fn show_resident_mandate(rt: &OrbitRuntime, task_id: &str) -> Result<Value, 
         status_line,
         now,
     )?;
+    if let Some(seat_name) = view
+        .mandate
+        .as_ref()
+        .ok()
+        .and_then(|mandate| mandate.seat.as_deref())
+        && let Some(seat_status) = super::seat::ResidentSeats(rt).workspace_seat_status(now)?
+        && seat_status.seat == seat_name
+    {
+        shown["seat_status"] = json!(seat_status);
+    }
     shown["would_wake"] = match super::would_wake::ResidentWouldWake(rt).summary(&view.task.id) {
         Ok(summary) => summary,
         Err(error) => {
@@ -412,8 +439,10 @@ fn list_resident_task_metadata(rt: &OrbitRuntime) -> Result<Vec<Task>, OrbitErro
 }
 
 /// `orbit.resident.list`: every task tagged `resident` with a valid
-/// `resident/mandate.json` artifact, ended ones only with `include_ended`.
+/// `resident/mandate.json` artifact, ended ones only with `include_ended`,
+/// plus this workspace's configured seat status when present.
 pub fn list_resident_mandates(rt: &OrbitRuntime, include_ended: bool) -> Result<Value, OrbitError> {
+    let now = chrono::Utc::now();
     let cycle_routine_disabled = resident_cycle_routine_disabled(rt);
     let mut rows = Vec::new();
     for task in list_resident_task_metadata(rt)? {
@@ -423,7 +452,6 @@ pub fn list_resident_mandates(rt: &OrbitRuntime, include_ended: bool) -> Result<
         if !include_ended && resident_mandate_ended(task.status) {
             continue;
         }
-        let now = chrono::Utc::now();
         let row = task::get_task_row(rt, &task.id)?;
         let (view, _requests) = resident_view_in(rt, row.task, &row.history, &row.comments, now)?;
         if view.mandate.is_err() {
@@ -441,6 +469,7 @@ pub fn list_resident_mandates(rt: &OrbitRuntime, include_ended: bool) -> Result<
         let mandate = view.mandate.as_ref().ok();
         rows.push(json!({
             "task_id": view.task.id,
+            "seat": mandate.and_then(|mandate| mandate.seat.clone()),
             "title": view.task.title,
             "status": view.task.status,
             "state": state,
@@ -457,7 +486,12 @@ pub fn list_resident_mandates(rt: &OrbitRuntime, include_ended: bool) -> Result<
             "stalled_reason": stall.map(|stall| stall.reason),
         }));
     }
-    Ok(json!({ "count": rows.len(), "mandates": rows }))
+    let seats: Vec<Value> = super::seat::ResidentSeats(rt)
+        .workspace_seat_status(now)?
+        .into_iter()
+        .map(|seat| json!(seat))
+        .collect();
+    Ok(json!({ "count": rows.len(), "mandates": rows, "seats": seats }))
 }
 
 fn status_line_notice_json(notice: &Notice) -> Value {
@@ -531,6 +565,7 @@ fn resident_show_json(
     let (state, reason) = view.state();
     let mut value = json!({
         "task_id": view.task.id,
+        "seat": view.mandate.as_ref().ok().and_then(|mandate| mandate.seat.clone()),
         "control": view::control_json(view),
         "cycle_routine_disabled": cycle_routine_disabled.is_some(),
         "cycle_routine_name": cycle_routine_disabled,

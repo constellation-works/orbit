@@ -157,6 +157,7 @@ mod resident_authority;
 mod resident_cycle;
 mod resident_digest;
 mod resident_metrics;
+mod resident_seat;
 mod resource_profiles;
 mod resume_ownership;
 mod retired_stubs;

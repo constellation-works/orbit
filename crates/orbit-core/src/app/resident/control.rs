@@ -220,6 +220,26 @@ pub fn control_resident(
         return Err(invalid("`status_request` applies only to `wake`"));
     }
     let task_id = params.task_id.trim().to_string();
+    if matches!(
+        task::get_task(rt, &task_id),
+        Err(OrbitError::NotFound { .. } | OrbitError::InvalidInput(_))
+    ) && let Some((seat_rt, seat, _settings)) =
+        super::seat::ResidentSeats(rt).resolve_seat_target(&task_id)?
+    {
+        return match params.action {
+            ResidentControlAction::Pause => {
+                super::seat::ResidentSeats(&seat_rt).pause_seat(caller, &seat, &reason)
+            }
+            ResidentControlAction::Resume => {
+                super::seat::ResidentSeats(&seat_rt).resume_seat(caller, &seat, &reason)
+            }
+            other => Err(invalid(format!(
+                "only `pause` and `resume` accept a seat (`{}`); pass a mandate task id for `{}`",
+                seat.seat,
+                other.as_str()
+            ))),
+        };
+    }
     let writer = rt
         .actor()
         .resolve_write_label(caller.agent.as_deref(), caller.model.as_deref())?;
@@ -300,6 +320,11 @@ pub fn control_resident(
     });
     leave_resident_control_line(rt, &task_id, &entry);
     if entry.action == ResidentControlAction::Stop {
+        if let Ok(Ok(mandate)) = resident_mandate_from_artifact(rt, &task_id)
+            && let Some(seat) = mandate.seat.as_deref()
+        {
+            super::seat::ResidentSeats(rt).clear_fill_error(seat);
+        }
         value["handoff"] = json!(hand_off_stopped_resident(rt, &task_id)?);
     }
     Ok(value)

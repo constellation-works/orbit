@@ -1,0 +1,609 @@
+//! Standing resident seats and the shift keeper (ORB-32069):
+//! - `resident.seats` and `resident.shift_start` admission
+//! - one live mandate per seat, while non-seat mandates behave as today
+//! - keeper disabled/enabled, staggered start time, deadline, `default_rights`,
+//!   `resident.keeper.open` audit, stopped seat staying stopped until resumed,
+//!   seat `pause`/`resume`, `list`/`show` reporting, and `resident_stalled`
+//!   attention for an unfilled seat.
+
+use chrono::{FixedOffset, TimeZone, Utc};
+use orbit_core::adapter::command::ToolEntryPoint;
+use orbit_core::app::config::{self, ConfigScope, ConfigWriteInit};
+use orbit_core::app::resident::{
+    self, ResidentShiftKeeperDecision, run_resident_shift_keeper_tick_in_tz_for_test,
+};
+use orbit_core::app::task::{self, TaskAddParams, TaskUpdateParams};
+use orbit_core::runtime::OrbitRuntime;
+use orbit_registry::workspace_registry::{registry_path_for, save_registry_to};
+use orbit_store::contract::AuditEventFilter;
+use orbit_types::task::TaskArtifact;
+use orbit_types::tool::{McpCapability, ToolSessionContext};
+use orbit_types::workflow::{RESIDENT_MANDATE_ARTIFACT, RESIDENT_TAG, ResidentRight};
+use orbit_types::workspace::{
+    WORKSPACE_REGISTRY_SCHEMA_VERSION, Workspace, WorkspaceCheckout, WorkspaceCheckoutRole,
+    WorkspaceRegistry, WorkspaceStatus,
+};
+use serde_json::{Value, json};
+use std::path::Path;
+
+const CONFIG: &str = "\
+[workflow]
+default_crew = \"sol\"
+
+[crews.sol]
+provider = \"codex\"
+model = \"gpt-5.4\"
+";
+
+fn runtime_at(root: &Path, workspace_name: &str) -> OrbitRuntime {
+    crate::scenarios::require_isolated_mutable_fixture("resident_seat::runtime_at");
+    let global = root.join("home/.orbit");
+    let orbit = root.join(workspace_name).join(".orbit");
+    std::fs::create_dir_all(&global).unwrap();
+    std::fs::create_dir_all(&orbit).unwrap();
+    std::fs::write(
+        global.join("config.toml"),
+        "[machine]\nid = \"hm_local000000001\"\nname = \"local\"\ntask_prefix = \"ORB\"\n",
+    )
+    .unwrap();
+    std::fs::write(orbit.join("config.toml"), CONFIG).unwrap();
+    let _env = orbit_common::test_env::scoped([
+        ("ORBIT_OPERATOR", Some("1")),
+        ("ORBIT_ACTOR", Some("human:daniel")),
+        ("ORBIT_AGENT_NAME", None::<&str>),
+        ("ORBIT_AGENT_CREW", None::<&str>),
+        ("ORBIT_AGENT_MODEL", None::<&str>),
+        ("ORBIT_TASK_ID", None::<&str>),
+        ("ORBIT_RUN_ID", None::<&str>),
+        ("ORBIT_JOB_ID", None::<&str>),
+        ("ORBIT_IS_AGENT", None::<&str>),
+        ("CLAUDECODE", None::<&str>),
+        ("CODEX_THREAD_ID", None::<&str>),
+        ("GEMINI_CLI", None::<&str>),
+    ]);
+    OrbitRuntime::from_roots(&global, &orbit).unwrap()
+}
+
+fn operator_session() -> ToolSessionContext {
+    ToolSessionContext {
+        effective_capabilities: [McpCapability::Operator].into(),
+        ..Default::default()
+    }
+}
+
+fn call(runtime: &OrbitRuntime, tool: &str, input: Value) -> Result<Value, String> {
+    runtime
+        .execute_tool_command_dispatch_with_session_context(
+            tool,
+            input,
+            None,
+            None,
+            ToolEntryPoint::Mcp,
+            operator_session(),
+        )
+        .map(|outcome| outcome.value)
+        .map_err(|error| error.to_string())
+}
+
+fn attach_mandate(
+    runtime: &OrbitRuntime,
+    seat: Option<&str>,
+    workspaces: &[&str],
+    deadline: &str,
+) -> Result<String, String> {
+    let task = task::add_task(
+        runtime,
+        TaskAddParams {
+            title: match seat {
+                Some(seat) => format!("Seat shift {seat}"),
+                None => "Hand-opened resident".into(),
+            },
+            tags: vec![RESIDENT_TAG.into()],
+            ..Default::default()
+        },
+    )
+    .map_err(|error| error.to_string())?;
+    let mut body = json!({
+        "schema": "resident.mandate/v1",
+        "goal": "Keep the workspace delivering.",
+        "exit_criteria": ["Hand off open work."],
+        "deadline": deadline,
+        "workspaces": workspaces,
+        "crew": "sol",
+        "cadence": {"floor_minutes": 10, "heartbeat_minutes": 60}
+    });
+    if let Some(seat) = seat {
+        body["seat"] = json!(seat);
+    }
+    task::update_task_as_human(
+        runtime,
+        &task.id,
+        TaskUpdateParams {
+            upsert_artifacts: vec![TaskArtifact::from_text(
+                RESIDENT_MANDATE_ARTIFACT,
+                body.to_string(),
+            )],
+            ..Default::default()
+        },
+        "human:daniel".into(),
+    )
+    .map_err(|error| error.to_string())?;
+    Ok(task.id)
+}
+
+fn one_mandate_per_seat_and_hand_opened_mandate_unchanged() {
+    let temp = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let runtime = runtime_at(temp.path(), "alpha");
+
+    // `resident.seats` accepts an owned workspace and accepted crew reference (with effort).
+    config::set_key(
+        &runtime,
+        "resident.seats",
+        &json!({ "alpha": "sol@high" }),
+        ConfigScope::Workspace,
+        ConfigWriteInit::RequireExisting,
+    )
+    .unwrap();
+
+    // Refuses a workspace this host does not own (unregistered and replica).
+    let unowned = config::set_key(
+        &runtime,
+        "resident.seats",
+        &json!({ "foreign": "sol" }),
+        ConfigScope::Workspace,
+        ConfigWriteInit::RequireExisting,
+    )
+    .expect_err("unowned workspace must be refused");
+    assert!(unowned.to_string().contains("not owned"), "{unowned}");
+
+    // Register owned workspaces `alpha` and `beta` plus replica `gamma`, and
+    // confirm replica refusal and 1-hour workspace-name stagger for `beta`.
+    let now = Utc::now();
+    let alpha_root = temp.path().join("alpha");
+    let beta_root = temp.path().join("beta");
+    let gamma_root = temp.path().join("gamma");
+    std::fs::create_dir_all(beta_root.join(".orbit")).unwrap();
+    std::fs::create_dir_all(gamma_root.join(".orbit")).unwrap();
+    let registry = WorkspaceRegistry {
+        schema_version: WORKSPACE_REGISTRY_SCHEMA_VERSION,
+        workspaces: vec![
+            Workspace {
+                id: "ws_alpha".into(),
+                name: "alpha".into(),
+                owner_machine_id: Some("hm_local000000001".into()),
+                git_remote: None,
+                ship_mode: None,
+                base_branch: "main".into(),
+                status: WorkspaceStatus::Active,
+                created_at: now,
+                updated_at: now,
+            },
+            Workspace {
+                id: "ws_beta".into(),
+                name: "beta".into(),
+                owner_machine_id: Some("hm_local000000001".into()),
+                git_remote: None,
+                ship_mode: None,
+                base_branch: "main".into(),
+                status: WorkspaceStatus::Active,
+                created_at: now,
+                updated_at: now,
+            },
+            Workspace {
+                id: "ws_gamma".into(),
+                name: "gamma".into(),
+                owner_machine_id: Some("hm_remote00000001".into()),
+                git_remote: None,
+                ship_mode: None,
+                base_branch: "main".into(),
+                status: WorkspaceStatus::Active,
+                created_at: now,
+                updated_at: now,
+            },
+        ],
+        checkouts: vec![
+            WorkspaceCheckout::owner(
+                "ws_alpha".into(),
+                alpha_root.clone(),
+                alpha_root.join(".orbit"),
+            ),
+            WorkspaceCheckout::owner(
+                "ws_beta".into(),
+                beta_root.clone(),
+                beta_root.join(".orbit"),
+            ),
+            WorkspaceCheckout {
+                workspace_id: "ws_gamma".into(),
+                repo_root: gamma_root.clone(),
+                orbit_dir: gamma_root.join(".orbit"),
+                role: Some(WorkspaceCheckoutRole::Replica),
+                owner_machine_id: Some("hm_remote00000001".into()),
+                path_overrides: Vec::new(),
+            },
+        ],
+        ..WorkspaceRegistry::default()
+    };
+    save_registry_to(&registry, &registry_path_for(&runtime.global_root())).unwrap();
+    let replica_err = config::set_key(
+        &runtime,
+        "resident.seats",
+        &json!({ "alpha": "sol", "gamma": "sol" }),
+        ConfigScope::Workspace,
+        ConfigWriteInit::RequireExisting,
+    )
+    .expect_err("replica workspace must be refused");
+    assert!(
+        replica_err.to_string().contains("not owned"),
+        "{replica_err}"
+    );
+    config::set_key(
+        &runtime,
+        "resident.seats",
+        &json!({ "beta": "sol@high", "alpha": "sol" }),
+        ConfigScope::Workspace,
+        ConfigWriteInit::RequireExisting,
+    )
+    .unwrap();
+    config::set_key(
+        &runtime,
+        "resident.shift_start",
+        &json!("07:00"),
+        ConfigScope::Workspace,
+        ConfigWriteInit::RequireExisting,
+    )
+    .unwrap();
+    // Copy seats and shift_start into beta's config and verify +1h stagger.
+    std::fs::copy(
+        alpha_root.join(".orbit/config.toml"),
+        beta_root.join(".orbit/config.toml"),
+    )
+    .unwrap();
+    let beta_runtime =
+        OrbitRuntime::from_roots(&runtime.global_root(), &beta_root.join(".orbit")).unwrap();
+    let beta_core = orbit_core::composition::core_for_command(beta_runtime.clone());
+    config::set_key(
+        &beta_runtime,
+        "resident.keeper.enabled",
+        &json!(true),
+        ConfigScope::Workspace,
+        ConfigWriteInit::RequireExisting,
+    )
+    .unwrap();
+    let utc = FixedOffset::east_opt(0).unwrap();
+    // At 07:30, `beta` (index 1 after `alpha`) has not reached its 08:00 staggered start.
+    assert_eq!(
+        run_resident_shift_keeper_tick_in_tz_for_test(
+            &beta_core,
+            Utc.with_ymd_and_hms(2026, 12, 5, 7, 30, 0).unwrap(),
+            &utc,
+        )
+        .unwrap(),
+        Some(ResidentShiftKeeperDecision::Skipped {
+            seat: "beta".into(),
+            reason: "before_shift_start",
+        })
+    );
+    // At 08:05, `beta` opens with deadline at tomorrow 08:00.
+    let beta_open = run_resident_shift_keeper_tick_in_tz_for_test(
+        &beta_core,
+        Utc.with_ymd_and_hms(2026, 12, 5, 8, 5, 0).unwrap(),
+        &utc,
+    )
+    .unwrap()
+    .expect("beta opens at 08:05");
+    let ResidentShiftKeeperDecision::Opened {
+        task_id: beta_shift,
+        ..
+    } = beta_open
+    else {
+        panic!("expected beta Opened, got {beta_open:?}");
+    };
+    let beta_shown = call(
+        &beta_runtime,
+        "orbit.resident.show",
+        json!({"task_id": beta_shift}),
+    )
+    .unwrap();
+    assert_eq!(beta_shown["mandate"]["deadline"], "2026-12-06T08:00:00Z");
+
+    // Refuses an unaccepted crew reference.
+    let bad_crew = config::set_key(
+        &runtime,
+        "resident.seats",
+        &json!({ "alpha": "sol@bogus" }),
+        ConfigScope::Workspace,
+        ConfigWriteInit::RequireExisting,
+    )
+    .expect_err("invalid crew effort must be refused");
+    assert!(
+        bad_crew.to_string().contains("resident.seats"),
+        "{bad_crew}"
+    );
+
+    // `resident.shift_start` accepts HH:MM and refuses invalid times of day.
+    config::set_key(
+        &runtime,
+        "resident.shift_start",
+        &json!("07:30"),
+        ConfigScope::Workspace,
+        ConfigWriteInit::RequireExisting,
+    )
+    .unwrap();
+    let bad_time = config::set_key(
+        &runtime,
+        "resident.shift_start",
+        &json!("25:00"),
+        ConfigScope::Workspace,
+        ConfigWriteInit::RequireExisting,
+    )
+    .expect_err("invalid shift_start must be refused");
+    assert!(
+        bad_time.to_string().contains("resident.shift_start"),
+        "{bad_time}"
+    );
+
+    // First live mandate for seat `alpha` succeeds.
+    let first = attach_mandate(&runtime, Some("alpha"), &["alpha"], "2030-01-02T07:30:00Z")
+        .expect("first seat mandate succeeds");
+
+    // Second live mandate for filled seat `alpha` is refused.
+    let second = attach_mandate(&runtime, Some("alpha"), &["alpha"], "2030-01-03T07:30:00Z")
+        .expect_err("second live mandate for filled seat must be refused");
+    assert!(
+        second.contains("already has a live mandate") && second.contains(&first),
+        "{second}"
+    );
+
+    // A hand-opened mandate with no `seat` succeeds alongside the filled seat.
+    let hand_opened = attach_mandate(&runtime, None, &["alpha"], "2030-01-02T07:30:00Z")
+        .expect("non-seat mandate behaves as today");
+    let shown_hand = resident::show_resident_mandate(&runtime, &hand_opened).unwrap();
+    assert!(shown_hand["seat"].is_null());
+    assert!(shown_hand["mandate"].get("seat").is_none());
+
+    // Once the first seat mandate expires at its deadline, another seat mandate is allowed.
+    let expired = resident::expire_resident_mandates_past_deadline(
+        &runtime,
+        Utc.with_ymd_and_hms(2030, 1, 2, 7, 30, 0).unwrap(),
+    )
+    .unwrap();
+    assert!(expired.contains(&first));
+    let replacement = attach_mandate(&runtime, Some("alpha"), &["alpha"], "2030-01-03T07:30:00Z")
+        .expect("ended seat accepts a replacement mandate");
+    assert_ne!(replacement, first);
+}
+
+fn stopped_seat_stays_stopped_and_keeper_shift_lifecycle() {
+    let temp = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let runtime = runtime_at(temp.path(), "alpha");
+    let core = orbit_core::composition::core_for_command(runtime.clone());
+    let utc = FixedOffset::east_opt(0).unwrap();
+
+    config::set_key(
+        &runtime,
+        "resident.seats",
+        &json!({ "alpha": "sol@high" }),
+        ConfigScope::Workspace,
+        ConfigWriteInit::RequireExisting,
+    )
+    .unwrap();
+    config::set_key(
+        &runtime,
+        "resident.shift_start",
+        &json!("07:00"),
+        ConfigScope::Workspace,
+        ConfigWriteInit::RequireExisting,
+    )
+    .unwrap();
+    config::set_key(
+        &runtime,
+        "resident.default_rights",
+        &json!(["dispatch", "recover"]),
+        ConfigScope::Workspace,
+        ConfigWriteInit::RequireExisting,
+    )
+    .unwrap();
+
+    // With `resident.keeper.enabled` unset, the keeper opens nothing.
+    let at_start = Utc.with_ymd_and_hms(2026, 12, 5, 7, 5, 0).unwrap();
+    assert!(
+        run_resident_shift_keeper_tick_in_tz_for_test(&core, at_start, &utc)
+            .unwrap()
+            .is_none()
+    );
+
+    // Enable the keeper.
+    config::set_key(
+        &runtime,
+        "resident.keeper.enabled",
+        &json!(true),
+        ConfigScope::Workspace,
+        ConfigWriteInit::RequireExisting,
+    )
+    .unwrap();
+
+    // Before start time, keeper skips and `list`/`show` report between shifts.
+    let before_start = Utc.with_ymd_and_hms(2026, 12, 5, 6, 30, 0).unwrap();
+    assert_eq!(
+        run_resident_shift_keeper_tick_in_tz_for_test(&core, before_start, &utc).unwrap(),
+        Some(ResidentShiftKeeperDecision::Skipped {
+            seat: "alpha".into(),
+            reason: "before_shift_start",
+        })
+    );
+    let listed_empty = call(&runtime, "orbit.resident.list", json!({})).unwrap();
+    assert_eq!(listed_empty["seats"][0]["seat"], "alpha");
+    assert_eq!(listed_empty["seats"][0]["status"], "between_shifts");
+    let shown_empty = call(&runtime, "orbit.resident.show", json!({"task_id": "alpha"})).unwrap();
+    assert_eq!(shown_empty["seat"], "alpha");
+    assert_eq!(shown_empty["state"], "between_shifts");
+
+    // At/after start time, keeper opens a shift with seat, crew, next-start deadline,
+    // default_rights, and a `resident.keeper.open` audit event.
+    let opened = run_resident_shift_keeper_tick_in_tz_for_test(&core, at_start, &utc)
+        .unwrap()
+        .expect("keeper decision");
+    let ResidentShiftKeeperDecision::Opened {
+        seat,
+        task_id: first_shift,
+        rights,
+    } = opened
+    else {
+        panic!("expected Opened, got {opened:?}");
+    };
+    assert_eq!(seat, "alpha");
+    assert_eq!(
+        rights,
+        vec![ResidentRight::Dispatch, ResidentRight::Recover]
+    );
+
+    let shown = call(
+        &runtime,
+        "orbit.resident.show",
+        json!({"task_id": first_shift}),
+    )
+    .unwrap();
+    assert_eq!(shown["seat"], "alpha");
+    assert_eq!(shown["mandate"]["seat"], "alpha");
+    assert_eq!(shown["mandate"]["crew"], "sol@high");
+    assert_eq!(shown["mandate"]["deadline"], "2026-12-06T07:00:00Z");
+    assert_eq!(
+        shown["effective_authority"]["rights"],
+        json!(["dispatch", "recover"])
+    );
+    assert_eq!(shown["authority"]["granted"][0]["via"], "default_rights");
+
+    // Verify `resident.keeper.open` audit event.
+    let audit_rows = runtime
+        .stores()
+        .host_store()
+        .read()
+        .unwrap()
+        .audit_event()
+        .list(&AuditEventFilter {
+            tool_name: Some("resident.keeper.open".into()),
+            limit: 5,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(audit_rows.len(), 1);
+    let audit_args: Value =
+        serde_json::from_str(audit_rows[0].arguments_json.as_deref().unwrap()).unwrap();
+    assert_eq!(audit_args["seat"], "alpha");
+    assert_eq!(audit_args["mandate"], first_shift);
+    assert_eq!(audit_args["rights"], json!(["dispatch", "recover"]));
+
+    // Stop the seat's mandate through `orbit.resident.control`.
+    call(
+        &runtime,
+        "orbit.resident.control",
+        json!({
+            "task_id": first_shift,
+            "action": "stop",
+            "reason": "operator maintenance"
+        }),
+    )
+    .unwrap();
+
+    // Stopped seat stays stopped across ticks until resumed.
+    let next_day = Utc.with_ymd_and_hms(2026, 12, 6, 7, 5, 0).unwrap();
+    assert_eq!(
+        run_resident_shift_keeper_tick_in_tz_for_test(&core, next_day, &utc).unwrap(),
+        Some(ResidentShiftKeeperDecision::Skipped {
+            seat: "alpha".into(),
+            reason: "seat_stopped",
+        })
+    );
+    let shown_stopped = call(&runtime, "orbit.resident.show", json!({"task_id": "alpha"})).unwrap();
+    assert_eq!(shown_stopped["state"], "stopped");
+    let listed_stopped = call(&runtime, "orbit.resident.list", json!({})).unwrap();
+    assert_eq!(listed_stopped["seats"][0]["status"], "stopped");
+
+    // Pause a seat directly, then resume it.
+    let paused = call(
+        &runtime,
+        "orbit.resident.control",
+        json!({
+            "task_id": "alpha",
+            "action": "pause",
+            "reason": "holding seat"
+        }),
+    )
+    .unwrap();
+    assert_eq!(paused["seat"], "alpha");
+    assert_eq!(paused["state"], "paused");
+    assert_eq!(
+        run_resident_shift_keeper_tick_in_tz_for_test(&core, next_day, &utc).unwrap(),
+        Some(ResidentShiftKeeperDecision::Skipped {
+            seat: "alpha".into(),
+            reason: "seat_paused",
+        })
+    );
+    assert_eq!(
+        call(&runtime, "orbit.resident.show", json!({"task_id": "alpha"})).unwrap()["state"],
+        "paused"
+    );
+
+    // Resuming the seat clears both pause and the prior human stop so the keeper opens a new shift.
+    let resumed = call(
+        &runtime,
+        "orbit.resident.control",
+        json!({
+            "task_id": "alpha",
+            "action": "resume",
+            "reason": "back online"
+        }),
+    )
+    .unwrap();
+    assert_eq!(resumed["seat"], "alpha");
+    assert_eq!(resumed["state"], "active");
+
+    let reopened = run_resident_shift_keeper_tick_in_tz_for_test(&core, next_day, &utc)
+        .unwrap()
+        .expect("reopened shift");
+    let ResidentShiftKeeperDecision::Opened {
+        task_id: second_shift,
+        ..
+    } = reopened
+    else {
+        panic!("expected reopened shift, got {reopened:?}");
+    };
+    assert_ne!(second_shift, first_shift);
+
+    // Expire second shift at its deadline, then corrupt default_rights authorization
+    // (hand-edited config without witness record) so the keeper cannot fill the seat.
+    let after_second = Utc.with_ymd_and_hms(2026, 12, 7, 7, 5, 0).unwrap();
+    resident::expire_resident_mandates_past_deadline(&runtime, after_second).unwrap();
+    std::fs::remove_file(runtime.shared_root().join("resident-default-rights.json")).unwrap();
+
+    let failed = run_resident_shift_keeper_tick_in_tz_for_test(&core, after_second, &utc)
+        .unwrap()
+        .expect("failed fill decision");
+    assert!(
+        matches!(failed, ResidentShiftKeeperDecision::Failed { .. }),
+        "expected Failed, got {failed:?}"
+    );
+
+    // `resident_stalled` attention covers the unfilled seat.
+    let attention = call(
+        &runtime,
+        "orbit.attention",
+        json!({"kind": ["resident_stalled"]}),
+    )
+    .unwrap();
+    let items = attention["items"].as_array().expect("attention items");
+    assert!(
+        items.iter().any(|item| {
+            item["kind"] == "resident_stalled"
+                && item["refs"]["seat"] == "alpha"
+                && item["detail"]["kind"] == "seat_unfilled"
+        }),
+        "expected resident_stalled for unfilled seat, got: {attention}"
+    );
+}
+
+crate::scenario_table!(
+    resident_seat,
+    one_mandate_per_seat_and_hand_opened_mandate_unchanged,
+    stopped_seat_stays_stopped_and_keeper_shift_lifecycle,
+);

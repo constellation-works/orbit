@@ -148,6 +148,9 @@ pub enum ResidentContinuity {
 pub struct ResidentMandate {
     /// Always [`RESIDENT_MANDATE_SCHEMA`].
     pub schema: String,
+    /// Standing seat (workspace name) this shift fills, when opened for a seat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seat: Option<String>,
     /// One line; the task description keeps the narrative.
     pub goal: String,
     /// One to eight lines.
@@ -187,6 +190,15 @@ impl ResidentMandate {
     pub fn validate(&self) -> Result<(), ResidentMandateError> {
         if self.schema != RESIDENT_MANDATE_SCHEMA {
             return Err(ResidentMandateError::Schema(self.schema.clone()));
+        }
+        if let Some(seat) = &self.seat {
+            one_line(seat, "seat")?;
+            if self.workspaces.len() != 1 || self.workspaces[0].trim() != seat.trim() {
+                return Err(ResidentMandateError::InvalidSeat(format!(
+                    "mandate `seat` `{}` must cover only that workspace",
+                    seat.trim()
+                )));
+            }
         }
         one_line(&self.goal, "goal")?;
         if !(1..=RESIDENT_MAX_EXIT_CRITERIA).contains(&self.exit_criteria.len()) {

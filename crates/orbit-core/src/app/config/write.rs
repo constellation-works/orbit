@@ -54,8 +54,8 @@ use std::path::PathBuf;
 
 use crate::app::resident::{
     DefaultRightsCommit, DefaultRightsPlanInput, DefaultRightsWritePlan,
-    RESIDENT_DEFAULT_RIGHTS_KEY, ResidentGrantCaller, plan_default_rights_change,
-    raise_default_rights_grant_request, save_default_rights_record,
+    RESIDENT_DEFAULT_RIGHTS_KEY, RESIDENT_SEATS_KEY, ResidentGrantCaller, ResidentSeats,
+    plan_default_rights_change, raise_default_rights_grant_request, save_default_rights_record,
     sync_default_rights_holder_after_commit,
 };
 use crate::runtime::OrbitRuntime;
@@ -250,10 +250,27 @@ pub fn set_key_literal_for_caller(
         match scope {
             ConfigScope::Global => {
                 store.validate()?;
-                store.validate_global_for_set(key, roots.workspace())
+                store.validate_global_for_set(key, roots.workspace())?;
             }
-            ConfigScope::Workspace => store.validate_workspace_for_set(key, roots.global()),
+            ConfigScope::Workspace => {
+                store.validate_workspace_for_set(key, roots.global())?;
+            }
         }
+        if key == RESIDENT_SEATS_KEY {
+            let staged_seats = match scope {
+                ConfigScope::Global => store.snapshot()?.resident_seats,
+                ConfigScope::Workspace => store
+                    .staged_workspace_effective_value(key, roots.global())?
+                    .map(serde_json::from_value::<std::collections::BTreeMap<String, String>>)
+                    .transpose()
+                    .map_err(|error| {
+                        OrbitError::InvalidInput(format!("invalid {RESIDENT_SEATS_KEY}: {error}"))
+                    })?
+                    .unwrap_or_default(),
+            };
+            ResidentSeats(core.runtime()).validate_owned_seats(&staged_seats)?;
+        }
+        Ok(())
     })
 }
 

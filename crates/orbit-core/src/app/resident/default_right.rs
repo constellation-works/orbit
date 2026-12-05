@@ -122,6 +122,168 @@ pub(crate) struct DefaultRightsPlanInput<'a> {
     pub(crate) after_layer_rights: &'a [ResidentRight],
 }
 
+/// Verified `resident.default_rights` ready to grant to a seat's shift.
+pub(super) struct AuthorizedDefaultRights {
+    pub(super) rights: Vec<ResidentRight>,
+    pub(super) human_setter: String,
+    pub(super) config_revision: u64,
+}
+
+/// Reads and applies `resident.default_rights` on one runtime.
+pub(super) struct DefaultRightsGrant<'a>(pub(super) &'a OrbitRuntime);
+
+impl DefaultRightsGrant<'_> {
+    /// Read and verify the effective `resident.default_rights` policy. Returns
+    /// `Ok(None)` when empty (observe-only), or `Err(PolicyDenied)` when
+    /// non-empty without a verified human-authored witness record.
+    pub(super) fn read_authorized(&self) -> Result<Option<AuthorizedDefaultRights>, OrbitError> {
+        let rt = self.0;
+        let roots = ConfigRoots::new(rt.global_root(), rt.shared_root());
+        let effective = load_effective_config(rt.env(), &roots)?;
+        let configured_rights = effective
+            .value_for(RESIDENT_DEFAULT_RIGHTS_KEY)
+            .map(serde_json::from_value::<Vec<ResidentRight>>)
+            .transpose()
+            .map_err(|error| {
+                OrbitError::Execution(format!(
+                    "invalid {RESIDENT_DEFAULT_RIGHTS_KEY} value: {error}"
+                ))
+            })?
+            .map(|rights| canonical_rights(&rights))
+            .unwrap_or_default();
+        if configured_rights.is_empty() {
+            return Ok(None);
+        }
+
+        let source_kind = effective
+            .values()
+            .iter()
+            .find(|entry| entry.key == RESIDENT_DEFAULT_RIGHTS_KEY)
+            .map(|entry| entry.source.kind())
+            .unwrap_or(ConfigValueSourceKind::BuiltIn);
+        let record_path = match source_kind {
+            ConfigValueSourceKind::Workspace => {
+                record_path_for_scope(&roots, ConfigScope::Workspace)
+            }
+            ConfigValueSourceKind::Global => record_path_for_scope(&roots, ConfigScope::Global),
+            ConfigValueSourceKind::Environment | ConfigValueSourceKind::BuiltIn => {
+                return Err(OrbitError::PolicyDenied(
+                    "resident.default_rights has no recorded human authorization".into(),
+                ));
+            }
+        };
+        let record = read_record(&record_path)?;
+        let Some(human_setter) = record
+            .set_by
+            .as_deref()
+            .map(str::trim)
+            .filter(|setter| !setter.is_empty() && !is_automation_actor(setter))
+        else {
+            return Err(OrbitError::PolicyDenied(
+                "resident.default_rights has no recorded human setter; set it as the operator at a terminal or answer its resident_authority request"
+                    .into(),
+            ));
+        };
+        if record.revision == 0
+            || configured_rights
+                .iter()
+                .any(|right| !record.rights.contains(right))
+        {
+            return Err(OrbitError::PolicyDenied(
+                "resident.default_rights contains unrecorded rights; set or grant it through Orbit as the operator before opening a seat"
+                    .into(),
+            ));
+        }
+        Ok(Some(AuthorizedDefaultRights {
+            rights: configured_rights,
+            human_setter: human_setter.to_string(),
+            config_revision: record.revision,
+        }))
+    }
+
+    pub(super) fn grant(&self, task_id: &str) -> Result<ResidentGrantOutcome, OrbitError> {
+        let rt = self.0;
+        rt.ensure_coordination_task_write_permitted()?;
+        let task_id = task_id.trim().to_string();
+        let mut outcome = None;
+        rt.stores()
+            .tasks()
+            .with_task_write_lock(&task_id, &mut || {
+                let task = task::get_task(rt, &task_id)?;
+                if !task.tags.iter().any(|tag| tag == RESIDENT_TAG) {
+                    return Err(OrbitError::InvalidInput(format!(
+                        "task {task_id} is not a resident mandate: tag it `{RESIDENT_TAG}` and attach resident/mandate.json"
+                    )));
+                }
+                let history = task::get_task_history(rt, &task_id)?;
+                let authority = read_authority(&history)?;
+                if grant_mandate_ended(task.status, &history)? {
+                    return Err(OrbitError::PolicyDenied(format!(
+                        "task {task_id} has an ended mandate and takes no grant"
+                    )));
+                }
+                let mandate = resident_mandate_from_artifact(rt, &task_id)?.map_err(|reason| {
+                    OrbitError::InvalidInput(format!("the mandate is not usable: {reason}"))
+                })?;
+
+                let Some(authorized) = self.read_authorized()? else {
+                    outcome = Some(ResidentGrantOutcome {
+                        outcome: "unchanged",
+                        authority,
+                        request: None,
+                        deduplicated: false,
+                    });
+                    return Ok(());
+                };
+
+                ensure_grantable_workspaces(rt, &mandate, &mandate.workspaces)?;
+                let add: Vec<ResidentRight> = authorized
+                    .rights
+                    .iter()
+                    .copied()
+                    .filter(|right| !authority.holds(*right))
+                    .collect();
+                let workspaces: Vec<String> = mandate
+                    .workspaces
+                    .iter()
+                    .filter(|workspace| !authority.covers(workspace))
+                    .cloned()
+                    .collect();
+                if add.is_empty() && workspaces.is_empty() {
+                    outcome = Some(ResidentGrantOutcome {
+                        outcome: "unchanged",
+                        authority,
+                        request: None,
+                        deduplicated: false,
+                    });
+                    return Ok(());
+                }
+                let entry = ResidentAuthorityEntry {
+                    revision: authority.revision + 1,
+                    at: Utc::now(),
+                    by: authorized.human_setter,
+                    via: RESIDENT_VIA_DEFAULT_RIGHTS.to_string(),
+                    added: add,
+                    workspaces_added: workspaces,
+                    config_revision: Some(authorized.config_revision),
+                    ..Default::default()
+                };
+                let authority =
+                    append_resident_authority_change(rt, &task_id, &authority, entry, None)?;
+                outcome = Some(ResidentGrantOutcome {
+                    outcome: "granted",
+                    authority,
+                    request: None,
+                    deduplicated: false,
+                });
+                Ok(())
+            })?;
+        outcome.ok_or_else(|| {
+            OrbitError::Execution(format!("the grant on task {task_id} was not recorded"))
+        })
+    }
+}
+
 /// Inspect a staged `resident.default_rights` change under the config write
 /// lock and decide whether it applies immediately or must raise a
 /// `resident_authority` request.
@@ -580,145 +742,12 @@ pub(super) fn apply_default_rights_grant_answer(
 /// `resident-default-rights.json` record must authorize every right with a
 /// human setter; the mandate's authority entry records `via: default_rights`,
 /// `config_revision`, and `by` equal to that human.
-#[cfg_attr(
-    not(feature = "test-support"),
-    allow(dead_code, reason = "keeper shift opening uses this in Slice 4")
-)]
+#[cfg(feature = "test-support")]
 pub fn grant_resident_authority_from_default_rights(
     core: &Core,
     task_id: &str,
 ) -> Result<ResidentGrantOutcome, OrbitError> {
-    let rt = core.runtime();
-    rt.ensure_coordination_task_write_permitted()?;
-    let task_id = task_id.trim().to_string();
-    let mut outcome = None;
-    rt.stores()
-        .tasks()
-        .with_task_write_lock(&task_id, &mut || {
-            let task = task::get_task(rt, &task_id)?;
-            if !task.tags.iter().any(|tag| tag == RESIDENT_TAG) {
-                return Err(OrbitError::InvalidInput(format!(
-                    "task {task_id} is not a resident mandate: tag it `{RESIDENT_TAG}` and attach resident/mandate.json"
-                )));
-            }
-            let history = task::get_task_history(rt, &task_id)?;
-            let authority = read_authority(&history)?;
-            if grant_mandate_ended(task.status, &history)? {
-                return Err(OrbitError::PolicyDenied(format!(
-                    "task {task_id} has an ended mandate and takes no grant"
-                )));
-            }
-            let mandate = resident_mandate_from_artifact(rt, &task_id)?.map_err(|reason| {
-                OrbitError::InvalidInput(format!("the mandate is not usable: {reason}"))
-            })?;
-
-            let roots = ConfigRoots::new(rt.global_root(), rt.shared_root());
-            let effective = load_effective_config(rt.env(), &roots)?;
-            let configured_rights = effective
-                .value_for(RESIDENT_DEFAULT_RIGHTS_KEY)
-                .map(serde_json::from_value::<Vec<ResidentRight>>)
-                .transpose()
-                .map_err(|error| {
-                    OrbitError::Execution(format!(
-                        "invalid {RESIDENT_DEFAULT_RIGHTS_KEY} value: {error}"
-                    ))
-                })?
-                .map(|rights| canonical_rights(&rights))
-                .unwrap_or_default();
-            if configured_rights.is_empty() {
-                outcome = Some(ResidentGrantOutcome {
-                    outcome: "unchanged",
-                    authority,
-                    request: None,
-                    deduplicated: false,
-                });
-                return Ok(());
-            }
-
-            let source_kind = effective
-                .values()
-                .iter()
-                .find(|entry| entry.key == RESIDENT_DEFAULT_RIGHTS_KEY)
-                .map(|entry| entry.source.kind())
-                .unwrap_or(ConfigValueSourceKind::BuiltIn);
-            let record_path = match source_kind {
-                ConfigValueSourceKind::Workspace => {
-                    record_path_for_scope(&roots, ConfigScope::Workspace)
-                }
-                ConfigValueSourceKind::Global => record_path_for_scope(&roots, ConfigScope::Global),
-                ConfigValueSourceKind::Environment | ConfigValueSourceKind::BuiltIn => {
-                    return Err(OrbitError::PolicyDenied(
-                        "resident.default_rights has no recorded human authorization".into(),
-                    ));
-                }
-            };
-            let record = read_record(&record_path)?;
-            let Some(human_setter) = record
-                .set_by
-                .as_deref()
-                .map(str::trim)
-                .filter(|setter| !setter.is_empty() && !is_automation_actor(setter))
-            else {
-                return Err(OrbitError::PolicyDenied(
-                    "resident.default_rights has no recorded human setter; set it as the operator at a terminal or answer its resident_authority request"
-                        .into(),
-                ));
-            };
-            if record.revision == 0
-                || configured_rights
-                    .iter()
-                    .any(|right| !record.rights.contains(right))
-            {
-                return Err(OrbitError::PolicyDenied(
-                    "resident.default_rights contains unrecorded rights; set or grant it through Orbit as the operator before opening a seat"
-                        .into(),
-                ));
-            }
-
-            ensure_grantable_workspaces(rt, &mandate, &mandate.workspaces)?;
-            let add: Vec<ResidentRight> = configured_rights
-                .iter()
-                .copied()
-                .filter(|right| !authority.holds(*right))
-                .collect();
-            let workspaces: Vec<String> = mandate
-                .workspaces
-                .iter()
-                .filter(|workspace| !authority.covers(workspace))
-                .cloned()
-                .collect();
-            if add.is_empty() && workspaces.is_empty() {
-                outcome = Some(ResidentGrantOutcome {
-                    outcome: "unchanged",
-                    authority,
-                    request: None,
-                    deduplicated: false,
-                });
-                return Ok(());
-            }
-            let entry = ResidentAuthorityEntry {
-                revision: authority.revision + 1,
-                at: Utc::now(),
-                by: human_setter.to_string(),
-                via: RESIDENT_VIA_DEFAULT_RIGHTS.to_string(),
-                added: add,
-                workspaces_added: workspaces,
-                config_revision: Some(record.revision),
-                ..Default::default()
-            };
-            let authority =
-                append_resident_authority_change(rt, &task_id, &authority, entry, None)?;
-            outcome = Some(ResidentGrantOutcome {
-                outcome: "granted",
-                authority,
-                request: None,
-                deduplicated: false,
-            });
-            Ok(())
-        })?;
-    outcome.ok_or_else(|| {
-        OrbitError::Execution(format!("the grant on task {task_id} was not recorded"))
-    })
+    DefaultRightsGrant(core.runtime()).grant(task_id)
 }
 
 fn record_path_for_scope(roots: &ConfigRoots, scope: ConfigScope) -> PathBuf {

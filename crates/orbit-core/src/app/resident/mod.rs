@@ -63,6 +63,8 @@ mod operation;
 
 mod routine_status_port;
 
+mod seat;
+
 mod step;
 
 mod task_port;
@@ -113,6 +115,7 @@ use mandate::{resident_cycle_routine_disabled_reason, resident_mandate_ended};
 pub(crate) use notice_port::NoticePort;
 pub(crate) use read::{resident_cycle_routine_disabled, resident_stall_of, resident_view};
 pub(crate) use routine_status_port::ResidentRoutineStatusPort;
+pub(crate) use seat::{RESIDENT_SEATS_KEY, ResidentKeeperDecision, ResidentSeats};
 pub(crate) use step::{ResidentCycleEvent, record_resident_cycle_event_for_run, resident_cycle_id};
 pub(crate) use task_port::TaskPort;
 use view::ResidentView;
@@ -160,6 +163,12 @@ pub use metric::resident_metrics;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use read::{list_resident_mandate_cards, show_resident_mandate};
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use seat::{
+    ResidentKeeperDecision as ResidentShiftKeeperDecision,
+    run_resident_shift_keeper_tick_in_tz_for_test, validate_resident_seats_owned_for_test,
+};
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use step::{begin_resident_cycle, finish_resident_cycle};
