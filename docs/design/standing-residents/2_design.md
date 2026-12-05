@@ -3,7 +3,7 @@ title: Standing Residents — Design
 owner: claude
 created_date: 2026-12-05
 updated_date: 2026-12-05
-status: Draft
+status: Accepted
 feature: standing-residents
 doc_role: design
 type: design

@@ -3,9 +3,9 @@ title: Resident Consensus — Overview
 owner: claude
 created_date: 2026-12-05
 updated_date: 2026-12-05
-status: Draft
+status: Accepted
 stage: designing
-next: "The operator settles the seven open decisions in §4; nothing is approved to build (ORB-32037)"
+next: "Build the first slice, classify and log (ORB-32072); the leader slices wait for seats (ORB-32069)"
 feature: resident-consensus
 doc_role: overview
 type: design
@@ -17,7 +17,7 @@ related_artifacts: [ORB-32037]
 
 # Resident Consensus — Overview
 
-Resident consensus lets the residents of one owner host check each other. The operator lists which Orbit operations and which kinds of decision need a second reader. A resident that makes a listed call is held, and the held call becomes a decision request that the **leader** seat, or a **quorum** of seats, answers. What only the operator may settle stays with the operator. This is the design deliverable of [ORB-32037]. Nothing in it is built or approved to build.
+Resident consensus lets the residents of one owner host check each other. The operator lists which Orbit operations and which kinds of decision need a second reader. A resident that makes a listed call is held, and the held call becomes a decision request that the **leader** seat, or a **quorum** of seats, answers. What only the operator may settle stays with the operator. This is the design deliverable of [ORB-32037]. Nothing in it is built yet. Its decisions are settled ([§4](#4-decisions)) and the build is filed as tasks.
 
 ## 1. Motivation
 
@@ -73,11 +73,11 @@ Nothing is implemented. The table maps each concern to where it is designed.
 | Recorded decisions this changes | [2_design.md §13](./2_design.md#13-recorded-decisions-this-changes) | — |
 | The evidence for hiding models | [3_vision.md §2](./3_vision.md#2-prior-work) | — |
 
-## 4. Open Decisions
+## 4. Decisions
 
-Each is the operator's. The recommendation is the design as written.
+Settled 2026-12-05 [ORB-32037]. The operator delegated these decisions to the design's author, who settled each on the option the design recommended. The operator may reverse any of them.
 
-| # | Decision | Options | Recommended |
+| # | Decision | Options | Settled |
 |---|---|---|---|
 | 1 | Where it lives | a. In Orbit. b. An outside tool decides and Orbit enforces through a new pre-call seam. c. A wrapper outside Orbit | a |
 | 2 | An unlisted call or tag | a. Leader approval for both. b. Quorum. c. Leader for a call; an unknown tag is refused when raised; no tag means leader | c |
@@ -89,6 +89,16 @@ Each is the operator's. The recommendation is the design as written.
 
 ## Task References
 
-- [ORB-32037] — wrote this design and the standing-residents design
+- [ORB-32037] — wrote this design and the standing-residents design, and settled the decisions in §4
+- [ORB-32072] — builds classify and log
+- [ORB-32073] — builds the hold as a decision request
+- [ORB-32074] — builds the `jobs` right
+- [ORB-32075] — builds the `auto_task` right
+- [ORB-32076] — builds the `config` right
+- [ORB-32077] — builds blind seats
+- [ORB-32078] — builds the leader lease and the reader, in shadow
+- [ORB-32079] — builds the quorum panel, sealed ballots and decision tags
+- [ORB-32080] — builds dispute and election
+- [ORB-32069] — builds the seats this feature is keyed by (standing residents)
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
