@@ -388,21 +388,24 @@ interrupt:
   published. A tip past that head, or an unpublished tip, is pushed to a durable
   ref first (`refs/orbit/candidates/<task-id>/<run-id>`). An ordinary
   `upgrade_pending` refusal carries neither `provider_limit` nor `owner_busy`, so
-  the owner counts the release against the task's per-task release budget (**2
-  budgeted releases within 24 hours**, resetting after an operator unblocks a
-  budget-exhausted task):
-  - *Within budget* (fewer than 2 prior budgeted releases in 24 hours): the claim
-    ends in phase `revoked` (`last_event` `claim_released`), the task returns to
-    the owner's `backlog`, any committed candidate is kept (`claim_candidate_kept`),
-    and its next claim resumes the candidate under the placement rule below. As
-    with any transient release, the leaf's crew sits out the rest of that drain's
-    window.
-  - *Budget exhausted* (the 3rd or later budgeted release within 24 hours): the
-    owner does **not** return the task to `backlog`; instead it fails the claim
-    and moves the task to `blocked`, so no next claim can start until an operator
-    returns it to `backlog` after the upgrade settles (any committed candidate is
-    still kept in `claim_candidate_kept`). Identify this blocked state on the owner
-    (`orbit task show <task-id>` or `orbit.task.show`, and `orbit run settlements --json`):
+  the owner counts the claim against its separate **claim-release budget** (2
+  budgeted claimed releases within 24 hours). Owner runs do not spend this
+  budget. The same refusal also counts in the shared upgrade-readmission episode
+  below, which has no time window and also includes owner runs:
+  - *Within both limits* (fewer than 2 prior budgeted releases in 24 hours and
+    this is not the episode's third refusal): the claim
+    ends in phase `revoked` (`last_event` `upgrade_pending_requeued`), the task
+    returns to the owner's `backlog`, any committed candidate is kept
+    (`claim_candidate_kept`), and its next claim resumes the candidate under the
+    placement rule below. As with any transient release, the leaf's crew sits
+    out the rest of that drain's window.
+  - *Claim-release budget exhausted without readmission exhaustion* (the 3rd
+    budgeted release within 24 hours): the owner does **not** return the task to
+    `backlog`; instead it fails the claim and moves the task to `blocked`, so no
+    next claim can start until an operator returns it to `backlog` (any committed
+    candidate is still kept in `claim_candidate_kept`). Identify this blocked state
+    on the owner (`orbit task show <task-id>` or `orbit.task.show`, and
+    `orbit run settlements --json`):
     - task `status` `blocked` with a `claim_release_budget_exhausted` history
       event whose `note` starts `release budget exhausted (2 in 24h): …`;
     - a system comment starting `Blocked: follower drains released this claim …
@@ -411,7 +414,10 @@ interrupt:
       and
     - on the settlement/claim record, `phase` `failed` and `last_event`
       `claim_release_budget_exhausted` (`release.budget_exhausted: true` in the
-      stored claim inspection).
+      stored claim inspection). If this same release is also the episode's
+      third refusal, the readmission breaker takes precedence: task history and
+      claim `last_event` use `upgrade_readmission_exhausted`, while
+      `release.budget_exhausted: true` records the claim-budget cutoff.
 - **Owner `task_pr_pipeline` run:** the failure handoff commits what the agent left and
   pushes it to its durable ref, `refs/orbit/candidates/<task-id>/<run-id>`, on `origin`.
   It opens no PR. An owner run spends no claim release budget: run finalization
@@ -449,9 +455,10 @@ binary, or that cannot be observed, it is refused and nothing is written. Otherw
 records an `upgrade_readmission_reset` history entry naming you, the earlier
 attempts and your reason, and starts a new episode. A resident cycle cannot requeue
 such a task. Any other way out of `blocked` leaves the episode spent, so the next
-refusal blocks the task again at once. A claimed release can still hit the 2-in-24h
-release budget above first; that block is reset the same way, but without
-`upgrade_readmission_reset`.
+refusal blocks the task again at once. A claimed release can also exhaust the
+separate 2-in-24h claim-release budget above. An operator returns that task to
+`backlog` after its cutoff; this does not write `upgrade_readmission_reset` or
+reset an exhausted readmission episode.
 
 **Which host resumes a refused candidate.** The push can be refused. The hold still
 succeeds, and the candidate then exists only on the host that held it. The history
@@ -514,12 +521,16 @@ Placement:
   leaf's note reads `only on <machine>`. Pushing the commit to `origin` by hand does
   not make it resumable elsewhere, because placement reads the recorded durable ref.
 
-An owner `task_pr_pipeline` run never sets the task to `blocked`, and a claimed leaf
-returns it to `backlog` while its 2-in-24h release budget holds; only a claimed
-release that exhausts that budget moves the task to `blocked`
-(`claim_release_budget_exhausted`) until an operator returns it to `backlog`. To
-avoid stopping a step at all, let long steps finish before installing, or install
-while no drain is live.
+An owner `task_pr_pipeline` run spends no claim-release budget: its first two
+qualifying upgrade refusals return the task to `backlog` under
+`upgrade_pending_requeued`, and its third blocks it under
+`upgrade_readmission_exhausted`. A claimed refusal follows those same
+readmission events and may also spend the separate 2-in-24h claim-release
+budget. A claim-release-budget-only block uses `claim_release_budget_exhausted`;
+when both limits are exhausted on the same release, the readmission event owns
+the task hold and the claim records the budget cutoff. To avoid stopping a step
+at all, let long steps finish before installing, or install while no drain is
+live.
 
 Ordinary startups whose identities the recorded envelope already admits join under
 **shared** admission, so any number of
