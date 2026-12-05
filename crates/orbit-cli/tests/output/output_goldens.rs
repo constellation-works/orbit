@@ -95,6 +95,7 @@ const GOVERNED_TOOL_PLACEMENT: &[(&str, Placement)] = &[
     ("orbit.auto_task.reset", Placement::Unadvertised),
     ("orbit.automation.clear_stall", Placement::Unadvertised),
     ("orbit.command.exec", Placement::Advertised),
+    ("orbit.config.set", Placement::Advertised),
     ("orbit.decision.digest", Placement::Advertised),
     ("orbit.decision.plugin_raise", Placement::Unadvertised),
     ("orbit.decision.submit", Placement::Advertised),

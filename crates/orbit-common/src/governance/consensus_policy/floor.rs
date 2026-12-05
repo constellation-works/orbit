@@ -16,7 +16,18 @@ const CONSENSUS_CHANGE: &str = "changing the consensus configuration";
 
 const CREDENTIALS: &str = "changing credentials";
 
+/// The resident configuration write's tool name.
+const CONFIG_SET_TOOL: &str = "orbit.config.set";
+
+const RESIDENT_KEEPER: &str = "changing the resident keeper";
+
 const AUTHORITY_ANSWER: &str = "answering a resident_authority request";
+
+/// Settings that name seats, rights or the keeper: a resident never sets them.
+const RESIDENT_FLOOR_KEYS: &[&str] = &["resident.seats", "resident.default_rights"];
+
+/// Key segments that mark a credential.
+const CREDENTIAL_WORDS: &[&str] = &["token", "secret", "credential", "password", "api_key"];
 
 const FLOOR: &[FloorRule] = &[
     FloorRule {
@@ -31,6 +42,11 @@ const FLOOR: &[FloorRule] = &[
     },
     FloorRule {
         operation: DASHBOARD_CONFIG_SET.id,
+        input: FloorInput::Prefix("key", "consensus"),
+        reason: CONSENSUS_CHANGE,
+    },
+    FloorRule {
+        operation: CONFIG_SET_TOOL,
         input: FloorInput::Prefix("key", "consensus"),
         reason: CONSENSUS_CHANGE,
     },
@@ -123,4 +139,34 @@ pub(super) fn floor_reachable(selector: &Selector) -> Option<&'static str> {
         .iter()
         .find(|rule| rule.operation == selector.operation().id && rule.input.reachable_by(selector))
         .map(|rule| rule.reason)
+}
+
+/// Why a resident may never set configuration `key`, if it may not: the
+/// consensus configuration, seats, default rights, the keeper and credentials.
+/// Refused to a resident whatever its rights and whatever the lists say.
+pub fn resident_config_floor_reason(key: &str) -> Option<&'static str> {
+    let key = key.trim().to_ascii_lowercase();
+    let under = |root: &str| {
+        key == root
+            || key
+                .strip_prefix(root)
+                .is_some_and(|rest| rest.starts_with('.'))
+    };
+    if under("consensus") {
+        return Some(CONSENSUS_CHANGE);
+    }
+    if RESIDENT_FLOOR_KEYS.iter().any(|root| under(root)) {
+        return Some(GRANTING_RIGHTS);
+    }
+    if under("resident.keeper") {
+        return Some(RESIDENT_KEEPER);
+    }
+    if key == "execution.env.login_auth"
+        || key
+            .split('.')
+            .any(|segment| CREDENTIAL_WORDS.iter().any(|word| segment.contains(word)))
+    {
+        return Some(CREDENTIALS);
+    }
+    None
 }

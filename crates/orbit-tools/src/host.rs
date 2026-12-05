@@ -114,6 +114,8 @@ pub enum OrbitBuiltinAction {
     /// ADR-0209 bearing 1 [ORB-10358]: friction verbs are registry data, so one
     /// action variant carries the verb instead of one variant per verb.
     Friction(FrictionVerb),
+    /// Set one configuration key for a resident with the `config` right.
+    ConfigSet,
     PipelineInvoke,
     PipelineCancel,
     PipelineWait,
@@ -145,6 +147,7 @@ impl OrbitBuiltinAction {
             OrbitBuiltinAction::DesktopAutomation => "orbit.desktop.automation",
             OrbitBuiltinAction::DesktopTaskSnapshot => "orbit.desktop.task.snapshot",
             OrbitBuiltinAction::DesktopTaskWrite => "orbit.desktop.task.write",
+            OrbitBuiltinAction::ConfigSet => "orbit.config.set",
             OrbitBuiltinAction::PipelineInvoke => "orbit.pipeline.invoke",
             OrbitBuiltinAction::PipelineCancel => "orbit.pipeline.cancel",
             OrbitBuiltinAction::PipelineWait => "orbit.pipeline.wait",

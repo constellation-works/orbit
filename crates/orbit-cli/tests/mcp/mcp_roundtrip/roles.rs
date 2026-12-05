@@ -43,10 +43,11 @@ const OPERATOR_DEFAULT_TOOLS: [&str; 16] = [
 ];
 
 /// Tools that require an explicit toolset for the operator role.
-const OPERATOR_OPT_IN_TOOLS: [(&str, &str); 7] = [
+const OPERATOR_OPT_IN_TOOLS: [(&str, &str); 8] = [
     ("orbit_auto_task", "automation"),
     ("orbit_automation_explain", "automation"),
     ("orbit_codebase", "codebase"),
+    ("orbit_config_set", "pipelines"),
     ("orbit_pipeline_cancel", "pipelines"),
     ("orbit_pipeline_invoke", "pipelines"),
     ("orbit_task_block_triage", "task-triage"),
@@ -100,8 +101,9 @@ const MANAGER_TOOLS: [&str; 24] = [
     "orbit_workspace_list",
 ];
 
-const RESIDENT_TOOLS: [&str; 30] = [
+const RESIDENT_TOOLS: [&str; 31] = [
     "orbit_attention",
+    "orbit_config_set",
     "orbit_decision",
     "orbit_evolution_add",
     "orbit_evolution_list",

@@ -492,7 +492,12 @@ fn check_resident_cycle_grant(
     if run.job_id != RESIDENT_CYCLE_JOB || class == ResidentCallClass::Read {
         return Ok(ResidentCallAdmission::Proceed);
     }
-    if !brokered_resident && class == ResidentCallClass::Gated(ResidentRight::Jobs) {
+    if !brokered_resident
+        && matches!(
+            class,
+            ResidentCallClass::Gated(ResidentRight::Jobs | ResidentRight::Config)
+        )
+    {
         return Err(OrbitError::CapabilityDenied(format!(
             "a resident cycle may call '{tool}' only through its broker"
         )));
@@ -566,6 +571,9 @@ fn check_resident_cycle_grant_for(
             require_right(&grant, tool, right)?;
             if right == ResidentRight::Jobs {
                 crate::app::run::validate_resident_job_call(target, tool, input)?;
+            }
+            if right == ResidentRight::Config {
+                super::ResidentConfigCalls(target).validate(input)?;
             }
         }
         ResidentCallClass::PromoteTask => {

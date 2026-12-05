@@ -455,7 +455,7 @@ impl ConsensusHold<'_> {
         input: &Value,
     ) -> Result<Option<ConsensusSettingBinding>, OrbitError> {
         let rt = self.0;
-        if tool != "config.set" {
+        if tool != "config.set" && tool != super::RESIDENT_CONFIG_SET_TOOL {
             return Ok(None);
         }
         let Some(key) = input

@@ -45,6 +45,9 @@ pub(crate) const TASK_RECOVER_CLAIM_OPERATION_ID: &str = "orbit.task.recover_cla
 /// Canonical tool name of the owner's execution-claim inspection.
 pub(crate) const DRAIN_CLAIMS_OPERATION_ID: &str = "orbit.drain.claims";
 
+/// Canonical tool name of the resident configuration write.
+pub(crate) const CONFIG_SET_OPERATION_ID: &str = "orbit.config.set";
+
 /// The operator-row tools a resident cycle reaches through its mandate's
 /// rights instead: ship, re-pilot and requeue under `dispatch`, land under
 /// `merge`, refresh under `refresh`, delivery recovery and the recovery of an
@@ -125,6 +128,7 @@ pub fn resident_workspace_write_right(tool: &str) -> Option<ResidentRight> {
     match tool {
         TASK_RESUME_DELIVERY_OPERATION_ID => Some(ResidentRight::Recover),
         "orbit.pipeline.invoke" | "orbit.pipeline.cancel" => Some(ResidentRight::Jobs),
+        CONFIG_SET_OPERATION_ID => Some(ResidentRight::Config),
         _ => None,
     }
 }

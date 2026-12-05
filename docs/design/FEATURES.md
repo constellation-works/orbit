@@ -21,7 +21,7 @@ Live task progress is in Orbit; this board records what the feature lead last se
 | [Operations as Data](./operations-as-data/1_overview.md) | Audit friction warnings, then refuse unknown fields: ORB-31428 | claude |
 | [Pilot Notes](./pilot-notes/1_overview.md) | Task-pilot stays owner-side; no claimed note capture [ORB-29590] | claude |
 | [Process Inventory](./process-inventory/1_overview.md) | Slice 2: the endpoint table, with the dashboard server recording its listeners | claude |
-| [Resident Consensus](./resident-consensus/1_overview.md) | Finish slice 3 with auto_task (ORB-32075) and config (ORB-32076). Build the leader lease and shadow reader in slice 5 (ORB-32078). | claude |
+| [Resident Consensus](./resident-consensus/1_overview.md) | Finish slice 3 with auto_task (ORB-32075). The leader slices wait for seats (ORB-32069). | claude |
 | [Resident Orchestrator](./resident-orchestrator/1_overview.md) | Re-file slice 10 pilot (ORB-21251 archived) once mandate, authority grant & manager are ready | claude |
 | [Script Steps](./script-steps/1_overview.md) | File the explicit script_grant raise surface for orbit-office proposals (phase 4 part; unfiled) | claude |
 | [Standing Drain](./standing-drain/1_overview.md) | Phases 1 (intent and surfaces) and 2 (the opt-in keeper) are built; enabling the keeper is Daniel's; next is the deploy hold, ORB-25992 | claude |

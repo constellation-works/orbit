@@ -11,6 +11,7 @@ orbit.auto_task	active	yes	action:string	List, add, update or mint recurring aut
 orbit.automation.explain	active	yes	definition:string	Explain a routine or auto-task condition, or `job:<name>` steps, against live workspace state (read-only). Details: installed Orbit skill `references/tool-surface-capability-map.md`, row `Condition explain`.
 orbit.codebase	active	yes	action:string	Codebase analytics: ranked rollups, one key's detail, or files changed together.
 orbit.command.exec	active	yes	argv:string[], working_directory:string	Execute a command as an explicit argv array in an explicit working directory within a deadline. Authority and environment: the orbit skill's tool-surface-capability-map.md reference, row `Host commands`.
+orbit.config.set	active	yes	key:string, value:string, old_value:string	Set one configuration key in a workspace's config file. Needs an operator or a resident with the config right. `old_value` binds the call: it is refused as lapsed when the key changed. Residents never set consensus, seat, default-right, keeper or credential keys.
 orbit.decision	active	yes	action:string	List, show or raise human decision requests.
 orbit.decision.digest	active	yes	channel:string	Raise missing approval requests for a decision channel and return the digest. Rules and result fields: the orbit skill's references/tool-surface-decisions.md, section `Decision requests`.
 orbit.decision.plugin_raise	active	yes	subject:string	Raise or withdraw a human decision request for a plugin object. Requires an authenticated callback from the owning plugin.

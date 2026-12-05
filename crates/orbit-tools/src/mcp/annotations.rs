@@ -89,6 +89,8 @@ fn builtin_annotations(canonical_name: &str) -> Option<McpToolAnnotations> {
         // Pause, stop and takeover stop a resident firing; each call writes
         // another history entry.
         "orbit.resident.control" => A::destructive(false),
+        // Overwrites the key; repeating the call finds the old value changed.
+        "orbit.config.set" => A::destructive(false),
         "orbit.task.artifact.put" => A::destructive(true),
         // Replaces a memory space's files with a new revision; each call
         // appends another revision.

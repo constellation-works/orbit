@@ -13,6 +13,8 @@ mod purpose;
 
 mod read;
 
+mod resident;
+
 mod row;
 
 mod view;
@@ -85,6 +87,9 @@ pub enum Command {
     },
     /// Apply one authorized, audited dashboard configuration write.
     DashboardWrite(DashboardConfigWrite),
+    /// Set one key for a resident holding the `config` right, as
+    /// `orbit.config.set` input.
+    ResidentSet(Value),
 }
 
 /// What a configuration command produced, before the caller renders it.
@@ -109,6 +114,8 @@ pub enum Outcome {
     View(Value),
     /// Applied or refused dashboard configuration write.
     DashboardWritten(DashboardConfigWriteResult),
+    /// A resident's applied write.
+    ResidentSet(Value),
 }
 
 struct ConfigApp;
@@ -128,6 +135,7 @@ impl App for ConfigApp {
             Command::EffectiveView => "effective-view",
             Command::FileView { .. } => "file-view",
             Command::DashboardWrite(write) => return write.operation(),
+            Command::ResidentSet(_) => "resident-set",
         };
         Operation::command("config", subcommand).target(Some("config"), None)
     }
@@ -158,6 +166,7 @@ impl App for ConfigApp {
             Command::DashboardWrite(write) => {
                 Outcome::DashboardWritten(dashboard::write(core, write)?)
             }
+            Command::ResidentSet(input) => Outcome::ResidentSet(resident::set(core, &input)?),
         })
     }
 
