@@ -575,6 +575,62 @@ pub(super) fn absorbed_regular_file_deletion_lands_and_records_its_file() {
     assert_eq!(context_files(&host), vec![format!("file:{GONE_PATH}")]);
 }
 
+pub(super) fn deleted_irregular_anchors_stay_refused() {
+    for mode in ["120000", "160000"] {
+        let temp = tempfile::tempdir().expect("create tempdir");
+        let repo = temp.path();
+        init_git_repo(repo);
+        let object = if mode == "120000" {
+            git_output(repo, &["rev-parse", "HEAD:README.md"])
+        } else {
+            git_head(repo)
+        };
+        git_output(
+            repo,
+            &[
+                "update-index",
+                "--add",
+                "--cacheinfo",
+                &format!("{mode},{object},{GONE_PATH}"),
+            ],
+        );
+        git_output(repo, &["commit", "-q", "-m", "add irregular entry"]);
+        let branch = git_output(repo, &["rev-parse", "--abbrev-ref", "HEAD"]);
+        git_output(repo, &["checkout", "-q", "-b", "candidate"]);
+        git_output(repo, &["rm", "-q", "-f", "--", GONE_PATH]);
+        git_output(repo, &["commit", "-q", "-m", "candidate deletion"]);
+        let candidate = git_head(repo);
+        git_output(repo, &["checkout", "-q", &branch]);
+        git_output(repo, &["rm", "-q", "-f", "--", GONE_PATH]);
+        git_output(
+            repo,
+            &[
+                "commit",
+                "-q",
+                "-m",
+                &format!("land deletion [{COVERING_TASK}]"),
+            ],
+        );
+        let head = git_head(repo);
+
+        let mut declared = empty_task();
+        declared.context_files = vec![format!("file:{GONE_PATH}")];
+        let host = VerifierHost::new(repo, declared.clone());
+        attach(&host, repo, &declared, &head, &head);
+        expect_refused(run(&host, repo, &head), "scope anchor is unavailable");
+
+        let task = empty_task();
+        let host = VerifierHost::new(repo, task.clone());
+        remember_resume(&host, &head, &candidate, "already_on_base");
+        attach(&host, repo, &task, &head, &head);
+        expect_refused(
+            run(&host, repo, &head),
+            "candidate symlinks and gitlinks are refused",
+        );
+        assert!(context_files(&host).is_empty());
+    }
+}
+
 pub(super) fn absent_anchor_without_deletion_evidence_stays_refused() {
     // The covering commit deleted `gone.txt`; the task names a file nothing
     // ever tracked, and a file the covering commit added then a later commit
