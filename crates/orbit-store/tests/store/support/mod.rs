@@ -31,13 +31,14 @@ pub fn drop_replayed_migration_tables(connection: &rusqlite::Connection) -> rusq
     rewind_friction_applicability(connection)
 }
 
-/// Remove the v102 schema while preparing an older friction fixture.
+/// Remove the v102/v103 schema while preparing older friction fixtures.
 pub fn rewind_friction_applicability(connection: &rusqlite::Connection) -> rusqlite::Result<()> {
     connection.execute_batch(
         "DROP TRIGGER IF EXISTS friction_revision_insert;
          DROP TRIGGER IF EXISTS friction_revision_update;
          DROP TRIGGER IF EXISTS friction_revision_delete;
          DROP TABLE IF EXISTS friction_revision;
+         DROP TABLE IF EXISTS consensus_lease;
          ALTER TABLE friction_records DROP COLUMN applicable_workspace_ids;",
     )
 }
