@@ -40,8 +40,9 @@ for the process inventory, and it applies to any later reader of process livenes
 
 ### Consequences
 
-- There is one list of live Orbit processes. The inventory stores only endpoints
-  ([2_design.md §3](./2_design.md#3-records)).
+- The participant registry remains the one list of live Orbit processes, and the
+  inventory adds no process rows. It stores endpoint claims and their ordering metadata
+  in three host-store tables ([2_design.md §3](./2_design.md#3-records)).
 - Cost: the reader inherits the registry's coverage and its owner. A process that cannot
   write under its authority root is unlisted, and a change made for upgrade admission
   changes what the inventory can see.
