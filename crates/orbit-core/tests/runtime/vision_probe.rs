@@ -13,14 +13,19 @@ mod outcomes {
         RUN_ID_PLACEHOLDER, install_substitute_pipeline_worker, pipeline_worker_observer_completed,
     };
     use orbit_store::V2AuditEventInsertParams;
+    use orbit_store::contract::JobRunStepParams;
     use orbit_types::workflow::{
-        AUDIT_ENVELOPE_SCHEMA_VERSION, ImageInputMode, JobRunState, V2AuditEnvelope, V2AuditEvent,
-        V2AuditEventKind,
+        AUDIT_ENVELOPE_SCHEMA_VERSION, ImageInputMode, JobRunState, JobTargetType, V2AuditEnvelope,
+        V2AuditEvent, V2AuditEventKind,
     };
     use std::time::{Duration, Instant};
     use tempfile::TempDir;
 
     const WORKER: &str = "vision_probe::outcomes::settle_probe_worker";
+
+    /// The runner's canary-miss diagnostic, as delivery steps record it.
+    const MISS_MESSAGE: &str = "[image_not_seen] provider `claude` finished without returning \
+                                the canary code in `result.canary` (it returned none)";
 
     #[test]
     fn reports_only_its_own_canary_check() {
@@ -46,6 +51,9 @@ mod outcomes {
             ("checked_miss", VisionProbeResult::ImageNotSeen),
             ("checked_seen", VisionProbeResult::Seen),
             ("checked_failed", VisionProbeResult::Failed),
+            ("verified_miss_failed", VisionProbeResult::ImageNotSeen),
+            ("legacy_miss_failed", VisionProbeResult::ImageNotSeen),
+            ("unrelated_failed", VisionProbeResult::Failed),
         ];
         let mut config = String::from("[workflow]\ndefault_crew = \"missing_success\"\n");
         for (crew, _) in &cases {
@@ -172,6 +180,39 @@ mod outcomes {
                     Ok(())
                 })
                 .unwrap();
+        }
+        // Failed step records without this run's check: the verified code,
+        // a code-less record written before the typed code existed, and an
+        // unrelated failure quoting a neutralized marker-shaped diagnostic.
+        let failed_step = match crew {
+            "verified_miss_failed" => Some((Some("image_not_seen"), MISS_MESSAGE.to_string())),
+            "legacy_miss_failed" => Some((None, MISS_MESSAGE.to_string())),
+            "unrelated_failed" => Some((
+                Some("AGENT_INVOCATION_FAILED"),
+                orbit_types::workflow::neutralize_control_plane_markers(MISS_MESSAGE),
+            )),
+            _ => None,
+        };
+        if let Some((code, message)) = failed_step {
+            let now = Utc::now();
+            jobs.complete_job_run_step(
+                &run_id,
+                &JobRunStepParams {
+                    lock_wait_ms: None,
+                    step_index: 0,
+                    target_type: JobTargetType::Activity,
+                    target_id: "image_input_probe".into(),
+                    started_at: now,
+                    finished_at: now,
+                    duration_ms: Some(0),
+                    exit_code: Some(0),
+                    agent_response_json: None,
+                    state: JobRunState::Failed,
+                    error_code: code.map(str::to_string),
+                    error_message: Some(message),
+                },
+            )
+            .unwrap();
         }
         let status = if crew.ends_with("failed") {
             JobRunState::Failed

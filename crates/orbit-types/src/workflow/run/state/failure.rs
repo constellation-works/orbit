@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use super::super::MUSE_MODEL_ACCESS_REFUSED_ERROR_CODE;
 use super::super::failure_classification_text;
+use crate::workflow::IMAGE_NOT_SEEN_ERROR_CODE;
 
 /// Token a provider failure diagnostic carries when the provider itself could
 /// not be used on this host — its CLI refused authentication, say — as
@@ -196,6 +197,11 @@ pub enum StepFailureCode {
     ClaimedPrimaryCheckoutMoved,
     /// Muse's failed terminal refused access to the invoked model.
     MuseModelAccessRefused,
+    /// The host verified that a finished image-input turn did not return
+    /// its canary code ([`IMAGE_NOT_SEEN_ERROR_CODE`]). Only the runner's
+    /// canary check assigns it; a child's declaration of the same code is
+    /// not evidence and is dropped where the declared code is ingested.
+    ImageNotSeen,
     /// Any other agent- or host-declared code, preserved as declared.
     Other(String),
 }
@@ -211,6 +217,7 @@ impl StepFailureCode {
             FOOTPRINT_UNAVAILABLE_ERROR_CODE => Self::FootprintUnavailable,
             CLAIMED_PRIMARY_CHECKOUT_MOVED_ERROR_CODE => Self::ClaimedPrimaryCheckoutMoved,
             MUSE_MODEL_ACCESS_REFUSED_ERROR_CODE => Self::MuseModelAccessRefused,
+            IMAGE_NOT_SEEN_ERROR_CODE => Self::ImageNotSeen,
             other => Self::Other(other.to_string()),
         }
     }
@@ -224,6 +231,7 @@ impl StepFailureCode {
             Self::FootprintUnavailable => FOOTPRINT_UNAVAILABLE_ERROR_CODE,
             Self::ClaimedPrimaryCheckoutMoved => CLAIMED_PRIMARY_CHECKOUT_MOVED_ERROR_CODE,
             Self::MuseModelAccessRefused => MUSE_MODEL_ACCESS_REFUSED_ERROR_CODE,
+            Self::ImageNotSeen => IMAGE_NOT_SEEN_ERROR_CODE,
             Self::Other(code) => code,
         }
     }
@@ -255,6 +263,7 @@ impl From<String> for StepFailureCode {
             FOOTPRINT_UNAVAILABLE_ERROR_CODE => Self::FootprintUnavailable,
             CLAIMED_PRIMARY_CHECKOUT_MOVED_ERROR_CODE => Self::ClaimedPrimaryCheckoutMoved,
             MUSE_MODEL_ACCESS_REFUSED_ERROR_CODE => Self::MuseModelAccessRefused,
+            IMAGE_NOT_SEEN_ERROR_CODE => Self::ImageNotSeen,
             _ => Self::Other(code),
         }
     }

@@ -212,13 +212,10 @@ pub(crate) use pipeline::{
     spawn_claimed_leaf_worker, submit_automation_pipeline_run, submit_catalog_job_run,
     submit_child_pipeline_run, submit_keyed_pipeline_run, submit_no_input_catalog_job_run,
     submit_persisted_pipeline_run, submit_pipeline_run_with_trigger, unset_crew_env,
-    wake_parked_job_runs, write_run_definition_snapshot,
+    wait_pipeline_runs_readout, wake_parked_job_runs, write_run_definition_snapshot,
 };
 #[cfg(test)]
-pub(crate) use pipeline::{
-    PipelineWaitClock, configure_pipeline_worker_stdio, record_run_trigger,
-    wait_pipeline_runs_with_clock,
-};
+pub(crate) use pipeline::{PipelineWaitClock, configure_pipeline_worker_stdio, record_run_trigger};
 pub use pipeline::{
     execute_pipeline_run_worker, read_pipeline_worker_log, submission_notices, submit_job_run,
     submit_pipeline_run, submit_ship_run, submit_workspace_auto_run, wait_pipeline_runs,
