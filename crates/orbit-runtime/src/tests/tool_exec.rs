@@ -139,6 +139,57 @@ mod checkout_root {
             Some(managed.canonicalize().expect("canonical managed worktree"))
         );
         assert_eq!(spawn_count(&count), 0, "linked worktree must not spawn git");
+
+        // A verbatim entry (after the first empty one) is matched as a string
+        // like Git does: a `.` component keeps it from naming the ceiling
+        // directory, so discovery still reaches the linked worktree, while a
+        // matching entry (trailing separator or not) stops it. Each case has
+        // its own cwd because resolved roots are cached per cwd.
+        let worktree = worktree.canonicalize().expect("canonical worktree");
+        let ceiling = worktree.join("ceiling");
+        let with_ceiling = |cwd: &Path, entry: &str| ToolContext {
+            env: orbit_common::Env::from_vars([("GIT_CEILING_DIRECTORIES", entry)]),
+            cwd: Some(cwd.to_string_lossy().into_owned()),
+            ..ToolContext::default()
+        };
+        let cases = [
+            (
+                "dotted",
+                format!(":{}/.", ceiling.display()),
+                Some(&worktree),
+            ),
+            ("exact", format!(":{}", ceiling.display()), None),
+            ("slash", format!(":{}/", ceiling.display()), None),
+        ];
+        for (name, entry, expected) in cases {
+            let cwd = ceiling.join(name);
+            std::fs::create_dir_all(&cwd).expect("ceiling case dir");
+            let git_top = Command::new("git")
+                .args(["rev-parse", "--show-toplevel"])
+                .current_dir(&cwd)
+                .env("GIT_CEILING_DIRECTORIES", &entry)
+                .output()
+                .expect("probe git discovery");
+            assert_eq!(
+                git_top
+                    .status
+                    .success()
+                    .then(|| { PathBuf::from(String::from_utf8_lossy(&git_top.stdout).trim()) }),
+                expected.cloned(),
+                "git discovery with ceiling {entry:?}"
+            );
+            std::fs::write(&count, "").expect("reset count");
+            assert_eq!(
+                active_git_checkout_root(&main, &with_ceiling(&cwd, &entry)),
+                expected.cloned(),
+                "checkout root with ceiling {entry:?}"
+            );
+            assert_eq!(
+                spawn_count(&count),
+                0,
+                "ceiling {entry:?} must not spawn git"
+            );
+        }
     }
 
     #[test]
