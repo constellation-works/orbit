@@ -37,6 +37,15 @@ Authors and reviewers of such a migration:
 - For each adapter, confirm the typed value survives it, so the classifier still matches the variant rather than text. Check for a test that drives that transition, not only the direct producer call.
 - Remove the marker only after every adapter passes. If one flattens the type, repair it first, or keep the marker and record the gap.
 
+## Prior completion markers in upgrades
+
+A versioned recovery or migration can pass with fresh state while an earlier completion marker skips the changed step for existing installs. STD-03 §R26 requires fixes to reach existing installs through the upgrade path.
+
+Authors and reviewers changing versioned recovery, migration, or other upgrade steps:
+
+- When an earlier version records completion, require a fixture that starts with that previous completion marker and follows the ordinary upgrade or open path.
+- Show that the changed step still runs for that fixture, or that the completion marker version moves so the step reruns.
+
 ## Two stages, in order
 
 **Stage 1 — spec compliance.** Does the change satisfy every acceptance criterion? Is anything missing, or added beyond scope? Are there interpretation gaps? If stage 1 fails, report those findings and stop; stage 2 is wasted effort on a change that has to come back anyway.
