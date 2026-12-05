@@ -176,7 +176,7 @@ if node_ok && run_step install npm install -g @orbit-tools/cli; then
         (cd "$scratch/repo" && run_step doctor orbit doctor) || true
         sandbox_state=fail
         if (cd "$scratch/repo" && orbit doctor providers --json >"$scratch/providers.json" 2>"$scratch/sandbox.log"); then
-          if python3 - "$scratch/providers.json" >"$scratch/readiness.log" <<'PYREADY'
+          if python3 - "$scratch/providers.json" >"$scratch/readiness.log" 2>&1 <<'PYREADY'
 import json, re, sys
 rows = json.load(open(sys.argv[1], encoding="utf-8"))
 checked = [row for row in rows if row.get("sandbox") == "linux-bwrap"]

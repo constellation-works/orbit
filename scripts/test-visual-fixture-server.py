@@ -34,6 +34,24 @@ PERMIT_RELEASE_DEADLINE_S = 3
 SEQUENTIAL_LOG_STREAMS = NATIVE_LOG_STREAM_CAP + 3
 
 
+def _kill_signals_pid(call, pid):
+    arguments = shlex.split(call)
+    if not arguments:
+        return False
+    if arguments[0] in {"-s", "--signal", "-n"}:
+        signal_name = arguments[1] if len(arguments) > 1 else "TERM"
+    elif arguments[0].startswith("--signal="):
+        signal_name = arguments[0].split("=", 1)[1]
+    elif arguments[0].startswith("-") and arguments[0] != "--":
+        signal_name = arguments[0][1:]
+    else:
+        signal_name = "TERM"
+    # `kill -0` checks whether a PID exists; it does not signal the process.
+    if signal_name.upper() in {"0", "SIG0"}:
+        return False
+    return pid in arguments
+
+
 def read_ready_line(process, timeout):
     """Read one complete readiness line without letting partial output block."""
     deadline = time.monotonic() + timeout
@@ -61,6 +79,11 @@ def fixture_git_env():
 
 
 class VisualFixtureServerTest(unittest.TestCase):
+    def test_signal_matcher_catches_signal_options_and_multiple_targets(self):
+        self.assertTrue(_kill_signals_pid("-TERM 123", "123"))
+        self.assertTrue(_kill_signals_pid("-s TERM 123 456", "456"))
+        self.assertFalse(_kill_signals_pid("-0 123", "123"))
+
     def test_all_visual_fixtures_are_seed_documents(self):
         fixtures = sorted((ROOT / "crates/orbit-web/visual/fixtures").iterdir())
         self.assertTrue(fixtures)
@@ -847,7 +870,7 @@ class VisualFixtureServerTest(unittest.TestCase):
                     self.assertIn("ORBIT_VISUAL_URL=http://127.0.0.1:1", result.stdout)
                 pid = child_pid.read_text()
                 calls = kill_record.read_text().splitlines() if kill_record.exists() else []
-                self.assertNotIn(pid, calls, calls)
+                self.assertFalse(any(_kill_signals_pid(call, pid) for call in calls), calls)
                 if failure == "front":
                     self._assert_port_closed(self._backend_url(tmp))
 

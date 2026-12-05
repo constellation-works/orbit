@@ -184,7 +184,6 @@ with mock.patch.object(subprocess, 'Popen', return_value=Process()), \
     else:
         assert scenario == 'normal', f'{scenario} did not fail'
     assert reaped, events
-    pathlib.Path(scratch, 'dashboard.pgid').write_text(str(Process.pid))
     sys.argv = ['cleanup', scratch]
     exec(compile(cleanup, script + ':cleanup', 'exec'), {})
     signals = [event[1] for event in events if isinstance(event, tuple)]
@@ -287,6 +286,15 @@ class NestedSandboxRegression(unittest.TestCase):
                 sandbox = next(row for row in report["steps"] if row["step"] == "sandbox")
                 self.assertEqual(sandbox["status"], "fail", report)
                 self.assertNotIn("reason", sandbox)
+
+    def test_readiness_parser_crash_is_recorded(self):
+        code, report, _ = self.run_smoke([None])
+        self.assertEqual(code, 1, report)
+        sandbox = next(row for row in report["steps"] if row["step"] == "sandbox")
+        self.assertEqual(sandbox["status"], "fail", report)
+        self.assertIn("Traceback", sandbox["detail"])
+        self.assertIn("AttributeError", sandbox["detail"])
+        self.assertIn("'NoneType' object has no attribute 'get'", sandbox["detail"])
 
     def test_independent_ship_failure_is_not_skipped(self):
         code, report, calls = self.run_smoke([provider("capability probe succeeded", ready=True)])
