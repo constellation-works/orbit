@@ -2755,7 +2755,7 @@ def use_tree(index, prefix=()):
     if index + 1 < len(tokens) and tokens[index] == "as":
         bound = tokens[index + 1].removeprefix("r#")
         index += 2
-    relative = path[1:] if path[:1] == ("crate",) else path
+    relative = path[1:] if path[:1] in (("crate",), ("self",)) else path
     if relative[:1] == ("builder",) and len(relative) > 1:
         if relative[-1] == "*":
             print("builder glob re-export", file=sys.stderr)
