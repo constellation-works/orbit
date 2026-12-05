@@ -188,6 +188,7 @@ fn resident_status_line_json(rt: &OrbitRuntime, task_id: &str) -> Value {
 /// cycle, latest parsed checkpoint and the mandate's state. Accepts either
 /// a mandate task id or a configured seat name.
 pub fn show_resident_mandate(rt: &OrbitRuntime, task_id: &str) -> Result<Value, OrbitError> {
+    super::seat::ResidentSeats(rt).finish_pending_seat_control()?;
     let target = task_id.trim();
     let now = chrono::Utc::now();
     let row = match task::get_task_row(rt, target) {
@@ -258,6 +259,7 @@ pub fn list_resident_mandate_cards(
     rt: &OrbitRuntime,
     include_ended: bool,
 ) -> Result<Vec<Value>, OrbitError> {
+    super::seat::ResidentSeats(rt).finish_pending_seat_control()?;
     let now = chrono::Utc::now();
     let cycle_routine_disabled = ResidentRoutineStatus(rt).disabled_resident_cycle_for_cards();
     let mut tasks: Vec<Task> = Vec::new();
@@ -447,6 +449,7 @@ pub(super) fn list_resident_task_metadata(rt: &OrbitRuntime) -> Result<Vec<Task>
 /// `resident/mandate.json` artifact, ended ones only with `include_ended`,
 /// plus this workspace's configured seat status when present.
 pub fn list_resident_mandates(rt: &OrbitRuntime, include_ended: bool) -> Result<Value, OrbitError> {
+    super::seat::ResidentSeats(rt).finish_pending_seat_control()?;
     let now = chrono::Utc::now();
     let cycle_routine_disabled = resident_cycle_routine_disabled(rt);
     let mut rows = Vec::new();

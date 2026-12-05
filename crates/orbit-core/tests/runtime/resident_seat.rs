@@ -1087,6 +1087,181 @@ fn seat_pause_and_resume_keep_the_live_mandate_consistent() {
     assert!(!assert_seat_and_mandate_agree(&runtime, &task_id));
 }
 
+fn arm_seat_publication_failure(runtime: &OrbitRuntime) {
+    let path = runtime
+        .shared_root()
+        .join("state")
+        .join("resident-seats.json");
+    let parent = path.parent().expect("seat state parent");
+    std::fs::create_dir_all(parent).unwrap();
+    let canonical = std::fs::canonicalize(parent)
+        .unwrap()
+        .join(path.file_name().expect("seat state file name"));
+    orbit_common::fs::io::fail_next_staged_commit(canonical, false);
+}
+
+fn persisted_seat_paused(runtime: &OrbitRuntime) -> bool {
+    let path = runtime
+        .shared_root()
+        .join("state")
+        .join("resident-seats.json");
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return false;
+    };
+    let doc: Value = serde_json::from_str(&raw).unwrap_or_else(|_| json!({}));
+    doc["seats"]["alpha"]["paused"].as_bool().unwrap_or(false)
+}
+
+fn seat_control_decision_exists(runtime: &OrbitRuntime) -> bool {
+    runtime
+        .shared_root()
+        .join("state")
+        .join("resident-seat-control.json")
+        .is_file()
+}
+
+fn control_notes(runtime: &OrbitRuntime, task_id: &str) -> Vec<Value> {
+    task::get_task_history(runtime, task_id)
+        .unwrap()
+        .into_iter()
+        .filter(|entry| entry.event == "resident_control")
+        .map(|entry| serde_json::from_str(entry.note.as_deref().unwrap_or_default()).unwrap())
+        .collect()
+}
+
+fn control_actions(notes: &[Value], action: &str) -> Vec<Value> {
+    notes
+        .iter()
+        .filter(|note| note["action"] == action)
+        .cloned()
+        .collect()
+}
+
+/// Failing `resident-seats.json` after the mandate stage must not leave a
+/// readable split. Pause completes on retry. Resume stays paused for a due
+/// cycle until a read finishes the same decision once.
+fn failed_seat_publication_keeps_seat_and_mandate_together() {
+    use orbit_store::contract::KeyedJobRunAdmission;
+    use orbit_types::workflow::RESIDENT_CYCLE_GRANTED_EVENT;
+
+    let (_temp, runtime) = keeper_shift_fixture();
+    let ResidentShiftKeeperDecision::Opened { task_id, .. } = shift_tick(&runtime) else {
+        panic!("expected an opened shift");
+    };
+    assert!(!assert_seat_and_mandate_agree(&runtime, &task_id));
+
+    arm_seat_publication_failure(&runtime);
+    let refused = seat_control(&runtime, "pause").unwrap_err();
+    assert!(
+        refused.contains("injected staged publication failure"),
+        "{refused}"
+    );
+    assert!(
+        !persisted_seat_paused(&runtime),
+        "the seat file is unpublished"
+    );
+    assert!(
+        seat_control_decision_exists(&runtime),
+        "the pause decision stays committed"
+    );
+    let paused_once = control_actions(&control_notes(&runtime, &task_id), "pause");
+    assert_eq!(paused_once.len(), 1, "{paused_once:?}");
+    let decision_id = paused_once[0]["decision_id"]
+        .as_str()
+        .expect("pause records its decision")
+        .to_string();
+    assert!(decision_id.starts_with("scd-"), "{decision_id}");
+
+    // No status read yet: the retry finishes the committed pause once.
+    seat_control(&runtime, "pause").expect("retry completes the pause");
+    assert!(persisted_seat_paused(&runtime));
+    assert!(!seat_control_decision_exists(&runtime));
+    let paused_after_retry = control_actions(&control_notes(&runtime, &task_id), "pause");
+    assert_eq!(paused_after_retry.len(), 1, "{paused_after_retry:?}");
+    assert_eq!(paused_after_retry[0]["decision_id"], decision_id);
+    assert!(assert_seat_and_mandate_agree(&runtime, &task_id));
+
+    arm_seat_publication_failure(&runtime);
+    let refused = seat_control(&runtime, "resume").unwrap_err();
+    assert!(
+        refused.contains("injected staged publication failure"),
+        "{refused}"
+    );
+    assert!(
+        persisted_seat_paused(&runtime),
+        "the seat file stays paused when its publication fails"
+    );
+    assert!(seat_control_decision_exists(&runtime));
+    let resumed_once = control_actions(&control_notes(&runtime, &task_id), "resume");
+    assert_eq!(resumed_once.len(), 1, "{resumed_once:?}");
+    let resume_decision = resumed_once[0]["decision_id"]
+        .as_str()
+        .expect("resume records its decision")
+        .to_string();
+
+    // The mandate history already says active. A due cycle must not start
+    // while publishing the seat record still fails.
+    arm_seat_publication_failure(&runtime);
+    let KeyedJobRunAdmission::Admitted(run) = runtime
+        .stores()
+        .jobs()
+        .insert_automation_job_run(
+            "resident_cycle_pipeline",
+            json!({"task_ids": [task_id]}),
+            "failed-seat-resume",
+        )
+        .unwrap()
+    else {
+        panic!("a fresh cycle run is admitted");
+    };
+    let blocked = resident::begin_resident_cycle(&runtime, &run.run_id, Utc::now()).unwrap_err();
+    assert!(
+        blocked
+            .to_string()
+            .contains("injected staged publication failure"),
+        "{blocked}"
+    );
+    assert!(persisted_seat_paused(&runtime));
+    assert_eq!(
+        control_actions(&control_notes(&runtime, &task_id), "resume").len(),
+        1
+    );
+    assert!(
+        task::get_task_history(&runtime, &task_id)
+            .unwrap()
+            .iter()
+            .all(|entry| entry.event != RESIDENT_CYCLE_GRANTED_EVENT),
+        "a paused seat must not grant a cycle"
+    );
+
+    // A read finishes the same resume. The cycle can then start, and a
+    // repeated resume does not append another mandate transition.
+    assert!(!assert_seat_and_mandate_agree(&runtime, &task_id));
+    assert!(!persisted_seat_paused(&runtime));
+    assert!(!seat_control_decision_exists(&runtime));
+    let resumed_after_read = control_actions(&control_notes(&runtime, &task_id), "resume");
+    assert_eq!(resumed_after_read.len(), 1, "{resumed_after_read:?}");
+    assert_eq!(resumed_after_read[0]["decision_id"], resume_decision);
+
+    let repeated = seat_control(&runtime, "resume").unwrap_err();
+    assert!(repeated.contains("paused or stopped"), "{repeated}");
+    assert_eq!(
+        control_actions(&control_notes(&runtime, &task_id), "resume").len(),
+        1
+    );
+
+    let started = resident::begin_resident_cycle(&runtime, &run.run_id, Utc::now()).unwrap();
+    assert_eq!(started["cycle_count"], 1, "{started}");
+    assert_eq!(
+        task::get_task_history(&runtime, &task_id)
+            .unwrap()
+            .iter()
+            .filter(|entry| entry.event == RESIDENT_CYCLE_GRANTED_EVENT)
+            .count(),
+        1
+    );
+}
+
 fn stop_handoff(runtime: &OrbitRuntime, task_id: &str) -> Result<Value, String> {
     call(
         runtime,
@@ -1338,6 +1513,7 @@ crate::scenario_table!(
     interrupted_opening_waits_when_the_witness_is_gone,
     opening_audit_failure_is_retried_without_another_grant,
     seat_pause_and_resume_keep_the_live_mandate_consistent,
+    failed_seat_publication_keeps_seat_and_mandate_together,
     resident_handoff_does_not_invert_with_the_keeper_scan,
     guarded_start_checks_the_seat_before_publishing_a_mandate,
     seated_mandate_is_refused_outside_its_workspace,

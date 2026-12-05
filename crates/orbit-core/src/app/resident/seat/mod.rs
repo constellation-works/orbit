@@ -2,6 +2,7 @@
 //! per-seat state (`paused`, `resumed`, fill failures), one-live-mandate
 //! enforcement, and seat control/status projections.
 
+mod decision;
 mod keeper;
 
 use chrono::{DateTime, Local, LocalResult, NaiveDate, NaiveTime, TimeDelta, TimeZone, Utc};
@@ -24,10 +25,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use super::control::{
-    ResidentChannelCaller, ResidentControlAction, ResidentControlEntry, ResidentControlParams,
-    control_resident,
-};
+use super::control::{ResidentChannelCaller, ResidentControlAction, ResidentControlEntry};
 use super::mandate::ResidentMandateState;
 use super::read::check_resident_mandate;
 use crate::OrbitRuntime;
@@ -137,6 +135,10 @@ pub(crate) struct SeatControlRecord {
     /// mandate with another id still needs recovery.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) opened_task_id: Option<String>,
+    /// Seat-control decision already published into this record. A decision
+    /// file with the same id is complete and is only removed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) control_decision_id: Option<String>,
 }
 
 /// Recorded keeper failure when trying to open a shift for a seat.
@@ -409,7 +411,22 @@ impl ResidentSeats<'_> {
     }
 
     /// Status of `seat` at `now` in timezone `tz`.
+    ///
+    /// A committed seat-control decision is finished under the seat lock
+    /// before the paused flag and the mandate state are read, so a failed
+    /// seat publication is not reported as a split pair.
     pub(crate) fn seat_status_at<Tz: TimeZone>(
+        &self,
+        seat: &ConfiguredSeat,
+        keeper_enabled: bool,
+        tz: &Tz,
+        now: DateTime<Utc>,
+    ) -> Result<SeatStatus, OrbitError> {
+        self.finish_pending_seat_control()?;
+        self.seat_status_after_recovery(seat, keeper_enabled, tz, now)
+    }
+
+    pub(super) fn seat_status_after_recovery<Tz: TimeZone>(
         &self,
         seat: &ConfiguredSeat,
         keeper_enabled: bool,
@@ -658,46 +675,60 @@ impl ResidentSeats<'_> {
             .actor()
             .resolve_write_label(caller.agent.as_deref(), caller.model.as_deref())?;
         let now = Utc::now();
-        // The mandate control and the seat record move together under the seat
-        // lock, so a concurrent resume sees both records before or both after.
-        // The mandate is written first: a refusal leaves the seat record
-        // unchanged, and a failed record save leaves a paused mandate under an
-        // unpaused seat that a retried `pause` finishes.
-        let live_id = self.lock_seat_state(|| {
+        // The seat lock covers the decision, the mandate history and the seat
+        // record. A live mandate moves only from a decision committed before
+        // either effect; a failed seat publication leaves that decision for
+        // the next read or the same pause to finish once.
+        self.lock_seat_state(|| {
+            if let Some(done) = self.finish_pending_while_locked()?
+                && done.action == ResidentControlAction::Pause
+                && done.seat == seat.seat
+            {
+                return Ok(done.response_value());
+            }
             let mut doc = self.load_state_doc()?;
             let scan = self.scan_seat_mandates(&seat.seat, None)?;
-            let record = doc.seats.entry(seat.seat.clone()).or_default();
             let live_active = scan
                 .live
                 .as_ref()
                 .filter(|entry| entry.state == ResidentMandateState::Active)
                 .map(|entry| entry.task_id.clone());
-            if record.paused && live_active.is_none() {
+            let already_paused = doc
+                .seats
+                .get(&seat.seat)
+                .is_some_and(|record| record.paused);
+            if already_paused && live_active.is_none() {
                 return Err(OrbitError::PolicyDenied(format!(
                     "resident_control_refused: `pause` does not apply to an already paused seat ({})",
                     seat.seat
                 )));
             }
-            if let Some(task_id) = &live_active {
-                let action = ResidentControlAction::Pause;
-                self.control_live_mandate(caller, task_id, action, reason)?;
+            if let Some(task_id) = live_active {
+                return self.commit_live_seat_control(
+                    seat,
+                    &task_id,
+                    ResidentControlAction::Pause,
+                    reason,
+                    &writer,
+                    now,
+                );
             }
+            let record = doc.seats.entry(seat.seat.clone()).or_default();
             record.paused = true;
             record.paused_at = Some(now);
             record.paused_by = Some(writer.clone());
             record.paused_reason = Some(reason.to_string());
             record.last_fill_error = None;
             self.save_state_doc(&doc)?;
-            Ok(scan.live.map(|entry| entry.task_id))
-        })?;
-        Ok(json!({
-            "seat": seat.seat,
-            "task_id": live_id,
-            "action": ResidentControlAction::Pause,
-            "state": "paused",
-            "effective_at": now,
-            "by": writer,
-        }))
+            Ok(json!({
+                "seat": seat.seat,
+                "task_id": scan.live.map(|entry| entry.task_id),
+                "action": ResidentControlAction::Pause,
+                "state": "paused",
+                "effective_at": now,
+                "by": writer,
+            }))
+        })
     }
 
     /// Resume a paused or stopped seat (lifts the pause or human-stop block,
@@ -714,29 +745,42 @@ impl ResidentSeats<'_> {
             .actor()
             .resolve_write_label(caller.agent.as_deref(), caller.model.as_deref())?;
         let now = Utc::now();
-        // Same ordering as `pause_seat`: mandate first, record second, both
-        // under the seat lock; a retry finishes whichever half did not land.
-        let live_id = self.lock_seat_state(|| {
+        // Same decision as `pause_seat` when a paused live mandate moves.
+        // Resuming a stopped seat with no live mandate is one seat-record write.
+        self.lock_seat_state(|| {
+            if let Some(done) = self.finish_pending_while_locked()?
+                && done.action == ResidentControlAction::Resume
+                && done.seat == seat.seat
+            {
+                return Ok(done.response_value());
+            }
             let mut doc = self.load_state_doc()?;
             let scan = self.scan_seat_mandates(&seat.seat, None)?;
-            let record = doc.seats.entry(seat.seat.clone()).or_default();
             let live_paused = scan
                 .live
                 .as_ref()
                 .filter(|entry| entry.state == ResidentMandateState::Paused)
                 .map(|entry| entry.task_id.clone());
-            let stopped_mandate = active_human_stop(&scan.latest, record)
+            let current = doc.seats.get(&seat.seat).cloned().unwrap_or_default();
+            let stopped_mandate = active_human_stop(&scan.latest, &current)
                 .map(|(entry, _, _)| entry.task_id.clone());
-            if !record.paused && stopped_mandate.is_none() && live_paused.is_none() {
+            if !current.paused && stopped_mandate.is_none() && live_paused.is_none() {
                 return Err(OrbitError::PolicyDenied(format!(
                     "resident_control_refused: `resume` applies only to a paused or stopped seat ({})",
                     seat.seat
                 )));
             }
-            if let Some(task_id) = &live_paused {
-                let action = ResidentControlAction::Resume;
-                self.control_live_mandate(caller, task_id, action, reason)?;
+            if let Some(task_id) = live_paused {
+                return self.commit_live_seat_control(
+                    seat,
+                    &task_id,
+                    ResidentControlAction::Resume,
+                    reason,
+                    &writer,
+                    now,
+                );
             }
+            let record = doc.seats.entry(seat.seat.clone()).or_default();
             record.paused = false;
             record.resumed_at = Some(now);
             record.resumed_by = Some(writer.clone());
@@ -745,16 +789,46 @@ impl ResidentSeats<'_> {
                 record.resumed_after_mandate_id = Some(mandate_id);
             }
             self.save_state_doc(&doc)?;
-            Ok(scan.live.map(|entry| entry.task_id))
-        })?;
-        Ok(json!({
-            "seat": seat.seat,
-            "task_id": live_id,
-            "action": ResidentControlAction::Resume,
-            "state": "active",
-            "effective_at": now,
-            "by": writer,
-        }))
+            Ok(json!({
+                "seat": seat.seat,
+                "task_id": scan.live.map(|entry| entry.task_id),
+                "action": ResidentControlAction::Resume,
+                "state": "active",
+                "effective_at": now,
+                "by": writer,
+            }))
+        })
+    }
+
+    /// Commit a decision, then replay the live mandate and publish the seat
+    /// record. The caller holds the seat lock. A failure before the decision
+    /// is committed leaves both stores unchanged.
+    pub(super) fn commit_live_seat_control(
+        &self,
+        seat: &ConfiguredSeat,
+        task_id: &str,
+        action: ResidentControlAction,
+        reason: &str,
+        writer: &str,
+        at: DateTime<Utc>,
+    ) -> Result<Value, OrbitError> {
+        #[cfg(feature = "test-support")]
+        if let Some(error) = take_injected_mandate_control_failure() {
+            return Err(error);
+        }
+        let decision = decision::SeatControlDecision::new(
+            &seat.seat,
+            action,
+            task_id,
+            reason,
+            writer,
+            self.0.actor().kind == crate::runtime::context::ActorKind::Human
+                && !orbit_types::identity::is_automation_actor(writer),
+            at,
+        )?;
+        self.commit_decision(&decision)?;
+        self.apply_decision(&decision)?;
+        Ok(decision.response_value())
     }
 
     /// Clear any recorded fill failure for `seat` (best effort, e.g. on human stop).
@@ -925,33 +999,6 @@ impl ResidentSeats<'_> {
             }
         }
         Ok(aliases)
-    }
-
-    /// Apply `action` to the seat's live mandate. Callers hold the seat lock
-    /// and write the seat record only after this succeeds.
-    fn control_live_mandate(
-        &self,
-        caller: &ResidentChannelCaller,
-        task_id: &str,
-        action: ResidentControlAction,
-        reason: &str,
-    ) -> Result<(), OrbitError> {
-        #[cfg(feature = "test-support")]
-        if let Some(error) = take_injected_mandate_control_failure() {
-            return Err(error);
-        }
-        control_resident(
-            self.0,
-            caller,
-            ResidentControlParams {
-                task_id: task_id.to_string(),
-                action,
-                reason: reason.to_string(),
-                status_request: false,
-                by_session: None,
-            },
-        )?;
-        Ok(())
     }
 }
 
@@ -1138,7 +1185,7 @@ thread_local! {
 }
 
 /// Run `operation` with the next live-mandate control a seat `pause` or
-/// `resume` applies failing once, before the mandate is written.
+/// `resume` applies failing once, before a seat-control decision is committed.
 ///
 /// The failure is cleared when `operation` returns, including on panic.
 #[cfg(feature = "test-support")]
