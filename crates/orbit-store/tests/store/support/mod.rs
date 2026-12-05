@@ -23,6 +23,7 @@ pub fn drop_replayed_migration_tables(connection: &rusqlite::Connection) -> rusq
          DROP TABLE IF EXISTS assistance_work;
          DROP TABLE IF EXISTS automation_condition_audit;
          DROP TABLE IF EXISTS automation_condition_states;
+         DROP TABLE IF EXISTS consensus_lease;
          DROP TRIGGER IF EXISTS friction_identity_on_insert;
          DROP TRIGGER IF EXISTS friction_identity_on_update;
          DROP TABLE IF EXISTS friction_identity;",
