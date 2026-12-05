@@ -162,7 +162,9 @@ pub const MIN_STOPPED_REREADS: u32 = 2;
 
 /// Upper bound on the time between two samples of the tree.
 const MAX_SAMPLE_INTERVAL: Duration = Duration::from_secs(15);
+
 const MIN_SAMPLE_INTERVAL: Duration = Duration::from_millis(10);
+
 /// Bytes of a descendant's command line kept in its report.
 #[cfg(target_os = "linux")]
 const COMMAND_LIMIT_BYTES: usize = 256;

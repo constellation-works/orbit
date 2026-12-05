@@ -25,6 +25,7 @@ const FILE_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(50);
 /// 50 ms after every release, and a convoy of queued sections paid that gap
 /// once per holder (ORB-15797).
 const CONTENDED_RETRY_FIRST: Duration = Duration::from_millis(1);
+
 const CONTENDED_RETRY_LONGEST: Duration = Duration::from_millis(10);
 
 /// How long a single-shot acquisition waits out a refusal that no holder

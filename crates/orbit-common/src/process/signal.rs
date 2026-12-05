@@ -217,6 +217,7 @@ struct DarwinUniqueInfo {
     original_parent_version: i32,
     reserved: [u64; 2],
 }
+
 #[cfg(target_os = "macos")]
 #[repr(C)]
 struct DarwinInfo {

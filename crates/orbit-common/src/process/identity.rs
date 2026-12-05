@@ -51,6 +51,7 @@ const UNKNOWN_PID_NAMESPACE: &str = "-";
 /// is unreadable identity, which callers already treat as unavailable.
 #[cfg(all(unix, not(target_os = "linux")))]
 const PS_TIMEOUT: Duration = Duration::from_secs(5);
+
 /// One `lstart` line is under 40 bytes.
 #[cfg(all(unix, not(target_os = "linux")))]
 const PS_OUTPUT_LIMIT: usize = 4096;

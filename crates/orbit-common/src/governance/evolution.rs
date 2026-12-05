@@ -6,6 +6,7 @@ use crate::governance::operation::{
     CliArgKind, CliHelp, Effect, NounSpec, OperationSpec, ParamSpec, ParamType,
     ToolOnlyRegistration, UnknownFields, both, operation_registry, required,
 };
+
 /// Shared evolution surface declaration.
 pub const EVOLUTION: NounSpec<EvolutionVerb> = NounSpec {
     cli_name: "evolution",
@@ -17,6 +18,7 @@ pub const EVOLUTION: NounSpec<EvolutionVerb> = NounSpec {
     cli_groups: &[],
     operations: EVOLUTION_OPERATIONS,
 };
+
 const ID: ParamSpec = required(both(
     "id",
     ParamType::String,
@@ -24,6 +26,7 @@ const ID: ParamSpec = required(both(
     CliArgKind::Positional,
     "Evolution record identifier",
 ));
+
 const ADD_PARAMS: &[ParamSpec] = &[
     required(both(
         "event",
@@ -47,6 +50,7 @@ const ADD_PARAMS: &[ParamSpec] = &[
         "Cycle identifier",
     ),
 ];
+
 const ADD: OperationSpec<EvolutionVerb> = OperationSpec {
     verb: EvolutionVerb::Add,
     cli_path: &["add"],
@@ -62,6 +66,7 @@ const ADD: OperationSpec<EvolutionVerb> = OperationSpec {
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
 };
+
 const LIST_PARAMS: &[ParamSpec] = &[
     both(
         "state",
@@ -78,6 +83,7 @@ const LIST_PARAMS: &[ParamSpec] = &[
         "Aggregate occurrences since this RFC 3339 instant",
     ),
 ];
+
 const LIST: OperationSpec<EvolutionVerb> = OperationSpec {
     verb: EvolutionVerb::List,
     cli_path: &["list"],
@@ -93,6 +99,7 @@ const LIST: OperationSpec<EvolutionVerb> = OperationSpec {
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
 };
+
 const SHOW: OperationSpec<EvolutionVerb> = OperationSpec {
     verb: EvolutionVerb::Show,
     cli_path: &["show"],
@@ -110,6 +117,7 @@ const SHOW: OperationSpec<EvolutionVerb> = OperationSpec {
         "an evolution record id is workspace-local and carries no host prefix",
     ),
 };
+
 const DECLINE: OperationSpec<EvolutionVerb> = OperationSpec {
     verb: EvolutionVerb::Decline,
     cli_path: &["decline"],

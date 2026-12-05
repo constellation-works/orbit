@@ -7,7 +7,9 @@ use super::errors::sqlite_operation_error;
 use crate::OrbitError;
 
 const DATABASE_MAGIC: &[u8] = b"SQLite format 3\0";
+
 const DATABASE_HEADER_BYTES: usize = 20;
+
 const WAL_FILE_FORMAT: u8 = 2;
 
 /// Inspect a freshly opened, exclusively owned connection before any SQL runs.

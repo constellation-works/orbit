@@ -16,6 +16,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// Fallback state used when SplitMix64 mixes a seed to zero
 /// (xorshift64* has a fixed point at state 0).
 const SEED_FALLBACK: u64 = 0x9e37_79b9_7f4a_7c15;
+
 /// Separates fallback seeds if the operating system cannot provide entropy.
 static FALLBACK_COUNTER: AtomicU64 = AtomicU64::new(0);
 

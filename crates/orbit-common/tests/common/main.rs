@@ -653,28 +653,47 @@ orbit_common::isolate_test_process!();
 
 #[cfg(unix)]
 include!("audit_blob_sweep.rs");
+
 include!("build_budget.rs");
+
 include!("directory_lock.rs");
+
 include!("error_classification.rs");
+
 include!("file_lock_priority.rs");
+
 include!("generation_admission.rs");
+
 include!("generation_participation.rs");
+
 include!("git_argv.rs");
+
 #[cfg(unix)]
 include!("git_deadline.rs");
+
 include!("jsonl_exit_flush.rs");
+
 #[cfg(all(target_os = "linux", debug_assertions))]
 include!("jsonl_agent_feed.rs");
+
 include!("lock_wait.rs");
+
 include!("new_private_file.rs");
+
 include!("pricing.rs");
+
 #[cfg(unix)]
 include!("process_group_liveness.rs");
+
 include!("process_supervisor.rs");
+
 #[cfg(unix)]
 include!("process_supervisor_periodic.rs");
+
 include!("reverse_lines.rs");
+
 include!("task_artifacts_v2.rs");
+
 include!("test_env.rs");
 
 fn json_string_body(value: &str) -> String {

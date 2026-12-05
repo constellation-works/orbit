@@ -7,11 +7,15 @@ use std::time::{Duration, SystemTime};
 
 /// Days after which operational and agent log archives are deleted.
 pub const LOG_RETENTION_DAYS: u64 = 7;
+
 /// Mebibyte budget for operational log archives before the oldest are pruned.
 pub const LOG_MAX_TOTAL_MB: u64 = 500;
+
 /// Mebibytes the active operational log may reach before it rolls.
 pub const LOG_MAX_FILE_MB: u64 = 100;
+
 const BYTES_PER_MB: u64 = 1024 * 1024;
+
 const SECONDS_PER_DAY: u64 = 86_400;
 
 /// Rotation/retention budgets for the global JSONL feed. The operational

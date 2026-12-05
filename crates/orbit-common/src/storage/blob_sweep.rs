@@ -31,8 +31,11 @@ use crate::fs::io::{
 };
 
 const BLOBS_DIR: &str = "blobs";
+
 const PENDING_DIR: &str = "pending";
+
 const QUARANTINE_DIR: &str = "sweep";
+
 const SWEEP_LOCK: &str = "sweep.lock";
 
 /// One stored blob or pending marker.

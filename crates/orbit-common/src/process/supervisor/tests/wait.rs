@@ -399,7 +399,9 @@ use super::super::{
 };
 
 const OUTPUT_LIMIT: usize = 1024 * 1024;
+
 const GRACE: Duration = Duration::from_secs(5);
+
 const DRAIN_BUDGET: Duration = Duration::from_secs(1);
 
 /// A process-group leader with piped stdout and stderr, and a piped stdin
