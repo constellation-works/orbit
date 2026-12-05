@@ -1855,6 +1855,48 @@ fn superseded_seat_decisions_do_not_block_recovery() {
     assert!(!assert_seat_and_mandate_agree(&runtime, &task_id));
 }
 
+fn same_action_retry_after_direct_controls_applies_fresh_action() {
+    for action in ["pause", "resume"] {
+        let (_temp, runtime) = keeper_shift_fixture();
+        let ResidentShiftKeeperDecision::Opened { task_id, .. } = shift_tick(&runtime) else {
+            panic!("expected an opened shift");
+        };
+        if action == "resume" {
+            seat_control(&runtime, "pause").unwrap();
+        }
+        assert!(with_next_seat_mandate_control_failure(|| seat_control(&runtime, action)).is_err());
+        assert!(seat_control_decision_exists(&runtime));
+        let controls = if action == "resume" {
+            ["resume", "pause"]
+        } else {
+            ["pause", "resume"]
+        };
+        for direct_action in controls {
+            call(
+                &runtime,
+                "orbit.resident.control",
+                json!({"task_id": task_id, "action": direct_action, "reason": "testing"}),
+            )
+            .unwrap();
+        }
+        let response = seat_control(&runtime, action).unwrap();
+        let expected_paused = action == "pause";
+        assert_eq!(
+            response["state"],
+            if expected_paused { "paused" } else { "active" }
+        );
+        assert!(!seat_control_decision_exists(&runtime));
+        assert_eq!(persisted_seat_paused(&runtime), expected_paused);
+        assert_eq!(
+            assert_seat_and_mandate_agree(&runtime, &task_id),
+            expected_paused
+        );
+        let notes = control_notes(&runtime, &task_id);
+        assert_eq!(notes.last().unwrap()["action"], action);
+        assert!(notes.last().unwrap()["decision_id"].as_str().is_some());
+    }
+}
+
 fn control_notes(runtime: &OrbitRuntime, task_id: &str) -> Vec<Value> {
     task::get_task_history(runtime, task_id)
         .unwrap()
@@ -2325,6 +2367,7 @@ crate::scenario_table!(
     seat_pause_and_resume_keep_the_live_mandate_consistent,
     failed_seat_publication_keeps_seat_and_mandate_together,
     superseded_seat_decisions_do_not_block_recovery,
+    same_action_retry_after_direct_controls_applies_fresh_action,
     seat_control_records_the_session_that_acted,
     resident_handoff_does_not_invert_with_the_keeper_scan,
     guarded_start_checks_the_seat_before_publishing_a_mandate,
