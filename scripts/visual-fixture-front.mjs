@@ -227,7 +227,7 @@ function taskMutationTemplates(sources) {
   const declaration = sources.join('\n').match(/function\s+taskMutationPath\([^)]*\)\s*\{([\s\S]*?)\n\}/);
   const prefixes = declaration ? extractLiterals(declaration[1]).filter((value) => value.startsWith('/api/')) : [];
   const literalPattern = String.raw`(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\x60(?:\\.|[^\x60\\])*\x60)`;
-  const argsPattern = new RegExp(`^\\s*[\\w$]+\\s*(?:,\\s*(${literalPattern}|[\\w$]+))?\\s*\\)`);
+  const argsPattern = new RegExp(`^\\s*[\\w$]+(?:\\.[\\w$]+)*\\s*(?:,\\s*(${literalPattern}|[\\w$]+(?:\\.[\\w$]+)*))?\\s*\\)`);
   const templates = [];
   for (const source of sources) {
     for (const call of source.matchAll(/\btaskMutationPath\s*\(/g)) {
@@ -238,10 +238,21 @@ function taskMutationTemplates(sources) {
       const argument = args[1];
       let suffixes = argument ? extractLiterals(argument) : [''];
       if (argument && suffixes.length === 0) {
-        const assignments = new RegExp(`\\b([\\w$]+)\\s*=\\s*(${literalPattern})`, 'g');
-        suffixes = [...source.matchAll(assignments)]
-          .filter((match) => match[1] === argument)
-          .flatMap((match) => extractLiterals(match[2]));
+        if (argument.includes('.')) {
+          // Action-spec suffixes (e.g. spec.path from PILOT_SPEC/TRIAGE_SPEC
+          // `path: "/pilot"`). Resolve the property's suffix literals and
+          // ignore absolute API paths or non-path values sharing the name.
+          const prop = argument.slice(argument.lastIndexOf('.') + 1);
+          const propPattern = new RegExp(`\\b${prop}\\s*[:=]\\s*(${literalPattern})`, 'g');
+          suffixes = [...sources.join('\n').matchAll(propPattern)]
+            .flatMap((match) => extractLiterals(match[1]))
+            .filter((value) => value.startsWith('/') && !value.startsWith('/api/'));
+        } else {
+          const assignments = new RegExp(`\\b([\\w$]+)\\s*=\\s*(${literalPattern})`, 'g');
+          suffixes = [...source.matchAll(assignments)]
+            .filter((match) => match[1] === argument)
+            .flatMap((match) => extractLiterals(match[2]));
+        }
       }
       if (suffixes.length === 0) throw new Error(`cannot resolve taskMutationPath suffix ${argument}`);
       for (const suffix of suffixes) {
