@@ -3,9 +3,9 @@ title: Standing Residents — Overview
 owner: claude
 created_date: 2026-12-05
 updated_date: 2026-12-05
-status: Draft
+status: Accepted
 stage: designing
-next: "The operator settles the four open decisions in §4; nothing is approved to build (ORB-32037)"
+next: "Build the would-wake log, the first slice (ORB-32065)"
 feature: standing-residents
 doc_role: overview
 type: design
@@ -17,7 +17,7 @@ related_artifacts: [ORB-32037]
 
 # Standing Residents — Overview
 
-A standing resident is a [resident orchestrator](../resident-orchestrator/1_overview.md) that a workspace always has. The workspace holds a **seat**. A **shift**, one resident mandate lasting a day, fills it, and a keeper opens the next shift when the last one ends. A resident on a seat is woken when something it has the right to act on appears in its workspaces, not on a fixed hour. This is the design deliverable of [ORB-32037]. Nothing in it is built or approved to build.
+A standing resident is a [resident orchestrator](../resident-orchestrator/1_overview.md) that a workspace always has. The workspace holds a **seat**. A **shift**, one resident mandate lasting a day, fills it, and a keeper opens the next shift when the last one ends. A resident on a seat is woken when something it has the right to act on appears in its workspaces, not on a fixed hour. This is the design deliverable of [ORB-32037]. Nothing in it is built yet. Its decisions are settled ([§4](#4-decisions)) and the build is filed as tasks.
 
 ## 1. Motivation
 
@@ -63,20 +63,27 @@ Nothing is implemented. The table maps each concern to where it is designed.
 | The would-wake log | [2_design.md §8](./2_design.md#8-measure-first-the-would-wake-log) | — |
 | Other homes for the wake trigger | [2_design.md §9](./2_design.md#9-other-homes-for-the-trigger) | — |
 
-## 4. Open Decisions
+## 4. Decisions
 
-Each is the operator's. The recommendation is the design as written.
+Settled 2026-12-05 [ORB-32037]. The operator delegated these decisions to the design's author, who settled each on the option the design recommended. The operator may reverse any of them.
 
-| # | Decision | Options | Recommended |
+| # | Decision | Options | Settled |
 |---|---|---|---|
 | 1 | Where the wake trigger lives | a. Orbit's due check reads attention items. b. An external watch process calls `orbit resident control wake`. c. Condition-triggered routines | a |
 | 2 | How a shift opens and ends | a. A keeper opens it, with default rights, and the handoff goes to the next shift and the digest. b. Default rights only; the operator opens and reviews each shift. c. As today | a |
-| 3 | Starting cadence | A 10-minute floor, a 10-minute hold, a 60-minute heartbeat and a 6-hour sweep, none measured | Adopt after the would-wake log has run |
+| 3 | Starting cadence | A 10-minute floor, a 10-minute hold, a 60-minute heartbeat and a 6-hour sweep, none measured | The would-wake log runs first. The values are set from its data before condition wakes are turned on, and that step stays held until then ([ORB-32066]) |
 | 4 | Order | a. This feature before [resident consensus](../resident-consensus/1_overview.md). b. After. c. Side by side | a |
 
 ## Task References
 
-- [ORB-32037] — wrote this design and the resident-consensus design
+- [ORB-32037] — wrote this design and the resident-consensus design, and settled the decisions in §4
+- [ORB-32065] — builds the would-wake log
+- [ORB-32066] — builds condition wakes and the hold; held until the cadence is set from the would-wake data
+- [ORB-32067] — builds the sweep
+- [ORB-32068] — builds `resident.default_rights`
+- [ORB-32069] — builds seats and the shift keeper
+- [ORB-32070] — builds the handoff to the next shift
+- [ORB-32071] — builds the dashboard's seats view
 - [ORB-31616] — the resident mandate of 2026-12-04 whose cycles are counted above
 - [ORB-29871] — a resident mandate of 2026-11-28 whose cycles are counted above
 - [ORB-29874] — a resident mandate of 2026-11-28 whose cycles are counted above

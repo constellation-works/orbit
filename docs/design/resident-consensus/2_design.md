@@ -3,7 +3,7 @@ title: Resident Consensus — Design
 owner: claude
 created_date: 2026-12-05
 updated_date: 2026-12-05
-status: Draft
+status: Accepted
 feature: resident-consensus
 doc_role: design
 type: design
@@ -247,7 +247,7 @@ Consensus adds holds. These rights add reach, and are separate slices that amend
 | [resident-orchestrator/2_design.md §8.1](../resident-orchestrator/2_design.md#81-classes-that-always-escalate) | `irreversible`, `authority` and `spend` always escalate to the human | They go where their tag's list says. With the starting lists `authority` stays the operator's, and `irreversible` and `spend` go to the panel |
 | The manager is a relay, not a delegate (a consequence recorded under the same decision, and [mandate-and-authority, Widening](../resident-orchestrator/specs/mandate-and-authority.md#widening)) | No agent answers for the human | A seat may approve another seat's held call or answer a listed decision, recorded as a peer answer. Never its own, and never one on the floor |
 
-Each becomes a decision entry when the design is approved ([4_decisions.md](./4_decisions.md)).
+The design is approved. Each becomes a decision entry in the change that builds it ([4_decisions.md](./4_decisions.md)).
 
 ## 14. Placement
 

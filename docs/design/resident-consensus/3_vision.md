@@ -3,7 +3,7 @@ title: Resident Consensus — Vision
 owner: claude
 created_date: 2026-12-05
 updated_date: 2026-12-05
-status: Draft
+status: Accepted
 feature: resident-consensus
 doc_role: vision
 type: design
