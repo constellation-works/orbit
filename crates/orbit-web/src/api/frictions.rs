@@ -119,6 +119,25 @@ pub(super) struct FrictionsQuery {
     limit: Option<usize>,
     #[serde(default)]
     offset: Option<usize>,
+    scope: Option<String>,
+    origin: Option<String>,
+    applies_to: Option<String>,
+    order: Option<String>,
+    from: Option<String>,
+    to: Option<String>,
+}
+
+impl FrictionsQuery {
+    fn apply_scope(&self, call: &mut FrictionCall) -> Result<(), Error> {
+        call.set_optional("scope", self.scope.as_deref())?;
+        call.set_optional("origin", self.origin.as_deref())?;
+        call.set_optional("applies_to", self.applies_to.as_deref())?;
+        Ok(())
+    }
+
+    fn has_explicit_scope(&self) -> bool {
+        self.scope.is_some() || self.origin.is_some() || self.applies_to.is_some()
+    }
 }
 
 /// Create body for `POST /frictions`. Mirrors the `orbit.friction` action `add` tool
@@ -162,6 +181,27 @@ pub(super) struct FrictionPatchBody {
     extra: Map<String, Value>,
 }
 
+async fn filtered_stats(ws: &CachedWs, query: &FrictionsQuery) -> Result<Value, Box<Response>> {
+    let mut call = FrictionCall::new(FrictionVerb::Stats);
+    query
+        .apply_scope(&mut call)
+        .map_err(|error| Box::new(map_runtime_error(error)))?;
+    for (field, value) in [
+        ("month", &query.month),
+        ("from", &query.from),
+        ("to", &query.to),
+    ] {
+        call.set_optional(field, value.as_deref())
+            .map_err(|error| Box::new(map_runtime_error(error)))?;
+    }
+    let core = Arc::clone(&ws.core);
+    blocking("filtered friction stats", move || {
+        friction::exec(&core, Command::DashboardFilteredStats(call.into_input()))
+            .map(Outcome::into_value)
+    })
+    .await
+}
+
 /// The workspace's friction rates, computed once for the Open list, the
 /// Triaged list and the Stats read of one Frictions refresh. Keyed by the
 /// workspace runtime, so one workspace never serves another's rates, and a
@@ -171,9 +211,14 @@ async fn stats(
     ws: &CachedWs,
 ) -> Result<crate::runtime_memo::Served<Value>, Box<Response>> {
     let core = Arc::clone(&ws.core);
+    let revision = blocking("friction stats revision", {
+        let core = Arc::clone(&core);
+        move || friction::stats_revision(&core)
+    })
+    .await?;
     state
         .friction_stats_memo()
-        .get_or_compute(ws.runtime(), (), FRICTION_STATS_TTL, move || {
+        .get_or_compute(ws.runtime(), revision, FRICTION_STATS_TTL, move || {
             friction::exec(&core, Command::DashboardStats).map(Outcome::into_value)
         })
         .await
@@ -207,6 +252,10 @@ pub(super) async fn list_frictions(
 ) -> Response {
     let mut call = FrictionCall::new(FrictionVerb::List);
     let built = (|| {
+        query.apply_scope(&mut call)?;
+        call.set_optional("order", query.order.as_deref())?;
+        call.set_optional("from", query.from.as_deref())?;
+        call.set_optional("to", query.to.as_deref())?;
         call.set_optional("status", query.status.as_deref())?;
         call.set_optional("tag", query.tag.as_deref())?;
         call.set_optional("month", query.month.as_deref())?;
@@ -231,14 +280,22 @@ pub(super) async fn list_frictions(
         blocking("friction list", move || {
             friction::exec(&list_core, Command::DashboardList(list_input))?.into_dashboard_listed()
         }),
-        stats(&state, &ws),
+        async {
+            if query.has_explicit_scope() {
+                filtered_stats(&ws, &query).await
+            } else {
+                stats(&state, &ws)
+                    .await
+                    .map(|served| (*served.body).clone())
+            }
+        },
     );
     let (items_json, tags) = match listed {
         Ok(listed) => listed,
         Err(response) => return *response,
     };
     let stats = match stats {
-        Ok(served) => (*served.body).clone(),
+        Ok(stats) => stats,
         Err(response) => return *response,
     };
     let (items, notes) = match items_json {
@@ -336,7 +393,21 @@ pub(super) async fn get_friction(WsCore(core): WsCore, Path(id): Path<String>) -
     Json(friction).into_response()
 }
 
-pub(super) async fn friction_stats(State(state): State<DashboardState>, ws: CachedWs) -> Response {
+pub(super) async fn friction_stats(
+    State(state): State<DashboardState>,
+    ws: CachedWs,
+    Query(query): Query<FrictionsQuery>,
+) -> Response {
+    if query.has_explicit_scope()
+        || query.month.is_some()
+        || query.from.is_some()
+        || query.to.is_some()
+    {
+        return match filtered_stats(&ws, &query).await {
+            Ok(stats) => Json(stats).into_response(),
+            Err(response) => *response,
+        };
+    }
     match stats(&state, &ws).await {
         Ok(served) => (served.age_header(), Json((*served.body).clone())).into_response(),
         Err(response) => *response,

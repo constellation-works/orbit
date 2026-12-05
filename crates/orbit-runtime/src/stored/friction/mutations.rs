@@ -74,7 +74,17 @@ impl WorkspaceFrictions {
         id: &str,
         params: FrictionUpdateParams,
     ) -> Result<StoredFrictionRecord, OrbitError> {
-        self.update_unless(id, params, |_| false)?
+        self.update_with_applicability(id, params, None)
+    }
+
+    /// Edit taxonomy and applicability together without changing origin.
+    pub fn update_with_applicability(
+        &self,
+        id: &str,
+        params: FrictionUpdateParams,
+        applicability: Option<Vec<String>>,
+    ) -> Result<StoredFrictionRecord, OrbitError> {
+        self.update_unless(id, params, applicability, |_| false)?
             .ok_or_else(|| OrbitError::not_found(NotFoundKind::Friction, id))
     }
 
@@ -87,6 +97,7 @@ impl WorkspaceFrictions {
         &self,
         id: &str,
         params: FrictionUpdateParams,
+        applicability: Option<Vec<String>>,
         keep: impl FnOnce(&StoredFrictionRecord) -> bool,
     ) -> Result<Option<StoredFrictionRecord>, OrbitError> {
         validate_friction_id(id)?;
@@ -147,6 +158,10 @@ impl WorkspaceFrictions {
                     .map(|path| path.to_string_lossy())
                     .as_deref(),
             )?;
+            if let Some(applicability) = applicability {
+                records.set_applicability(&self.workspace_id, id, &applicability)?;
+                stored.applicable_workspace_ids = applicability;
+            }
             Ok(Some(stored))
         })
     }
@@ -285,10 +300,19 @@ impl WorkspaceFrictions {
                     .as_deref(),
             )?;
 
+            let applicability = source.applicable_workspace_ids.clone();
+            if !applicability.is_empty() {
+                records.set_applicability(
+                    &params.target_workspace_id,
+                    &target.id,
+                    &applicability,
+                )?;
+            }
             Ok(FrictionRehomeOutcome {
                 source,
                 target: StoredFrictionRecord {
                     record: target,
+                    applicable_workspace_ids: applicability,
                     path: None,
                 },
                 target_workspace_id: params.target_workspace_id.clone(),
@@ -337,9 +361,12 @@ impl WorkspaceFrictions {
         task_id: &str,
         resolved_at: DateTime<Utc>,
     ) -> Result<Option<StoredFrictionRecord>, OrbitError> {
-        self.update_unless(id, resolve_by_task_params(task_id, resolved_at), |stored| {
-            stored.record.status == FrictionStatus::Resolved
-        })
+        self.update_unless(
+            id,
+            resolve_by_task_params(task_id, resolved_at),
+            None,
+            |stored| stored.record.status == FrictionStatus::Resolved,
+        )
     }
 
     /// Resolve a workspace-local record and append verified delivery evidence

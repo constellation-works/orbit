@@ -143,6 +143,7 @@ fn minted_grant_waits_for_a_delta_and_stays_inside_its_scope() {
             tags: vec!["other".into()],
             status: orbit_types::record::FrictionStatus::Open,
             during_task: None,
+            applicable_workspace_ids: Vec::new(),
             created_at: chrono::Utc::now(),
         })
         .unwrap();

@@ -50,6 +50,7 @@ fn add_test_friction(runtime: &OrbitRuntime) -> String {
             tags: vec!["tooling".to_string()],
             status: orbit_types::record::FrictionStatus::Open,
             during_task: None,
+            applicable_workspace_ids: Vec::new(),
             created_at: Utc.with_ymd_and_hms(2026, 5, 17, 4, 5, 0).unwrap(),
         })
         .expect("add friction");

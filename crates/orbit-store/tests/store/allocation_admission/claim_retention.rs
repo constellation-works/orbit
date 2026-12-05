@@ -70,6 +70,7 @@ fn friction() -> ClaimMutation {
         tags: Vec::new(),
         status: Default::default(),
         during_task: None,
+        applicable_workspace_ids: Vec::new(),
         created_at: Utc::now(),
     })
 }
@@ -148,6 +149,7 @@ fn friction_projection_follows_commit_and_silences_replays_and_rollbacks() {
         tags: vec!["other".into()],
         status: Default::default(),
         during_task: None,
+        applicable_workspace_ids: Vec::new(),
         created_at: Utc::now(),
     };
     let mutation = ClaimMutation::Friction(params.clone());
@@ -251,6 +253,7 @@ fn friction_projection_follows_commit_and_silences_replays_and_rollbacks() {
             tags: vec!["other".into()],
             status: Default::default(),
             during_task: None,
+            applicable_workspace_ids: Vec::new(),
             created_at: Utc::now(),
         },
     )
@@ -277,6 +280,7 @@ fn friction_projection_follows_commit_and_silences_replays_and_rollbacks() {
             tags: vec!["other".into()],
             status: Default::default(),
             during_task: None,
+            applicable_workspace_ids: Vec::new(),
             created_at: Utc::now(),
         },
     )
@@ -298,6 +302,7 @@ fn friction_projection_follows_commit_and_silences_replays_and_rollbacks() {
         tags: vec!["other".into()],
         status: Default::default(),
         during_task: None,
+        applicable_workspace_ids: Vec::new(),
         created_at: Utc::now(),
     };
     assert!(
@@ -505,6 +510,7 @@ fn pre_migration_friction_dedupe_rows_remain_readable_and_coexist_with_typed_key
         tags: vec!["other".into()],
         status: FrictionStatus::Open,
         during_task: None,
+        applicable_workspace_ids: Vec::new(),
         created_at: Utc.with_ymd_and_hms(2026, 9, 10, 0, 0, 0).unwrap(),
     };
     assert_eq!(

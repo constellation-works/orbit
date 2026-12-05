@@ -338,6 +338,7 @@ pub(super) fn plan_friction_reported(
                         tags: Vec::new(),
                         status: FrictionStatus::Open,
                         during_task: Some(task.id.clone()),
+                        applicable_workspace_ids: Vec::new(),
                         created_at: Utc::now(),
                     })
                     .map_err(|error| format!("{STEP} refused: {error}"))?

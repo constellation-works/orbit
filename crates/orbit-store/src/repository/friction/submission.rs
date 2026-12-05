@@ -103,8 +103,16 @@ fn submit_with_dedupe_key(
         if let Some(row) = existing(tx)? {
             return Ok((row, false));
         }
+        let targets = params.applicable_workspace_ids.clone();
         let record = allocate_with_dedupe_key(tx, workspace_id, params, automatic_dedupe_key)?;
-        Ok((StoredFrictionRecord { record, path: None }, true))
+        Ok((
+            StoredFrictionRecord {
+                record,
+                applicable_workspace_ids: targets,
+                path: None,
+            },
+            true,
+        ))
     })?;
     if created {
         project_committed_friction(workspace_id, &stored.record);
@@ -165,6 +173,13 @@ fn allocate_with_dedupe_key(
         None,
         automatic_dedupe_key,
     )?;
+    if !params.applicable_workspace_ids.is_empty() {
+        tx.friction().set_applicability(
+            workspace_id,
+            &record.id,
+            &params.applicable_workspace_ids,
+        )?;
+    }
     Ok(record)
 }
 

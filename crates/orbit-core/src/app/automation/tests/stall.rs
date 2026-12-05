@@ -292,6 +292,7 @@ fn retries_and_sibling_consumers_reuse_one_divergence_record() {
                 tags: vec![],
                 status: FrictionStatus::Open,
                 during_task: None,
+                applicable_workspace_ids: Vec::new(),
                 created_at: at + chrono::Duration::minutes(2),
             },
         )
@@ -323,6 +324,7 @@ fn retries_and_sibling_consumers_reuse_one_divergence_record() {
                 tags: vec![],
                 status: FrictionStatus::Open,
                 during_task: None,
+                applicable_workspace_ids: Vec::new(),
                 created_at: at + chrono::Duration::minutes(3),
             },
         )
@@ -412,6 +414,7 @@ fn retries_and_sibling_consumers_reuse_one_divergence_record() {
                     tags: vec![],
                     status: FrictionStatus::Open,
                     during_task: None,
+                    applicable_workspace_ids: Vec::new(),
                     created_at: at + chrono::Duration::minutes(6),
                 },
             )
@@ -437,6 +440,7 @@ fn retries_and_sibling_consumers_reuse_one_divergence_record() {
                     tags: vec![],
                     status: FrictionStatus::Open,
                     during_task: None,
+                    applicable_workspace_ids: Vec::new(),
                     created_at: at,
                 },
             )

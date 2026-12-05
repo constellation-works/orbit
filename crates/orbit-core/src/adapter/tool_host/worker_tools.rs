@@ -229,12 +229,12 @@ fn worker_friction_add(
     let model = claimed_friction_model(runtime, binding);
     let (mut params, substitutions) = crate::app::friction::add_params(&parsed, Some(model))?;
     params.during_task = Some(binding.task_id.clone());
-    let taxonomy = crate::runtime::stored::friction::store_for(runtime)?
-        .tags()?
-        .into_iter()
-        .collect();
-    params.tags =
-        orbit_common::governance::friction::normalize_friction_tags(params.tags, &taxonomy)?;
+    let taxonomy = crate::runtime::stored::friction::store_for(runtime)?.tags()?;
+    crate::app::friction::resolve_applicability(runtime, &mut params, &taxonomy)?;
+    params.tags = orbit_common::governance::friction::normalize_friction_tags(
+        params.tags,
+        &taxonomy.into_iter().collect(),
+    )?;
     apply(
         runtime,
         session,
@@ -642,17 +642,24 @@ fn apply(
         .as_ref()
         .ok_or_else(|| OrbitError::PolicyDenied("worker binding missing".into()))?;
     let auth = worker_auth(binding);
-    let mut identity = mutation.clone();
-    if let ClaimMutation::Friction(params) = &mut identity {
-        params.created_at = chrono::DateTime::UNIX_EPOCH;
-    }
-    let bytes = serde_json::to_vec(&identity)
-        .map_err(|error| OrbitError::InvalidInput(error.to_string()))?;
-    let mutation_id = blake3::hash(&bytes).to_hex().to_string();
+    let mutation_id = if matches!(&mutation, ClaimMutation::Friction(_)) {
+        // A filing is an occurrence, even if the same claim sends the same text.
+        orbit_common::observability::audit_id::audit_execution_id("friction")
+    } else {
+        let bytes = serde_json::to_vec(&mutation)
+            .map_err(|error| OrbitError::InvalidInput(error.to_string()))?;
+        blake3::hash(&bytes).to_hex().to_string()
+    };
     let result = task::mutate_execution_claim(runtime, Some(&auth), &mutation_id, &mutation)?;
     if let Some(record) = result.friction {
-        return crate::app::friction::record_to_json_with_tag_normalizations(
-            orbit_store::contract::StoredFrictionRecord { record, path: None },
+        let store = crate::runtime::stored::friction::store_for(runtime)?;
+        let stored = store.show(&record.id)?.ok_or_else(|| {
+            OrbitError::not_found(orbit_common::NotFoundKind::Friction, &record.id)
+        })?;
+        return crate::app::friction::submitted_record_json(
+            runtime,
+            &store,
+            stored,
             friction_tag_substitutions,
         );
     }

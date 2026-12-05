@@ -300,13 +300,19 @@ fn decorate_friction_schema(schema: &mut JsonObject, taxonomy: Option<&[(String,
     if tags.get("type").and_then(Value::as_str) == Some("array")
         && let Some(items) = tags.get_mut("items").and_then(Value::as_object_mut)
     {
-        items.insert("enum".to_string(), json!(values));
+        items.insert(
+            "anyOf".to_string(),
+            json!([
+                { "enum": values },
+                { "pattern": "^[Ww][Oo][Rr][Kk][Ss][Pp][Aa][Cc][Ee]:.+$" }
+            ]),
+        );
     }
     // The vocabulary and its workspace override live in the installed skill,
     // not in the advertised schema.
     tags.insert(
         "description".to_string(),
-        Value::String("Friction taxonomy tags.".to_string()),
+        Value::String("Taxonomy tags or workspace:<selector>.".to_string()),
     );
 }
 

@@ -117,3 +117,23 @@ pub(super) fn apply_friction_automatic_dedupe_key(conn: &Connection) -> Result<(
     )
     .map_err(sqlite_store_error)
 }
+
+pub(super) fn apply_friction_applicability(conn: &Connection) -> Result<(), OrbitError> {
+    conn.execute_batch(
+        "ALTER TABLE friction_records ADD COLUMN applicable_workspace_ids TEXT
+         NOT NULL DEFAULT '[]'
+         CHECK (json_valid(applicable_workspace_ids) AND json_type(applicable_workspace_ids) = 'array');
+         CREATE TABLE friction_revision (version INTEGER NOT NULL);
+         INSERT INTO friction_revision VALUES (0);
+         CREATE TRIGGER friction_revision_insert AFTER INSERT ON friction_records BEGIN
+             UPDATE friction_revision SET version = version + 1;
+         END;
+         CREATE TRIGGER friction_revision_update AFTER UPDATE ON friction_records BEGIN
+             UPDATE friction_revision SET version = version + 1;
+         END;
+         CREATE TRIGGER friction_revision_delete AFTER DELETE ON friction_records BEGIN
+             UPDATE friction_revision SET version = version + 1;
+         END;",
+    )
+    .map_err(sqlite_store_error)
+}
