@@ -207,9 +207,12 @@ cached log. A cache read or write failure is a miss, never a read error.
 8 MiB source read limit, a log with a secret found only across lines, a read
 whose status request failed, and a status answer naming no host and repository.
 
-- **Bounds.** At most 256 MiB total and 24 hours per entry. Every store removes
-entries past either bound (oldest first for size) and staging files a crashed
-write left; a lookup removes the expired entry it finds.
+- **Bounds.** Entries older than 24 hours are not served. Successful stores
+best-effort prune expired entries and staging files, then oldest entries above
+256 MiB. Publication and cleanup share one lock, with at most 2 seconds of
+advisory-lock wait per store. On contention the store and cleanup are skipped,
+so the directory can temporarily exceed the size target; cleanup preserves
+entries replaced since classification.
 
 - **Access boundary.** Broker-only: every agent sandbox masks the directory, so
 a confined worker reads a cached log only through the tool's bounded, redacted

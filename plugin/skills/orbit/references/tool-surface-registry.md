@@ -76,10 +76,12 @@ failed steps by default, or the full log, plus runner checkout evidence.
   secret the redactor finds only across lines, a read whose status request failed,
   and a status answer that names no host and repository. A read past the 8 MiB
   source limit fails and stores nothing.
-- **Bounds.** At most 256 MiB in total and 24 hours per entry; there are no
-  settings. Every store removes entries past either bound (oldest first for size,
-  and any staging file a crashed write left behind), and a lookup removes an
-  expired entry it finds.
+- **Bounds.** Entries older than 24 hours are not served. Successful stores
+  best-effort prune expired entries and staging files, then oldest entries above
+  256 MiB. Publication and cleanup share one lock, with at most 2 seconds of
+  advisory-lock wait per store. On contention the store and cleanup are skipped,
+  so the directory can temporarily exceed the size target; cleanup preserves
+  entries replaced since classification.
 - **Earlier releases.** Earlier releases kept unredacted logs in
   `cache/github-run-logs/`. Orbit does not read those files; it removes them when
   the cache is next opened or an agent sandbox is prepared.
