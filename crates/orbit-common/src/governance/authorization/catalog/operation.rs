@@ -627,7 +627,8 @@ pub const GOVERNED_OPERATIONS: &[GovernedOperation] = &[
         surface: OperationSurface::CliCommand,
         consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Operator],
-        rationale: "reversing a precedent answer re-opens the request and restores the task status, so only the operator may undo an answer a rule applied",
+        rationale: "reversing an automation answer re-opens the request, so only the operator \
+            may undo a settlement recorded by a rule, model or peer",
     },
     GovernedOperation {
         id: "decision rule-auto",

@@ -262,8 +262,7 @@ pub(super) fn policy_for_action(action: OrbitBuiltinAction) -> ActionPolicy {
                 ..NO_REDACTION
             },
         },
-        // List and show persist nothing; the answer verb never reaches
-        // dispatch as a tool, and its note redacts per its declared class.
+        // The brokered reader stores checked summaries with its verdict.
         OrbitBuiltinAction::Decision(verb) => match verb {
             // A raised option's label and consequence persist in task history,
             // so they redact beside the declared question.
@@ -272,9 +271,16 @@ pub(super) fn policy_for_action(action: OrbitBuiltinAction) -> ActionPolicy {
                 nested_arrays: DECISION_REQUEST_CHOICES,
                 ..NO_REDACTION
             },
+            DecisionVerb::Answer => ActionPolicy {
+                declared: verb.spec().params,
+                nested_arrays: &[NestedArrayPolicy {
+                    array_key: "checked",
+                    field_key: "confirmed",
+                }],
+                ..NO_REDACTION
+            },
             DecisionVerb::List
             | DecisionVerb::Show
-            | DecisionVerb::Answer
             | DecisionVerb::Reverse
             | DecisionVerb::RuleAuto
             | DecisionVerb::Submit

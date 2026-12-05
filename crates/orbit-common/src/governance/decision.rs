@@ -7,7 +7,8 @@
 //! human-crew task. Answering is
 //! the operator's: its operation carries no MCP scope and the noun registers
 //! tool-only operations inactive, so no agent session can answer a request
-//! through the tool surface. The bare CLI applies the answer in core as the
+//! through the public tool surface. Resident cycles reach triage and peer
+//! answers through their broker. The bare CLI applies the answer in core as the
 //! human writer. Submitting is a registered channel's: `orbit.decision.submit`
 //! is a governed operation whose handler verifies the channel binding and
 //! the per-request token in core before applying through the same human
@@ -232,6 +233,16 @@ const RAISE: OperationSpec<DecisionVerb> = OperationSpec {
 };
 
 const ANSWER_PARAMS: &[ParamSpec] = &[
+    mcp_only(
+        "term",
+        ParamType::UnsignedInteger,
+        "Current leader term shown on the addressed request.",
+    ),
+    mcp_only(
+        "checked",
+        ParamType::Array,
+        "Records opened by a peer reader as {id, confirmed} objects.",
+    ),
     required(both(
         "answer",
         ParamType::String,
@@ -252,7 +263,9 @@ const ANSWER: OperationSpec<DecisionVerb> = OperationSpec {
     verb: DecisionVerb::Answer,
     cli_path: &["answer"],
     tool_name: "orbit.decision.answer",
-    tool_description: "Answer one open human decision request as the operator (CLI only; inactive as an agent tool). Details: the orbit skill's references/tool-surface-decisions.md, section `Raising a decision`.",
+    tool_description: "Answer an open decision through the operator CLI or an authenticated \
+        resident cycle. A leader reader supplies term and checked. The requester can appeal a peer \
+        decline with answer=appeal. See the installed Orbit skill for decision requests.",
     cli_about: "Answer one open decision request as the operator",
     cli_help: CliHelp::NONE,
     effect: Effect::Write,
@@ -270,8 +283,9 @@ const REVERSE: OperationSpec<DecisionVerb> = OperationSpec {
     verb: DecisionVerb::Reverse,
     cli_path: &["reverse"],
     tool_name: "orbit.decision.reverse",
-    tool_description: "Re-open a precedent or model answer as the operator (CLI only; inactive as an agent tool). Details: the orbit skill's references/tool-surface-decisions.md, section `Raising a decision`.",
-    cli_about: "Re-open a precedent or model answer",
+    tool_description: "Re-open a precedent, model or peer answer as the operator (CLI only; \
+        inactive as an agent tool). See the installed Orbit skill for decision requests.",
+    cli_about: "Re-open a precedent, model or peer answer",
     cli_help: CliHelp::NONE,
     effect: Effect::Write,
     params: &[REQUEST_ID],
@@ -306,7 +320,8 @@ const RULE_AUTO: OperationSpec<DecisionVerb> = OperationSpec {
     verb: DecisionVerb::RuleAuto,
     cli_path: &["rule-auto"],
     tool_name: "orbit.decision.rule_auto",
-    tool_description: "Set auto on one current corpus decision rule as the operator (CLI only; inactive as an agent tool). Details: the orbit skill's references/tool-surface-decisions.md, section `Raising a decision`.",
+    tool_description: "Set auto on one current corpus decision rule as the operator (CLI only; \
+        inactive as an agent tool). See the installed Orbit skill for decision requests.",
     cli_about: "Set auto on one current corpus rule",
     cli_help: CliHelp::NONE,
     effect: Effect::Write,
@@ -658,7 +673,7 @@ operation_registry! {
         Raise => RAISE,
         /// Answer one open decision request (operator CLI only).
         Answer => ANSWER,
-        /// Re-open a precedent or model answer (operator CLI only).
+        /// Re-open a precedent, model or peer answer (operator CLI only).
         Reverse => REVERSE,
         /// Set auto on one current corpus rule (operator CLI only).
         RuleAuto => RULE_AUTO,

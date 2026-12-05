@@ -431,6 +431,9 @@ pub fn control_resident(
                         ..Default::default()
                     },
                 )?;
+                if entry.action == ResidentControlAction::Stop {
+                    super::ConsensusLeader(rt).release(&task_id)?;
+                }
                 written = Some((entry, at));
                 Ok(())
             })?;
@@ -570,6 +573,7 @@ pub(super) fn record_resident_deadline_stop(
                 ..Default::default()
             },
         )?;
+        super::ConsensusLeader(rt).release(task_id)?;
         wrote = true;
         Ok(())
     })?;
@@ -649,6 +653,7 @@ pub(crate) fn hand_off_stopped_resident_at(
 ) -> Result<String, OrbitError> {
     let task = task::get_task(rt, task_id)?;
     if task.status == TaskStatus::Review || resident_mandate_ended(task.status) {
+        super::ConsensusLeader(rt).release(task_id)?;
         return Ok("already".into());
     }
     let history = task::get_task_history(rt, task_id)?;

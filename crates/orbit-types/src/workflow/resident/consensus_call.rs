@@ -10,7 +10,16 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::ConsensusList;
-use crate::task::TaskHistoryEntry;
+use crate::task::{DecisionGate, TaskHistoryEntry};
+
+/// History event recording a reader verdict, including shadow verdicts.
+pub const CONSENSUS_VERDICT_EVENT: &str = "consensus_reader_verdict";
+
+/// History writer used for peer settlements.
+pub const CONSENSUS_PEER_ACTOR: &str = "resident:consensus";
+
+/// Hours to wait for a leader-list verdict before routing to the operator.
+pub const CONSENSUS_READER_TIMEOUT_HOURS: i64 = 1;
 
 /// Approval window for an answered `consensus_call` request, in hours.
 pub const CONSENSUS_CALL_APPROVAL_TTL_HOURS: i64 = 6;
@@ -18,6 +27,58 @@ pub const CONSENSUS_CALL_APPROVAL_TTL_HOURS: i64 = 6;
 /// History event name for resident control changes (defined by the resident
 /// app; inspected here to detect when a mandate was stopped).
 const RESIDENT_CONTROL_EVENT: &str = "resident_control";
+
+/// Assignment of a leader-list request to the reader for the current term.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ConsensusReaderRoute {
+    /// Seat that raised the request.
+    pub requester: String,
+    /// Model family of the requesting cycle, if known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requester_family: Option<String>,
+    /// Whether the operator still settles the request.
+    pub shadow: bool,
+}
+
+/// One record opened by the reader and the finding it confirmed.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ConsensusCheck {
+    /// ID of the record.
+    pub id: String,
+    /// What the reader confirmed.
+    pub confirmed: String,
+}
+
+/// A reader's verdict, stored independently of the effective resolution.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ConsensusVerdict {
+    /// Request this verdict answers.
+    pub request_id: String,
+    /// Gate under which it was answered.
+    pub gate: DecisionGate,
+    /// Answer selected by the reader.
+    pub answer_id: String,
+    /// Seat that wrote the verdict.
+    pub reader: String,
+    /// The current lease term at the time of writing.
+    pub term: u64,
+    /// What the reader opened and confirmed.
+    pub checked: Vec<ConsensusCheck>,
+    /// Reader's note, if supplied.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    /// Whether reader and requester used the same model family, if known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub same_family: Option<bool>,
+    /// Model family of the reader, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reader_family: Option<String>,
+    /// Whether this verdict was written in shadow.
+    pub shadow: bool,
+    /// Time the verdict became durable.
+    pub at: DateTime<Utc>,
+}
 
 /// Lifecycle state of a `consensus_call` decision request, derived on read.
 ///
@@ -92,6 +153,9 @@ pub struct ConsensusCallRoute {
     /// Whether this request is routed directly to the operator's queue.
     #[serde(default)]
     pub to_operator: bool,
+    /// Reader assignment for a seated leader-list request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reader: Option<ConsensusReaderRoute>,
 }
 
 /// The held resident call and its derived lifecycle carried on a
@@ -115,6 +179,9 @@ pub struct ConsensusCallRequest {
     pub bindings: ConsensusCallBindings,
     /// The list, deciding rule, leader term and operator routing at raise time.
     pub route: ConsensusCallRoute,
+    /// Reader verdicts, oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub verdicts: Vec<ConsensusVerdict>,
     /// The requesting resident mandate task id.
     pub mandate_id: String,
     /// The requesting cycle id.

@@ -70,7 +70,14 @@ impl<'a> BlindSeats<'a> {
                         project_operator_answer(fields);
                         omit_identity(&mut answer);
                         item["note"] = json!(answer.to_string());
-                        item["by"] = json!("operator");
+                        item["by"] = answer["answered_by"].clone();
+                    }
+                    if item["event"] == orbit_types::workflow::CONSENSUS_VERDICT_EVENT
+                        && let Some(mut verdict) = parse_json_text(&item["note"])
+                    {
+                        omit_identity(&mut verdict);
+                        item["note"] = json!(verdict.to_string());
+                        item["by"] = verdict["reader"].clone();
                     }
                     self.project_consensus(item);
                 }
@@ -142,13 +149,23 @@ impl<'a> BlindSeats<'a> {
 
     fn consensus_request(&self, fields: &mut Map<String, Value>) {
         let requester = fields
-            .get("task_id")
-            .and_then(Value::as_str)
-            .or_else(|| fields.get("consensus_call")?.get("mandate_id")?.as_str())
-            .and_then(|id| {
-                let artifact =
-                    task::get_task_artifact(self.0, id, RESIDENT_MANDATE_ARTIFACT).ok()??;
-                ResidentMandate::parse(&artifact.content).ok()?.seat
+            .get("consensus_call")
+            .and_then(|call| {
+                call["route"]["reader"]["requester"]
+                    .as_str()
+                    .map(str::to_string)
+            })
+            .or_else(|| {
+                fields
+                    .get("task_id")
+                    .and_then(Value::as_str)
+                    .or_else(|| fields.get("consensus_call")?.get("mandate_id")?.as_str())
+                    .and_then(|id| {
+                        let artifact =
+                            task::get_task_artifact(self.0, id, RESIDENT_MANDATE_ARTIFACT)
+                                .ok()??;
+                        ResidentMandate::parse(&artifact.content).ok()?.seat
+                    })
             });
         if fields.contains_key("filer") || requester.is_some() {
             fields.insert("filer".into(), json!(requester));
@@ -157,7 +174,7 @@ impl<'a> BlindSeats<'a> {
             project_operator_answer(answer);
         }
         project_operator_answer(fields);
-        fields.remove("same_family");
+        fields.retain(|field, _| !identity_field(field) && field != "same_family");
         for value in fields.values_mut() {
             omit_identity(value);
         }
@@ -323,10 +340,18 @@ fn hide_assignment_history(history: &mut Value) {
 }
 
 fn project_operator_answer(fields: &mut Map<String, Value>) {
-    // Held requests currently go to the operator for settlement.
+    let provenance = fields.remove("provenance");
     if let Some(answered_by) = fields.get_mut("answered_by") {
-        *answered_by = json!("operator");
-        fields.remove("provenance");
+        let reader = if *answered_by == orbit_types::workflow::CONSENSUS_PEER_ACTOR {
+            provenance
+                .as_ref()
+                .and_then(Value::as_str)
+                .and_then(|value| value.strip_prefix("seat "))
+                .unwrap_or("peer")
+        } else {
+            "operator"
+        };
+        *answered_by = json!(reader);
     }
 }
 
@@ -343,6 +368,8 @@ fn identity_field(field: &str) -> bool {
             | "effort"
             | "reasoning_effort"
             | "agent_family"
+            | "requester_family"
+            | "reader_family"
             | "requested_crew"
             | "resolved_crew"
             | "crew_model"
