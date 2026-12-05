@@ -32,6 +32,48 @@ pub(super) fn apply_explicit_pilot_assessment(workspace: &Workspace, task: &Task
     assert_eq!(applied["status"], "succeeded", "{applied}");
 }
 
+/// The operation id of the task's latest pilot receipt.
+pub(super) fn latest_receipt_operation_id(workspace: &Workspace, task: &Task) -> String {
+    task::get_task_comments(&workspace.runtime, &task.id)
+        .unwrap()
+        .iter()
+        .rev()
+        .find_map(|comment| Some(comment.receipt()?.operation_id.to_string()))
+        .unwrap()
+}
+
+/// Append `entry` to the task's history, as a writer outside the task update
+/// path would.
+pub(super) fn append_history_entry(
+    workspace: &Workspace,
+    task: &Task,
+    entry: orbit_types::task::TaskHistoryEntry,
+) {
+    let registry = orbit_store::maintenance::task_registry::TaskRegistryStore::open(
+        &orbit_store::maintenance::task_registry::task_registry_path(
+            &workspace.runtime.global_root(),
+        ),
+    )
+    .unwrap();
+    orbit_store::compose::workspace_coordinated_backends(
+        registry,
+        workspace.runtime.workspace_id().unwrap(),
+        workspace.runtime.sqlite_store().unwrap(),
+    )
+    .unwrap()
+    .task
+    .history
+    .update_task_history(
+        &task.id,
+        orbit_store::contract::TaskHistoryUpdateParams {
+            actor: entry.by.clone(),
+            append_history: vec![entry],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+}
+
 fn assert_pilot_routine_stays_fresh(
     workspace: &Workspace,
     routine: &RoutineDefinition,

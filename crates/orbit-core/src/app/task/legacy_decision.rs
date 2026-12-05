@@ -12,6 +12,10 @@
 //!   read only when the entry has no typed decision. Only `system` writes
 //!   that event, through the task store, so its note is not open to an
 //!   untrusted writer.
+//! - a `pilot_requirements_edited` or `pilot_context_files_edited` event's
+//!   `{"pilot_operation_id": ...}` JSON note names the pilot receipt the edit
+//!   followed only when the entry has no typed decision. A malformed note
+//!   names no receipt.
 //! - a `proposal_approved` event's `approved by auto drain <run>` note names
 //!   the approving drain only when the entry has no typed decision. Drains
 //!   record `DrainApproved` since; the note reader keeps the presence rule
@@ -39,6 +43,8 @@
 //! receipt and no supported older binary can still write marker-only records.
 //! Retire the undecided-pilot note reader once no live proposed or backlog
 //! task holds a `task_pilot_unresolved` entry without a typed decision.
+//! Retire the assessment-edit note reader once no live proposed or backlog
+//! task holds an edit entry without a typed `PilotAssessmentEdited` decision.
 //! Retire the operator-handoff note reader once no live backlog task holds a
 //! handoff entry without a typed `PilotOperatorHandoff` decision.
 //! Retire the drain-approval note reader once no drain run still reports on
@@ -71,6 +77,14 @@ pub(crate) fn no_target_pilot_assessment_marker(note: &str) -> Option<(TaskStatu
 pub(crate) fn unresolved_pilot_note_run_id(entry: &TaskHistoryEntry) -> Option<String> {
     let note: Value = serde_json::from_str(entry.note.as_deref()?).ok()?;
     note["pilot_run_id"].as_str().map(str::to_string)
+}
+
+/// The pilot receipt a `pilot_requirements_edited` or
+/// `pilot_context_files_edited` entry written before its typed decision names
+/// in its JSON note. Callers consult it only for an entry without one.
+pub(crate) fn pilot_assessment_edit_note_operation_id(entry: &TaskHistoryEntry) -> Option<String> {
+    let note: Value = serde_json::from_str(entry.note.as_deref()?).ok()?;
+    note["pilot_operation_id"].as_str().map(str::to_string)
 }
 
 /// Whether a `proposal_approved` entry written before drain approvals

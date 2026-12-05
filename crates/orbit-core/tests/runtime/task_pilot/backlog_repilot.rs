@@ -535,6 +535,87 @@ fn context_files_edit_repilots_a_held_backlog_task() {
         json!(["file:README.md", "file:Cargo.toml"]),
     );
     assert!(selected_for_repilot(&workspace, &task));
+    let edit = task::get_task_history(&workspace.runtime, &task.id)
+        .unwrap()
+        .into_iter()
+        .find(|entry| entry.event == "pilot_context_files_edited")
+        .unwrap();
+    assert_eq!(
+        edit.decision,
+        Some(orbit_types::task::TaskDecision::PilotAssessmentEdited {
+            assessment_operation_id: freshness::latest_receipt_operation_id(&workspace, &task),
+        })
+    );
+    assert!(edit.note.unwrap().contains("pilot_operation_id"));
+}
+
+/// A recorded `context_files` edit reselects a held task only when it names
+/// the task's latest receipt: by its typed decision, or by its note when it
+/// has none. A malformed note or another event names none.
+fn recorded_context_files_edit_reselects_only_the_receipt_it_names() {
+    let cases: [(&str, Option<&str>, bool, bool); 7] = [
+        // (event, note override, note-only entry, selected)
+        ("pilot_context_files_edited", None, false, true),
+        ("pilot_context_files_edited", Some("not json"), false, true),
+        ("pilot_context_files_edited", None, true, true),
+        (
+            "pilot_context_files_edited",
+            Some("{\"pilot_operation_id\":\"other\"}"),
+            true,
+            false,
+        ),
+        (
+            "pilot_context_files_edited",
+            Some("pilot_operation_id=receipt"),
+            true,
+            false,
+        ),
+        (
+            "pilot_context_files_edited",
+            Some("{\"pilot_operation_id\":\"other\"}"),
+            false,
+            false,
+        ),
+        ("pilot_requirements_edited", None, true, false),
+    ];
+    for (event, note, note_only, selected) in cases {
+        let workspace = Workspace::new();
+        let task = assessed_backlog_with(&workspace, true);
+        assert!(!selected_for_repilot(&workspace, &task));
+        let operation = freshness::latest_receipt_operation_id(&workspace, &task);
+        let recorded = json!({"pilot_operation_id": operation}).to_string();
+        let decision = (!note_only).then(|| {
+            // A typed entry that names another receipt carries another id.
+            let named = match note {
+                Some(text) if text.contains("other") => "other".to_string(),
+                _ => operation.clone(),
+            };
+            orbit_types::task::TaskDecision::PilotAssessmentEdited {
+                assessment_operation_id: named,
+            }
+        });
+        freshness::append_history_entry(
+            &workspace,
+            &task,
+            orbit_types::task::TaskHistoryEntry {
+                at: Utc::now(),
+                by: "human:fixture".into(),
+                event: event.into(),
+                note: Some(note.map_or(recorded, str::to_string)),
+                from_status: None,
+                to_status: None,
+                operation_id: None,
+                decision,
+                surface: None,
+                caller: None,
+            },
+        );
+        assert_eq!(
+            selected_for_repilot(&workspace, &task),
+            selected,
+            "{event} {note:?}"
+        );
+    }
 }
 
 fn only_non_edit_writes_leave_a_held_backlog_task_unselected() {
@@ -629,6 +710,7 @@ crate::scenario_table!(
     backlog_repilot_scenarios,
     pilot_hold_attention_names_the_edits_that_clear_it,
     context_files_edit_repilots_a_held_backlog_task,
+    recorded_context_files_edit_reselects_only_the_receipt_it_names,
     only_non_edit_writes_leave_a_held_backlog_task_unselected,
     edited_backlog_is_repiloted_once_by_the_bundled_routine,
     manual_backlog_starts_after_edits_without_a_routine_pilot,

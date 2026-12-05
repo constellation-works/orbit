@@ -2,13 +2,15 @@
 
 use orbit_common::OrbitError;
 use orbit_common::security::release::sha256_hex;
-use orbit_types::task::{Task, TaskComment, TaskHistoryEntry};
+use orbit_types::task::{Task, TaskComment, TaskDecision, TaskHistoryEntry};
 use serde_json::{Value, json};
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::TaskUpdateParams;
+use crate::app::task::legacy_decision;
 
 const PILOT_REQUIREMENTS_EDITED_EVENT: &str = "pilot_requirements_edited";
 
@@ -20,6 +22,50 @@ pub(super) const PILOT_CONTEXT_FILES_EDITED_EVENT: &str = "pilot_context_files_e
 
 /// Orbit's own writes, which never ask for a fresh pilot.
 const SYSTEM_WRITER: &str = "system";
+
+/// The history entry recording `event`, an edit after the pilot receipt
+/// `operation_id`. The note keeps the JSON text history views have always
+/// shown; readers take the receipt from the typed decision.
+fn pilot_assessment_edit_entry(
+    actor: &str,
+    event: &'static str,
+    operation_id: &str,
+) -> TaskHistoryEntry {
+    TaskHistoryEntry::new(chrono::Utc::now(), actor.to_string(), event)
+        .with_note(Some(
+            json!({"pilot_operation_id": operation_id}).to_string(),
+        ))
+        .with_decision(Some(TaskDecision::PilotAssessmentEdited {
+            assessment_operation_id: operation_id.to_string(),
+        }))
+}
+
+/// The pilot receipt a `event` edit entry followed: its typed decision, or the
+/// JSON note of an entry written before the decision existed. A different
+/// event, another decision or a malformed note names none.
+fn pilot_assessment_edit_operation_id<'a>(
+    entry: &'a TaskHistoryEntry,
+    event: &str,
+) -> Option<Cow<'a, str>> {
+    if entry.event != event {
+        return None;
+    }
+    match &entry.decision {
+        Some(TaskDecision::PilotAssessmentEdited {
+            assessment_operation_id,
+        }) => Some(Cow::Borrowed(assessment_operation_id.as_str())),
+        Some(_) => None,
+        None => legacy_decision::pilot_assessment_edit_note_operation_id(entry).map(Cow::Owned),
+    }
+}
+
+/// Whether `history` records an `event` edit that followed the pilot receipt
+/// `operation_id`.
+fn pilot_assessment_edited(history: &[TaskHistoryEntry], event: &str, operation_id: &str) -> bool {
+    history.iter().any(|entry| {
+        pilot_assessment_edit_operation_id(entry, event).is_some_and(|id| id == operation_id)
+    })
+}
 
 /// Return the latest applied assessment for automatic scheduling. An
 /// assessment remains evidence that a pilot ran even after material edits;
@@ -131,16 +177,11 @@ pub(crate) fn pilot_requirement_edit_history(
     if !unknown_description && !unknown_criteria {
         return Ok(None);
     }
-    Ok(Some(
-        TaskHistoryEntry::new(
-            chrono::Utc::now(),
-            actor.to_string(),
-            PILOT_REQUIREMENTS_EDITED_EVENT,
-        )
-        .with_note(Some(
-            json!({"pilot_operation_id": receipt.operation_id}).to_string(),
-        )),
-    ))
+    Ok(Some(pilot_assessment_edit_entry(
+        actor,
+        PILOT_REQUIREMENTS_EDITED_EVENT,
+        receipt.operation_id,
+    )))
 }
 
 /// Record an ordinary writer's change to `context_files` against the
@@ -169,16 +210,11 @@ pub(crate) fn pilot_context_files_edit_history(
     let Some((_, receipt)) = super::pilot_receipts(&comments).next() else {
         return Ok(None);
     };
-    Ok(Some(
-        TaskHistoryEntry::new(
-            chrono::Utc::now(),
-            actor.to_string(),
-            PILOT_CONTEXT_FILES_EDITED_EVENT,
-        )
-        .with_note(Some(
-            json!({"pilot_operation_id": receipt.operation_id}).to_string(),
-        )),
-    ))
+    Ok(Some(pilot_assessment_edit_entry(
+        actor,
+        PILOT_CONTEXT_FILES_EDITED_EVENT,
+        receipt.operation_id,
+    )))
 }
 
 pub(super) fn pilot_requirements_stale(
@@ -209,16 +245,11 @@ pub(super) fn pilot_requirements_stale(
             .as_str()
             .is_none()
     }) {
-        return Ok(history()?.iter().any(|entry| {
-            entry.event == PILOT_REQUIREMENTS_EDITED_EVENT
-                && entry
-                    .note
-                    .as_deref()
-                    .and_then(|note| serde_json::from_str::<Value>(note).ok())
-                    .is_some_and(|record| {
-                        record["pilot_operation_id"].as_str() == Some(operation_id)
-                    })
-        }));
+        return Ok(pilot_assessment_edited(
+            &history()?,
+            PILOT_REQUIREMENTS_EDITED_EVENT,
+            operation_id,
+        ));
     }
     Ok(false)
 }
@@ -226,14 +257,7 @@ pub(super) fn pilot_requirements_stale(
 /// Whether `history` records a `context_files` edit that followed the pilot
 /// receipt `operation_id`.
 pub(super) fn pilot_context_files_edited(history: &[TaskHistoryEntry], operation_id: &str) -> bool {
-    history.iter().any(|entry| {
-        entry.event == PILOT_CONTEXT_FILES_EDITED_EVENT
-            && entry
-                .note
-                .as_deref()
-                .and_then(|note| serde_json::from_str::<Value>(note).ok())
-                .is_some_and(|record| record["pilot_operation_id"].as_str() == Some(operation_id))
-    })
+    pilot_assessment_edited(history, PILOT_CONTEXT_FILES_EDITED_EVENT, operation_id)
 }
 
 pub(super) fn pilot_requirements_material(task: &Task) -> String {
