@@ -14,10 +14,9 @@ use std::os::unix::fs::PermissionsExt;
 use super::reconcile::{mark_running, spawn_process};
 use super::run::{insert_pending_run, test_runtime};
 use crate::OrbitRuntime;
-use crate::app::run::record::worker_exit::{StopDisposition, judge_stop_evidence};
-use crate::app::run::{
-    SIGNAL_SENDER_MARKER, STOP_EVIDENCE_HEADER, ScopeEvidence, StopEvidenceHeader,
-    stop_evidence_path,
+use crate::app::run::record::worker_exit::{
+    SIGNAL_SENDER_MARKER, STOP_EVIDENCE_HEADER, ScopeEvidence, StopDisposition, StopEvidenceHeader,
+    judge_stop_evidence, stop_evidence_path,
 };
 use crate::application::run_isolated_test;
 

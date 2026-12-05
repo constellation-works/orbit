@@ -39,6 +39,10 @@ pub(crate) use record::{
     SIGNAL_SENDER_MARKER, ScopeEvidence, SignalSender, WORKER_CLAIM_AUDIT, WORKER_EXIT_AUDIT,
     WorkerExit, reconciled_worker_exit_clause, recorded_host_manager_stop, recorded_worker_exit,
 };
+// The stop-evidence writers in `pipeline/worker/exit.rs` are Linux-only;
+// the `stop_evidence` table test reads the same file through this path on
+// every platform, so the re-export also exists under `test`.
+#[cfg(any(target_os = "linux", test))]
 pub(crate) use stop_evidence::{STOP_EVIDENCE_HEADER, StopEvidenceHeader, stop_evidence_path};
 #[cfg(test)]
 pub(crate) use stop_evidence::{StopDisposition, judge_stop_evidence};
