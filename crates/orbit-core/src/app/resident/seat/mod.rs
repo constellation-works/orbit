@@ -59,6 +59,15 @@ thread_local! {
 static ADMISSION_ARRIVAL_SIGNAL: std::sync::Mutex<Option<(PathBuf, std::sync::mpsc::Sender<()>)>> =
     std::sync::Mutex::new(None);
 
+/// A test's callback for the interval inside a live seat control, keyed by the
+/// seat state file.
+#[cfg(feature = "test-support")]
+static SEAT_CONTROL_GAP_HOOK: std::sync::Mutex<Option<(PathBuf, SeatControlGapHook)>> =
+    std::sync::Mutex::new(None);
+
+#[cfg(feature = "test-support")]
+type SeatControlGapHook = std::sync::Arc<dyn Fn() + Send + Sync>;
+
 /// Records a held seat state lock for this thread until dropped.
 struct HeldSeatLock;
 
@@ -713,6 +722,10 @@ impl ResidentSeats<'_> {
         // record. A live mandate moves only from a decision committed before
         // either effect; a failed seat publication leaves that decision for
         // the next read or the same pause to finish once.
+        #[cfg(feature = "test-support")]
+        if !self.admission_held() {
+            notify_admission_arrival(&self.state_path());
+        }
         self.lock_seat_state(|| {
             if let Some(done) = self.finish_pending_while_locked()?
                 && done.action == ResidentControlAction::Pause
@@ -784,6 +797,10 @@ impl ResidentSeats<'_> {
         let now = Utc::now();
         // Same decision as `pause_seat` when a paused live mandate moves.
         // Resuming a stopped seat with no live mandate is one seat-record write.
+        #[cfg(feature = "test-support")]
+        if !self.admission_held() {
+            notify_admission_arrival(&self.state_path());
+        }
         self.lock_seat_state(|| {
             if let Some(done) = self.finish_pending_while_locked()?
                 && done.action == ResidentControlAction::Resume
@@ -957,6 +974,21 @@ impl ResidentSeats<'_> {
         }
         let _held = HeldSeatLock::enter(path.clone());
         with_exclusive_file_lock(&path, "resident seats", op)
+    }
+
+    /// Runs the test's callback between a live seat control's two effects, the
+    /// mandate history and the seat record, while the seat lock is held.
+    #[cfg(feature = "test-support")]
+    pub(super) fn run_seat_control_gap_hook(&self) {
+        let path = self.state_path();
+        let hook = SEAT_CONTROL_GAP_HOOK.lock().ok().and_then(|slot| {
+            slot.as_ref()
+                .filter(|(key, _)| *key == path)
+                .map(|(_, hook)| hook.clone())
+        });
+        if let Some(hook) = hook {
+            hook();
+        }
     }
 
     /// Whether this thread holds the admission boundary for this workspace.
@@ -1298,6 +1330,37 @@ pub fn with_seat_admission_arrival_signal_for_test<T>(
         }
     }
     set(Some((ResidentSeats(core.runtime()).state_path(), signal)));
+    let _clear = Clear;
+    operation()
+}
+
+/// Run `operation` with `hook` called inside every live seat `pause` or
+/// `resume`, after the mandate history is written and before the seat record
+/// is published, while the seat lock is held.
+///
+/// The hook is cleared when `operation` returns, including on panic.
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub fn with_seat_control_gap_hook_for_test<T>(
+    core: &crate::Core,
+    hook: impl Fn() + Send + Sync + 'static,
+    operation: impl FnOnce() -> T,
+) -> T {
+    fn set(value: Option<(PathBuf, SeatControlGapHook)>) {
+        if let Ok(mut slot) = SEAT_CONTROL_GAP_HOOK.lock() {
+            *slot = value;
+        }
+    }
+    struct Clear;
+    impl Drop for Clear {
+        fn drop(&mut self) {
+            set(None);
+        }
+    }
+    set(Some((
+        ResidentSeats(core.runtime()).state_path(),
+        std::sync::Arc::new(hook),
+    )));
     let _clear = Clear;
     operation()
 }

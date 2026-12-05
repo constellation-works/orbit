@@ -156,6 +156,8 @@ impl ResidentSeats<'_> {
             decision_id: decision.id.clone(),
             at: decision.at,
         })?;
+        #[cfg(feature = "test-support")]
+        self.run_seat_control_gap_hook();
         let mut doc = self.load_state_doc()?;
         let record = doc.seats.entry(decision.seat.clone()).or_default();
         match decision.action {
