@@ -393,6 +393,20 @@ token = re.compile(
     r"|::|[^\W\d]\w*|\S"
 )
 block_delimiter = re.compile(r"/\*|\*/")
+identifier = re.compile(r"[^\W\d]\w*")
+
+
+def name_at(tokens, index):
+    """Return the name at `index` and the index after it.
+
+    `r#name` stays split into `r`, `#` and `name` here, as `inline_module_suffixes`
+    expects. It names the same item as `name`, so the raw spelling joins back
+    [ORB-32630], as `module_paths_into` reads it [ORB-26107].
+    """
+    if (tokens[index][0] == "r" and index + 2 < len(tokens)
+            and tokens[index + 1][0] == "#" and identifier.fullmatch(tokens[index + 2][0])):
+        return tokens[index + 2][0], index + 3
+    return tokens[index][0], index + 1
 
 
 def code_tokens(source):
@@ -427,9 +441,12 @@ def use_tree(tokens, index, prefix=(), aliases=None):
     parent's name; a glob binds nothing).
     """
     paths = []
-    while index + 1 < len(tokens) and tokens[index + 1][0] == "::":
-        prefix += (tokens[index][0],)
-        index += 2
+    while index + 1 < len(tokens):
+        name, after = name_at(tokens, index)
+        if after >= len(tokens) or tokens[after][0] != "::":
+            break
+        prefix += (name,)
+        index = after + 1
     if index < len(tokens) and tokens[index][0] == "{":
         index += 1
         while index < len(tokens) and tokens[index][0] != "}":
@@ -442,12 +459,14 @@ def use_tree(tokens, index, prefix=(), aliases=None):
         if index < len(tokens) and tokens[index][0] == "}":
             index += 1
     elif index < len(tokens):
-        paths.append(prefix + (tokens[index][0],))
-        index += 1
+        name, index = name_at(tokens, index)
+        paths.append(prefix + (name,))
         if index < len(tokens) and tokens[index][0] == "as":
-            if aliases is not None and index + 1 < len(tokens):
-                aliases.append((paths[-1], tokens[index + 1][0]))
-            index += 2
+            index += 1
+            if index < len(tokens):
+                alias, index = name_at(tokens, index)
+                if aliases is not None:
+                    aliases.append((paths[-1], alias))
         elif aliases is not None:
             bound = paths[-1][-2:-1] if paths[-1][-1] == "self" else paths[-1][-1:]
             if bound and bound[0] != "*":
