@@ -78,6 +78,20 @@ fn activity_resolved_tools(
 }
 
 #[cfg(unix)]
+/// `runtime` with the synthetic worker credential in its caller snapshot. A
+/// runtime reads its child environment from the snapshot it was built with, so
+/// a variable set in the process environment afterwards never reaches the
+/// macOS guard. The process environment itself is left alone.
+fn runtime_with_worker_credential(runtime: &OrbitRuntime) -> OrbitRuntime {
+    let caller = orbit_common::Env::capture();
+    let env = orbit_common::Env::from_vars(caller.vars().chain([(
+        std::ffi::OsStr::new("CLAUDE_CODE_OAUTH_TOKEN"),
+        std::ffi::OsStr::new(FIXTURE_CLAUDE_WORKER_TOKEN),
+    )]));
+    orbit_core::test_support::with_runtime_env(runtime.clone(), env)
+}
+
+#[cfg(unix)]
 /// The deny list the child of one shipped activity receives from the real CLI
 /// dispatcher. A fixture provider records the `ORBIT_ACTIVITY_TOOLS_DENY` it
 /// was launched with, so the claimed-mode additions, granted-tool lifts and
@@ -85,13 +99,11 @@ fn activity_resolved_tools(
 fn dispatched_deny_list(runtime: &OrbitRuntime, root: &Path, activity: &str) -> Vec<String> {
     use std::os::unix::fs::PermissionsExt as _;
 
-    // The fixture carries its own synthetic worker credential, so the macOS
-    // tokenless-Claude guard passes with neither real variable in the parent
-    // environment. Same class as ORB-15247; the production guard is unchanged.
-    let _credential = orbit_common::test_env::scoped([(
-        "CLAUDE_CODE_OAUTH_TOKEN",
-        Some(FIXTURE_CLAUDE_WORKER_TOKEN),
-    )]);
+    // The fixture carries its own synthetic worker credential in the runtime's
+    // caller snapshot, so the macOS tokenless-Claude guard passes with neither
+    // real variable in the parent environment. Same class as ORB-15247; the
+    // production guard is unchanged.
+    let runtime = &runtime_with_worker_credential(runtime);
     let recorded = root.join(format!("{activity}.deny"));
     let bin = root.join(format!("{activity}-provider"));
     std::fs::write(
