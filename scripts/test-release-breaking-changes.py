@@ -588,18 +588,23 @@ class ReleaseBreakingChangesTest(unittest.TestCase):
 
     def test_rustfmt_normalized_quoted_serde_examples_decide_minor(self):
         additions = (
-            '    #[doc = "Persisted field; unlike #[serde(skip)], it is on disk."]\n'
+            '    #[doc="Persisted field; unlike #[serde(skip)], it is on disk."]\n'
             "    pub documented_skip: Option<String>,\n"
-            '    #[doc = "Persisted field; unlike #[serde(skip_serializing)], it is on disk."]\n'
+            '    #[doc="Persisted field; unlike #[serde(skip_serializing)], it is on disk."]\n'
             "    pub documented_skip_serializing: Option<String>,\n"
         )
         self.repo.replace(TYPES, "    pub tags: Vec<String>,\n",
                           "    pub tags: Vec<String>,\n" + additions)
         source = self.repo.root / TYPES
+        original = source.read_text()
         formatted = subprocess.run(
             ["rustfmt", "--edition", "2021", str(source)], capture_output=True,
             text=True, timeout=self_test_hang.HANG_CEILING_SECONDS)
         self.assertEqual(formatted.returncode, 0, formatted.stderr)
+        normalized = source.read_text()
+        self.assertNotEqual(normalized, original, "fixture must require rustfmt normalization")
+        self.assertIn(
+            '    #[doc = "Persisted field; unlike #[serde(skip)], it is on disk."]', normalized)
         self.repo.commit("feat: Add documented persisted fields [ORB-3]")
         self.repo.git("tag", "v0.35.1")
 
