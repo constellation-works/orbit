@@ -82,6 +82,19 @@ fn show_text(value: &Value) -> String {
         if !mandate["deadline"].is_null() {
             let _ = writeln!(out, "Deadline: {}", text(&mandate["deadline"]));
         }
+        let cadence = &mandate["cadence"];
+        if !cadence.is_null() {
+            let _ = write!(
+                out,
+                "Cadence: floor {}m, heartbeat {}m",
+                text(&cadence["floor_minutes"]),
+                text(&cadence["heartbeat_minutes"]),
+            );
+            if !cadence["sweep_minutes"].is_null() {
+                let _ = write!(out, ", sweep {}m", text(&cadence["sweep_minutes"]));
+            }
+            out.push('\n');
+        }
         let _ = writeln!(
             out,
             "Mandate workspaces: {}",

@@ -572,6 +572,7 @@ function statusLine(mandate) {
 function wakeReason(reason) {
   const known = {
     heartbeat: "heartbeat",
+    sweep: "sweep",
     status_request: "status request",
     digest_changed: "watched state changed",
     deadline: "deadline",
@@ -1175,7 +1176,7 @@ function mandateDetail(payload, mandate) {
     fact("Deadline", clock(body.deadline || mandate.authority?.deadline) || "No deadline"),
     cycleFact(mandate),
     fact("Crew", body.crew || "No crew"),
-    fact("Cadence", body.cadence ? `floor ${body.cadence.floor_minutes}m · heartbeat ${body.cadence.heartbeat_minutes}m` : "No cadence"),
+    fact("Cadence", body.cadence ? `floor ${body.cadence.floor_minutes}m · heartbeat ${body.cadence.heartbeat_minutes}m${body.cadence.sweep_minutes ? ` · sweep ${body.cadence.sweep_minutes}m` : ""}` : "No cadence"),
   ];
   if (last) facts.push(fact("Last control", `${last.action} by ${last.by || "unknown"} · ${clock(last.at)}${last.reason ? ` · ${last.reason}` : ""}`));
   const id = mandate.task_id;

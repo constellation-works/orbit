@@ -15,7 +15,8 @@
 //! A mandate is due when such a qualifying change happened since the last
 //! checkpoint's observation, its planned next wake (clamped between the
 //! floor and the heartbeat) or its heartbeat came, its deadline passed since
-//! the last cycle, it never cycled, its last cycle died, or a manager's
+//! the last cycle, no model cycle started for its `sweep_minutes` (when
+//! set), it never cycled, its last cycle died, or a manager's
 //! `wake`, `resume` or `release` came after the last cycle started; and only
 //! once the cadence floor since the last cycle start allows it and no cycle
 //! is live. A mandate is stalled when it has not checkpointed for twice its
@@ -102,6 +103,8 @@ impl ResidentDue {
             format!("wake:{}", at.to_rfc3339())
         } else if self.reasons.iter().any(|reason| reason == "heartbeat") {
             "heartbeat".to_string()
+        } else if self.reasons.iter().any(|reason| reason == "sweep") {
+            "sweep".to_string()
         } else if self.reasons.iter().any(|reason| reason == "next_wake") {
             "next_wake".to_string()
         } else if self.reasons.iter().any(|reason| reason == "digest_changed") {
@@ -479,6 +482,12 @@ pub(crate) fn resident_due(
     if now - since >= Duration::minutes(i64::from(mandate.cadence.heartbeat_minutes)) {
         reasons.push("heartbeat".into());
     }
+    if let Some(sweep) = mandate.cadence.sweep_minutes {
+        let model_since = last_model_cycle_at(&cycles, &checkpoints).unwrap_or(task.created_at);
+        if now - model_since >= Duration::minutes(i64::from(sweep)) {
+            reasons.push("sweep".into());
+        }
+    }
     if let Some(cycle) = &last_cycle {
         let planned = planned_wake_at(&mandate, cycle, last);
         let heartbeat_at =
@@ -538,6 +547,24 @@ pub(crate) fn started_cycles(history: &[TaskHistoryEntry]) -> Vec<StartedCycle> 
             Ok(ResidentCycleChange::Cleared) | Err(_) => None,
         })
         .collect()
+}
+
+/// When the last cycle that started a model began: a cycle whose checkpoint
+/// is an `unchanged` heartbeat skip started none. `None` before any model
+/// cycle.
+fn last_model_cycle_at(
+    cycles: &[StartedCycle],
+    checkpoints: &[ResidentCheckpoint],
+) -> Option<DateTime<Utc>> {
+    cycles
+        .iter()
+        .rev()
+        .find(|cycle| {
+            !checkpoints.iter().any(|checkpoint| {
+                checkpoint.cycle == cycle.live.cycle && checkpoint.outcome == "unchanged"
+            })
+        })
+        .map(|cycle| cycle.at)
 }
 
 /// The grant recorded for `cycle`, if observe recorded one.

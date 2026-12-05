@@ -411,13 +411,13 @@ any other size). Each tick it reads every `resident`-tagged task in `proposed`, 
   [ORB-25105], compares the digests instead); `heartbeat` (since the last cycle *start*, or task creation);
   `next_wake` (the last checkpoint's `next_wake.not_before`, clamped between floor and heartbeat
   after the last cycle start, ignored when that checkpoint is not the last cycle's or ended
-  `incomplete`); `deadline` (once, when the deadline passed after the last cycle started) and
+  `incomplete`); `sweep` (the mandate sets `cadence.sweep_minutes` and no model cycle started for that long: a cycle whose checkpoint is an `unchanged` heartbeat skip started none; ORB-32067); `deadline` (once, when the deadline passed after the last cycle started) and
   `recovery:<cycle>` (a dead live cycle);
 - **withheld**: `cycle_live` (a live cycle that is not dead) or `cadence_floor` (the floor since the
   last cycle start has not elapsed).
 
 A due mandate becomes a member whose fingerprint is `after:<last cycle>|<why>` (`wake:<at>`,
-`heartbeat`, `next_wake`, `changed`, or else the digest), with
+`heartbeat`, `sweep`, `next_wake`, `changed`, or else the digest), with
 its debounce clock at the last cycle start, so it is admitted on the first tick the floor allows.
 Admission re-evaluates with the observation's clock and retires a member whose reason changed. A
 cycle run settles its member once it stops: applied if it started its cycle, failed (and retried)

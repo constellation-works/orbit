@@ -374,3 +374,86 @@ fn heartbeat_skips_unchanged_but_runs_when_watched_state_changes() {
     );
     fx.finish_cycle(&changed);
 }
+
+#[test]
+fn a_sweep_starts_a_model_when_nothing_changed_and_heartbeats_between_start_none() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::wake_scope::a_sweep_starts_a_model_when_nothing_changed_and_heartbeats_between_start_none",
+    ) {
+        return;
+    }
+    let fx = fixture();
+    let subject = fx.task("Keep the export green");
+    let swept = unwatched_mandate(
+        &fx,
+        json!({"floor_minutes": 5, "heartbeat_minutes": 20, "sweep_minutes": 90}),
+    );
+    let shown = resident::show_resident_mandate(&fx.runtime, &swept).unwrap();
+    assert_eq!(
+        shown["mandate"]["cadence"],
+        json!({"floor_minutes": 5, "heartbeat_minutes": 20, "sweep_minutes": 90}),
+        "{shown}"
+    );
+    let now = Utc::now();
+    acting_cycle(
+        &fx,
+        &swept,
+        "resident-cycle-1",
+        &subject,
+        now + Duration::hours(8),
+    );
+
+    // Between sweeps an unchanged heartbeat records `unchanged`, starts no
+    // model, and does not move the sweep clock.
+    for (key, minutes) in [
+        ("heartbeat-1", 25),
+        ("heartbeat-2", 50),
+        ("heartbeat-3", 75),
+    ] {
+        let run = fx.cycle_run(&swept, key);
+        let result = fx.begin_cycle(&run, now + Duration::minutes(minutes));
+        assert_eq!(result["cycle_count"], 0, "{result}");
+        assert_eq!(result["skip_reason"], "unchanged", "{result}");
+        fx.stop_run(&run, JobRunState::Success);
+    }
+
+    // With nothing changed for the sweep period, a model cycle starts.
+    let run = fx.cycle_run(&swept, "sweep-1");
+    let result = fx.begin_cycle(&run, now + Duration::minutes(95));
+    assert_eq!(result["cycle_count"], 1, "{result}");
+    let reasons = result["wake"]["reasons"].as_array().unwrap();
+    assert!(reasons.contains(&json!("sweep")), "{result}");
+}
+
+#[test]
+fn a_mandate_without_a_sweep_never_starts_a_model_on_an_unchanged_heartbeat() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::wake_scope::a_mandate_without_a_sweep_never_starts_a_model_on_an_unchanged_heartbeat",
+    ) {
+        return;
+    }
+    let fx = fixture();
+    let subject = fx.task("Keep the export green");
+    let plain = unwatched_mandate(&fx, json!({"floor_minutes": 5, "heartbeat_minutes": 20}));
+    let now = Utc::now();
+    acting_cycle(
+        &fx,
+        &plain,
+        "resident-cycle-1",
+        &subject,
+        now + Duration::hours(8),
+    );
+    let run = fx.cycle_run(&plain, "heartbeat-late");
+    let result = fx.begin_cycle(&run, now + Duration::hours(30));
+    assert_eq!(result["cycle_count"], 0, "{result}");
+    assert_eq!(result["skip_reason"], "unchanged", "{result}");
+    fx.stop_run(&run, JobRunState::Success);
+
+    // A sweep below the floor is refused: the mandate is invalid.
+    let low = unwatched_mandate(
+        &fx,
+        json!({"floor_minutes": 10, "heartbeat_minutes": 20, "sweep_minutes": 5}),
+    );
+    let shown = resident::show_resident_mandate(&fx.runtime, &low).unwrap();
+    assert_eq!(shown["state"], "invalid", "{shown}");
+}
