@@ -2,8 +2,8 @@
 title: Performance admission — Design
 owner: codex
 created_date: 2026-12-04
-updated_date: 2026-12-04
-status: Draft
+updated_date: 2026-12-05
+status: Accepted
 feature: performance-admission
 doc_role: design
 type: design
@@ -14,7 +14,7 @@ related_artifacts: [ORB-32041]
 
 # Performance admission — Design
 
-Orbit would implement the [proposed STD-15@1 performance baseline][baseline] through workspace admission policy, task evidence and the RB-13 measurement lane. The rule references below refer to the pinned proposal under [wording review][review]. If the baseline is adopted, verify the mapping against the published version when updating the workspace policy.
+**Not pursued · 2026-12-05.** The operator accepted this design and subsequently chose [STD-15@1](https://github.com/constellation-works/constellation/blob/d6a18724e17bdacf3c6124b6dfd7aa95850a7f26/docs/standards/STD-15-performance-work/STD-15.md) to govern performance work. The mechanisms and 30-minute example below describe the certified proposal. Each repository sets its own budget.
 
 ## 1. From observation to implementation
 
@@ -70,9 +70,9 @@ The operator archived the four product optimizations below. Reopening any one re
 | ORB-31603, reset harness | Design a cheaper reset first. Confirm fixture ownership, locator, digest and absence of an active writer. Prove output and filesystem equivalence on disposable scratch, including a negative control, before a budgeted full-scale comparison. |
 | ORB-31402, preparation diagnostics | Preserve its candidate. After hold release, validate capture of the failed prepare output on Linux with xattr-capable rsync and a small fixture. This diagnostic repair needs no full-size timing run. |
 
-## 5. Proposed build tasks after certification
+## 5. Archived build slices
 
-| Proposed title | Dependency and acceptance |
+| Archived slice | Original dependency and acceptance |
 | --- | --- |
 | Bind governed task scope to an accepted design and operator decision | First slice. Persist purpose and approval identity; demonstrate approved, stale, revoked and unresolved cases. Older tasks retain their recorded holds and enter explicit classification before their next governed execution. |
 | Enforce certification at promotion, claim, ship and resume | Depends on the binding. Exercise every entry in §2, including concurrent edits and follower retries. Publish an actionable reason through existing readiness projections. |
