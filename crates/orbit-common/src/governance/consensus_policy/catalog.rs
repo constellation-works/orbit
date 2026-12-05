@@ -79,6 +79,12 @@ pub fn consensus_operation(id: &str) -> Option<&'static ConsensusOperation> {
         .find(|operation| operation.id == id)
 }
 
+/// Whether `name` is derived for `operation`: core reads it from the record
+/// the call names, so caller input must never supply it.
+pub fn is_derived_input(operation: &str, name: &str) -> bool {
+    DERIVED_INPUTS.contains(&(operation, name))
+}
+
 fn from_specs<V: 'static>(specs: &'static [OperationSpec<V>], into: &mut Vec<SpecOperation>) {
     into.extend(specs.iter().map(|spec| {
         SpecOperation {

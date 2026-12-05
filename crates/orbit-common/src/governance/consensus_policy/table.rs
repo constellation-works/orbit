@@ -10,7 +10,7 @@ use orbit_types::workflow::ConsensusList;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-use super::catalog::{consensus_operation, consensus_operations};
+use super::catalog::{consensus_operation, consensus_operations, is_derived_input};
 use super::floor::{floor_reachable, floor_reason};
 use super::selector::Selector;
 
@@ -183,7 +183,9 @@ impl ConsensusTable {
 /// The named scalar inputs of a call, keyed by canonical input name.
 ///
 /// Strings, numbers and booleans are kept; objects, arrays and nulls are
-/// not values a selector can name.
+/// not values a selector can name. Derived inputs (ones core reads from the
+/// record the call names, such as a decision request's `gate`) are never
+/// taken from caller input, so a caller cannot spoof them.
 pub fn call_inputs(operation: &str, input: &Value) -> BTreeMap<String, String> {
     let catalogue = consensus_operation(operation);
     let Some(fields) = input.as_object() else {
@@ -201,6 +203,9 @@ pub fn call_inputs(operation: &str, input: &Value) -> BTreeMap<String, String> {
             let name = catalogue
                 .and_then(|op| op.canonical_input(name))
                 .map_or_else(|| name.clone(), str::to_string);
+            if is_derived_input(operation, &name) {
+                return None;
+            }
             Some((name, value))
         })
         .collect()
