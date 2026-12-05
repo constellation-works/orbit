@@ -6,13 +6,15 @@ use orbit_tools::{github_cli, github_quota};
 use serde_json::Value;
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use super::classic_required_contexts;
 use super::rollup::{check_name, contexts, head_rollup};
 
 const FRESH_FOR: Duration = Duration::from_secs(20);
+
+const MAX_CACHED_DELIVERIES: usize = 1024;
 
 /// An authoritative observation of the task's delivery pull request.
 #[derive(Debug, Clone)]
@@ -42,6 +44,25 @@ type CachedDeliveries = HashMap<(PathBuf, u64), (Instant, ReviewDelivery)>;
 pub(super) struct ReviewDeliveryCache(Arc<Mutex<CachedDeliveries>>);
 
 impl ReviewDeliveryCache {
+    pub(super) fn shared() -> Self {
+        static CACHE: OnceLock<ReviewDeliveryCache> = OnceLock::new();
+        CACHE.get_or_init(Self::default).clone()
+    }
+
+    #[cfg(test)]
+    pub(super) fn seed_stale(&self, repo: &Path, number: u64) {
+        self.0
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .insert(
+                (repo.to_path_buf(), number),
+                (
+                    Instant::now() - FRESH_FOR - Duration::from_secs(1),
+                    ReviewDelivery::Closed,
+                ),
+            );
+    }
+
     /// The stored observation for `(repo, number)`, including one past
     /// [`FRESH_FOR`]. Does not call the forge and does not drop the entry.
     pub(super) fn cached(&self, repo: &Path, number: u64) -> Option<ReviewDelivery> {
@@ -68,7 +89,15 @@ impl ReviewDeliveryCache {
         }
         let delivery = read_delivery(env, repo, number, deadline)?;
         let mut cache = self.0.lock().unwrap_or_else(|poison| poison.into_inner());
-        cache.retain(|_, (at, _)| at.elapsed() < FRESH_FOR);
+        if !cache.contains_key(&key)
+            && cache.len() >= MAX_CACHED_DELIVERIES
+            && let Some(oldest) = cache
+                .iter()
+                .min_by_key(|(_, (at, _))| *at)
+                .map(|(key, _)| key.clone())
+        {
+            cache.remove(&oldest);
+        }
         cache.insert(key, (Instant::now(), delivery.clone()));
         Ok(Some(delivery))
     }

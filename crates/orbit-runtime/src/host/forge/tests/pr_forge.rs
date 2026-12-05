@@ -7,6 +7,7 @@ use orbit_tools::github_quota::{self, FixtureGh, GithubQuotaPolicy, GithubQuotaS
 use tempfile::TempDir;
 
 use super::super::task_forge_gh_request;
+use crate::host::forge::{GhTaskPrForge, ReviewDelivery, TaskPrForge};
 
 #[test]
 fn held_forge_read_is_refused_typed_and_runs_nothing() {
@@ -59,4 +60,36 @@ fn held_forge_read_is_refused_typed_and_runs_nothing() {
     assert_eq!(throttle.reset_epoch_seconds, Some(reset));
     // Only the free rate-limit endpoint may be read; the refused read never runs.
     assert_eq!(gh.calls(), vec!["api rate_limit".to_string()]);
+}
+
+#[test]
+fn live_read_preserves_another_stale_observation() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::{Duration, Instant};
+
+    let scratch = TempDir::new().unwrap();
+    let gh = scratch.path().join("gh");
+    std::fs::write(
+        &gh,
+        concat!(
+            "#!/bin/sh\nprintf '%s\\n' ",
+            "'{\"data\":{\"repository\":{\"pullRequest\":{\"state\":\"CLOSED\"}}}}'\n"
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let paths = std::env::join_paths(std::iter::once(scratch.path().to_path_buf()).chain(
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
+    ))
+    .unwrap();
+    let _env = orbit_common::test_env::scoped([("PATH", Some(paths.to_str().unwrap()))]);
+    let forge = GhTaskPrForge::new(&orbit_common::Env::capture());
+    forge.review_deliveries.seed_stale(scratch.path(), 1);
+    forge
+        .review_delivery(scratch.path(), 2, Instant::now() + Duration::from_secs(10))
+        .unwrap();
+    assert!(matches!(
+        forge.cached_review_delivery(scratch.path(), 1),
+        Some(ReviewDelivery::Closed)
+    ));
 }
