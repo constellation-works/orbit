@@ -17,7 +17,9 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use super::ResidentSeats;
-use crate::app::resident::control::{RecordedMandateControl, ResidentControlAction};
+use crate::app::resident::control::{
+    RecordedMandateControl, ResidentControlAction, ResidentControlState,
+};
 use crate::app::task;
 
 /// Schema identifier of `state/resident-seat-control.json`.
@@ -146,7 +148,7 @@ impl ResidentSeats<'_> {
     /// Replay the mandate once and publish the seat record. The caller holds
     /// the seat lock. A seat-publication failure leaves the decision file.
     pub(super) fn apply_decision(&self, decision: &SeatControlDecision) -> Result<(), OrbitError> {
-        self.replay_recorded_mandate(&RecordedMandateControl {
+        let overtaken = self.replay_recorded_mandate(&RecordedMandateControl {
             task_id: decision.task_id.clone(),
             action: decision.action,
             reason: decision.reason.clone(),
@@ -160,28 +162,37 @@ impl ResidentSeats<'_> {
         self.run_seat_control_gap_hook();
         let mut doc = self.load_state_doc()?;
         let record = doc.seats.entry(decision.seat.clone()).or_default();
-        match decision.action {
-            ResidentControlAction::Pause => {
-                record.paused = true;
-                record.paused_at = Some(decision.at);
-                record.paused_by = Some(decision.by.clone());
-                record.paused_by_session = decision.by_session.clone();
-                record.paused_reason = Some(decision.reason.clone());
-                record.last_fill_error = None;
-            }
-            ResidentControlAction::Resume => {
-                record.paused = false;
-                record.resumed_at = Some(decision.at);
-                record.resumed_by = Some(decision.by.clone());
-                record.resumed_by_session = decision.by_session.clone();
-                record.resumed_reason = Some(decision.reason.clone());
-            }
-            other => {
-                return Err(OrbitError::Execution(format!(
-                    "seat control decision {} cannot apply `{}`",
-                    decision.id,
-                    other.as_str()
-                )));
+        // A newer direct pause or resume decides the seat's flag; the older
+        // decision only settles. The seat then agrees with the mandate and a
+        // cycle is blocked exactly while the newer control pauses it.
+        if let Some(state @ (ResidentControlState::Active | ResidentControlState::Paused)) =
+            overtaken
+        {
+            record.paused = state == ResidentControlState::Paused;
+        } else {
+            match decision.action {
+                ResidentControlAction::Pause => {
+                    record.paused = true;
+                    record.paused_at = Some(decision.at);
+                    record.paused_by = Some(decision.by.clone());
+                    record.paused_by_session = decision.by_session.clone();
+                    record.paused_reason = Some(decision.reason.clone());
+                    record.last_fill_error = None;
+                }
+                ResidentControlAction::Resume => {
+                    record.paused = false;
+                    record.resumed_at = Some(decision.at);
+                    record.resumed_by = Some(decision.by.clone());
+                    record.resumed_by_session = decision.by_session.clone();
+                    record.resumed_reason = Some(decision.reason.clone());
+                }
+                other => {
+                    return Err(OrbitError::Execution(format!(
+                        "seat control decision {} cannot apply `{}`",
+                        decision.id,
+                        other.as_str()
+                    )));
+                }
             }
         }
         record.control_decision_id = Some(decision.id.clone());
