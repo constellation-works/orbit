@@ -50,8 +50,9 @@ impl<'a> ClaimInspectionProfile<'a> {
 
 /// What an owner claim read found.
 pub(crate) enum OwnerClaimRead {
-    /// This checkout is the owner; the selected claims, oldest first as the
-    /// store returns them.
+    /// This checkout is the owner; the selected claims in the order the store
+    /// returns them: ascending `claim_id`, which is a digest, not creation
+    /// order.
     Owner(Vec<ClaimInspection>),
     /// This checkout may not serve owner claim state. The raw profile turns
     /// the refusal into an error; the console renders it.
