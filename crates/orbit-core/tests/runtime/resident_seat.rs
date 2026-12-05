@@ -1601,14 +1601,16 @@ fn seat_pause_and_resume_keep_the_live_mandate_consistent() {
     // retry pauses both.
     let refused = with_next_seat_mandate_control_failure(|| seat_control(&runtime, "pause"));
     assert!(refused.unwrap_err().contains("injected failure"));
-    assert!(!assert_seat_and_mandate_agree(&runtime, &task_id));
+    assert!(!persisted_seat_paused(&runtime));
+    assert!(seat_control_decision_exists(&runtime));
     seat_control(&runtime, "pause").unwrap();
     assert!(assert_seat_and_mandate_agree(&runtime, &task_id));
 
     // The same for resume: a failed mandate write keeps the seat paused.
     let refused = with_next_seat_mandate_control_failure(|| seat_control(&runtime, "resume"));
     assert!(refused.unwrap_err().contains("injected failure"));
-    assert!(assert_seat_and_mandate_agree(&runtime, &task_id));
+    assert!(persisted_seat_paused(&runtime));
+    assert!(seat_control_decision_exists(&runtime));
     seat_control(&runtime, "resume").unwrap();
     assert!(!assert_seat_and_mandate_agree(&runtime, &task_id));
 }
@@ -1644,6 +1646,73 @@ fn seat_control_decision_exists(runtime: &OrbitRuntime) -> bool {
         .join("state")
         .join("resident-seat-control.json")
         .is_file()
+}
+
+fn superseded_seat_decisions_do_not_block_recovery() {
+    // Exercise each entry point with its own genuinely committed decision,
+    // interrupted before mandate replay and overtaken by a direct stop.
+    for entry in ["show", "list", "cards", "status", "keeper", "control"] {
+        let (_temp, runtime) = keeper_shift_fixture();
+        let ResidentShiftKeeperDecision::Opened { task_id, .. } = shift_tick(&runtime) else {
+            panic!("expected an opened shift");
+        };
+        let failure = with_next_seat_mandate_control_failure(|| seat_control(&runtime, "pause"));
+        assert!(failure.unwrap_err().contains("injected failure"));
+        assert!(seat_control_decision_exists(&runtime));
+        stop_handoff(&runtime, &task_id).unwrap();
+
+        match entry {
+            "show" => {
+                resident::show_resident_mandate(&runtime, &task_id).unwrap();
+            }
+            "list" => {
+                call(&runtime, "orbit.resident.list", json!({})).unwrap();
+            }
+            "cards" => {
+                resident::list_resident_mandate_cards(&runtime, true).unwrap();
+            }
+            "status" => {
+                let core = orbit_core::composition::core_for_command(runtime.clone());
+                resident_seat_status_in_tz_for_test(
+                    &core,
+                    Utc::now(),
+                    &FixedOffset::east_opt(0).unwrap(),
+                )
+                .unwrap();
+            }
+            "keeper" => {
+                shift_tick(&runtime);
+            }
+            "control" => {
+                seat_control(&runtime, "resume").unwrap();
+            }
+            _ => unreachable!(),
+        }
+        assert!(!seat_control_decision_exists(&runtime), "{entry}");
+        if entry != "control" {
+            seat_control(&runtime, "resume").unwrap();
+        }
+    }
+
+    // A direct pause reaches the same target while the seat decision is pending.
+    let (_temp, runtime) = keeper_shift_fixture();
+    let ResidentShiftKeeperDecision::Opened { task_id, .. } = shift_tick(&runtime) else {
+        panic!("expected an opened shift");
+    };
+    assert!(with_next_seat_mandate_control_failure(|| seat_control(&runtime, "pause")).is_err());
+    call(
+        &runtime,
+        "orbit.resident.control",
+        json!({"task_id": task_id, "action": "pause", "reason": "testing"}),
+    )
+    .unwrap();
+    assert!(assert_seat_and_mandate_agree(&runtime, &task_id));
+    assert!(!seat_control_decision_exists(&runtime));
+    assert_eq!(
+        control_actions(&control_notes(&runtime, &task_id), "pause").len(),
+        1
+    );
+    seat_control(&runtime, "resume").unwrap();
 }
 
 fn control_notes(runtime: &OrbitRuntime, task_id: &str) -> Vec<Value> {
@@ -2113,6 +2182,7 @@ crate::scenario_table!(
     narrowed_hand_opened_mandate_is_not_a_keeper_opening,
     seat_pause_and_resume_keep_the_live_mandate_consistent,
     failed_seat_publication_keeps_seat_and_mandate_together,
+    superseded_seat_decisions_do_not_block_recovery,
     seat_control_records_the_session_that_acted,
     resident_handoff_does_not_invert_with_the_keeper_scan,
     guarded_start_checks_the_seat_before_publishing_a_mandate,
