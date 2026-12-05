@@ -45,7 +45,7 @@ pub(crate) fn builtin_mcp_toolset(name: &str) -> Option<McpToolset> {
         | "orbit.workflow.refresh"
         | "orbit.workflow.auto"
         | "orbit.workflow.run.resume" => T::Dispatch,
-        "orbit.pipeline.invoke" | "orbit.pipeline.cancel" => T::Pipelines,
+        "orbit.pipeline.invoke" | "orbit.pipeline.cancel" | "orbit.config.set" => T::Pipelines,
         "orbit.routine.control" => T::Routines,
         "orbit.auto_task.add"
         | "orbit.auto_task.list"

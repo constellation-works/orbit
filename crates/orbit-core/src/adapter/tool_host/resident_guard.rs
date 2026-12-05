@@ -6,7 +6,7 @@
 //! task to `backlog`, `merge` lands reviewed work, `recover` resumes a held
 //! delivery or recovers an expired claim with no live run, `answer_triage`
 //! answers a qualifying final-recovery triage request, and `jobs` invokes
-//! catalog jobs or cancels runs. Filing a `proposed` task,
+//! catalog jobs or cancels runs, and `config` sets one configuration key. Filing a `proposed` task,
 //! comments, artifacts, friction, decision requests, notices and the
 //! checkpoint need no right; everything else that writes is refused.
 
@@ -69,6 +69,7 @@ pub(super) fn resident_guard_class(action: OrbitBuiltinAction, input: &Value) ->
     use ResidentRight::{AnswerTriage, Dispatch, Jobs, Merge, Promote, Recover, Refresh};
     match action {
         OrbitBuiltinAction::PipelineInvoke | OrbitBuiltinAction::PipelineCancel => Gated(Jobs),
+        OrbitBuiltinAction::ConfigSet => Gated(ResidentRight::Config),
         OrbitBuiltinAction::PipelineWait
         | OrbitBuiltinAction::DesktopRead
         | OrbitBuiltinAction::DesktopTaskSnapshot => Read,

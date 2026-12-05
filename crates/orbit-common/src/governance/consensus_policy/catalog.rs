@@ -27,6 +27,10 @@ const UNSPECIFIED_TOOL_INPUTS: &[(&str, &[&str])] = &[
         &["job_name", "priority", "workspace", "default_input"],
     ),
     ("orbit.pipeline.cancel", &["run_id", "confirm", "workspace"]),
+    (
+        "orbit.config.set",
+        &["key", "value", "old_value", "workspace"],
+    ),
 ];
 
 /// An input that is not in the call but that core reads from the record the

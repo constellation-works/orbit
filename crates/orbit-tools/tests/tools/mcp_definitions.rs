@@ -128,6 +128,7 @@ fn canonical_builtin_definitions_preserve_the_exact_workspace_surface() {
             "orbit.automation.explain",
             "orbit.codebase",
             "orbit.command.exec",
+            "orbit.config.set",
             "orbit.decision",
             "orbit.decision.digest",
             "orbit.decision.submit",

@@ -14,7 +14,7 @@ use orbit_common::governance::workflow::WORKFLOW;
 use orbit_common::governance::workspace_claim::WORKSPACE_CLAIM;
 use orbit_types::tool::McpToolScope;
 
-use super::{command, operation, pipeline};
+use super::{command, config, operation, pipeline};
 use crate::ToolRegistry;
 
 pub fn register(registry: &mut ToolRegistry) {
@@ -63,6 +63,9 @@ pub fn register(registry: &mut ToolRegistry) {
         McpToolScope::WorkspaceRequired,
     );
     registry.register(pipeline::wait::OrbitPipelineWaitTool);
+    // A resident reaches the configuration write only through the cycle broker,
+    // under its `config` right.
+    registry.register_mcp(config::OrbitConfigSetTool, McpToolScope::WorkspaceRequired);
     operation::register_noun(registry, &SEARCH);
     // Read-only codebase analytics, the dashboard Codebase view's rankings.
     operation::register_noun(registry, &CODEBASE);

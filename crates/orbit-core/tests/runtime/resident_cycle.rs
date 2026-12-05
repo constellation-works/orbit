@@ -12,6 +12,7 @@ mod assignment_lifecycle;
 mod attention_read;
 mod checkpoint_history;
 mod claim_recovery;
+mod config_right;
 mod consensus_hold;
 mod control_admission;
 mod cycle_tools;
@@ -238,6 +239,7 @@ pub(super) fn resident_test_broker(
             "orbit.task.recover:resume_delivery",
             "orbit.task.recover:recover_claim",
             "orbit.decision.answer",
+            "orbit.config.set",
         ]
         .map(String::from)
         .into(),

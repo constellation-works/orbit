@@ -239,6 +239,14 @@ pub const GOVERNED_OPERATIONS: &[GovernedOperation] = &[
                     through the cycle broker",
     },
     GovernedOperation {
+        id: "orbit.config.set",
+        surface: OperationSurface::Tool,
+        consensus: ConsensusList::LeaderApproval,
+        allowed: &[McpCapability::Operator],
+        rationale: "config.toml governs sandboxing, crews, and unattended delivery; a resident \
+                    reaches one key only through the cycle broker under a config grant",
+    },
+    GovernedOperation {
         id: "orbit.workflow.auto",
         surface: OperationSurface::Tool,
         consensus: ConsensusList::NoApproval,

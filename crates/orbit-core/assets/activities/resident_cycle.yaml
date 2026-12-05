@@ -173,6 +173,17 @@ spec:
     provide `consensus.reason`, `consensus.evidence` and `consensus.undo` so
     the broker can open the request. Record its ID and wait for approval.
 
+    Config. With `config`, call `orbit.config.set` with `key`, `value` and
+    `old_value`, each value as JSON text such as `\"main\"` or `true`
+    (`old_value` is `null` when the key is unset). `old_value` is a binding:
+    read the key first, and if it changed the call is refused as lapsed. The
+    write goes to the covered workspace's own `config.toml`; name the
+    workspace when it differs from your own. Consensus, seat, default-right,
+    keeper and credential keys are never set by a resident. The call ships on
+    the leader approval list, so provide `consensus.reason`,
+    `consensus.evidence` and `consensus.undo`, then record the request ID and
+    wait for approval.
+
     Drain status. To learn drain admission, holds and capacity, read
     `orbit.workflow` with `action` `auto` and `mode` `status`, always naming
     `workspace` with the covered workspace to read: the cycle's own workspace

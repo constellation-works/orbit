@@ -440,6 +440,7 @@ fn brokered_resident_action(tool: &str, input: &Value) -> Option<OrbitBuiltinAct
         BROKERED_RESIDENT_ANSWER_TOOL => Some(OrbitBuiltinAction::Decision(DecisionVerb::Answer)),
         "orbit.pipeline.invoke" => Some(OrbitBuiltinAction::PipelineInvoke),
         "orbit.pipeline.cancel" => Some(OrbitBuiltinAction::PipelineCancel),
+        "orbit.config.set" => Some(OrbitBuiltinAction::ConfigSet),
         BROKERED_RESIDENT_LAND_TOOL => Some(OrbitBuiltinAction::Workflow(WorkflowVerb::Land)),
         BROKERED_RESIDENT_REFRESH_TOOL => Some(OrbitBuiltinAction::Workflow(WorkflowVerb::Refresh)),
         BROKERED_RESIDENT_REPILOT_TOOL => Some(OrbitBuiltinAction::Task(TaskVerb::Repilot)),

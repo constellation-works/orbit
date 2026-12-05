@@ -321,6 +321,7 @@ pub(super) fn policy_for_action(action: OrbitBuiltinAction) -> ActionPolicy {
         // Desktop writes redact at their transactional persistence boundary.
         | OrbitBuiltinAction::DesktopTaskWrite
         | OrbitBuiltinAction::CommandExec
+        | OrbitBuiltinAction::ConfigSet
         | OrbitBuiltinAction::PipelineInvoke
         | OrbitBuiltinAction::PipelineCancel
         | OrbitBuiltinAction::PipelineWait

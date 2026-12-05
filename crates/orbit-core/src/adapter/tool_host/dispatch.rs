@@ -450,6 +450,14 @@ fn execute_admitted(
             ),
         )
         .map(friction::Outcome::into_value),
+        OrbitBuiltinAction::ConfigSet => {
+            match crate::app::config::exec(core, crate::app::config::Command::ResidentSet(input))? {
+                crate::app::config::Outcome::ResidentSet(value) => Ok(value),
+                _ => Err(OrbitError::Execution(
+                    "config set answered with another command's outcome".into(),
+                )),
+            }
+        }
         OrbitBuiltinAction::PipelineInvoke => {
             let trigger = submission_trigger(session_context);
             let command = if resident_action_key.is_some() && input["default_input"] == true {

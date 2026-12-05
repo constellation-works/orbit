@@ -34,6 +34,7 @@ pub(crate) fn resident_cycle_granted_tools(
 /// `merge` lands, `refresh` refreshes, `recover` resumes a delivery or
 /// recovers an abandoned claim, and `answer_triage` answers a qualifying
 /// final-recovery triage request. `jobs` invokes and cancels pipeline runs.
+/// `config` sets one configuration key.
 /// Promotion uses tools every cycle already has; `plugin_upgrade` reaches no
 /// tool, so no cycle installs or upgrades a workspace plugin.
 fn tools_of_right(right: ResidentRight) -> &'static [&'static str] {
@@ -43,6 +44,7 @@ fn tools_of_right(right: ResidentRight) -> &'static [&'static str] {
         ResidentRight::Recover => &[RECOVER_TOOL],
         ResidentRight::AnswerTriage => &[ANSWER_TOOL],
         ResidentRight::Jobs => &["orbit.pipeline.invoke", "orbit.pipeline.cancel"],
+        ResidentRight::Config => &["orbit.config.set"],
         ResidentRight::Promote | ResidentRight::PromoteHeld | ResidentRight::PluginUpgrade => &[],
     }
 }

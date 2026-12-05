@@ -253,7 +253,7 @@ impl ResidentWouldWake<'_> {
 /// - `answer_triage`: `orbit.decision.answer` (open `block_triage` decisions,
 ///   which `orbit.attention` folds into `blocked` with `refs.decision_id` and no
 ///   `detail.plugin`, or surfaces as `decision_open` with `detail.gate == "block_triage"`).
-/// - `promote`, `promote_held`, `plugin_upgrade`: no attention kind today.
+/// - `promote`, `promote_held`, `plugin_upgrade`, `jobs`, `config`: no attention kind today.
 pub(crate) fn qualifying_attention_kinds(rights: &[ResidentRight]) -> BTreeSet<AttentionKind> {
     let mut kinds = BTreeSet::new();
     for right in rights {
@@ -283,7 +283,8 @@ pub(crate) fn qualifying_attention_kinds(rights: &[ResidentRight]) -> BTreeSet<A
             ResidentRight::Promote
             | ResidentRight::PromoteHeld
             | ResidentRight::PluginUpgrade
-            | ResidentRight::Jobs => {}
+            | ResidentRight::Jobs
+            | ResidentRight::Config => {}
         }
     }
     kinds
