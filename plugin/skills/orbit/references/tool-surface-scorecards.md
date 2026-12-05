@@ -12,10 +12,15 @@ MCP it is in the `analytics` toolset.
   an attempt was admitted, are not implementer work and count nowhere on the
   implementers scorecard.
 - **Ranking.** Each row lists the crews that contributed its units (`crews`, with `crew` kept as the first of them). Two efforts of one model are two rows, however many crews ran them; one crew that ran a model at two recorded efforts contributes units to both rows and is listed under each.
-  - Rows below the minimum support are listed last without a rank. A
-    reviewer row none of whose work is judged yet is `unjudged`: no rank, null
-    `raw` and `score`, listed after every other row and left out of the fleet
-    average. A role whose terms are not computed yet answers
+  - Rows below the minimum support are listed last without a rank. A reviewer
+    row with no judged work, or a pilot row with no assessed tasks and no
+    supported term, is `unjudged`: no rank, null `raw` and `score`, listed last
+    and left out of the fleet average. Pilot warning terms need 10 settled
+    assessments (`warning_min_support`) independently of assessed-task support;
+    below that threshold the warning evidence remains visible but provisional.
+    With enough settled assessments, warning terms can score without assessed
+    tasks, but the row stays below assessed-task support and unranked.
+    A role whose terms are not computed yet answers
     `status: not_computed`, with its terms and no rows.
 - **Switches.** `by_type` returns one cell per (model, recorded effort, tier, type) with
   `n`, `raw`, `crew_mean` and `score`, plus the type list used; each cell carries the row's `crews`, `model`, `reasoning_effort`, `effort_label` and `label`.
