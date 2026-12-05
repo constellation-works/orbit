@@ -2639,9 +2639,11 @@ done
 # [ORB-31886] `mcp` imports `mcp_result` (the result mapping and manifest
 # check), and `McpExpectedTool` lives in `mcp_result` because both units need
 # it. The lower unit must not name `mcp`, or the pair forms an import cycle
-# (STD-02 R39).
-if ! module_paths_into "$tools_src/plugin" mcp_result.rs mcp; then
-  echo "orbit-tools plugin mcp_result.rs must not name mcp; shared items belong in mcp_result.rs"
+# (STD-02 R39). The `McpBackend` check covers the `pub use mcp::McpBackend`
+# re-export in `plugin/mod.rs`: a `super::McpBackend` edge resolves to `mcp`
+# without spelling it [ORB-32023].
+if ! module_paths_into "$tools_src/plugin" mcp_result.rs mcp McpBackend; then
+  echo "orbit-tools plugin mcp_result.rs must not name mcp or McpBackend; shared items belong in mcp_result.rs"
   fail=1
 fi
 

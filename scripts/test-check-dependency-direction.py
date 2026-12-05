@@ -2218,6 +2218,31 @@ class RelativeImportTests(unittest.TestCase):
             ("plugin/tests/probe.rs", "use crate::ToolRegistry;\n"),
         ], rejected=False, base=tools)
 
+    def test_tools_plugin_mcp_result_cannot_name_mcp_backend(self):
+        # [ORB-32023] mcp_result sits below mcp: mcp names mcp_result for the
+        # result mapping, so mcp_result must not reach back into the backend,
+        # directly or through the `pub use mcp::McpBackend` re-export in
+        # plugin/mod.rs (STD-02 R39). A bare McpBackend token is the same edge.
+        plugin = self.root / "crates/orbit-tools/src/plugin"
+        self.check_rejected_exact_rows(plugin, [
+            ("mcp_result.rs", source + "\n", 1) for source in (
+                "use super::mcp::McpBackend;",
+                "use super::{mcp::McpBackend};",
+                "use super::McpBackend;",
+                "use super::{McpBackend};",
+                "use crate::plugin::McpBackend;",
+                "fn probe() { super::mcp::read(); }",
+                "fn probe() { super::McpBackend; }",
+            )
+        ])
+        self.check_files({
+            "mcp_result.rs":
+                "use super::envelope::plugin_error;\n"
+                "use orbit_common::OrbitError;\n"
+                "// use super::McpBackend;\n"
+                'const NOTE: &str = "super::mcp::McpBackend";\n',
+        }, rejected=False, base=plugin)
+
     def test_existing_direct_imports_rejected(self):
         # One batch per detector, as in the forecast shim rows above.
         self.check_rows([
