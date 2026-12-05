@@ -326,6 +326,14 @@ pub(crate) fn is_live_resident_cycle_run(rt: &OrbitRuntime, run_id: &str) -> boo
     live_cycle_home_grant(rt, run_id).is_some()
 }
 
+/// Return whether the observed live cycle holds the jobs right, if readable.
+/// The broker still authorizes calls when the caller cannot read the grant.
+#[cfg(unix)]
+pub(crate) fn live_resident_cycle_has_jobs(rt: &OrbitRuntime, run_id: &str) -> Option<bool> {
+    live_cycle_home_grant(rt, run_id)
+        .map(|(_, grant)| !grant.observe_only && grant.rights.contains(&ResidentRight::Jobs))
+}
+
 /// Whether `run_id` is a live resident cycle allowed to read drain status
 /// (`orbit.workflow.auto` action `status`), or with the `recover` right the
 /// claim inspection (`orbit.drain.claims`), for the workspace `rt` and

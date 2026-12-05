@@ -44,6 +44,10 @@ fn operator_only_calls(task: &str, run: &str, workspace: &str) -> Vec<(&'static 
             json!({"job_id": "task_pilot_pipeline", "input": {"task_ids": [task]},
                    "workspace": workspace}),
         ),
+        (
+            "orbit.pipeline.cancel",
+            json!({"run_id": run, "confirm": true, "workspace": workspace}),
+        ),
     ]
 }
 

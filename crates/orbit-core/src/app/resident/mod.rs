@@ -105,6 +105,8 @@ pub(crate) use default_right::{
     save_default_rights_record, sync_default_rights_holder_after_commit,
 };
 pub(crate) use due::{ResidentDue, resident_due};
+#[cfg(unix)]
+pub(crate) use guard::live_resident_cycle_has_jobs;
 pub(crate) use guard::{
     ResidentActionTicket, ResidentCallAdmission, ResidentCallClass, admit_resident_cycle_call,
     clear_failed_resident_action_key, close_resident_action, is_live_resident_cycle_run,

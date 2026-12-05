@@ -51,6 +51,7 @@ pub const MUTATING_TOOLS: &[&str] = &[
     "orbit.memory.write",
     "orbit.notice.close",
     "orbit.notice.post",
+    "orbit.pipeline.cancel",
     "orbit.pipeline.invoke",
     "orbit.pipeline.wait",
     "orbit.resident.checkpoint",
