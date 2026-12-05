@@ -33,6 +33,11 @@ use crate::runtime::audit::system::{
 /// The keeper's identity recorded on its audit events.
 pub(crate) const RESIDENT_SHIFT_KEEPER: &str = "resident-shift-keeper";
 
+/// Artifact the keeper writes with the mandate. A later deadline narrowing
+/// rewrites the mandate under its own writer, so this separate row is what
+/// keeps the shift identifiable as a keeper opening.
+pub(super) const RESIDENT_KEEPER_OPENING_ARTIFACT: &str = "resident/keeper-opening.json";
+
 /// Audit tool name of each keeper shift opening (and opening failure).
 pub(crate) const RESIDENT_KEEPER_OPEN_AUDIT: &str = "resident.keeper.open";
 
@@ -446,12 +451,26 @@ impl ResidentSeats<'_> {
                 &task.id,
                 TaskRecordUpdateParams {
                     actor: RESIDENT_SHIFT_KEEPER.to_string(),
-                    upsert_artifacts: vec![TaskArtifact {
-                        path: RESIDENT_MANDATE_ARTIFACT.to_string(),
-                        content,
-                        media_type: "application/json".to_string(),
-                        created_by: Some(RESIDENT_SHIFT_KEEPER.to_string()),
-                    }],
+                    upsert_artifacts: vec![
+                        TaskArtifact {
+                            path: RESIDENT_MANDATE_ARTIFACT.to_string(),
+                            content,
+                            media_type: "application/json".to_string(),
+                            created_by: Some(RESIDENT_SHIFT_KEEPER.to_string()),
+                        },
+                        TaskArtifact {
+                            path: RESIDENT_KEEPER_OPENING_ARTIFACT.to_string(),
+                            content: serde_json::to_vec_pretty(&json!({
+                                "opened_by": RESIDENT_SHIFT_KEEPER,
+                                "seat": seat.seat,
+                            }))
+                            .map_err(|error| {
+                                OrbitError::Execution(format!("serialize keeper opening: {error}"))
+                            })?,
+                            media_type: "application/json".to_string(),
+                            created_by: Some(RESIDENT_SHIFT_KEEPER.to_string()),
+                        },
+                    ],
                     ..Default::default()
                 },
             )

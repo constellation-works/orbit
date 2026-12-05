@@ -209,7 +209,7 @@ The standing-drain keeper is built and off by default, and enabling it is the op
 | The keeper grants only the key | With `resident.default_rights` empty, a keeper-opened shift is observe-only |
 | Only the human widens the key | Adding a right to `resident.default_rights` from any caller other than the human at a terminal raises a `resident_authority` request and changes nothing (Orbit has no `orbit.config.set` MCP tool) |
 | One mandate per seat | Opening a second mandate on a filled seat is refused |
-| An interrupted opening is finished or reported | A tick that attaches the mandate and fails before the grant or audit does not publish a second mandate. A later tick finishes the same opening without repeating a landed grant, or `resident_stalled` names the incomplete shift |
+| An interrupted opening is finished or reported | A tick that attaches the mandate and fails before the grant or audit does not publish a second mandate. A later tick finishes the same opening without repeating a landed grant, or `resident_stalled` names the incomplete shift. The keeper records the opening in its own `resident/keeper-opening.json` row, so a deadline narrowing that rewrites the mandate leaves it recognisable as that opening; a hand-opened mandate never carries the row |
 | A stopped seat stays stopped | After `orbit resident control stop`, the keeper opens no shift until the seat is resumed |
 | A routine handoff does not wait | A shift that ends at its deadline with no blocking request closes, and its notes are in the next shift's brief |
 

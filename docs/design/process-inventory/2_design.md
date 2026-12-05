@@ -156,6 +156,7 @@ CREATE TABLE process_endpoints (
     bind_seq        INTEGER NOT NULL, -- host-wide bind order, drawn before the bind (§4)
     run_id          TEXT,            -- the run a broker socket serves
     holder_pid      INTEGER,         -- set only when a child process holds the listener
+    holder_pidns    TEXT,            -- PID namespace inode the spawner stood in; NULL when unreadable
     holder_start    TEXT,            -- that child's identity token; NULL when none was readable
     bound_at        TEXT NOT NULL,
     PRIMARY KEY (kind, address)
@@ -177,9 +178,13 @@ CREATE TABLE process_endpoint_seq (  -- one row; never reset, never deleted
   `run_id` and at the process serving it with `registration`. The run worker is not
   copied into a process table, and the broker gets no pid of its own.
 - **`holder_pid` is for listeners a child holds.** An `ssh` tunnel child is not an Orbit
-  participant and can outlive its spawner. Its pid and token are recorded as STD-03
-  §R14 requires. When no token can be read at spawn, `holder_start` stays NULL and the
-  holder is shown as unresolved for its whole life (§6).
+  participant and can outlive its spawner. Its pid is recorded with `holder_pidns`, the
+  PID namespace the spawner stood in when it started the child, read from the spawner's
+  own `/proc/self/ns/pid`. A child the spawner starts directly shares that namespace,
+  because fork and exec keep it. A child started through a wrapper that makes its own PID
+  namespace, or by a spawner that cannot read its namespace, records `holder_pidns` NULL.
+  The token goes in `holder_start` as STD-03 §R14 requires. When no token can be read at
+  spawn, `holder_start` stays NULL, and the holder is judged by §6 without a token.
 - **One row per address.** `(kind, address)` holds the latest claim.
 - **A bind has its own identity.** Generate a fresh collision-resistant `bind_id` for
   each successful listener bind, even when the same registration reuses an address.
@@ -255,11 +260,13 @@ It is written when a listener opens or closes and checked on every read.
    row the old image failed to retire is keyed to the old registration and is removed once
    that registration is gone.
 6. **Reap on read.** A reader deletes a row only when a complete registry lookup shows
-   that its exact owner registration is gone and either `holder_pid` was not recorded or
-   the recorded holder is observed as `gone` (§6). An unreadable owner, an incomplete
-   registry lookup, or a holder observed as `matched`, `unresolved` or `inconclusive`
-   keeps the row. No `holder_pid` is different from a recorded holder whose identity
-   cannot be checked.
+   that its exact owner registration is gone, and the holder check in §6 allows it: no
+   `holder_pid` was recorded, or the recorded holder is observed as `gone`. The registry
+   lookup settles the owner only. It says nothing about the holder, so a holder whose
+   namespace is not `same` keeps the row even when its owner is gone. An unreadable
+   owner, an incomplete registry lookup, or a holder observed as `matched`, `unresolved`
+   or `inconclusive` keeps the row. No `holder_pid` is different from a recorded holder
+   whose identity cannot be checked.
 7. **Recording never affects the service.** The write is best-effort with a bounded
    wait. A process that has bound its listener keeps serving when the host store is
    busy, read-only or absent, logs a warning and stays unlisted.
@@ -297,26 +304,56 @@ an observation. The read surfaces keep the two apart, in text and in JSON.
 | Endpoint | address, purpose, owner, run | owner `live`, `gone`, or `unreadable` when the authority root or a registry lookup cannot be read completely |
 | Child holder, `job_runs` owner | pid, identity token | `matched`, `unresolved`, `inconclusive` or `gone` |
 
-The identity statuses are stricter than `probe_process_liveness`:
+**Namespace scope comes first.** A recorded holder's PID names a process only in the PID
+namespace the holder was started in. The reader settles the scope before it reads any
+observation:
 
-- **`matched`** only when a start identity was read for the pid now and equals the
-  stored token. This is the only status shown as verified.
-- **`unresolved`** when the pid is visible but the identity could not be compared: no
-  token, a legacy token, or a probe that could not run. `probe_process_liveness` calls
-  this alive; the inventory does not.
-- **`inconclusive`** when the token was written in another PID namespace or the host
-  cannot probe. The row is kept (STD-03 §R14: unknown is never proof of death).
-- **`gone`** when the pid is absent, or a start identity was read and differs.
+- **`same`** only when all of these hold: the row records `holder_pidns`; the reader's
+  own namespace is readable (on Linux, the inode of `/proc/self/ns/pid`, which
+  `current_pid_namespace()` returns); the two values are equal; and any `pidns=` field
+  in `holder_start` is equal to them too.
+- **`foreign`** when the reader's namespace and the recorded one are both known and
+  differ.
+- **`indeterminate`** when a side is missing: no recorded namespace, an unreadable
+  reader namespace, a host without Linux PID namespaces, or recorded namespaces that
+  disagree.
+
+A `job_runs` owner has no `holder_pidns` column. Its scope is the `pidns=` field of its
+token alone, and a tokenless or namespace-less owner is `indeterminate`.
+
+Only `same` lets an absence or a token mismatch count as an exit. Under `same` the
+reader's presence check looks at the PID table the holder lived in. Under `foreign` or
+`indeterminate` the same answer is about some other process, or about nothing.
+
+The identity statuses are stricter than `probe_process_liveness`. Evaluate a recorded
+holder in this order; the first rule that applies decides:
+
+1. Scope is not `same`, including a host that cannot probe and every host without Linux
+   PID namespaces: `inconclusive`. Keep the row, whatever the PID does.
+2. Scope is `same` and the PID is absent, meaning the presence check returns no such
+   process (`ESRCH`), or the process is a zombie, which `process_is_alive` already
+   counts as not running: `gone`. No token is needed.
+3. Scope is `same`, the PID is visible, and there is no `holder_start`: `unresolved`.
+4. Scope is `same`, the PID is visible, and a start identity read now equals the stored
+   token: `matched`. This is the only status shown as verified. If it differs, `gone`.
+5. Scope is `same` and the identity probe cannot run, fails, or says no process after
+   the presence check saw the PID: `unresolved`. A presence error other than `ESRCH`,
+   such as `EPERM`, is also `unresolved`.
+
+Do not reuse `probe_process_liveness` for a holder. It reads a tokenless PID as local
+and reports an absent one as `Exited`, because only a `Foreign` token short-circuits
+([`process/identity.rs`](../../../crates/orbit-common/src/process/identity.rs)).
 
 Reaping uses the single predicate in §4. These cases show how the observations feed it:
 
 | Case | Observation | Result when the owner's registration is completely observed gone |
 |---|---|---|
-| No child holder was recorded (`holder_pid` is absent) | There is no recorded child PID to probe | Reap the row. |
-| A child holder was recorded, but `holder_start` is absent | The PID is visible, but there is no saved token to compare | `unresolved`; keep the row. |
-| A child holder was recorded in another PID namespace | The reader cannot observe the recorded process from its namespace | `inconclusive`; keep the row. |
-| A liveness check confirms the PID is absent, or a successful identity probe reads a different start token | The recorded process is confirmed gone, including when the PID has been reused | `gone`; reap the row. |
-| An identity probe is unavailable, or says no process after a separate check saw the PID | The probe failed or raced; it did not confirm exit | `unresolved` or `inconclusive`; keep the row. |
+| No child holder was recorded (`holder_pid` is absent) | There is no recorded child PID to check | Reap the row. |
+| A holder was recorded, and its scope is `foreign` or `indeterminate` | The answer for the recorded PID, visible or absent, is not evidence about the holder | `inconclusive`; keep the row. |
+| A holder was recorded in `same` scope, and its PID is absent | The shared PID table has no such process: the holder exited | `gone`; reap the row, with or without a token. |
+| A holder was recorded in `same` scope, and a start identity read now differs from the token | The PID was reused: the holder exited | `gone`; reap the row. |
+| A holder was recorded in `same` scope, its PID is visible, and there is no `holder_start` | There is nothing to compare | `unresolved`; keep the row. |
+| A holder was recorded in `same` scope, and the identity probe fails, or a presence check errors other than `ESRCH` | The probe failed or raced; no exit is confirmed | `unresolved`; keep the row. |
 
 If the owner's registration lookup cannot establish a complete result, report the owner
 as `unreadable` and keep the row, even when no holder is recorded or a holder appears
@@ -324,7 +361,9 @@ gone. The same applies to a partial registry scan; an incomplete list is not evi
 that the registration is absent.
 
 A read needs the probe's parts (`probe_process_start_identity` and the token
-comparison), or a new four-way function beside the existing one.
+comparison), or a new function beside the existing one. Either takes the recorded
+namespace as its own input (`holder_pidns` for an endpoint holder), not only the token's
+`pidns=` field, and returns the statuses in the order above.
 
 What an observation does not prove:
 
@@ -332,6 +371,8 @@ What an observation does not prove:
   pid, role or digest written inside the record.
 - `matched` proves the pid is the process that was recorded. It does not prove that the
   process holds the listener.
+- `gone` for a holder proves that the recorded process exited. It does not prove that no
+  other process inherited the listener (§10).
 - No status proves that an address is listening. The first version does not connect to
   a listener to check.
 
@@ -341,8 +382,8 @@ What an observation does not prove:
   and clock ticks): role, pid, image start, whether the image is the one answering,
   and endpoints. A `drain` participant is joined to its `job_runs` row by pid when that
   row's identity is `matched`. Each endpoint shows its owner status, and a child holder
-  shows its identity status. An endpoint whose owner is gone while its holder is still
-  `matched` is shown as an orphaned holder and kept.
+  shows its identity status. An endpoint whose owner is gone while its holder is not
+  `gone` is shown as an orphaned holder and kept.
 - **Before a binary update,** the same list is what to stop: every participant, with the
   ones running another image than the one answering marked. `orbit ps` only lists them.
   Stopping stays with the operator and each owner's stop path (§8).
@@ -431,6 +472,8 @@ Each slice is usable alone and is one task to file. None is filed yet.
 - **Lock visibility from a sandbox is assumed, not tested.** A file lock does not
   depend on the PID namespace, so a sandboxed reader that can open the records should
   see liveness correctly. The pids it prints still mean nothing inside its namespace.
+  Such a reader sees every holder row whose scope is not `same` (§6), so it keeps those
+  rows and cannot reap any row with a holder recorded.
 - **Stale between reads.** An endpoint row whose owner died stays until the next read.
   Nothing is wrong in the meantime only because nothing trusts a row unchecked.
 - **Missing rows.** An owner that crashes takes its own sockets with it, so that case
@@ -440,7 +483,10 @@ Each slice is usable alone and is one task to file. None is filed yet.
 - **The identity probe has limits.** Linux start times have one-second resolution, so a
   pid reused within the same second would match. Other Unix hosts may run a bounded
   `ps` for each probe. A non-Unix host cannot probe, so every child holder and
-  `job_runs` owner there is `inconclusive` and is never reaped by identity. Native
+  `job_runs` owner there is `inconclusive` and is never reaped by identity. Only Linux
+  has the namespace identity §6 compares, so every other host keeps its holder rows
+  whatever their PIDs do. The first version accepts that growth; whether macOS can
+  establish a shared namespace was not traced. Native
   Windows is not compiled in CI. Windows is supported through WSL2
   ([toolchain](../../development/toolchain.md#windows)). Its only Windows check is the lexical
   [`check-windows-portability.py`](../../../scripts/check-windows-portability.py) guard,
