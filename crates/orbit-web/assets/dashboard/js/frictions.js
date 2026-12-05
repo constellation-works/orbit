@@ -305,6 +305,33 @@ function frictionScopeParams(sp) {
   return sp;
 }
 
+// The numeric hub-wide sequence behind a canonical id (`FR-0001`, stored as
+// `printf('FR-%04d', sequence)`). The width grows past 9999, so a string
+// compare would rank `FR-10000` below `FR-9999`; compare the number for the
+// newest-first tie-break instead. Records without one predate canonical ids.
+function frictionSequence(friction) {
+  const match = /^FR-(\d+)$/.exec(friction?.canonical_id || "");
+  return match ? Number(match[1]) : null;
+}
+
+// Newest first, mirroring the server's shared-view order (`created_at`, then
+// the numeric canonical sequence, then workspace and monthly id): the last
+// step keeps the server's within-page order when neither record has a
+// canonical id. The merged `open` + `triaged` pages re-sort here, so every
+// step must descend.
+function compareFrictionsNewest(a, b) {
+  const byCreatedAt = Date.parse(b.created_at || "") - Date.parse(a.created_at || "");
+  if (!Number.isNaN(byCreatedAt) && byCreatedAt !== 0) return byCreatedAt;
+  const seqA = frictionSequence(a);
+  const seqB = frictionSequence(b);
+  if (seqA !== null || seqB !== null) {
+    if (seqA === null) return 1;
+    if (seqB === null) return -1;
+    if (seqA !== seqB) return seqB - seqA;
+  }
+  return frictionKey(b).localeCompare(frictionKey(a));
+}
+
 function scopeSelectOptions(select, anyLabel, selected) {
   const entries = workspaceCatalogEntries();
   const options = [{ id: "", name: anyLabel }, ...entries.map((entry) => ({ id: entry.id, name: entry.name || entry.id }))];
@@ -650,6 +677,9 @@ export async function fetchAndRenderFrictions() {
   const listRequests = statuses.map((status) => {
     const sp = frictionScopeParams(new URLSearchParams());
     sp.set("limit", String(FRICTION_LIMIT));
+    // Newest first: without `order`, the server defaults to oldest first and
+    // the 100-record cap keeps only the oldest page, hiding recent reports.
+    sp.set("order", "newest");
     if (status !== "all") sp.set("status", status);
     if (frictionSearchQuery) sp.set("q", frictionSearchQuery);
     return fetchJson(`/api/frictions?${sp.toString()}`);
@@ -665,12 +695,7 @@ export async function fetchAndRenderFrictions() {
     }
     const items = payloads
       .flatMap((payload) => Array.isArray(payload && payload.items) ? payload.items : [])
-      .sort((a, b) => {
-        const byCreatedAt = Date.parse(b.created_at || "") - Date.parse(a.created_at || "");
-        return Number.isNaN(byCreatedAt) || byCreatedAt === 0
-          ? frictionKey(b).localeCompare(frictionKey(a))
-          : byCreatedAt;
-      })
+      .sort(compareFrictionsNewest)
       .slice(0, FRICTION_LIMIT);
     // A report older than the fetched page stays reachable through its address.
     if (addressedFriction && !items.some(frictionIsAddressed)) items.unshift(addressedFriction);
