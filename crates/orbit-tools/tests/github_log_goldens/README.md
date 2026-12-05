@@ -90,12 +90,9 @@ or run that is not completed (never cached), refused access after a warm fill
 (never served from the cache) and another resolved repository with unchanged run
 ID and attempt (its own entry), for both job-scoped and whole-run requests.
 Rerun-attempt keying and the secret-free cache live in
-`tests/tools/github_log_cache.rs`. `a_fresh_log_survives_a_reader_that_found_the_entry_it_replaced_expired`
-(Linux only) carries the publish-versus-expiry race: it holds the cache's own
-`<directory>.lock`, waits until `/proc/locks` shows the reader queued for it
-(it has classified the aged entry), publishes a fresh replacement, fails the
-reader's download and requires a later read to reuse the replacement. It fails
-if a removal stops re-checking that the name still holds the classified file.
+`tests/tools/github_log_cache.rs`. A contended expired refresh is also covered
+there; the public-boundary race check also verifies that a replacement survives
+a contended expired refresh.
 The size bound and staging-file cleanup of the cache are internal to it and have
 no public-boundary carrier.
 

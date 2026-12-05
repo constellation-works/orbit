@@ -17,10 +17,9 @@
 //! stream ended cleanly.
 //!
 //! Limits (see `docs/config/13-operations.md`, "GitHub run-log cache"): the cache directory
-//! holds at most [`DEFAULT_MAX_TOTAL_BYTES`] and an entry lives at most
-//! [`DEFAULT_MAX_AGE`] from the moment it was written. Every store removes
-//! entries past either bound, oldest first, and a lookup removes the entry it
-//! finds expired.
+//! targets [`DEFAULT_MAX_TOTAL_BYTES`] and an entry is served for at most
+//! [`DEFAULT_MAX_AGE`] from the moment it was written. Successful stores prune
+//! entries past either bound, oldest first, on a best-effort basis.
 //!
 //! A removal acts on the entry it classified, not on whatever now holds the
 //! name: a concurrent store may have replaced it with a fresh log. Publishing
@@ -206,10 +205,12 @@ impl LogCache {
     /// describes. A path that now holds a different file (a fresh publication
     /// replaced the one that was classified) is left in place. Returns whether
     /// the path was removed.
-    pub(crate) fn remove_if_unchanged(&self, path: &Path, classified: &fs::Metadata) -> bool {
-        let Some(_lock) = self.lock_mutations() else {
-            return false;
-        };
+    fn remove_if_unchanged(
+        &self,
+        path: &Path,
+        classified: &fs::Metadata,
+        _lock: &FileLockGuard,
+    ) -> bool {
         let Ok(current) = fs::symlink_metadata(path) else {
             return false;
         };
@@ -221,7 +222,7 @@ impl LogCache {
 
     /// The cached source bytes for `key`, or `None` on a miss. An entry past
     /// the age bound, or one that is not a plain file within the size bound, is
-    /// removed and reported as a miss.
+    /// reported as a miss. A later successful store prunes stale entries.
     pub(crate) fn get(&self, key: &LogCacheKey) -> Option<Vec<u8>> {
         let path = self.entry_path(key);
         let file = orbit_common::fs::open_read_only_no_follow(&path).ok()?;
@@ -230,7 +231,6 @@ impl LogCache {
             || metadata.len() > self.max_total_bytes
             || self.expired(&metadata, SystemTime::now())
         {
-            self.remove_if_unchanged(&path, &metadata);
             return None;
         }
         let mut bytes = Vec::with_capacity(usize::try_from(metadata.len()).ok()?);
@@ -250,9 +250,7 @@ impl LogCache {
         }
         if let Err(error) = self.write_entry(key, bytes) {
             tracing::debug!(%error, "github run log cache write failed");
-            return;
         }
-        self.prune(&self.entry_path(key));
     }
 
     /// Stage in the cache directory (a private temporary file), flush, then
@@ -266,12 +264,13 @@ impl LogCache {
             .tempfile_in(&self.directory)?;
         staged.write_all(bytes)?;
         orbit_common::fs::io::sync_file(staged.as_file())?;
-        let _lock = self
+        let lock = self
             .lock_mutations()
             .ok_or_else(|| std::io::Error::other("github run log cache lock unavailable"))?;
         staged
             .persist(self.entry_path(key))
             .map_err(|error| error.error)?;
+        self.prune(&self.entry_path(key), &lock);
         Ok(())
     }
 
@@ -286,7 +285,7 @@ impl LogCache {
     /// Remove everything past the age bound (staging files a crashed write left
     /// behind included), then the oldest entries until the directory fits the
     /// size bound. `keep` is the entry just written and goes last.
-    fn prune(&self, keep: &Path) {
+    fn prune(&self, keep: &Path, lock: &FileLockGuard) {
         let Ok(entries) = fs::read_dir(&self.directory) else {
             return;
         };
@@ -301,7 +300,7 @@ impl LogCache {
                 continue;
             }
             if self.expired(&metadata, now) {
-                self.remove_if_unchanged(&path, &metadata);
+                self.remove_if_unchanged(&path, &metadata, lock);
                 continue;
             }
             let written = metadata.modified().unwrap_or(now);
@@ -313,7 +312,7 @@ impl LogCache {
             if total <= self.max_total_bytes {
                 break;
             }
-            if self.remove_if_unchanged(&path, &metadata) {
+            if self.remove_if_unchanged(&path, &metadata, lock) {
                 total = total.saturating_sub(metadata.len());
             }
         }
