@@ -167,6 +167,46 @@ def removed_and_added_labels(base):
     return {label: files for label, files in removed.items() if label not in added}
 
 
+# A `)` that closes the parenthesized header of a control statement is
+# followed by a statement, so a slash there opens a regex literal. A `)` that
+# closes any other parenthesized expression is a value, so a slash there
+# divides.
+CONTROL_PAREN_KEYWORDS = frozenset({"if", "for", "while", "with", "switch", "catch"})
+
+
+def _closes_control_header(before):
+    """Whether `before` (rstripped) ends with a control-header `)`."""
+    if not before.endswith(")"):
+        return False
+    stack = []
+    quote = None
+    match_open = None
+    cursor = 0
+    while cursor < len(before):
+        char = before[cursor]
+        if quote is not None:
+            if char == "\\":
+                cursor += 2
+                continue
+            if char == quote:
+                quote = None
+        elif char in "\"'`":
+            quote = char
+        elif char == "(":
+            stack.append(cursor)
+        elif char == ")":
+            if not stack:
+                return False
+            opened = stack.pop()
+            if cursor == len(before) - 1:
+                match_open = opened
+        cursor += 1
+    if match_open is None:
+        return False
+    keyword = re.search(r"([A-Za-z_$][\w$]*)\s*$", before[:match_open])
+    return keyword is not None and keyword.group(1) in CONTROL_PAREN_KEYWORDS
+
+
 def javascript_regex_end(line, index, prefix):
     """Find a regex literal in an expression-start position, if complete."""
     before = prefix.rstrip()
@@ -175,8 +215,8 @@ def javascript_regex_end(line, index, prefix):
         # that follows divides, it never opens a regex literal.
         return None
     if before and before[-1] not in "=(:,[!&|?{};+-*%^~<>" and not re.search(
-            r"\b(?:return|throw|case|yield|await|typeof|void|delete|instanceof|in|of)\s*$",
-            before):
+            r"\b(?:return|throw|case|yield|await|typeof|void|delete|instanceof|in|of|else|do)\s*$",
+            before) and not _closes_control_header(before):
         return None
     in_class = False
     cursor = index + 1
