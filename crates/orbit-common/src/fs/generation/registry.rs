@@ -430,17 +430,36 @@ pub(super) fn claim_pending(
     Ok(claim)
 }
 
-/// The pending switch under `root`, if a live waiter holds one.
+/// The pending switch under `root`, if a live waiter holds one. A record that
+/// cannot be observed reads as none; `observe_pending_switch` tells that apart.
 pub fn pending_switch(root: &Path) -> Option<PendingSwitch> {
-    let root = validated_generation_root(root).ok()?;
+    observe_pending_switch(root).ok().flatten()
+}
+
+/// The pending switch under `root`: `Ok(None)` when no live waiter holds one,
+/// and `Err` with why when that cannot be told: the root is not valid, the
+/// record cannot be opened, or a waiter holds it but its content cannot be
+/// decoded, as while the waiter is still publishing it.
+pub(super) fn observe_pending_switch(root: &Path) -> Result<Option<PendingSwitch>, String> {
+    let root = validated_generation_root(root).map_err(|error| error.to_string())?;
     let path = root.join(PENDING_RECORD);
     if !path.starts_with(&root) {
-        return None;
+        return Err("the pending record path escapes the root".to_string());
     }
-    let mut file = File::open(&path).ok()?;
-    if FileExt::try_lock_shared(&file).is_ok() {
-        let _ = FileExt::unlock(&file);
-        return None;
+    let mut file = match File::open(&path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(format!("the pending record cannot be opened: {error}")),
+    };
+    match FileExt::try_lock_shared(&file) {
+        Ok(()) => {
+            let _ = FileExt::unlock(&file);
+            return Ok(None);
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
+        Err(error) => return Err(format!("the pending record cannot be probed: {error}")),
     }
-    read_record(&mut file)
+    read_record(&mut file).map(Some).ok_or_else(|| {
+        "a waiting upgrade holds the pending record but it cannot be read".to_string()
+    })
 }
