@@ -4617,6 +4617,33 @@ runpy.run_path(sys.argv[1], run_name='__main__')
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.git("reset", "-q", "--hard", "HEAD")
 
+    def test_regex_after_multiline_control_header_keeps_visible_label(self):
+        for header in (
+            "if (ready\n    && pending) /[/*]/.test(input);",
+            "if (ready\n    && pending\n    && open) /[/*]/.test(input);",
+            "while (ready\n    && pending) /[/*]/.test(input) && showWarning();",
+            "for (const item of items\n    .filter(keep)) /[/*]/.test(item);",
+        ):
+            with self.subTest(header=header):
+                result = self.remove_label_keeping({
+                    "js/other.js": f'{header}\n'
+                                   f'node.textContent = "{self.LABEL}";\n',
+                })
+                self.git("reset", "-q", "--hard", "HEAD")
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_division_across_lines_before_block_comment_does_not_keep_label(self):
+        for source in (
+            f'const ratio = (ready\n    && pending) / 2; /* "{self.LABEL}" */\n',
+            f'const ratio = (ready\n    && pending) / count /* "{self.LABEL}" */;\n',
+            f'if (ready) total = (a\n    + b) / 2; /* "{self.LABEL}" */\n',
+        ):
+            with self.subTest(source=source):
+                result = self.remove_label_keeping({"js/other.js": source})
+                self.git("reset", "-q", "--hard", "HEAD")
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn(f'"{self.LABEL}"', result.stderr)
+
     def test_division_after_keyword_named_member_or_identifier_keeps_block_comment(self):
         for expression in (
             "controls.if(total) / count",
