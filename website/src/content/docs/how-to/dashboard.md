@@ -811,6 +811,7 @@ term with its weight.
 | A dash for cost | Missing or unpriced telemetry, not free work. Cost never changes the score. |
 | **Provisional** (Reviewers) | Reviews younger than 30 days can still be charged a regression filed later, so those scores can fall. |
 | **accepts often** (Reviewers) | The reviewer's accept rate is 10 or more points above other reviewers' on the same task tiers. Shown, never scored. |
+| **unjudged** (Reviewers or Pilots) | No score or rank; the row is left out of the fleet average. For Pilots, this means zero assessed tasks and no supported term. Settled warning evidence stays visible; warning terms need 10 settled assessments to score. With that support, warning terms can score without assessed tasks, but the row stays unranked until it meets assessed-task support. |
 
 On Implementers, the **execution** control picks which tasks count:
 **Managed** (default, implemented by a delivery run), **Interactive** (worked
