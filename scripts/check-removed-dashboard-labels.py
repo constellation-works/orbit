@@ -167,6 +167,30 @@ def removed_and_added_labels(base):
     return {label: files for label, files in removed.items() if label not in added}
 
 
+def javascript_regex_end(line, index, prefix):
+    """Find a regex literal in an expression-start position, if complete."""
+    before = prefix.rstrip()
+    if before and before[-1] not in "=(:,[!&|?{};+-*%^~<>" and not re.search(
+            r"\b(?:return|throw|case|yield|await|typeof|void|delete|instanceof|in|of)\s*$",
+            before):
+        return None
+    in_class = False
+    cursor = index + 1
+    while cursor < len(line):
+        char = line[cursor]
+        if char == "\\":
+            cursor += 2
+            continue
+        if char == "[":
+            in_class = True
+        elif char == "]":
+            in_class = False
+        elif char == "/" and not in_class:
+            return cursor + 1
+        cursor += 1
+    return None
+
+
 def file_labels(text, path):
     """Read labels with comment state across the entire source file."""
     comment = COMMENT_ONLY_BLOCKS.get(os.path.splitext(path)[1])
@@ -198,6 +222,15 @@ def file_labels(text, path):
                 clean.append(" ")
             elif path.endswith('.js') and line.startswith('//', index):
                 break
+            elif path.endswith('.js') and line[index] == '/':
+                end = javascript_regex_end(line, index, ''.join(clean))
+                if end is not None:
+                    # Regex content is neither a comment nor a visible label.
+                    clean.append(' ')
+                    index = end
+                else:
+                    clean.append('/')
+                    index += 1
             else:
                 char = line[index]
                 clean.append(char)
