@@ -7,8 +7,9 @@ use serde_json::Value;
 
 /// Classify a resident cycle's admitted write and log the list it landed
 /// in. `derived` adds inputs core read from the record the call names, such
-/// as a decision request's `gate`. Logging only: the caller holds and
-/// refuses nothing because of the answer.
+/// as a decision request's `gate`; caller input never supplies those names
+/// (`call_inputs` drops them), so only the record decides them. Logging
+/// only: the caller holds and refuses nothing because of the answer.
 pub(crate) fn classify_resident_write(
     settings: &ConsensusSettings,
     tool: &str,

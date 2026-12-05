@@ -16,6 +16,7 @@ mod consensus_hold;
 mod control_admission;
 mod cycle_tools;
 mod deadline_expiry;
+mod decision_floor;
 mod drain_status_read;
 mod friction_update;
 mod landing;

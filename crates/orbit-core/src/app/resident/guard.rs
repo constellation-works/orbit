@@ -598,7 +598,11 @@ fn check_resident_cycle_grant_for(
     // with its request's gate, which the floor reads.
     let mut derived = Vec::new();
     if tool == DecisionVerb::Answer.tool_name()
-        && let Some(id) = input.get("id").and_then(Value::as_str)
+        && let Some(id) = input
+            .get("id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
         && let Ok(Some(request)) = task::get_decision_request(rt, id)
     {
         derived.push(("gate", request.gate.as_str().to_string()));
