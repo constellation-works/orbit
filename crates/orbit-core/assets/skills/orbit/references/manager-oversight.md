@@ -24,8 +24,10 @@ Residents report only through Orbit; there is no inbox to check.
   `handed_off`: the assignment is in `review`; `ended`: the assignment is done,
   archived or rejected, or the mandate was stopped, even while a stopped
   assignment waits in `review`; `invalid`: not tagged `resident`, or the mandate
-  or control record is missing or unreadable), and the latest checkpoint: its
-  outcome, actions, decisions, open requests and costs.
+  or control record is missing or unreadable), the latest checkpoint (its
+  outcome, actions, decisions, open requests and costs), and `would_wake` (the
+  total count and most recent `resident.wake.would` events with their qualifying
+  attention items).
   Read-only. This is the status answer; quote the checkpoint, do not
   reconstruct progress from chat.
 - `orbit.resident.digest` — the derived manager view (read-only; defaults to

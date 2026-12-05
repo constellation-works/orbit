@@ -10,12 +10,12 @@ type: design
 summary: "Seats, the shift keeper, default rights, the handoff between shifts, condition wakes read from attention items, the hold, the heartbeat and sweep split, and the would-wake log"
 tags: [standing-residents, resident-orchestrator, standing-drain, operator-attention, routines]
 related_features: [resident-orchestrator, standing-drain, operator-attention, resident-consensus, routines]
-related_artifacts: [ORB-32037]
+related_artifacts: [ORB-32037, ORB-32065, ORB-32067]
 ---
 
 # Standing Residents — Design
 
-This doc proposes how a workspace keeps a resident at all times and how that resident is woken. It changes nothing about what a resident is: a `resident_cycle_pipeline` run on the owner host, guarded by its mandate's rights ([resident-orchestrator/2_design.md](../resident-orchestrator/2_design.md)). Nothing here is built. Who may approve a resident's acts is a separate feature, [resident consensus](../resident-consensus/1_overview.md), which builds on the seat defined here.
+This doc proposes how a workspace keeps a resident at all times and how that resident is woken. It changes nothing about what a resident is: a `resident_cycle_pipeline` run on the owner host, guarded by its mandate's rights ([resident-orchestrator/2_design.md](../resident-orchestrator/2_design.md)). As of [ORB-32065] and [ORB-32067], only the would-wake log (§8) and `cadence.sweep_minutes` (§7) are built; condition wakes, the hold, default rights, seats and shift handoff are not yet built. Who may approve a resident's acts is a separate feature, [resident consensus](../resident-consensus/1_overview.md), which builds on the seat defined here.
 
 ## 1. Seats
 
@@ -104,17 +104,19 @@ Three reasons start a cycle. A wake the resident plans itself (`next_wake`) is u
 | Condition | An attention item in a covered workspace, of a kind one of its rights can act on, appears or changes | The hold, then the floor |
 | Sweep | Nothing. A full look on a long period | The period |
 
-**Rights choose the kinds.** A resident is woken only for what it could act on, so there is no list to maintain.
+**Rights choose the kinds.** A resident is woken only for what it could act on, so there is no list to maintain. Confirmed against each right's tools in `resident_guard` ([mandate-and-authority](../resident-orchestrator/specs/mandate-and-authority.md#rights--tools)):
 
-| Right | Attention kinds that wake |
-|---|---|
-| `recover` | `blocked`, `run_failed`, `run_stuck`, `claim_stale` |
-| `refresh` | `delivery_stale_base`, `review_delivery_stalled`, `ci_red` |
-| `merge` | `review_waiting` |
-| `promote`, `promote_held` | `pilot_warning`, `pilot_hold`, and a new `proposed` task, which is not an attention kind today |
-| `answer_triage` | `decision_open` on a triage gate |
+| Right | Tools it grants | Attention kinds that wake |
+|---|---|---|
+| `dispatch` | `orbit.workflow` `ship`, `orbit.task.recover` `repilot` / `requeue`, `orbit.task.update` to `in-progress` | `blocked`, `pilot_warning`, `pilot_hold` (`pilot_assessment_stale` only) |
+| `recover` | `orbit.task.recover` `resume_delivery` / `recover_claim`, `orbit.drain.claims` (read) | `blocked`, `claim_stale`, `review_delivery_stalled` (`conflict` only), `review_waiting` (quota-held `delivery_hold` only) |
+| `refresh` | `orbit.workflow` `refresh` | `review_delivery_stalled` (`failed_checks` or `landing_stopped`) |
+| `merge` | `orbit.workflow` `land`, `orbit.task.update` to `done` (no open PR) | `review_waiting` (`approval` only), `review_delivery_stalled` (`landing_stopped` with `base_green: true`) |
+| `answer_triage` | `orbit.decision.answer` (final-recovery `block_triage`, low-risk, recommended) | `blocked` with folded `block_triage` (`refs.decision_id`, no `detail.plugin`), or unfolded `decision_open` (`gate: block_triage`) |
+| `promote`, `promote_held` | `orbit.task.update` to `backlog`, `orbit.task.add` in `backlog` | none today (`proposed` tasks are not an attention kind; `promote_held` refuses holds and warnings) |
+| `plugin_upgrade` | none | none |
 
-This mapping is read from the names of the kinds and the rights table. Each line must be checked against what the right's tools can do before it is built. Kinds that wait on the human (`decision_open` on other gates, `host_unhealthy`, `drain_paused`) wake nobody.
+Every line was checked against the right's tools ([ORB-32065]), correcting the initial name-based draft: `run_failed` and `run_stuck` stay out because `orbit.run.resume` is operator-only and `recover_claim` refuses live runs; `delivery_stale_base` and `ci_red` stay out of `refresh` because `orbit.workflow` `refresh` merges the base branch into a task's PR head and cannot reconcile the owner checkout or fix red base CI; and `pilot_warning` plus stale `pilot_hold` move from `promote`/`promote_held` to `dispatch` (`repilot`). Kinds that wait on the human (`decision_open` on other gates, `host_unhealthy`, `drain_paused`, `drain_breaker_open`, `routine_tripped`, `held_ready`, `provider_limit_wait`, `review_waiting` on `review_budget` or `completion_hold`, non-stale `pilot_hold`) wake nobody.
 
 **The items.** Each qualifying attention item becomes a wake item `attention:<kind>:<subject>` whose value is the item's fingerprint ([attention-item](../operator-attention/specs/attention-item.md)). They join the wake digest beside the items it has.
 
@@ -126,7 +128,7 @@ This mapping is read from the names of the kinds and the rights table. Each line
 
 **Size** (STD-08 R1). About 60 bytes per condition item in the grant and the settled entry. Capped at 50 items per mandate, about 3 KB. Above the cap the brief carries the 50 most severe and a count of the rest.
 
-**`ci_red` is a provider read**, unlike the other kinds, which are store reads. The due check must not make a network call on every tick. It reads the result the attention projection last cached, and the refresh rate of that cache is the wake latency for red CI. The rate is not sized here.
+**`ci_red` is a provider read**, unlike the other kinds, which are store reads. The due check must not make a network call on every tick: its attention read enforces cache-only `ci_red` reads (no provider call; if no right in the table maps to `ci_red`, it is not selected either). Whenever `ci_red` is read through that path, it reads only the result the attention projection last cached, and the refresh rate of that cache is the wake latency for red CI. The rate is not sized here.
 
 ## 7. Floor, heartbeat and sweep
 
@@ -146,7 +148,7 @@ Today one number, the heartbeat, is both the liveness check and the poll, and th
 
 ## 8. Measure first: the would-wake log
 
-The first slice wakes nobody. At each tick the due check computes the condition items for every active mandate and records, as `resident.wake.would`, each moment the rule would have made the mandate due, with the items.
+The first slice ([ORB-32065]) wakes nobody. At each live due check of an active mandate, Orbit computes the qualifying attention items for its covered workspaces from the verified right-to-kind mapping (§6) and records a `resident.wake.would` audit event carrying the items (capped at 50) whenever the set of item fingerprints differs from the last recorded one. Recording the event starts no cycle, changes no due decision and adds no wake item to any brief. `orbit resident show <mandate> --json` reports the total count and the 10 most recent would-wake events with their items under `would_wake`.
 
 A few days of that record beside the hourly cycles answer three questions before the rule is switched on:
 
@@ -189,8 +191,8 @@ The standing-drain keeper is built and off by default, and enabling it is the op
 
 | # | Slice | Shows |
 |---|---|---|
-| 1 | The would-wake log | Wakes a day the rule would give, beside the hourly cycles |
-| 2 | Condition items, the hold, the sweep field | Reaction time, and model minutes per seat per day |
+| 1 | The would-wake log ([ORB-32065], built) | Wakes a day the rule would give, beside the hourly cycles |
+| 2 | Condition items and the hold ([ORB-32066]); sweep ([ORB-32067], built) | Reaction time, and model minutes per seat per day |
 | 3 | `resident.default_rights` | A mandate opened with rights and no per-mandate decision |
 | 4 | Seats and the keeper | Days with no mandate opened by hand |
 | 5 | The handoff to the next shift | Days with no handoff reviewed by hand |
@@ -211,7 +213,7 @@ The standing-drain keeper is built and off by default, and enabling it is the op
 ## 13. Concerns & Honest Limitations
 
 - **A wake is only as good as attention.** A condition Orbit does not compute as an attention item wakes nobody until the sweep.
-- **The right-to-kind mapping is unverified.** It is read from names. A kind mapped to a right whose tools cannot act on it wakes a resident for nothing.
+- **The right-to-kind mapping is limited to attention kinds.** It was verified against each right's tools in [ORB-32065], so no right wakes on an item its tools cannot act on, though conditions with no attention kind today (such as a new ordinary `proposed` task for `promote`) stay invisible until the sweep or a signal covers them.
 - **Why each past model cycle started was not read.** The cycle counts in the overview come from the run store. The wake reasons on each checkpoint were not read, so this design cannot say how many past cycles the new rule would have started sooner, later or not at all. Slice 1 exists to answer that.
 - **Every cadence value is a guess** until slice 1 has data.
 - **Attention read at every tick has a cost** that is not sized. The projection is built for the dashboard, not for a per-tick read per mandate.
@@ -223,5 +225,7 @@ The standing-drain keeper is built and off by default, and enabling it is the op
 ## Task References
 
 - [ORB-32037] — wrote this design
+- [ORB-32065] — built the would-wake log (`resident.wake.would`), `orbit resident show` reporting, cache-only `ci_red` due reads, and verified the §6 right-to-kind table against each right's tools
+- [ORB-32067] — built `cadence.sweep_minutes`
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

@@ -6,7 +6,7 @@ Where each feature in `docs/design/` stands, from the `stage` and `next` fields 
 entry doc. Stages run idea, designing, building, shipped, with parked for work on hold.
 Live task progress is in Orbit; this board records what the feature lead last set.
 
-### Building (13)
+### Building (14)
 
 | Feature | Next | Lead |
 | --- | --- | --- |
@@ -23,8 +23,9 @@ Live task progress is in Orbit; this board records what the feature lead last se
 | [Resident Orchestrator](./resident-orchestrator/1_overview.md) | Re-file slice 10 pilot (ORB-21251 archived) once mandate, authority grant & manager are ready | claude |
 | [Script Steps](./script-steps/1_overview.md) | File the explicit script_grant raise surface for orbit-office proposals (phase 4 part; unfiled) | claude |
 | [Standing Drain](./standing-drain/1_overview.md) | Phases 1 (intent and surfaces) and 2 (the opt-in keeper) are built; enabling the keeper is Daniel's; next is the deploy hold, ORB-25992 | claude |
+| [Standing Residents](./standing-residents/1_overview.md) | Measure would-wake data, set cadence, then build condition wakes (ORB-32066) | claude |
 
-### Designing (11)
+### Designing (10)
 
 | Feature | Next | Lead |
 | --- | --- | --- |
@@ -35,7 +36,6 @@ Live task progress is in Orbit; this board records what the feature lead last se
 | [Owner Failover](./owner-failover/1_overview.md) | Daniel reviews the proposal and answers its open questions | claude |
 | [Resident Consensus](./resident-consensus/1_overview.md) | Build the first slice, classify and log (ORB-32072); the leader slices wait for seats (ORB-32069) | claude |
 | [Signal Acknowledgement](./signal-acknowledgement/1_overview.md) | Daniel promotes ORB-27754 from someday to start phase 1; phases 2 and 3 are unfiled | claude |
-| [Standing Residents](./standing-residents/1_overview.md) | Build the would-wake log, the first slice (ORB-32065) | claude |
 | [Symbol Risk Index](./symbol-risk-index/1_overview.md) | Daniel reviews this overview and 2_design.md; implementation tasks are filed after acceptance | claude |
 | [Task Risk](./task-risk/1_overview.md) | Review estimands and evidence prerequisites before authorizing implementation. | codex |
 | [SQLite task store](./task-store-sqlite/1_overview.md) | Operator promotes ORB-28173 to implementation; its scope is accepted in ORB-31621. | codex |

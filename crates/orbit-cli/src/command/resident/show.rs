@@ -134,5 +134,10 @@ fn show_text(value: &Value) -> String {
             text(&request["summary"]),
         );
     }
+    if let Some(count) = value["would_wake"]["count"].as_u64()
+        && count > 0
+    {
+        let _ = writeln!(out, "Would wake: {count} event(s)");
+    }
     out.trim_end().to_string()
 }

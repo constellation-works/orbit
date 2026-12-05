@@ -56,6 +56,8 @@ fn task_update_with_resident_mandate_activates_and_warns() {
         let resident = fixture.json(&["resident", "show", id, "--json"]);
         assert_eq!(resident["status"], "in_progress", "{resident}");
         assert_eq!(resident["cycle_routine_disabled"], true, "{resident}");
+        assert_eq!(resident["would_wake"]["count"], 0, "{resident}");
+        assert_eq!(resident["would_wake"]["recent"], json!([]), "{resident}");
         let routine_name = resident["cycle_routine_name"].as_str().unwrap();
         let warnings = updated["warnings"].as_array().unwrap();
         assert!(

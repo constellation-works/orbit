@@ -23,6 +23,8 @@
 
 mod assignment;
 
+mod attention_port;
+
 mod automation_port;
 
 mod comment;
@@ -67,6 +69,8 @@ mod wake;
 
 mod worktree;
 
+mod would_wake;
+
 use orbit_common::governance::resident::ResidentVerb;
 use serde_json::{Map, Value};
 use std::path::PathBuf;
@@ -76,6 +80,7 @@ use super::tool_call;
 pub use super::tool_call::Input;
 use crate::Core;
 
+pub(crate) use attention_port::ResidentAttentionPort;
 pub(crate) use automation_port::AutomationPort;
 pub(crate) use comment::{
     clear_resident_checkpoint_refusal_on_accept, ensure_resident_comment_redaction_safe,

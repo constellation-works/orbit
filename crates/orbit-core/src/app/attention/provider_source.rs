@@ -294,6 +294,7 @@ pub(super) fn read_ci_attention(
     session: &ToolSessionContext,
     candidates: &mut AttentionCandidates,
     open_tasks: &SharedOpenTasks,
+    ci_cache_only: bool,
 ) {
     let runtime = context.runtime;
     let workspace = context.workspace;
@@ -307,7 +308,7 @@ pub(super) fn read_ci_attention(
     // ci_red is derived only on the home owner: a replica must not read the
     // provider, and its local CI state is not authoritative.
     if !runtime.stored().task().reads_visible() {
-        if !filter.candidate_read {
+        if !ci_cache_only && !filter.candidate_read {
             candidates.degraded.push(workspace_degraded(
                 workspace,
                 AttentionKind::CiRed.as_str(),
@@ -329,14 +330,16 @@ pub(super) fn read_ci_attention(
         // No fetched remote-tracking head: freshness is unknown, so no
         // run can be shown to be on the current base head. Degrade
         // explicitly rather than treating any reported head as current.
-        candidates.degraded.push(workspace_degraded(
-            workspace,
-            AttentionKind::CiRed.as_str(),
-            "source_unavailable",
-            format!(
-                "Current head of base branch '{base_branch}' is unavailable; fetch the branch and retry"
-            ),
-        ));
+        if !ci_cache_only {
+            candidates.degraded.push(workspace_degraded(
+                workspace,
+                AttentionKind::CiRed.as_str(),
+                "source_unavailable",
+                format!(
+                    "Current head of base branch '{base_branch}' is unavailable; fetch the branch and retry"
+                ),
+            ));
+        }
         candidates
             .timings
             .insert("ci_red".into(), started.elapsed().as_micros());
@@ -349,8 +352,9 @@ pub(super) fn read_ci_attention(
         cache.get(&cache_key).and_then(|entry| {
             if entry.base_branch == base_branch
                 && entry.head_sha == head_sha
-                && entry.fetched_at.elapsed()
-                    < Duration::from_secs(super::ATTENTION_CI_CACHE_SECONDS)
+                && (ci_cache_only
+                    || entry.fetched_at.elapsed()
+                        < Duration::from_secs(super::ATTENTION_CI_CACHE_SECONDS))
             {
                 Some(entry.runs.clone())
             } else {
@@ -360,6 +364,12 @@ pub(super) fn read_ci_attention(
     };
     let runs = match cached_runs {
         Some(runs) => runs,
+        None if ci_cache_only => {
+            candidates
+                .timings
+                .insert("ci_red".into(), started.elapsed().as_micros());
+            return;
+        }
         None => {
             let timeout = Duration::from_secs(super::ATTENTION_SOURCE_TIMEOUT_SECONDS);
             match call_provider(runtime, session, &base_branch, timeout) {
