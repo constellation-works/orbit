@@ -688,6 +688,8 @@ if [[ "$checks" == false ]]; then
   run_guard "$repo_root/scripts/test-agent-corpus.py"
   run_guard "$repo_root/scripts/check-installer-pubkey.sh"
   run_guard "$repo_root/scripts/check-dependency-direction.sh"
+  run_guard "$repo_root/scripts/check-dependency-guard-fixture.py"
+  run_guard "$repo_root/scripts/check-self-test-registration.py"
   run_guard "$repo_root/scripts/check-architecture-ratchet.py"
   run_guard "$repo_root/scripts/check-rust-module-order.py"
   run_guard "$repo_root/scripts/check-too-many-arguments.py"
