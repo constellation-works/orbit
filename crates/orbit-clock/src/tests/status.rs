@@ -20,6 +20,7 @@ impl ClockCommandRunner for Manager {
     fn run(&self, _: &ManagerCommand) -> Result<bool, OrbitError> {
         unreachable!()
     }
+
     fn probe(&self, _: &ManagerCommand) -> Result<ManagerCommandOutput, OrbitError> {
         Ok(ManagerCommandOutput {
             success: self.enabled,
@@ -28,6 +29,7 @@ impl ClockCommandRunner for Manager {
             stderr: String::new(),
         })
     }
+
     fn stdout(&self, command: &ManagerCommand) -> Result<Option<String>, OrbitError> {
         if command.args.iter().any(|arg| arg == "orbit-sweep.service") {
             return Ok(Some(self.service.clone()));
