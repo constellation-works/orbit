@@ -2,10 +2,10 @@
 title: Performance admission — Overview
 owner: codex
 created_date: 2026-12-04
-updated_date: 2026-12-04
-status: Draft
+updated_date: 2026-12-05
+status: Accepted
 stage: designing
-next: "Operator certification of the admission and measurement design (ORB-32041)."
+next: "Captain reviews the proposed approval-binding implementation (ORB-32052)."
 feature: performance-admission
 doc_role: overview
 type: design

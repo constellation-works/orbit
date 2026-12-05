@@ -2,8 +2,8 @@
 title: Performance admission — Decisions
 owner: codex
 created_date: 2026-12-04
-updated_date: 2026-12-04
-status: Draft
+updated_date: 2026-12-05
+status: Accepted
 feature: performance-admission
 doc_role: decisions
 type: design
