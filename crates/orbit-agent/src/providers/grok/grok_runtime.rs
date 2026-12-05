@@ -7,6 +7,7 @@ use crate::runtime::{AgentRuntime, AgentRuntimeFactory};
 use crate::types::{AgentConfig, AgentInvocationSpec, AgentRequest, ProviderOptions};
 
 const RUNTIME_KEY: &str = "grok";
+
 /// `GROK_HOME` is non-secret state-root context: the sandbox grants exactly
 /// the directory it names, so dropping it would make the CLI resolve
 /// `$HOME/.grok` while the profile granted the override.

@@ -9,8 +9,11 @@ use crate::types::response_envelope_json_schema_arg;
 /// supervision after `agy --print-timeout` fires, so a terminal `result` can
 /// be written before process-group kill. [ORB-11337]
 pub(crate) const PRINT_TIMEOUT_SHUTDOWN_MARGIN: Duration = Duration::from_secs(30);
+
 const PRINT_TIMEOUT_FLAG: &str = "--print-timeout";
+
 const PRINT_TIMEOUT_EQUALS_PREFIX: &str = "--print-timeout=";
+
 const MIN_PRINT_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// Per-request command construction for Antigravity CLI (`agy`).

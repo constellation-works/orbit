@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
 pub const WAIT: Duration = Duration::from_secs(10);
+
 const CHILD_MARKER: &str = "PROVIDER_INVOCATION_CHILD";
 
 /// Synthetic non-secret state/cache root overrides, one distinct value per
