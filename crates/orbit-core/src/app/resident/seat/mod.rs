@@ -449,7 +449,7 @@ impl ResidentSeats<'_> {
         let (today_start, tomorrow_start) = seat.shift_window(tz, now);
 
         if let Some(live) = scan.live.as_ref() {
-            if keeper_opening_unfinished(live, &record) && !record.paused {
+            if !record.paused && self.opening_unfinished_for_read(live, &record)? {
                 let failure_reason = match &record.last_fill_error {
                     Some(error) => keeper_fill_failure_reason(&seat.seat, &error.reason),
                     None => attached_opening_pending_reason(&seat.seat),
@@ -629,7 +629,7 @@ impl ResidentSeats<'_> {
             return Ok(None);
         }
         if let Some(live) = scan.live.as_ref() {
-            if !keeper_opening_unfinished(live, &record) {
+            if !self.opening_unfinished_for_read(live, &record)? {
                 return Ok(None);
             }
             if let Some(fill_error) = &record.last_fill_error {
@@ -1064,7 +1064,9 @@ impl ResidentSeats<'_> {
     }
 }
 
-/// A live keeper mandate whose opening has not finished.
+/// A live keeper mandate whose opening the seat record does not mark finished.
+/// Readers use [`ResidentSeats::opening_unfinished_for_read`], which also
+/// honors a recorded success audit for a record written before the marker existed.
 fn keeper_opening_unfinished(live: &SeatMandateEntry, record: &SeatControlRecord) -> bool {
     live.keeper_opened && record.opened_task_id.as_deref() != Some(live.task_id.as_str())
 }

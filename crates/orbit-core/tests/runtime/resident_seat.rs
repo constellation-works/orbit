@@ -1166,6 +1166,87 @@ fn opening_audit_failure_is_retried_without_another_grant() {
     }
 }
 
+fn seat_state_path(runtime: &OrbitRuntime) -> std::path::PathBuf {
+    runtime
+        .shared_root()
+        .join("state")
+        .join("resident-seats.json")
+}
+
+fn set_keeper_enabled(runtime: &OrbitRuntime, enabled: bool) {
+    config::set_key(
+        runtime,
+        "resident.keeper.enabled",
+        &json!(enabled),
+        ConfigScope::Workspace,
+        ConfigWriteInit::RequireExisting,
+    )
+    .unwrap();
+}
+
+/// Drop the completion marker a pre-upgrade seat state never had.
+fn strip_opening_marker(runtime: &OrbitRuntime) {
+    let path = seat_state_path(runtime);
+    let mut doc: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let record = doc["seats"]["alpha"].as_object_mut().expect("seat record");
+    assert!(record.remove("opened_task_id").is_some(), "{record:?}");
+    std::fs::write(&path, serde_json::to_string_pretty(&doc).unwrap()).unwrap();
+}
+
+/// A finished opening whose seat state predates the completion marker stays
+/// filled and unstalled with the keeper on or off, and reads write nothing. An
+/// opening that never recorded its audit still reports its grant, also unwritten.
+fn pre_upgrade_finished_opening_stays_filled() {
+    let (_temp, runtime) = keeper_shift_fixture();
+    assert!(matches!(
+        shift_tick(&runtime),
+        ResidentShiftKeeperDecision::Opened { .. }
+    ));
+    strip_opening_marker(&runtime);
+    let before = std::fs::read(seat_state_path(&runtime)).unwrap();
+
+    for enabled in [true, false] {
+        set_keeper_enabled(&runtime, enabled);
+        let listed = seat_list_row(&runtime);
+        assert_eq!(listed["status"], "filled", "{listed}");
+        assert_eq!(listed["stalled"], json!(false), "{listed}");
+        let task_id = listed["task_id"].as_str().expect("task id").to_string();
+        let shown = call(&runtime, "orbit.resident.show", json!({"task_id": task_id})).unwrap();
+        assert_eq!(shown["seat_status"]["status"], "filled", "{shown}");
+        assert_eq!(shown["seat_status"]["stalled"], json!(false), "{shown}");
+        assert!(unfilled_stalls(&runtime).is_empty());
+    }
+    assert_eq!(std::fs::read(seat_state_path(&runtime)).unwrap(), before);
+
+    // The first post-upgrade tick leaves the finished opening alone.
+    set_keeper_enabled(&runtime, true);
+    assert_eq!(
+        shift_tick(&runtime),
+        ResidentShiftKeeperDecision::Skipped {
+            seat: "alpha".into(),
+            reason: "seat_filled",
+        }
+    );
+
+    let (_temp, runtime) = keeper_shift_fixture();
+    assert!(matches!(
+        with_next_keeper_rights_grant_failure(|| shift_tick(&runtime)),
+        ResidentShiftKeeperDecision::Failed { .. }
+    ));
+    let task_id = resident_ids(&runtime).remove(0);
+    let before = std::fs::read(seat_state_path(&runtime)).unwrap();
+    let listed = seat_list_row(&runtime);
+    assert_eq!(listed["status"], "fill_failed", "{listed}");
+    assert_eq!(unfilled_stalls(&runtime).len(), 1);
+    set_keeper_enabled(&runtime, false);
+    let listed = seat_list_row(&runtime);
+    assert_eq!(listed["status"], "fill_failed", "{listed}");
+    assert_eq!(listed["stalled"], json!(true), "{listed}");
+    assert_no_default_rights(&runtime, &task_id);
+    assert!(successful_open_audits(&runtime, &task_id).is_empty());
+    assert_eq!(std::fs::read(seat_state_path(&runtime)).unwrap(), before);
+}
+
 fn narrow_deadline(runtime: &OrbitRuntime, task_id: &str) {
     let narrowed = call(
         runtime,
@@ -1864,6 +1945,7 @@ crate::scenario_table!(
     status_is_stable_around_local_midnight,
     interrupted_opening_waits_when_the_witness_is_gone,
     opening_audit_failure_is_retried_without_another_grant,
+    pre_upgrade_finished_opening_stays_filled,
     interrupted_opening_survives_a_deadline_narrowing,
     narrowed_hand_opened_mandate_is_not_a_keeper_opening,
     seat_pause_and_resume_keep_the_live_mandate_consistent,
