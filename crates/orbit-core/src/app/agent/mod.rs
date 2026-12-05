@@ -146,19 +146,29 @@ const WINDOWS: &[(&str, &str, i64)] = &[
 /// An agent role, each with its own scorecard.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum AgentRole {
+    /// The implementation runs that did a task's work, credited to their
+    /// crew and model.
     Implementers,
+    /// The review gate attempts and the review jobs that file findings,
+    /// credited to their crew and model.
     Reviewers,
+    /// The task-pilot run behind each task's newest assessment, credited to
+    /// its crew and model.
     Pilots,
 }
 
 impl AgentRole {
+    /// Every role, in the fixed role order: implementers, reviewers, then
+    /// pilots. The derived `Ord` follows declaration order, which matches
+    /// this order, so keep the two in step when a role is added.
     pub const ALL: [AgentRole; 3] = [
         AgentRole::Implementers,
         AgentRole::Reviewers,
         AgentRole::Pilots,
     ];
 
-    /// A role by its wire name.
+    /// Parses a canonical wire name, ignoring surrounding whitespace. Any
+    /// other input, including another case, is an `InvalidInput` error.
     pub fn parse(name: &str) -> Result<Self, OrbitError> {
         Self::ALL
             .into_iter()
@@ -170,6 +180,8 @@ impl AgentRole {
             })
     }
 
+    /// The canonical wire name: the lowercase plural that responses report
+    /// for the role and that `parse` accepts. Each role has exactly one name.
     pub fn as_str(self) -> &'static str {
         match self {
             AgentRole::Implementers => "implementers",
