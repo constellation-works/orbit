@@ -18,7 +18,10 @@ agents the credentials they need.
 
 Each key resolves on its own: the workspace value wins, then the global value,
 then the built-in default. Tables merge setting by setting; scalars and arrays
-replace the global value whole. Crews merge by name and field, so a workspace
+replace the global value whole, except `[consensus.tools]` and
+`[consensus.decisions]`, whose entries layer by selector or decision tag: a
+workspace assignment replaces that entry's global list while unrelated entries
+from both files remain. Crews merge by name and field, so a workspace
 can override one crew's `model` without restating the crew.
 
 Three security keys never inherit from global once a workspace file exists:
