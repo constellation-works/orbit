@@ -115,6 +115,9 @@ pub(crate) struct DefaultRightsPlanInput<'a> {
     pub(crate) scope: ConfigScope,
     pub(crate) init_mode: WorkspaceInitMode,
     pub(crate) before_rights: &'a [ResidentRight],
+    /// The target file's own rights before the edit (an unset key reads `[]`),
+    /// as opposed to `before_rights`, which is the effective value.
+    pub(crate) before_layer_rights: &'a [ResidentRight],
     pub(crate) after_effective_rights: &'a [ResidentRight],
     pub(crate) after_layer_rights: &'a [ResidentRight],
 }
@@ -129,11 +132,28 @@ pub(crate) fn plan_default_rights_change(
     let before = canonical_rights(input.before_rights);
     let after_effective = canonical_rights(input.after_effective_rights);
     let after_layer = canonical_rights(input.after_layer_rights);
+    let before_layer = canonical_rights(input.before_layer_rights);
     let added: Vec<ResidentRight> = after_effective
         .iter()
         .copied()
         .filter(|right| !before.contains(right))
         .collect();
+    // Rights the edit newly writes into the target file. A right already
+    // effective from the global file still counts: pinning it in the workspace
+    // file would outlive a later narrowing of the global key and, by copying the
+    // global witness, record it as human-authorized.
+    let layer_added: Vec<ResidentRight> = after_layer
+        .iter()
+        .copied()
+        .filter(|right| !before_layer.contains(right))
+        .collect();
+    let requested: Vec<ResidentRight> = canonical_rights(
+        &added
+            .iter()
+            .chain(layer_added.iter())
+            .copied()
+            .collect::<Vec<_>>(),
+    );
     let removed: Vec<ResidentRight> = before
         .iter()
         .copied()
@@ -144,12 +164,12 @@ pub(crate) fn plan_default_rights_change(
     let record_path = record_path_for_scope(input.roots, input.scope);
     let existing = read_record(&record_path)?;
 
-    if !added.is_empty() && !operator {
+    if !requested.is_empty() && !operator {
         return Ok(DefaultRightsWritePlan::RaiseRequest {
             scope: input.scope,
             init_mode: input.init_mode,
             config_revision: existing.revision,
-            added,
+            added: requested,
             target_rights: after_effective,
             writer,
         });
