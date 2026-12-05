@@ -18,9 +18,9 @@ enum Tick {
     RightsUnreadable,
 }
 
-/// The plain `orbit resident list` output after one keeper tick, with the seat's cycle routine on
-/// so that no mandate is stalled on that account.
-fn list_after(tick: Tick) -> String {
+/// A fixture after one keeper tick, with the seat's cycle routine on so that no mandate is
+/// stalled on that account.
+fn fixture_after(tick: Tick) -> Fixture {
     let fixture = Fixture::new();
     let runtime = OrbitRuntime::from_roots(&fixture.root, &fixture.root).unwrap();
     let seat = runtime.workspace_id().unwrap();
@@ -95,7 +95,12 @@ fn list_after(tick: Tick) -> String {
         }
     };
     ticked.unwrap();
+    fixture
+}
 
+/// The plain `orbit resident list` output after one keeper tick.
+fn list_after(tick: Tick) -> String {
+    let fixture = fixture_after(tick);
     let stdout = fixture
         .command(&["resident", "list"])
         .assert()
@@ -104,6 +109,74 @@ fn list_after(tick: Tick) -> String {
         .stdout
         .clone();
     String::from_utf8(stdout).unwrap()
+}
+
+/// `orbit resident list` as a terminal `width` columns wide renders it: the table form, never
+/// the piped one.
+#[cfg(unix)]
+fn list_on_terminal(fixture: &Fixture, width: u16) -> String {
+    use std::io::Read;
+    use std::os::fd::FromRawFd;
+    use std::process::{Command, Stdio};
+
+    let mut master_fd = -1;
+    let mut slave_fd = -1;
+    let mut dimensions = libc::winsize {
+        ws_row: 24,
+        ws_col: width,
+        ws_xpixel: 0,
+        ws_ypixel: 0,
+    };
+    // SAFETY: openpty initializes both descriptors on success and reads a valid winsize.
+    let rc = unsafe {
+        libc::openpty(
+            &mut master_fd,
+            &mut slave_fd,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::addr_of_mut!(dimensions),
+        )
+    };
+    assert_eq!(rc, 0, "openpty: {}", std::io::Error::last_os_error());
+    // SAFETY: openpty returned two fresh, distinct descriptors, each wrapped once.
+    let mut master = unsafe { std::fs::File::from_raw_fd(master_fd) };
+    // SAFETY: openpty returned two fresh, distinct descriptors, each wrapped once.
+    let slave = unsafe { std::fs::File::from_raw_fd(slave_fd) };
+    let mut command = Command::new(assert_cmd::cargo::cargo_bin!("orbit"));
+    orbit_common::test_env::clear_inherited_authority(|name| {
+        command.env_remove(name);
+    });
+    let child = command
+        .current_dir(&fixture.repo)
+        .env("HOME", &fixture.home)
+        .env("USERPROFILE", &fixture.home)
+        .env("XDG_CONFIG_HOME", fixture.home.join("xdg"))
+        .env("TERM", "xterm-256color")
+        .env_remove("COLUMNS")
+        .env_remove("ORBIT_FORMAT")
+        .env("NO_COLOR", "1")
+        .arg("--root")
+        .arg(&fixture.root)
+        .args(["resident", "list"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::from(slave))
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(command);
+    let mut rendered = Vec::new();
+    let mut buffer = [0; 2048];
+    loop {
+        match master.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(read) => rendered.extend_from_slice(&buffer[..read]),
+            Err(error) if error.raw_os_error() == Some(libc::EIO) => break,
+            Err(error) => panic!("read terminal output: {error}"),
+        }
+    }
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    String::from_utf8(rendered).unwrap()
 }
 
 /// The tab-separated fields of the only row of `text`.
@@ -155,5 +228,65 @@ fn resident_list_text_keeps_an_empty_failed_seat_row() {
         only_row(&text)[..3],
         ["-", "ws_audit-qa", "fill failed (stalled)"],
         "{text}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn resident_list_terminal_keeps_task_seat_and_fill_failure_on_one_row() {
+    if crate::isolated_test::run_in_child(
+        "resident_list_cli::resident_list_terminal_keeps_task_seat_and_fill_failure_on_one_row",
+    ) {
+        return;
+    }
+
+    let fixture = fixture_after(Tick::GrantFails);
+    for width in [64, 80] {
+        let rendered = list_on_terminal(&fixture, width);
+        let rows: Vec<&str> = rendered
+            .lines()
+            .filter(|line| line.contains("AQ-"))
+            .collect();
+        assert_eq!(rows.len(), 1, "{width} columns:\n{rendered}");
+        let row = rows[0];
+        assert!(row.contains("ws_audit-qa"), "{width} columns:\n{rendered}");
+        assert!(
+            row.contains("active (fill failed)"),
+            "{width} columns:\n{rendered}"
+        );
+        assert!(
+            rendered
+                .lines()
+                .all(|line| line.chars().count() <= usize::from(width)),
+            "{width} columns:\n{rendered}"
+        );
+    }
+
+    // Piped, the full reason still reaches the reader and the payload keeps its shape.
+    let text = String::from_utf8(
+        fixture
+            .command(&["resident", "list"])
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone(),
+    )
+    .unwrap();
+    assert!(
+        only_row(&text)[6].contains("keeper could not fill seat"),
+        "{text}"
+    );
+    let payload = fixture.json(&["resident", "list", "--json"]);
+    assert!(
+        payload["seats"]
+            .as_array()
+            .is_some_and(
+                |seats| seats.iter().any(|seat| seat["status"] == "fill_failed"
+                    && seat["reason"]
+                        .as_str()
+                        .is_some_and(|reason| reason.contains("keeper could not fill seat")))
+            ),
+        "{payload}"
     );
 }
