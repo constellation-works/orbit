@@ -2272,7 +2272,7 @@
   },
   {
     "name": "orbit.resident.control",
-    "description": "Control a resident mandate's firing: pause, resume, stop, wake, takeover or release. Pause and resume also accept a configured seat name. An empty-seat pause or resume stores the reason on the seat and returns seat with a null task_id. Rules, states and output: the orbit skill's manager-oversight.md reference, section `Control a resident, and take one over`.",
+    "description": "Control a mandate: pause, resume, stop, wake, takeover or release. Pause and resume also accept configured seat names. Empty-seat pause or resume saves its reason on the seat and returns seat with task_id null.",
     "enabled": true,
     "active": true,
     "status": "active",
@@ -2437,7 +2437,7 @@
   },
   {
     "name": "orbit.resident.list",
-    "description": "List the workspace's resident mandates (tasks tagged resident) and its configured standing seats. Each mandate has its state, seat, goal, deadline, effective rights and workspaces, authority revision and open grant request count. An empty seat reports between_shifts, paused, stopped or fill_failed. Ended mandates only with include_ended. Read-only.",
+    "description": "List resident mandate tasks and configured standing seats. Rows include state, seat, goal, deadline, effective rights, workspaces, authority revision and open grant count. Empty seats report between_shifts, paused, stopped or fill_failed. Pass include_ended for ended mandates. Read-only.",
     "enabled": true,
     "active": true,
     "status": "active",
@@ -2542,7 +2542,7 @@
   },
   {
     "name": "orbit.resident.show",
-    "description": "Show one resident mandate or a configured standing seat, its effective authority, latest checkpoint, live cycle and state. A seat with no live mandate returns that empty-seat state and a null task_id. Read-only. Returned fields: the orbit skill's manager-oversight.md reference, section `Read checkpoints and the digest`.",
+    "description": "Show one mandate task or configured seat, including authority, checkpoint, live cycle and state. An unfilled seat reports between_shifts, paused, stopped or fill_failed with task_id null. Read-only.",
     "enabled": true,
     "active": true,
     "status": "active",
