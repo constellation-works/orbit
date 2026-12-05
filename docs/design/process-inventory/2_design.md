@@ -12,7 +12,7 @@ summary: "Proposed inventory of live Orbit processes and their listeners: the pr
 tags: [process-inventory, host-registry, process-supervision]
 paths: ["crates/orbit-common/src/fs/generation/registry.rs", "crates/orbit-common/src/process/identity.rs", "crates/orbit-store/src/driver/sqlite/host/schema/**", "crates/orbit-web/src/serve.rs", "crates/orbit-web/src/ssh_tunnel.rs", "crates/orbit-mcp/src/listener.rs", "crates/orbit-runtime/src/host/plugin/broker/mod.rs"]
 related_features: [process-inventory, state-compatibility, host-registry, process-supervision, remote-access, policy-sandbox]
-related_artifacts: [ORB-32340, ORB-10594, ORB-10496]
+related_artifacts: [ORB-32340, ORB-10594, ORB-10496, ORB-32467, ORB-32512]
 ---
 
 # Process Inventory — Design
@@ -72,6 +72,11 @@ recorded pid against its token [ORB-10496], and its answers are wider than their
 - *exited* covers an absent pid and a visible pid whose token differs.
 - *unknown* is a token written in another PID namespace, or a host that cannot probe.
   A token with no namespace recorded is probed as if it were local.
+
+The probe does not verify the procfs view it reads. Its `pidns=` label is the caller's
+namespace, not the view the timestamp came from, so a writer whose procfs is an
+ancestor's can store a timestamp from an unrelated entry under its own label. §6 treats
+such a token as unverified.
 
 **Other pid records.** None of these describes a live server.
 
@@ -159,6 +164,7 @@ CREATE TABLE process_endpoints (
     holder_pid      INTEGER,         -- set only when a child process holds the listener
     holder_pidns    TEXT,            -- holder namespace; NULL if unreadable or changed by a wrapper
     holder_start    TEXT,            -- that child's identity token; NULL when none was readable
+    holder_start_capture TEXT,       -- 'verified' only when the spawn-time procfs check passed (§6); NULL otherwise
     bound_at        TEXT NOT NULL,
     PRIMARY KEY (kind, address)
 );
@@ -193,11 +199,12 @@ CREATE TABLE process_endpoint_seq (  -- one row; never reset, never deleted
   from the spawner's own `/proc/self/ns/pid`. The child shares that namespace because
   fork and exec keep it. If a wrapper changes the child's PID namespace before starting
   `ssh`, or the spawner cannot read its own namespace, record `holder_pidns` as NULL.
-  The token goes in `holder_start` as STD-03 §R14 requires. When no token can be read at
-  spawn, `holder_start` stays NULL, and the holder is judged by §6 without a token. A
-  Linux procfs-derived token is recorded only after verifying that the procfs PID
-  view used to read it matches the spawner's namespace as specified in §6; the existing
-  token probe alone does not establish that view.
+  The token goes in `holder_start` as STD-03@2 §R14 requires, and its capture mark goes
+  in `holder_start_capture`. A Linux procfs-derived token is recorded only after
+  verifying that the procfs PID view used to read it matches the spawner's namespace as
+  specified in §6; the existing token probe alone does not establish that view. When no
+  token can be read at spawn, or the view cannot be verified, both columns stay NULL, and
+  the holder is judged by §6 without a token.
 - **One visible row per address.** `(kind, address)` holds the latest claim. The
   separate fence retains the highest published sequence and its bind identity even
   after that row is retired or reaped. Readers never display fence rows. Fence rows
@@ -424,7 +431,7 @@ an observation. The read surfaces keep the two apart, in text and in JSON.
 | Participant | pid, role, image start, digest | `live`: the record's lock is held |
 | Endpoint | address, purpose, owner, run | owner `live`, `gone`, or `unreadable` when the authority root or a registry lookup cannot be read completely |
 | Child holder | pid, separate holder namespace (`holder_pidns`), identity token (`holder_start`) | `matched`, `unresolved`, `inconclusive` or `gone` |
-| `job_runs` owner | pid, identity token (its `pidns=` field carries the namespace claim) | `matched`, `unresolved`, `inconclusive` or `gone` |
+| `job_runs` owner | pid, identity token (its `pidns=` field carries the namespace claim), and the token's capture mark | `matched`, `unresolved`, `inconclusive` or `gone` |
 
 **Namespace scope comes first.** A recorded holder's PID names a process only in the PID
 namespace the holder was started in. The reader settles the scope before it reads any
@@ -450,10 +457,10 @@ that mounted that procfs. The reader can share the holder's namespace while seei
 ancestor's procfs.
 
 **Verify the procfs view separately.** Before using a Linux procfs-derived zombie or
-start-identity result, both at spawn and at read time, establish that the procfs mount's
-PID namespace equals the recorded namespace (at spawn, the spawner's namespace). One
-way is to open and pin the procfs root, verify it is procfs, and read `1/ns/pid` through
-that root: PID 1 is the init of the mount's PID namespace. Compare its namespace identity
+start-identity result, at spawn, at capture and at read time, establish that the procfs
+mount's PID namespace equals the recorded namespace (at spawn, the spawner's namespace;
+at capture, the writer's namespace). One way is to open and pin the procfs root, verify it
+is procfs, and read `1/ns/pid` through that root: PID 1 is the init of the mount's PID namespace. Compare its namespace identity
 with the independently read caller and recorded namespace identities. Resolve the PID 1
 namespace and the numeric PID's stat through that same pinned mount, rejecting nested
 overmounts or substitutions; do not reuse a cached verdict across a changed mount or
@@ -464,6 +471,29 @@ of the mount view. In particular, the existing `process_is_alive` and
 `probe_process_start_identity` primitives cannot alone establish this evidence; the
 implementation needs a probe that exposes the kernel presence result separately and
 binds procfs observations to a verified view.
+
+**Capture provenance.** A stored start token is evidence only with a mark beside it that
+says the writer verified its procfs view when it captured the token. Such a token is
+`verified`; every other token is `unverified`. The mark is a claim the writer makes, like
+the token itself (§8). The match is still an observation, which the reader makes with its
+own verified view. Two kinds of token are `unverified` as the code stands: every `job_runs`
+`pid_start_time` written before the mark exists, and any `holder_start` written without
+one.
+
+- The writers of `job_runs.pid_start_time` (`mark_job_run_running`,
+  `claim_pending_job_run_owner` and `adopt_parked_job_run`) record the mark in a new
+  nullable column, `pid_start_capture`. It is `verified` only when the procfs check above
+  passed for the recorded pid's namespace. Existing rows read NULL. A forward migration
+  adds the column with no backfill. A writer may keep storing the token for the run
+  store's own owner checks; the inventory reads only the mark.
+- A holder token uses `holder_start_capture` (§4), set the same way at spawn.
+
+An unverified token keeps its `pidns=` label as the scope claim. The label is read from
+the writer's own `/proc/self/ns/pid`, not through a procfs mount, so scope is unchanged.
+Rules 4 and 5 treat an unverified token as absent: it never produces `matched`, and it
+never produces `gone` from a differing identity. A zombie read from a verified view still
+produces `gone` under rule 4, because that observation comes from the view and the token
+is not consulted.
 
 The identity statuses are stricter than `probe_process_liveness`. Evaluate a recorded
 holder in this order; the first rule that applies decides:
@@ -476,10 +506,12 @@ holder in this order; the first rule that applies decides:
    A procfs view that differs from the recorded namespace or cannot be verified also
    yields `unresolved`, regardless of its numeric entry's state or start token.
 4. With a verified same-namespace procfs view, a successfully read zombie state is
-   `gone`. If the PID is visible and there is no `holder_start`, it is `unresolved`.
-5. With that verified view, a successful start-identity read equal to the stored token
-   is `matched`. A successful differing identity is `gone`. An unavailable, malformed
-   or missing observation, including a race after the presence check, is `unresolved`.
+   `gone`. If the PID is visible and there is no verified `holder_start`, it is
+   `unresolved`.
+5. With that verified view, a successful start-identity read equal to a verified stored
+   token is `matched`. A successful differing identity against a verified token is
+   `gone`. An unverified or missing token, an unavailable, malformed or missing
+   observation, and a race after the presence check, are all `unresolved`.
 
 Do not reuse `probe_process_liveness` for a holder. It reads a tokenless PID as local
 and reports an absent one as `Exited`, because only a `Foreign` token short-circuits
@@ -503,6 +535,20 @@ as `unreadable` and keep the row, even when no holder is recorded or a holder ap
 gone. The same applies to a partial registry scan; an incomplete list is not evidence
 that the registration is absent.
 
+A `job_runs` owner takes the same steps, with its scope read from its token. Its cases,
+with the owner's registration treated as live:
+
+| Case | Observation | Owner status |
+|---|---|---|
+| Verified token, same scope, verified view, identity equal | rule 5 | `matched` |
+| Verified token, same scope, verified view, identity differs | rule 5 | `gone` |
+| Unverified token, same scope, verified view, pid present, stored value equal to the current identity | a coincidentally equal value is not attributable to the owner | `unresolved`; the join is not made |
+| Unverified token, same scope, verified view, pid present, identity differs | a differing timestamp may come from an unrelated entry | `unresolved`, not `gone` |
+| Unverified token, same scope, verified view shows the pid as a zombie | rule 4, read from the view | `gone` |
+| Same scope, signal 0 returns `ESRCH`, token of either provenance | kernel absence in the shared namespace | `gone`, as before |
+| Same scope, procfs view unverifiable | rule 3 | `unresolved` |
+| Scope `foreign` or `indeterminate`, including a tokenless owner | rule 1 | `inconclusive` |
+
 A read needs a new probe or extended primitives that expose signal presence and verify
 the procfs view as above. It takes the recorded namespace as its own input
 (`holder_pidns` for an endpoint holder), not only the token's `pidns=` field, and
@@ -524,9 +570,10 @@ What an observation does not prove:
 - **`orbit ps`.** Long-lived participants on this host by default; `--all` also adds
   commands and clock ticks. It shows role, pid, image start, whether the image is the
   one answering, and endpoints. A `drain` participant is joined to its `job_runs` row
-  by pid when that row's identity is `matched`. Each endpoint shows its owner status,
-  and a child holder shows its identity status. An endpoint whose owner is gone while
-  its holder is not `gone` is shown as an orphaned holder and kept.
+  by pid when that row's identity is `matched` from a verified token (§6). A row whose
+  token is unverified is not joined, and its participant is shown unjoined. Each endpoint
+  shows its owner status, and a child holder shows its identity status. An endpoint whose
+  owner is gone while its holder is not `gone` is shown as an orphaned holder and kept.
 - **Before a binary update,** use `orbit ps --all` for the full participant-role view;
   the default omits commands and clock ticks. It shows registered participants from
   the authority roots the reader visits, not every process that may still run the old
@@ -573,7 +620,7 @@ Each slice is usable alone and is one task to file. Slice 1 is built; the others
 | 1 | The public read function over participant records; `orbit ps` listing processes, with image skew | Whether the existing list answers the update need with no new table |
 | 2 | The endpoint table; the dashboard server records its listeners | Whether record, replace, retire and reap hold across a crash, a `kill -9`, a reboot and a handover |
 | 3 | MCP TCP, broker sockets, tunnel children with their holder identity | Every recorded listener on one screen |
-| 4 | The `job_runs` join | Which run a `drain` process serves, before it is stopped |
+| 4 | The `job_runs` join, with the capture mark its writers record (§6) | Which run a `drain` process serves, before it is stopped |
 | 5 | The dashboard view, local and through the host forward | The same answer for a registered host |
 
 ## 10. Concerns & Honest Limitations
@@ -660,6 +707,12 @@ Each slice is usable alone and is one task to file. Slice 1 is built; the others
   [`check-windows-portability.py`](../../../scripts/check-windows-portability.py) guard,
   which rejects Unix-only std APIs. A native `cargo check --target x86_64-pc-windows-msvc`
   is a manual step in [RB-05](../../runbooks/RB-05-compiler-cache.md#windows), outside CI.
+- **Runs captured before the mark stay unjoined.** A `job_runs` token written before
+  `pid_start_capture` exists has no evidence, and the procfs view it was read through is
+  gone, so no later check can supply it. Those runs are never joined by identity. The
+  run store's own checks (`is_owned_by`, reconcile and the audit run projection) still
+  judge liveness from the unmarked token. This design changes only what the inventory
+  accepts; those checks are outside it.
 - **Only recorded listeners appear.** A port opened by an agent's own child process,
   such as a dev server in a worktree, is invisible. Showing those needs an OS scan
   (`lsof`, `/proc/net`), which is best-effort, platform-specific and a different
@@ -681,5 +734,7 @@ Each slice is usable alone and is one task to file. Slice 1 is built; the others
 - [ORB-32340] — the advisor record in which the operator asked for this proposal
 - [ORB-10594] — added the PID namespace to the process identity token
 - [ORB-10496] — added liveness judged against the identity token captured with a pid
+- [ORB-32467] — the inventory design whose `job_runs` join the review found unmarked
+- [ORB-32512] — the review that required capture marks for run-owner tokens
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

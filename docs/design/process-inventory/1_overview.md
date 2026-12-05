@@ -85,7 +85,9 @@ record of these frictions; they are the operator's account.
   namespace claim and an optional process-start token.
 - **Identity token** — the existing process-start token (`ps-lstart-utc-v2:…`), which
   carries the writer's PID namespace and the process start time. For a child holder,
-  the token is stored separately from the holder PID.
+  the token is stored separately from the holder PID. A token is evidence only with its
+  capture mark ([2_design.md §6](./2_design.md#6-status-claims-and-observations)); every
+  `job_runs` token written before the mark exists has none.
 - **Claim and observation** — a claim is what a process wrote about itself. An
   observation is what the reader's host confirmed: a held lock, or a start identity
   that matches. Only an explicit match is shown as verified.

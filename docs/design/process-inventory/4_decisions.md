@@ -46,8 +46,41 @@ for the process inventory, and it applies to any later reader of process livenes
   write under its authority root is unlisted, and a change made for upgrade admission
   changes what the inventory can see.
 
+## A stored process-start token is evidence only with its capture mark
+
+**Recorded:** 2026-12-05 · [ORB-32512]
+
+### Context
+
+A process-start token is a timestamp read through the procfs view of the process that
+wrote it. The probe labels the token with the writer's PID namespace, but the label does
+not say which procfs the timestamp came from. A writer whose procfs is an ancestor's can
+store an unrelated process's timestamp under its own label, and the token's text cannot
+show the difference. Existing `job_runs` rows already hold such tokens, with no record of
+how they were captured.
+
+### Decision
+
+A feature that stores a pid with a start token records, beside the token, whether the
+writer verified its procfs view at capture. A reader without that mark treats the token
+as unverified: it keeps the namespace label as the scope, never produces `matched`, and
+never produces `gone` from a differing identity. The mark is a separate column, not part
+of the token text, so every existing reader of the token keeps the value it reads today.
+This applies to any later table or record that stores a pid with a start token.
+
+### Consequences
+
+- The real alternative was a new token version, `ps-lstart-utc-v3:`, carrying the mark in
+  the string. It was not chosen. The version-aware helpers (`is_stable_token`,
+  `token_start_identity` and `token_pid_namespace`) match only the v1 and v2 prefixes, so
+  a v3 value would lose its start value and its scope in every reader, including an older
+  binary during a rollback.
+- Cost: each table that stores a pid with a token needs a migration for its mark, and the
+  rows written before it stay unverified for good.
+
 ## Task References
 
 - [ORB-32340] — the advisor record in which the operator asked for this proposal
+- [ORB-32512] — the review that required capture marks for run-owner tokens
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
