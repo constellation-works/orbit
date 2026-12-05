@@ -427,8 +427,10 @@ alternating refusal kinds, hosts or builds all count toward the same limit.
 
 - The first two refusals in an episode return the task to the backlog
   (`upgrade_pending_requeued`, whose note reads `automatic attempt <n> of 3`).
-- While an upgrade is still waiting to switch the store generation, or its state
-  cannot be read, admission defers the task: `orbit run readiness --json` reports
+- While an upgrade is still waiting to switch the store generation, live Orbit
+  processes still refuse the upgraded binary, or that compatibility cannot be
+  observed (a waiting upgrade's record that is unreadable, an installed `orbit` that
+  does not report its compatibility), admission defers the task: `orbit run readiness --json` reports
   `reason: "upgrade_pending"`, and a follower's pull is not given it.
 - The third refusal blocks the task with its candidate kept
   (`upgrade_readmission_exhausted`), so no fourth worker starts. Its note names the
@@ -436,8 +438,9 @@ alternating refusal kinds, hosts or builds all count toward the same limit.
   `orbit attention` reports it once as a `blocked` item.
 
 To continue, confirm the upgrade has settled (`orbit doctor`), then run
-`orbit task requeue <task-id> --reason '<why>'`. The requeue rechecks that no
-upgrade is pending. If one is, it is refused and nothing is written. Otherwise it
+`orbit task requeue <task-id> --reason '<why>'`. The requeue rechecks the same
+compatibility. While an upgrade is pending, live processes still refuse the upgraded
+binary, or that cannot be observed, it is refused and nothing is written. Otherwise it
 records an `upgrade_readmission_reset` history entry naming you, the earlier
 attempts and your reason, and starts a new episode. A resident cycle cannot requeue
 such a task. Any other way out of `blocked` leaves the episode spent, so the next

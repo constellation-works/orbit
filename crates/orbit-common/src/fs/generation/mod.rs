@@ -133,11 +133,14 @@ mod identity;
 mod image;
 mod image_digest;
 mod installed;
+mod observe;
 mod paths;
 mod records;
 mod refusal;
 mod registry;
 mod update;
+
+pub use observe::{UpgradeStanding, upgrade_standing};
 
 #[cfg(test)]
 mod tests;

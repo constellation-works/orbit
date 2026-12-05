@@ -6,7 +6,8 @@
 use chrono::Utc;
 use fs2::FileExt;
 use orbit_common::fs::generation::{
-    CompatibilityIdentity, LedgerCompatibility, ParticipantRole, PendingSwitch,
+    Access, CompatibilityIdentity, GenerationGuard, LedgerCompatibility, ParticipantRequest,
+    ParticipantRole, PendingSwitch,
 };
 use orbit_core::adapter::command::ToolEntryPoint;
 use orbit_core::app::task;
@@ -288,4 +289,142 @@ fn an_operator_reset_starts_a_new_episode_only_after_the_upgrade_settles() {
     let run = fx.admit(&task, "sol");
     fx.fail(&run, &refusal());
     assert_eq!(fx.status(&task), TaskStatus::Backlog);
+}
+
+/// A waiter's pending record, held but not yet readable: it is still being
+/// published, or its content is corrupt.
+fn unreadable_pending(fx: &Fixture) -> std::fs::File {
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(
+            fx.runtime
+                .paths()
+                .global_dir
+                .join(".generation-pending.json"),
+        )
+        .unwrap();
+    file.lock_exclusive().unwrap();
+    file
+}
+
+/// Set the newest migration the live participants carry that this binary's
+/// writers do not keep. A high one is the refusal an in-activity writer meets
+/// with no switch pending; 0 lifts it.
+fn set_live_barrier(fx: &Fixture, floor: u32) {
+    let path = fx
+        .runtime
+        .paths()
+        .global_dir
+        .join(".generation-compat.json");
+    let mut record: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    record["envelope"]["store_schema"]["max_writer_floor"] = json!(floor);
+    orbit_common::fs::io::atomic_write_text(&path, &record.to_string()).unwrap();
+}
+
+/// A live registered participant of this build, held until dropped.
+fn live_participant(fx: &Fixture) -> GenerationGuard {
+    GenerationGuard::for_process(
+        &orbit_common::Env::capture(),
+        &fx.runtime.paths().global_dir,
+        ParticipantRequest {
+            identity: &orbit_core::app::host::compiled_compatibility(),
+            role: ParticipantRole::Command,
+            handover: None,
+            access: Access::Write,
+            in_activity: false,
+        },
+        || Ok(0),
+    )
+    .unwrap()
+}
+
+/// [ORB-32107] Compatibility that cannot be observed does not clear a
+/// refused task: a held pending record that cannot be decoded, or live
+/// participants that still refuse the binary with no switch pending, keep
+/// readiness deferred and an operator's reset refused with nothing written.
+#[test]
+fn unobservable_or_refusing_compatibility_keeps_a_refused_task_deferred() {
+    if !isolated(
+        "upgrade_pending_requeue::unobservable_or_refusing_compatibility_keeps_a_refused_task_deferred",
+    ) {
+        return;
+    }
+    let fx = fixture(CREWS);
+    let task = fx.task("sol");
+    let run = fx.admit(&task, "sol");
+    fx.fail(&run, &refusal());
+    assert!(
+        fx.admitted(&task, &["sol"]),
+        "nothing stands in the way yet"
+    );
+
+    let held = unreadable_pending(&fx);
+    let excluded = fx.exclusion(&task, &["sol"]);
+    assert_eq!(excluded["reason"], "upgrade_pending", "{excluded}");
+    assert!(
+        excluded["detail"]
+            .as_str()
+            .is_some_and(|detail| detail.contains("could not be observed")),
+        "{excluded}"
+    );
+    settle(&fx, held);
+    assert!(fx.admitted(&task, &["sol"]), "a removed record clears it");
+
+    let _participant = live_participant(&fx);
+    set_live_barrier(&fx, 1_000_000);
+    let excluded = fx.exclusion(&task, &["sol"]);
+    assert_eq!(excluded["reason"], "upgrade_pending", "{excluded}");
+    assert!(
+        excluded["detail"]
+            .as_str()
+            .is_some_and(|detail| detail.contains("still refuse")),
+        "{excluded}"
+    );
+
+    for _ in 0..2 {
+        set_live_barrier(&fx, 0);
+        let run = fx.admit_exited(&task, "sol");
+        fx.fail(&run, &refusal());
+    }
+    assert_eq!(fx.status(&task), TaskStatus::Blocked);
+    let reset = |fx: &Fixture| {
+        task::requeue_task_as_operator(
+            &fx.runtime,
+            &task,
+            "upgrade finished",
+            task::OperatorRequeueDisposition::Resume,
+            Some("operator"),
+        )
+    };
+    let history_len = task::get_task_history(&fx.runtime, &task).unwrap().len();
+    let held = unreadable_pending(&fx);
+    let refused = reset(&fx).unwrap_err();
+    assert!(
+        refused.to_string().contains("could not be observed"),
+        "{refused}"
+    );
+    settle(&fx, held);
+    set_live_barrier(&fx, 1_000_000);
+    let refused = reset(&fx).unwrap_err();
+    assert!(refused.to_string().contains("still refuse"), "{refused}");
+    assert_eq!(fx.status(&task), TaskStatus::Blocked, "nothing changed");
+    assert_eq!(
+        task::get_task_history(&fx.runtime, &task).unwrap().len(),
+        history_len,
+        "the history is untouched"
+    );
+    assert_eq!(events(&fx, &task, UPGRADE_READMISSION_RESET_EVENT), 0);
+
+    set_live_barrier(&fx, 0);
+    reset(&fx).unwrap();
+    assert_eq!(fx.status(&task), TaskStatus::Backlog);
+    assert_eq!(events(&fx, &task, UPGRADE_READMISSION_RESET_EVENT), 1);
+    assert!(
+        fx.admitted(&task, &["sol"]),
+        "the cleared task is readmitted"
+    );
 }
