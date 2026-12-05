@@ -273,7 +273,7 @@ With `decision_channel.enabled` on, work held on a human decision raises a
 
 | Command | Purpose |
 |---|---|
-| `orbit resident show <task-or-seat>` \| `list` | Show a [mandate or standing seat](/reference/resident-mandates/#standing-seats) with its authority and state, or list mandates and configured seats. An empty seat is `between_shifts`, `paused`, `stopped` or `fill_failed`. |
+| `orbit resident show <task-or-seat>` \| `list [--all]` | Show a [mandate or standing seat](/reference/resident-mandates/#standing-seats) with its authority and state, or list mandates and the selected workspace's configured seat if present, even when empty. An empty seat is `between_shifts`, `paused`, `stopped` or `fill_failed`. `--all` includes assignments in done, archived or rejected status without changing workspace scope. |
 | `orbit resident grant <task>` | Widen (`--add`, `--add-workspace`) or narrow (`--remove`, `--drop-workspace`, `--deadline`) a mandate's authority. |
 | `orbit resident relay <task> --quote <words> --source <json>` | Relay a human's words to a resident, verbatim. It never changes authority. |
 | `orbit resident control <task-or-seat> <pause\|resume\|stop\|wake\|takeover\|release> --reason <why>` | Change whether a resident fires. `pause` and `resume` accept a seat name; the other actions need the mandate's task id. `stop` ends the mandate and leaves its seat empty until `resume` names the seat. |
