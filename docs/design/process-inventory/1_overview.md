@@ -6,7 +6,7 @@ updated_date: 2026-12-05
 last_validated: 2026-12-05
 status: Draft
 stage: designing
-next: "The operator settles the six open decisions; no build task is filed"
+next: "File the slice 1 task (participant read function and `orbit ps`); none is filed yet"
 feature: process-inventory
 doc_role: overview
 type: design
@@ -19,9 +19,9 @@ related_artifacts: [ORB-32340, ORB-10594, ORB-10496]
 
 # Process Inventory — Overview
 
-> **Status: proposal.** Nothing here is built or approved. The design is in
-> [2_design.md](./2_design.md); the choices that are the operator's are listed in
-> [§4](#4-open-decisions-for-the-operator).
+> **Status: proposal.** Nothing here is built, and no build task is filed. The design is
+> in [2_design.md](./2_design.md). The operator settled its six choices on 2026-12-05;
+> they are listed in [§4](#4-settled-choices).
 
 The process inventory is one place that answers "which Orbit processes are running on
 this machine, and what is each one listening on". Orbit already keeps the first half: a
@@ -57,9 +57,18 @@ Orbit knows its live processes for one purpose and its listeners for none.
 - **The host registry stops short on purpose.** It keeps identity and the workspace
   catalog and has no presence or heartbeat ([host-registry](../host-registry/1_overview.md)).
 
-The request that started this proposal named the table, not a failure it would have
-prevented [ORB-32340]. The gaps above are read from the code and runbooks; which of
-them is felt in operation is the first open decision, and it should pick the fields.
+The operator named the needs that drive this [ORB-32340]. They pick the fields, and a
+field that serves none of them is left out:
+
+1. **Stopping Orbit for a binary update.** Finding every running Orbit process has meant
+   chasing them down by hand.
+2. **Finding the serving ports.** Which ports and sockets Orbit is serving on, without
+   reading each process's output.
+3. **Seeing both on the dashboard.**
+
+The idea came up beside a design consideration to serve the task cache on a dedicated
+port, which would add one more listener. Two searches of the friction store found no
+record of these frictions; they are the operator's account.
 
 ## 2. Core Concepts
 
@@ -92,29 +101,23 @@ Every row is proposed; the file is the existing code the concern builds on.
 | SSH tunnel children and their local ports | [ssh_tunnel.rs](../../../crates/orbit-web/src/ssh_tunnel.rs) | — |
 | Comparison, records, lifecycle, status, read surfaces, rules and limits | [2_design.md](./2_design.md) | [ORB-32340] |
 
-## 4. Open decisions for the operator
+## 4. Settled choices
 
-Each has a recommendation; none is settled.
+The operator settled these on 2026-12-05 [ORB-32340].
 
-1. **Which need drives this.** Listening surfaces, image skew after an update, orphaned
-   servers, or port conflicts. Recommendation: name one before building, and drop the
-   fields it does not use.
-2. **What the new table stores.** Only endpoints, with processes read from the
-   participant registry and runs from `job_runs`, or a row for every process as well.
-   Recommendation: only endpoints, so each fact has one home
-   ([2_design.md §3](./2_design.md#3-records)).
-3. **Heartbeat.** Recommendation: none. The kernel releases a record lock when its
-   process ends ([2_design.md §4](./2_design.md#4-lifecycle)).
-4. **Liveness primitive.** The lock each participant already holds, or a new process
-   table judged by identity token. Recommendation: the existing lock. The first
-   revision of this proposal recommended the token and had missed the registry
-   ([2_design.md §2](./2_design.md#2-two-ways-to-build-it)).
-5. **Endpoint scope.** Orbit's own long-lived listeners only, or also per-connection
-   listeners and ports opened by an agent's child processes. Recommendation: Orbit's
-   own long-lived ones. The rest needs an OS scan and is a separate, best-effort
-   feature.
-6. **The command.** `orbit ps`, a subcommand of `orbit host`, or a doctor check only.
-   Recommendation: `orbit ps` plus a doctor check.
+1. **The needs that drive this** are the three in [§1](#1-motivation): stopping Orbit
+   for a binary update, finding the serving ports, and seeing both on the dashboard.
+   Port conflicts are not among them, so the inventory reports none.
+2. **The new table stores only endpoints.** Processes are read from the participant
+   registry and runs from `job_runs` ([2_design.md §3](./2_design.md#3-records)).
+3. **No heartbeat.** The kernel releases a record lock when its process ends
+   ([2_design.md §4](./2_design.md#4-lifecycle)).
+4. **Liveness is the lock each participant already holds,** not a new process table
+   judged by identity token ([2_design.md §2](./2_design.md#2-two-ways-to-build-it);
+   recorded in [4_decisions.md](./4_decisions.md#process-liveness-is-read-from-the-participant-registry-lock)).
+5. **Only Orbit's own long-lived listeners are recorded.** Per-connection listeners and
+   ports opened by an agent's child processes are out.
+6. **The command is `orbit ps`.** There is no doctor check.
 
 ## Task References
 

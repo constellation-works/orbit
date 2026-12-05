@@ -127,14 +127,13 @@ returned no earlier task, friction or design for a process or port inventory.
 | New writes | Endpoint rows only | Process rows and endpoint rows |
 | Cost | A read-only dependency on upgrade-admission state | A second truth about which processes are alive |
 
-**Recommendation: A.** The process half of the request is already built and is kept
+**Settled: A.** The process half of the request is already built and is kept
 honest by the kernel. A second registry would have to be reconciled with the first
 whenever they disagree. The identity token keeps two jobs under A: the `job_runs` join
 and a listener held by a child process that is not an Orbit participant (§3).
 
 The first revision of this proposal recommended B. It had missed the participant
-registry. The choice is still open decision 4 in the
-[overview](./1_overview.md#4-open-decisions-for-the-operator).
+registry. The operator chose A ([overview §4](./1_overview.md#4-settled-choices)).
 
 ## 3. Records
 
@@ -214,8 +213,8 @@ It is written when a listener opens or closes and checked on every read.
    bind carries the same `(bind_id, bind_seq)` and a delay of any length is safe. A live earlier owner is not a conflict: it
    may have closed the listener and kept running, and a Unix socket path can be rebound
    while the old listener still exists on the unlinked file. The table never reports a
-   conflict on its own. When a bind fails because the address is in use, the row may be
-   shown as a hint about who last claimed it.
+   conflict. Port conflicts are not one of the needs this serves
+   ([overview §1](./1_overview.md#1-motivation)).
 
    A bind that is closed before its record lands must not record afterwards. The owner
    keeps one state per listener (`open` → `retired`) under a single guard. A write
@@ -344,24 +343,22 @@ What an observation does not prove:
   row's identity is `matched`. Each endpoint shows its owner status, and a child holder
   shows its identity status. An endpoint whose owner is gone while its holder is still
   `matched` is shown as an orphaned holder and kept.
+- **Before a binary update,** the same list is what to stop: every participant, with the
+  ones running another image than the one answering marked. `orbit ps` only lists them.
+  Stopping stays with the operator and each owner's stop path (§8).
 - **Degraded output is explicit.** The result carries `complete: false` and the reasons
   when an authority root, a participant-registry lookup, or the endpoint table cannot be
   read completely, or when the reader is in a sandbox. A partial list is never
   presented as the whole and cannot establish that a registration is gone.
 - **`--json`** returns the same rows, with `claimed` and `observed` as separate objects.
-- **`orbit doctor` check `processes`.** It reports the present state only: `warning`
-  when a long-lived participant runs another image than the one answering, when an
-  endpoint has an orphaned or unresolved holder, or when the view is incomplete;
-  otherwise `ok` with the counts. The table keeps no history, and another reader may
-  reap first, so the check does not report what changed since an earlier run.
 - **Dashboard.** The same rows under Observe, beside the Fleet view, for this host. A
   registered host's rows come through the existing host forward, which runs the read on
   that host.
 
 Image skew is judged by digest: the participant record carries the executable's SHA-256,
 and the reader compares it with its own. A display version would need a new field in the
-participant record and waits for a need (open decision 1). The name and placement of the
-command are open decision 6.
+participant record, and none of the three needs asks for one. There is no doctor check:
+the operator chose `orbit ps` alone ([overview §4](./1_overview.md#4-settled-choices)).
 
 ## 8. Rules
 
@@ -381,25 +378,27 @@ command are open decision 6.
 
 ## 9. Slices
 
-Each slice is usable alone, and each is a task to file only after the open decisions
-settle.
+Each slice is usable alone and is one task to file. None is filed yet.
 
 | Slice | Contents | What it shows |
 |---|---|---|
-| 1 | The public read function over participant records; `orbit ps` listing processes | Whether the existing list answers the need with no new table |
+| 1 | The public read function over participant records; `orbit ps` listing processes, with image skew | Whether the existing list answers the update need with no new table |
 | 2 | The endpoint table; the dashboard server records its listeners | Whether record, replace, retire and reap hold across a crash, a `kill -9`, a reboot and a handover |
 | 3 | MCP TCP, broker sockets, tunnel children with their holder identity | Every recorded listener on one screen |
-| 4 | The `job_runs` join; the `processes` doctor check | One answer for servers and runs; image skew after an update |
+| 4 | The `job_runs` join | Which run a `drain` process serves, before it is stopped |
 | 5 | The dashboard view, local and through the host forward | The same answer for a registered host |
 
 ## 10. Concerns & Honest Limitations
 
 - **Nothing is validated.** No part of this is built, and no number in it is measured.
   §1 was read from source and runbooks, not from a running host.
-- **The motivating failure is not on record.** The proposal starts from a request for
-  the table [ORB-32340]. If the need turns out to be one question, such as which
-  dashboard ports are open, a doctor check over the known listeners may answer it with
-  no table at all.
+- **The needs are the operator's account.** The three needs in the
+  [overview](./1_overview.md#1-motivation) were named by the operator [ORB-32340]. Two
+  searches of the friction store found no record of them, so how often each is felt is
+  not measured.
+- **The update need meets the coverage limit first.** A process that is not a
+  participant is not listed, so `orbit ps` can miss a process that still runs the old
+  image. The output says when the view is incomplete; it cannot name what it cannot see.
 - **The registry was built for upgrade admission.** Under A the inventory depends on
   state another feature owns. A change to how participants register changes the
   inventory's coverage.
@@ -418,7 +417,7 @@ settle.
   one address and the one that drew the lower value binds last, which can happen only
   where a rebind of the path is allowed (a Unix socket), the stored row names the other
   bind until it retires or its registration is gone. A TCP address cannot be held by
-  two binds at once. The row is a hint (§4 step 2), and no heartbeat or probe repairs
+  two binds at once. The row is a claim (§8), and no heartbeat or probe repairs
   it. Drawing after the bind would be worse: a delayed writer would draw a new value
   after a newer bind's write and replace it.
 - **Every bind needs the host store once before it binds.** If the draw fails, the
