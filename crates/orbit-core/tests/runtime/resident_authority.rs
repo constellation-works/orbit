@@ -1336,6 +1336,87 @@ fn default_rights_enforces_widening_rule_and_grants_mandates() {
             .unwrap();
     assert_eq!(post_clear.outcome, "unchanged");
     assert!(post_clear.authority.rights.is_empty());
+
+    // 6. Rights already effective from the global file cannot be pinned into
+    // the workspace file by a non-terminal caller, even though the effective
+    // value does not change.
+    let both = json!(["dispatch", "merge"]);
+    config::set_key_for_caller(
+        &operator_core,
+        &operator_caller,
+        "resident.default_rights",
+        &both,
+        ConfigScope::Global,
+        ConfigWriteInit::RequireExisting,
+    )
+    .unwrap();
+    let workspace_config = orbit.join("config.toml");
+    let workspace_witness = orbit.join("resident-default-rights.json");
+    let config_before = std::fs::read(&workspace_config).unwrap();
+    let witness_before = std::fs::read(&workspace_witness).ok();
+    let pinned = config::set_key_for_caller(
+        &operator_core,
+        &non_terminal,
+        "resident.default_rights",
+        &both,
+        ConfigScope::Workspace,
+        ConfigWriteInit::RequireExisting,
+    )
+    .unwrap();
+    let pin_req = pinned
+        .request
+        .as_deref()
+        .cloned()
+        .expect("pinning inherited rights raises a request");
+    assert_eq!(pin_req.gate.as_str(), "resident_authority");
+    assert!(!pinned.deduplicated);
+    assert_eq!(std::fs::read(&workspace_config).unwrap(), config_before);
+    assert_eq!(std::fs::read(&workspace_witness).ok(), witness_before);
+    let pinned_again = config::set_key_for_caller(
+        &operator_core,
+        &non_terminal,
+        "resident.default_rights",
+        &both,
+        ConfigScope::Workspace,
+        ConfigWriteInit::RequireExisting,
+    )
+    .unwrap();
+    assert!(pinned_again.deduplicated);
+    assert_eq!(pinned_again.request.as_ref().unwrap().id, pin_req.id);
+    assert_eq!(std::fs::read(&workspace_config).unwrap(), config_before);
+    assert_eq!(std::fs::read(&workspace_witness).ok(), witness_before);
+
+    // A non-terminal caller still removes rights from a workspace value that
+    // is already set, and a later grant from the key receives the narrower one.
+    config::set_key_for_caller(
+        &operator_core,
+        &operator_caller,
+        "resident.default_rights",
+        &both,
+        ConfigScope::Workspace,
+        ConfigWriteInit::RequireExisting,
+    )
+    .unwrap();
+    let trimmed = config::set_key_for_caller(
+        &operator_core,
+        &non_terminal,
+        "resident.default_rights",
+        &json!(["dispatch"]),
+        ConfigScope::Workspace,
+        ConfigWriteInit::RequireExisting,
+    )
+    .unwrap();
+    assert!(trimmed.request.is_none());
+    assert_eq!(trimmed.new_value, json!(["dispatch"]));
+    let (trimmed_id, _) = mandate(&operator_runtime, "2030-01-01T00:00:00Z");
+    let trimmed_grant =
+        resident::grant_resident_authority_from_default_rights(&operator_core, &trimmed_id)
+            .unwrap();
+    assert_eq!(trimmed_grant.outcome, "granted");
+    assert_eq!(
+        trimmed_grant.authority.rights,
+        vec![ResidentRight::Dispatch]
+    );
 }
 
 crate::scenario_table!(

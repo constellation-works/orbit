@@ -840,7 +840,7 @@ fn finish_default_rights_edit<T>(
     }
     let after_layer_rights = store.snapshot()?.resident_default_rights;
     let (before_rights, after_effective_rights) = match args.scope {
-        ConfigScope::Global => (args.before_layer_rights, after_layer_rights.clone()),
+        ConfigScope::Global => (args.before_layer_rights.clone(), after_layer_rights.clone()),
         ConfigScope::Workspace => {
             let before_rights = rights_from_json(args.before_effective)?;
             let after_effective_rights =
@@ -860,6 +860,7 @@ fn finish_default_rights_edit<T>(
             scope: args.scope,
             init_mode: args.init_mode,
             before_rights: &before_rights,
+            before_layer_rights: &args.before_layer_rights,
             after_effective_rights: &after_effective_rights,
             after_layer_rights: &after_layer_rights,
         },
