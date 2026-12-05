@@ -185,6 +185,37 @@ class RelativeImportTests(unittest.TestCase):
             "stored/probe.rs": "use crate::{Partition, BaseThing};\n",
         }, rejected=False, base=runtime)
 
+    def test_runtime_crate_root_alias_of_builder_module_is_builder_owned(self):
+        # `lib.rs` can bind the builder module itself under an alias, and a
+        # path through that alias reaches the builder [ORB-32629].
+        runtime = self.root / "crates/orbit-runtime/src"
+        self.check_rejected_exact_rows(runtime, [
+            (f"{layer}/probe_{index}.rs", source, 1)
+            for index, (layer, source) in enumerate((
+                ("stored", "pub use crate::Assembly::Composed;\n"),
+                ("stored", "use crate::Assembly;\n"),
+                ("base", "use crate::Assembly::Composed;\n"),
+                ("host", "use crate::{Assembly::Composed as Alias};\n"),
+                ("base", "fn f() { let _ = crate::Assembly::Composed::new(); }\n"),
+            ))
+        ], shared={"lib.rs": "pub use crate::builder as Assembly;\n"})
+        # `self` is the crate root in `lib.rs`, so the same builder re-exports
+        # spelled with `self::` are builder-owned too.
+        for shared_lib, (layer, source) in (
+            ("pub use self::builder as Assembly;\n", ("stored", "use crate::Assembly::Composed;\n")),
+            ("pub use self::builder::Composed;\n", ("stored", "use crate::Composed;\n")),
+        ):
+            with self.subTest(lib=shared_lib):
+                self.check_rejected_exact_rows(runtime, [(f"{layer}/probe.rs", source, 1)],
+                                               shared={"lib.rs": shared_lib})
+        # A crate-root alias of an allowed lower module stays usable.
+        self.check_files({
+            "lib.rs": "pub use crate::builder as Assembly;\npub use crate::base as Foundation;\n"
+                      "pub use self::base::binding as Binding;\n",
+            "stored/direct.rs": "use crate::Foundation::binding::Partition;\n",
+            "host/direct.rs": "use crate::{Foundation::binding::Partition};\nuse crate::Binding::Thing;\n",
+        }, rejected=False, base=runtime)
+
     def test_engine_context_dispatch_contract_direction(self):
         # RuntimeHost owns the contracts below dispatch, including its null
         # host and test fixtures. Shared orbit-types paths remain legal.
