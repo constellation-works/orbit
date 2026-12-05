@@ -170,6 +170,10 @@ def removed_and_added_labels(base):
 def javascript_regex_end(line, index, prefix):
     """Find a regex literal in an expression-start position, if complete."""
     before = prefix.rstrip()
+    if before.endswith("++") or before.endswith("--"):
+        # Postfix increment/decrement binds tighter than division: the slash
+        # that follows divides, it never opens a regex literal.
+        return None
     if before and before[-1] not in "=(:,[!&|?{};+-*%^~<>" and not re.search(
             r"\b(?:return|throw|case|yield|await|typeof|void|delete|instanceof|in|of)\s*$",
             before):
@@ -196,6 +200,7 @@ def file_labels(text, path):
     comment = COMMENT_ONLY_BLOCKS.get(os.path.splitext(path)[1])
     labels = set()
     inside = False
+    previous_code = ""
     for line in text.splitlines():
         clean = []
         index = 0
@@ -223,7 +228,16 @@ def file_labels(text, path):
             elif path.endswith('.js') and line.startswith('//', index):
                 break
             elif path.endswith('.js') and line[index] == '/':
-                end = javascript_regex_end(line, index, ''.join(clean))
+                current = ''.join(clean)
+                if current.strip():
+                    effective = current
+                else:
+                    # A slash opening the line continues the previous line's
+                    # expression: without a terminator it divides and never
+                    # opens a regex (e.g. `count` newline `/ 2;`). Only a
+                    # file-leading slash starts an expression.
+                    effective = previous_code + current
+                end = javascript_regex_end(line, index, effective)
                 if end is not None:
                     # Regex content is neither a comment nor a visible label.
                     clean.append(' ')
@@ -237,7 +251,10 @@ def file_labels(text, path):
                 index += 1
                 if char in "\"'`":
                     quote = char
-        labels.update(labels_in(''.join(clean), path))
+        line_code = ''.join(clean)
+        if line_code.strip():
+            previous_code = (previous_code + "\n" + line_code)[-2000:]
+        labels.update(labels_in(line_code, path))
     return labels
 
 
