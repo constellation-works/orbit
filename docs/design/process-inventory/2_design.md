@@ -154,11 +154,17 @@ CREATE TABLE process_endpoints (
     registration    TEXT NOT NULL,   -- the owner's participant record name, "<pid>-<nonce>"
     authority_root  TEXT NOT NULL,   -- where that record lives
     bind_id         TEXT NOT NULL,   -- fresh unique token for this listener bind
+    bind_seq        INTEGER NOT NULL, -- host-wide bind order, drawn before the bind (§4)
     run_id          TEXT,            -- the run a broker socket serves
     holder_pid      INTEGER,         -- set only when a child process holds the listener
     holder_start    TEXT,            -- that child's identity token; NULL when none was readable
     bound_at        TEXT NOT NULL,
     PRIMARY KEY (kind, address)
+);
+
+CREATE TABLE process_endpoint_seq (  -- one row; never reset, never deleted
+    id        INTEGER PRIMARY KEY CHECK (id = 1),
+    last_seq  INTEGER NOT NULL
 );
 ```
 
@@ -179,7 +185,14 @@ CREATE TABLE process_endpoints (
 - **A bind has its own identity.** Generate a fresh collision-resistant `bind_id` for
   each successful listener bind, even when the same registration reuses an address.
   Keep it with that listener for retirement; retries of its record write use the same
-  token. `bound_at` is descriptive, not an identity or a delete guard.
+  token. The token is opaque: it says whether two claims are the same bind, never which
+  is newer. `bound_at` is descriptive, not an identity, an order or a delete guard.
+- **A bind has its own order.** `bind_seq` is a host-wide counter. The owner draws the
+  next value in one transaction on `process_endpoint_seq` before it attempts the bind
+  (`UPDATE process_endpoint_seq SET last_seq = last_seq + 1 RETURNING last_seq`, seeded
+  by the migration) and keeps it with the listener beside `bind_id`. Values only grow;
+  a value drawn for a bind that then fails is simply unused. Order, not identity, is
+  what fences a delayed write (§4 steps 2 and 4).
 - **No command line and no secret.**
 
 ## 4. Lifecycle
@@ -189,12 +202,27 @@ It is written when a listener opens or closes and checked on every read.
 
 1. **Record after the bind succeeds.** The bind is the truth; the row follows it. A
    failed bind writes nothing.
-2. **A successful bind replaces the earlier row for that address,** whoever wrote it and
-   whether or not that owner is still alive. A live earlier owner is not a conflict: it
+2. **A successful bind replaces the earlier row for that address only if it is newer,**
+   whoever wrote that row and whether or not that owner is still alive. The record write
+   is one conditional upsert:
+   `INSERT … ON CONFLICT (kind, address) DO UPDATE SET … WHERE excluded.bind_seq >
+   process_endpoints.bind_seq`. A write whose `bind_seq` is not greater than the stored
+   row's leaves the row untouched and reports zero changes, and the writer then reads
+   the row back: the same `bind_id` means its claim is already stored; any other
+   `bind_id` means a newer bind owns the address, so the writer drops the write and
+   never retries it. Because the fence lives in the write itself, every retry of one
+   bind carries the same `(bind_id, bind_seq)` and a delay of any length is safe. A live earlier owner is not a conflict: it
    may have closed the listener and kept running, and a Unix socket path can be rebound
    while the old listener still exists on the unlinked file. The table never reports a
    conflict on its own. When a bind fails because the address is in use, the row may be
    shown as a hint about who last claimed it.
+
+   A bind that is closed before its record lands must not record afterwards. The owner
+   keeps one state per listener (`open` → `retired`) under a single guard. A write
+   attempt or retry starts only from `open`; retire flips the state to `retired` first,
+   cancels pending retries, waits for any attempt already in flight, and then deletes.
+   A retry therefore cannot land after its own retirement, and the delete in step 4
+   covers a write that was already in flight.
 3. **Retire on close.** The owner deletes the row when it closes the listener: when a
    run's broker is dropped, when a tunnel is shut down, before a dashboard handover.
    This is independent of the process exiting.
@@ -202,13 +230,29 @@ It is written when a listener opens or closes and checked on every read.
    listener's `(kind, address, registration, authority_root, bind_id)`; reap using
    those values from the row whose liveness was checked. Match all of them in the
    delete itself, atomically. A zero-row delete means the claim has already gone or
-   changed; do not retry against the replacement. For example, registration R records
-   bind A, then records bind B at the same address with a fresh token. If A's cleanup
-   arrives after B's write, A's token no longer matches, so B remains. The same guard
+   changed; do not retry against the replacement. The delete guard protects a newer row
+   from a stale delete; step 2's `bind_seq` condition protects it from a stale write.
+   Neither uses `bind_id` for order, and neither alone is enough. The same guard
    protects B from a reader that decided to reap A before B was written.
+
+   **Worked sequence.** A Unix socket path `P` is held by listener A, which drew
+   `bind_seq = 7` and `bind_id = a1`. A's first record write timed out on a busy store
+   and is queued for retry. Meanwhile the path is rebound while A's listener still
+   exists on the unlinked file: B draws `bind_seq = 8`, `bind_id = b2`, binds and records.
+
+   | Step | Event | Row for `(unix, P)` |
+   |---|---|---|
+   | 1 | A binds; its write is delayed | none |
+   | 2 | B draws 8, rebinds `P`, writes | `b2`, seq 8 |
+   | 3 | A's retry arrives with `(a1, 7)`. `7 > 8` is false, so zero rows change. Read-back shows `b2`, not `a1`, so A drops the write | `b2`, seq 8 |
+   | 4 | A retires. Its state is `retired`, so nothing is pending. The delete matches `a1`, finds `b2`, and removes zero rows | `b2`, seq 8 |
+   | 5 | B accepts a connection and is listed until B retires or its registration is gone | `b2`, seq 8 |
+
+   If A retires before its retry fires, the retry is cancelled and never runs. In both
+   orders A's `a1` never replaces `b2`, and A's retire never removes it.
 5. **Re-exec.** The dashboard's handover closes its listener, removes the lease intake
    socket if one is bound (none is at baseline) and stops its tunnel children before it
-   execs the new image. The new image records its own binds, which replace by address. A
+   execs the new image. The new image records its own binds, which draw a later `bind_seq` and so replace by address. A
    row the old image failed to retire is keyed to the old registration and is removed once
    that registration is gone.
 6. **Reap on read.** A reader deletes a row only when a complete registry lookup shows
@@ -370,8 +414,18 @@ settle.
   practice was not traced.
 - **Which authority roots a host-wide read must visit was not traced.** The registry is
   kept per authority root. How a reader finds every root on a machine is open.
+- **Bind order is drawn before the bind, not at it.** If two processes race to bind
+  one address and the one that drew the lower value binds last, which can happen only
+  where a rebind of the path is allowed (a Unix socket), the stored row names the other
+  bind until it retires or its registration is gone. A TCP address cannot be held by
+  two binds at once. The row is a hint (§4 step 2), and no heartbeat or probe repairs
+  it. Drawing after the bind would be worse: a delayed writer would draw a new value
+  after a newer bind's write and replace it.
+- **Every bind needs the host store once before it binds.** If the draw fails, the
+  listener binds and stays unlisted (§4 step 7). The counter is never reset, so a
+  recreated store starts empty and cannot reuse a value an older row still holds.
 - **The record lock across a re-exec was not traced.** §4 holds whether the new image
-  keeps the old registration or takes a new one, because binds replace by address.
+  keeps the old registration or takes a new one, because newer binds replace by address.
 - **A forked child can keep a lock.** A file lock belongs to the open file, so a child
   that inherited the descriptor would keep a record live after its parent died. Whether
   any Orbit process forks without exec while registered was not checked.
