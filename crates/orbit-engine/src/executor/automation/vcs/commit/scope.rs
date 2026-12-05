@@ -6,8 +6,10 @@ use orbit_types::task::{
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 
-use super::super::git::{git_output_exact_paths, git_output_paths};
 use crate::context::RunLifecycle;
+use crate::executor::automation::vcs::git::{
+    git_command_success, git_output, git_output_exact_paths, git_output_paths,
+};
 
 /// The run-scoped scratch root (`$ORBIT_SCRATCH_DIR`). Repositories normally
 /// ignore it; it is excluded here as well so no selector can deliver scratch.
@@ -365,6 +367,86 @@ pub fn validate_claim_new_paths(
         .collect::<Vec<_>>();
     widening.sort();
     Ok((new_paths, widening))
+}
+
+/// Paths `candidate` changed whose content `covering` already has.
+///
+/// `None` when the candidate changed nothing, or when any of those paths
+/// differs from the covering commit. A symlink or gitlink is refused with
+/// the same error footprint widening uses for those modes. A deletion is
+/// kept: delivery already accepts removal of a regular file. The paths are
+/// the candidate commit's own diff, never the covering commit's.
+pub(super) fn absorbed_candidate_anchors(
+    process_env: &orbit_common::Env,
+    workspace: &Path,
+    candidate: &str,
+    covering: &str,
+) -> Result<Option<Vec<String>>, OrbitError> {
+    let paths = exact_delivery_paths(
+        process_env,
+        workspace,
+        &[
+            "--no-replace-objects",
+            "diff-tree",
+            "--root",
+            "--no-commit-id",
+            "--name-only",
+            "--no-renames",
+            "--no-relative",
+            "--ignore-submodules=none",
+            "-r",
+            "-z",
+            candidate,
+        ],
+    )?;
+    if paths.is_empty() {
+        return Ok(None);
+    }
+    let mut refused = BTreeSet::new();
+    for path in &paths {
+        let entry = git_output(
+            process_env,
+            workspace,
+            &[
+                "--no-replace-objects",
+                "--literal-pathspecs",
+                "ls-tree",
+                candidate,
+                "--",
+                path,
+            ],
+        )?;
+        if entry.is_empty() || entry.starts_with("100644 ") || entry.starts_with("100755 ") {
+            continue;
+        }
+        refused.insert(path.clone());
+    }
+    if !refused.is_empty() {
+        return Err(OrbitError::Execution(format!(
+            "task delivery refused protected candidate paths: {refused:?}. Owner footprint widening \
+             accepts any regular file outside Git and `.orbit` metadata and environment files \
+             (including `.envrc`); protected names and environment patterns ignore ASCII case on every host; \
+             candidate symlinks and gitlinks are refused"
+        )));
+    }
+    let mut arguments = Vec::with_capacity(paths.len() + 10);
+    arguments.extend([
+        "--no-replace-objects",
+        "--literal-pathspecs",
+        "diff-tree",
+        "-r",
+        "--quiet",
+        "--no-renames",
+        "--ignore-submodules=none",
+        covering,
+        candidate,
+        "--",
+    ]);
+    arguments.extend(paths.iter().map(String::as_str));
+    if !git_command_success(process_env, workspace, &arguments)? {
+        return Ok(None);
+    }
+    Ok(Some(paths))
 }
 
 /// Assign every candidate path to the participating tasks that deliver it,

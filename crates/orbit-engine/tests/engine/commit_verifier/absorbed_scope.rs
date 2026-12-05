@@ -1,0 +1,465 @@
+//! Already-landed scope for a baseline repair whose candidate is absorbed.
+//!
+//! ORB-32144: the repair is filed with no selectors, resumption finds the
+//! candidate already on the base, and the commit step must anchor that
+//! candidate's paths before the covering-scope check.
+
+use chrono::Utc;
+use orbit_types::task::ExecutionLocation;
+use orbit_types::task::{Task, TaskHistoryEntry};
+use orbit_types::tool::WorkerInvocation;
+use orbit_types::workflow::PipelineState;
+use orbit_types::workflow::handoff::already_landed_scope;
+use serde_json::{Value, json};
+use std::path::Path;
+
+use super::{
+    RUN_ID, TASK_ID, VerifierHost, evidence_artifacts, git_head, git_output, init_git_repo,
+};
+
+const COVERING_TASK: &str = "T2";
+
+const REPAIR_PATH: &str = "repair.txt";
+
+const REPAIR_BODY: &str = "landed repair\n";
+
+struct RepairRepo {
+    temp: tempfile::TempDir,
+    head: String,
+    covering: String,
+    candidate: String,
+}
+
+impl RepairRepo {
+    fn path(&self) -> &Path {
+        self.temp.path()
+    }
+}
+
+/// Candidate changes only `repair.txt`. The marked covering commit changes
+/// that file and `extra.txt`, then an unrelated commit advances HEAD.
+fn repair_repo() -> RepairRepo {
+    let temp = tempfile::tempdir().expect("create tempdir");
+    let repo = temp.path();
+    init_git_repo(repo);
+    let branch = git_output(repo, &["rev-parse", "--abbrev-ref", "HEAD"]);
+    git_output(repo, &["checkout", "-q", "-b", "candidate"]);
+    commit_file(repo, REPAIR_PATH, REPAIR_BODY, "candidate repair");
+    let candidate = git_head(repo);
+    git_output(repo, &["checkout", "-q", &branch]);
+    std::fs::write(repo.join(REPAIR_PATH), REPAIR_BODY).unwrap();
+    std::fs::write(repo.join("extra.txt"), "covering only\n").unwrap();
+    git_output(repo, &["add", "--", REPAIR_PATH, "extra.txt"]);
+    git_output(
+        repo,
+        &[
+            "commit",
+            "-q",
+            "-m",
+            &format!("land the repair [{COVERING_TASK}]"),
+        ],
+    );
+    let covering = git_head(repo);
+    commit_file(repo, "notes.txt", "later\n", "unrelated follow-up");
+    let head = git_head(repo);
+    RepairRepo {
+        temp,
+        head,
+        covering,
+        candidate,
+    }
+}
+
+fn commit_file(repo: &Path, path: &str, body: &str, message: &str) {
+    std::fs::write(repo.join(path), body).unwrap();
+    git_output(repo, &["add", "--", path]);
+    git_output(repo, &["commit", "-q", "-m", message]);
+}
+
+fn empty_task() -> Task {
+    let mut task = super::fixture_task();
+    task.context_files.clear();
+    task
+}
+
+fn remember_resume(host: &VerifierHost, head: &str, source_sha: &str, reason_code: &str) {
+    let mut state = PipelineState::new(RUN_ID.to_string(), "job".to_string(), json!({}));
+    state.record_pipeline_output(
+        "resume_candidate",
+        json!({
+            "phase": "candidate_resume",
+            "outcome": "fresh",
+            "reason_code": reason_code,
+            "source_sha": source_sha,
+            "base_sha": head,
+        }),
+    );
+    *host.state.lock().unwrap() = Some(state);
+}
+
+fn attach(host: &VerifierHost, repo: &Path, task: &Task, head: &str, covering: &str) {
+    let mut report = super::evidence_fixture::verifier_already_landed_report(head);
+    report["covering_commit"] = json!(covering);
+    report["covering_task_id"] = json!(COVERING_TASK);
+    report["scope"] = already_landed_scope(task, &[]);
+    host.set_artifacts(
+        TASK_ID,
+        evidence_artifacts("already-landed.json", report, head, "make test"),
+    );
+    let _ = repo;
+}
+
+fn context_files(host: &VerifierHost) -> Vec<String> {
+    host.tasks
+        .lock()
+        .unwrap()
+        .get(TASK_ID)
+        .expect("fixture task")
+        .context_files
+        .clone()
+}
+
+fn bind_claim(host: &mut VerifierHost) {
+    host.worker = Some(WorkerInvocation {
+        owner_machine_id: "owner".into(),
+        owner_workspace_id: "ws_owner".into(),
+        owner_destination: "owner/ws_owner".into(),
+        task_id: TASK_ID.into(),
+        claim_id: "claim-verifier".into(),
+        execution: ExecutionLocation {
+            machine_id: "follower".into(),
+            machine_name: None,
+        },
+        bound_run_id: RUN_ID.into(),
+    });
+}
+
+fn run(host: &VerifierHost, repo: &Path, head: &str) -> Result<Value, orbit_common::OrbitError> {
+    super::action(host, &super::commit_input(repo, head))
+}
+
+fn expect_refused(result: Result<Value, orbit_common::OrbitError>, expected: &str) {
+    let message = result
+        .expect_err("already-landed must stay refused")
+        .to_string();
+    assert!(
+        message.contains(expected),
+        "expected `{expected}`, got: {message}"
+    );
+}
+
+pub(super) fn absorbed_empty_scope_repair_lands_and_records_its_file() {
+    let repair = repair_repo();
+    let task = empty_task();
+    let mut host = VerifierHost::new(repair.path(), task.clone());
+    remember_resume(&host, &repair.head, &repair.candidate, "already_on_base");
+    attach(&host, repair.path(), &task, &repair.head, &repair.covering);
+
+    bind_claim(&mut host);
+    let claimed =
+        run(&host, repair.path(), &repair.head).expect("claim leaf verifies absorbed repair");
+    assert_eq!(claimed["decision"], "verified_already_landed");
+    assert_eq!(claimed["committed"], false);
+    assert!(
+        context_files(&host).is_empty(),
+        "a claim leaf persists no selectors, got {:?}",
+        context_files(&host)
+    );
+
+    host.worker = None;
+    let owner = run(&host, repair.path(), &repair.head).expect("owner records the candidate file");
+    assert_eq!(owner["decision"], "verified_already_landed");
+    assert_eq!(owner["committed"], false);
+    assert_eq!(
+        context_files(&host),
+        vec![format!("file:{REPAIR_PATH}")],
+        "anchors come from the candidate, not the covering commit's extra file"
+    );
+
+    let recheck = run(&host, repair.path(), &repair.head).expect("recheck after widening");
+    assert_eq!(recheck["decision"], "verified_already_landed");
+    assert_eq!(context_files(&host), vec![format!("file:{REPAIR_PATH}")]);
+}
+
+pub(super) fn declared_matching_scope_is_not_widened_again() {
+    let repair = repair_repo();
+    let mut task = empty_task();
+    task.context_files = vec![format!("file:{REPAIR_PATH}")];
+    let host = VerifierHost::new(repair.path(), task.clone());
+    remember_resume(&host, &repair.head, &repair.candidate, "already_on_base");
+    attach(&host, repair.path(), &task, &repair.head, &repair.covering);
+    let result = run(&host, repair.path(), &repair.head).expect("declared scope still verifies");
+    assert_eq!(result["decision"], "verified_already_landed");
+    assert_eq!(context_files(&host), vec![format!("file:{REPAIR_PATH}")]);
+    assert!(
+        host.history.lock().unwrap().is_empty(),
+        "a declaration that already names the file is not widened again"
+    );
+}
+
+pub(super) fn empty_scope_without_own_candidate_stays_refused() {
+    let repair = repair_repo();
+    let task = empty_task();
+    let host = VerifierHost::new(repair.path(), task.clone());
+    attach(&host, repair.path(), &task, &repair.head, &repair.covering);
+    expect_refused(
+        run(&host, repair.path(), &repair.head),
+        "covering scope is empty or changed since landing",
+    );
+    assert!(context_files(&host).is_empty());
+}
+
+pub(super) fn non_ancestor_covering_stays_refused() {
+    let repair = repair_repo();
+    let repo = repair.path();
+    let branch = git_output(repo, &["rev-parse", "--abbrev-ref", "HEAD"]);
+    git_output(repo, &["checkout", "-q", "-b", "side", &repair.candidate]);
+    git_output(
+        repo,
+        &[
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            &format!("side marker [{COVERING_TASK}]"),
+        ],
+    );
+    let side = git_head(repo);
+    git_output(repo, &["checkout", "-q", &branch]);
+    let task = empty_task();
+    let host = VerifierHost::new(repo, task.clone());
+    remember_resume(&host, &repair.head, &repair.candidate, "already_on_base");
+    attach(&host, repo, &task, &repair.head, &side);
+    expect_refused(run(&host, repo, &repair.head), "not a verified ancestor");
+    assert!(
+        context_files(&host).is_empty(),
+        "ancestry fails before any widening"
+    );
+}
+
+pub(super) fn unmarked_covering_stays_refused() {
+    let temp = tempfile::tempdir().expect("create tempdir");
+    let repo = temp.path();
+    init_git_repo(repo);
+    let branch = git_output(repo, &["rev-parse", "--abbrev-ref", "HEAD"]);
+    git_output(repo, &["checkout", "-q", "-b", "candidate"]);
+    commit_file(repo, REPAIR_PATH, REPAIR_BODY, "candidate repair");
+    let candidate = git_head(repo);
+    git_output(repo, &["checkout", "-q", &branch]);
+    commit_file(repo, REPAIR_PATH, REPAIR_BODY, "unmarked land");
+    let unmarked = git_head(repo);
+    commit_file(repo, "notes.txt", "later\n", "unrelated follow-up");
+    let head = git_head(repo);
+    let task = empty_task();
+    let host = VerifierHost::new(repo, task.clone());
+    remember_resume(&host, &head, &candidate, "already_on_base");
+    attach(&host, repo, &task, &head, &unmarked);
+    expect_refused(run(&host, repo, &head), "no matching task delivery marker");
+    assert!(
+        context_files(&host).is_empty(),
+        "a missing marker fails before any widening"
+    );
+}
+
+pub(super) fn anchored_path_edited_after_landing_stays_refused() {
+    let repair = repair_repo();
+    let repo = repair.path();
+    commit_file(
+        repo,
+        REPAIR_PATH,
+        "edited after landing\n",
+        "edit repair after landing",
+    );
+    let head = git_head(repo);
+    let task = empty_task();
+    let host = VerifierHost::new(repo, task.clone());
+    remember_resume(&host, &head, &repair.candidate, "already_on_base");
+    attach(&host, repo, &task, &head, &repair.covering);
+    expect_refused(run(&host, repo, &head), "the file changed after landing");
+    assert_eq!(context_files(&host), vec![format!("file:{REPAIR_PATH}")]);
+    expect_refused(run(&host, repo, &head), "the file changed after landing");
+    assert_eq!(context_files(&host), vec![format!("file:{REPAIR_PATH}")]);
+}
+
+pub(super) fn differing_candidate_content_is_not_absorbed() {
+    let temp = tempfile::tempdir().expect("create tempdir");
+    let repo = temp.path();
+    init_git_repo(repo);
+    let branch = git_output(repo, &["rev-parse", "--abbrev-ref", "HEAD"]);
+    git_output(repo, &["checkout", "-q", "-b", "candidate"]);
+    commit_file(repo, REPAIR_PATH, "from candidate\n", "candidate repair");
+    let candidate = git_head(repo);
+    git_output(repo, &["checkout", "-q", &branch]);
+    commit_file(
+        repo,
+        REPAIR_PATH,
+        "from covering\n",
+        &format!("land a different repair [{COVERING_TASK}]"),
+    );
+    let head = git_head(repo);
+    let task = empty_task();
+    let host = VerifierHost::new(repo, task.clone());
+    remember_resume(&host, &head, &candidate, "already_on_base");
+    attach(&host, repo, &task, &head, &head);
+    expect_refused(
+        run(&host, repo, &head),
+        "covering scope is empty or changed since landing",
+    );
+    assert!(context_files(&host).is_empty());
+}
+
+pub(super) fn irregular_candidate_paths_stay_refused() {
+    #[cfg(unix)]
+    refuse_symlink_candidate();
+    refuse_gitlink_candidate();
+}
+
+#[cfg(unix)]
+fn refuse_symlink_candidate() {
+    let temp = tempfile::tempdir().expect("create tempdir");
+    let repo = temp.path();
+    init_git_repo(repo);
+    let branch = git_output(repo, &["rev-parse", "--abbrev-ref", "HEAD"]);
+    git_output(repo, &["checkout", "-q", "-b", "candidate"]);
+    std::os::unix::fs::symlink("target", repo.join("link.txt")).unwrap();
+    git_output(repo, &["add", "--", "link.txt"]);
+    git_output(repo, &["commit", "-q", "-m", "candidate symlink"]);
+    let candidate = git_head(repo);
+    git_output(repo, &["checkout", "-q", &branch]);
+    std::os::unix::fs::symlink("target", repo.join("link.txt")).unwrap();
+    git_output(repo, &["add", "--", "link.txt"]);
+    git_output(
+        repo,
+        &[
+            "commit",
+            "-q",
+            "-m",
+            &format!("land symlink [{COVERING_TASK}]"),
+        ],
+    );
+    let head = git_head(repo);
+    let task = empty_task();
+    let host = VerifierHost::new(repo, task.clone());
+    remember_resume(&host, &head, &candidate, "already_on_base");
+    attach(&host, repo, &task, &head, &head);
+    expect_refused(
+        run(&host, repo, &head),
+        "candidate symlinks and gitlinks are refused",
+    );
+    assert!(context_files(&host).is_empty());
+}
+
+fn refuse_gitlink_candidate() {
+    let temp = tempfile::tempdir().expect("create tempdir");
+    let repo = temp.path();
+    init_git_repo(repo);
+    let branch = git_output(repo, &["rev-parse", "--abbrev-ref", "HEAD"]);
+    let target = git_head(repo);
+    git_output(repo, &["checkout", "-q", "-b", "candidate"]);
+    git_output(
+        repo,
+        &[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            &format!("160000,{target},nested"),
+        ],
+    );
+    git_output(repo, &["commit", "-q", "-m", "candidate gitlink"]);
+    let candidate = git_head(repo);
+    git_output(repo, &["checkout", "-q", &branch]);
+    git_output(
+        repo,
+        &[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            &format!("160000,{target},nested"),
+        ],
+    );
+    git_output(
+        repo,
+        &[
+            "commit",
+            "-q",
+            "-m",
+            &format!("land gitlink [{COVERING_TASK}]"),
+        ],
+    );
+    let head = git_head(repo);
+    let task = empty_task();
+    let host = VerifierHost::new(repo, task.clone());
+    remember_resume(&host, &head, &candidate, "already_on_base");
+    attach(&host, repo, &task, &head, &head);
+    expect_refused(
+        run(&host, repo, &head),
+        "candidate symlinks and gitlinks are refused",
+    );
+    assert!(context_files(&host).is_empty());
+}
+
+pub(super) fn stale_resume_is_not_absorbed() {
+    let repair = repair_repo();
+    let cases = [
+        (
+            "candidate_missing",
+            repair.head.as_str(),
+            repair.candidate.as_str(),
+            false,
+        ),
+        (
+            "already_on_base",
+            repair.covering.as_str(),
+            repair.candidate.as_str(),
+            false,
+        ),
+        (
+            "already_on_base",
+            repair.head.as_str(),
+            "not-a-full-object-id",
+            false,
+        ),
+    ];
+    for (reason_code, base_sha, source_sha, _) in cases {
+        let task = empty_task();
+        let host = VerifierHost::new(repair.path(), task.clone());
+        remember_resume(&host, base_sha, source_sha, reason_code);
+        attach(&host, repair.path(), &task, &repair.head, &repair.covering);
+        expect_refused(
+            run(&host, repair.path(), &repair.head),
+            "covering scope is empty or changed since landing",
+        );
+        assert!(
+            context_files(&host).is_empty(),
+            "{reason_code} must not widen"
+        );
+    }
+
+    let task = empty_task();
+    let host = VerifierHost::new(repair.path(), task.clone());
+    host.history.lock().unwrap().push((
+        TASK_ID.to_string(),
+        TaskHistoryEntry::new(Utc::now(), "system", "candidate_resume")
+            .with_note(Some(format!("fresh: source_sha={}", repair.candidate))),
+    ));
+    attach(&host, repair.path(), &task, &repair.head, &repair.covering);
+    expect_refused(
+        run(&host, repair.path(), &repair.head),
+        "covering scope is empty or changed since landing",
+    );
+    assert!(context_files(&host).is_empty());
+}
+
+pub(super) fn mixed_declared_scope_is_not_extended() {
+    let repair = repair_repo();
+    let mut task = empty_task();
+    task.context_files = vec!["file:README.md".to_string()];
+    let host = VerifierHost::new(repair.path(), task.clone());
+    remember_resume(&host, &repair.head, &repair.candidate, "already_on_base");
+    attach(&host, repair.path(), &task, &repair.head, &repair.covering);
+    expect_refused(
+        run(&host, repair.path(), &repair.head),
+        "covering commit did not change the task's declared scope",
+    );
+    assert_eq!(context_files(&host), vec!["file:README.md".to_string()]);
+}
