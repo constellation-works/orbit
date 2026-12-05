@@ -2766,9 +2766,23 @@ def use_tree(index, prefix=()):
 
 
 names = {"builder"}
-for index, value in enumerate(tokens):
-    if value == "use":
-        use_tree(index + 1)
+# Only `use` items at the crate root bind crate-root names. A `use` inside an
+# inline module (or any brace block) binds its names there, so it must not
+# widen the crate-root builder set. Braces inside a collected crate-root `use`
+# tree are skipped with the tree; other braces track module/function depth.
+depth = 0
+index = 0
+while index < len(tokens):
+    value = tokens[index]
+    if value == "use" and depth == 0:
+        end = use_tree(index + 1)
+        index = end + 1 if end < len(tokens) and tokens[end] == ";" else end
+        continue
+    if value == "{":
+        depth += 1
+    elif value == "}":
+        depth = max(0, depth - 1)
+    index += 1
 print("|".join(sorted(names)))
 PY
 )" || {
