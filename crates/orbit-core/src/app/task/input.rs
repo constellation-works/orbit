@@ -148,7 +148,7 @@ pub(crate) fn parse_relations(input: &Value) -> Result<Option<Vec<TaskRelation>>
     }
 }
 
-fn parse_task_complexity(field: &str, raw: &str) -> Result<TaskComplexity, OrbitError> {
+pub(crate) fn parse_task_complexity(field: &str, raw: &str) -> Result<TaskComplexity, OrbitError> {
     let normalized = match raw.trim().to_ascii_lowercase().as_str() {
         "easy" | "small" | "trivial" => "low",
         "large" | "big" => "hard",
