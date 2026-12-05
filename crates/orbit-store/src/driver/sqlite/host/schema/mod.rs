@@ -948,12 +948,18 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         compat: MigrationCompatibility::Additive,
         apply: v2_audit_events::apply_v2_audit_body_kind_crew_index,
     },
+    Migration {
+        version: 102,
+        name: "friction_applicability",
+        compat: MigrationCompatibility::ReadCompatible,
+        apply: friction_records::apply_friction_applicability,
+    },
 ];
 
 /// Highest schema version this binary knows how to produce. Public for
 /// the future `orbit migrate` surface (P3.4), alongside
 /// [`AppliedMigration`] and the `Store` version accessors.
-pub const SUPPORTED_SCHEMA_VERSION: u32 = 101;
+pub const SUPPORTED_SCHEMA_VERSION: u32 = 102;
 
 /// Registry metadata for one schema migration not yet recorded as applied,
 /// as surfaced by `orbit migrate --dry-run` (ORB-10012).

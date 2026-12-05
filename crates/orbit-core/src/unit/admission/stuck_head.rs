@@ -137,6 +137,7 @@ fn file(
             tags,
             status: FrictionStatus::Open,
             during_task: None,
+            applicable_workspace_ids: Vec::new(),
             created_at: Utc::now(),
         },
     )?;

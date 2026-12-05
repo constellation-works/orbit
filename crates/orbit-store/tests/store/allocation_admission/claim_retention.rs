@@ -70,6 +70,7 @@ fn friction() -> ClaimMutation {
         tags: Vec::new(),
         status: Default::default(),
         during_task: None,
+        applicable_workspace_ids: Vec::new(),
         created_at: Utc::now(),
     })
 }
@@ -148,6 +149,7 @@ fn friction_projection_follows_commit_and_silences_replays_and_rollbacks() {
         tags: vec!["other".into()],
         status: Default::default(),
         during_task: None,
+        applicable_workspace_ids: Vec::new(),
         created_at: Utc::now(),
     };
     let mutation = ClaimMutation::Friction(params.clone());
@@ -251,6 +253,7 @@ fn friction_projection_follows_commit_and_silences_replays_and_rollbacks() {
             tags: vec!["other".into()],
             status: Default::default(),
             during_task: None,
+            applicable_workspace_ids: Vec::new(),
             created_at: Utc::now(),
         },
     )
@@ -277,6 +280,7 @@ fn friction_projection_follows_commit_and_silences_replays_and_rollbacks() {
             tags: vec!["other".into()],
             status: Default::default(),
             during_task: None,
+            applicable_workspace_ids: Vec::new(),
             created_at: Utc::now(),
         },
     )
@@ -298,6 +302,7 @@ fn friction_projection_follows_commit_and_silences_replays_and_rollbacks() {
         tags: vec!["other".into()],
         status: Default::default(),
         during_task: None,
+        applicable_workspace_ids: Vec::new(),
         created_at: Utc::now(),
     };
     assert!(
@@ -387,10 +392,11 @@ fn pre_migration_friction_dedupe_rows_remain_readable_and_coexist_with_typed_key
     }
     {
         let conn = rusqlite::Connection::open(&db_path).unwrap();
+        crate::support::rewind_friction_applicability(&conn).unwrap();
         conn.execute_batch(
             "DROP INDEX idx_friction_records_automatic_dedupe_key;
              ALTER TABLE friction_records DROP COLUMN automatic_dedupe_key;
-             DELETE FROM schema_meta WHERE key IN ('migration.v0100', 'migration.v0101');",
+             DELETE FROM schema_meta WHERE key LIKE 'migration.v%' AND key >= 'migration.v0100';",
         )
         .unwrap();
         let insert_legacy = |ws: &str, id: &str, seq: i64, at: &str, body: &str| {
@@ -505,6 +511,7 @@ fn pre_migration_friction_dedupe_rows_remain_readable_and_coexist_with_typed_key
         tags: vec!["other".into()],
         status: FrictionStatus::Open,
         during_task: None,
+        applicable_workspace_ids: Vec::new(),
         created_at: Utc.with_ymd_and_hms(2026, 9, 10, 0, 0, 0).unwrap(),
     };
     assert_eq!(

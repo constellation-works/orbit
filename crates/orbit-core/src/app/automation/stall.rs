@@ -167,6 +167,7 @@ fn file(
             tags: tags(wanted, &frictions.tags()?),
             status,
             during_task: None,
+            applicable_workspace_ids: Vec::new(),
             created_at: at,
         },
     )?;

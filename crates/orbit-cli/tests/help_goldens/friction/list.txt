@@ -3,6 +3,15 @@ List friction records
 Usage: orbit friction list [OPTIONS]
 
 Options:
+      --scope <SCOPE>
+          Read the current workspace or shared authorized workspaces
+
+      --origin <ORIGIN>
+          Filter by the workspace where the report was filed
+
+      --applies-to <APPLIES_TO>
+          Filter by workspace applicability
+
       --model <MODEL>
           Optional model filter
 

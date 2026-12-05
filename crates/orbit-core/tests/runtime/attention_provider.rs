@@ -51,6 +51,7 @@ fn add_open_friction(runtime: &OrbitRuntime) -> String {
             tags: vec!["other".into()],
             status: orbit_types::record::FrictionStatus::Open,
             during_task: None,
+            applicable_workspace_ids: Vec::new(),
             created_at: chrono::Utc::now(),
         })
         .unwrap()
@@ -550,6 +551,7 @@ fn friction_untriaged_lists_only_open() {
             tags: vec!["other".into()],
             status: orbit_types::record::FrictionStatus::Open,
             during_task: None,
+            applicable_workspace_ids: Vec::new(),
             created_at: chrono::Utc::now(),
         })
         .unwrap();
@@ -561,6 +563,7 @@ fn friction_untriaged_lists_only_open() {
             tags: vec!["other".into()],
             status: orbit_types::record::FrictionStatus::Triaged,
             during_task: None,
+            applicable_workspace_ids: Vec::new(),
             created_at: chrono::Utc::now(),
         })
         .unwrap();

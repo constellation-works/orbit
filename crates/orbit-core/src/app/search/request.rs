@@ -53,6 +53,14 @@ pub struct SearchRequest {
     pub path: Option<String>,
     pub workspace_selectors: Vec<String>,
     pub all_workspaces: bool,
+    /// Explicit friction corpus scope, independent of the general search scope.
+    pub scope: Option<String>,
+    /// Filter the friction branch by origin.
+    pub origin: Option<String>,
+    /// Filter the friction branch by workspace applicability.
+    pub applies_to: Option<String>,
+    /// Number of matching friction records to skip.
+    pub offset: usize,
 }
 
 impl SearchRequestProfile {
@@ -115,7 +123,40 @@ impl SearchRequestProfile {
 pub(crate) fn search_with_profile(
     rt: &OrbitRuntime,
     profile: SearchRequestProfile,
-    request: SearchRequest,
+    mut request: SearchRequest,
+    hub_granted: bool,
 ) -> Result<GlobalSearchResponse, OrbitError> {
-    super::runtime::global_search(rt, profile.search_params(request)?)
+    let options = crate::unit::friction::ReadOptions {
+        scope: request.scope.take(),
+        origin: request.origin.take(),
+        applies_to: request.applies_to.take(),
+    };
+    let offset = request.offset;
+    let params = profile.search_params(request)?;
+    if options.uses_hub_query() || offset > 0 {
+        if params.kind != GlobalSearchKind::Friction
+            || params.workspaces.is_federated()
+            || params.path.is_some()
+        {
+            return Err(OrbitError::InvalidInput(
+                "friction scope, origin, applicability and offset require a friction-only search \
+                     without other workspace or path filters"
+                    .into(),
+            ));
+        }
+        let scope = options.resolve(rt, hub_granted)?;
+        return super::runtime::workspace_search(rt, params, Some((&scope, offset)), true);
+    }
+    if params.workspaces.is_federated() {
+        super::federated::ensure_federated_scope_permitted(
+            crate::runtime::run_input::managed_run_context_from_env(rt.env()),
+        )?;
+        if !hub_granted && params.kind == GlobalSearchKind::Friction {
+            let mut current = params;
+            current.workspaces = WorkspaceScope::Current;
+            return super::runtime::workspace_search(rt, current, None, true);
+        }
+        return super::federated::federated_search(rt, params, hub_granted);
+    }
+    super::runtime::global_search(rt, params)
 }

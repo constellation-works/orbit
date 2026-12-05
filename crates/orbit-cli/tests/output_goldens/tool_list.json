@@ -1796,11 +1796,12 @@
     "parameters": [
       {
         "name": "action",
-        "description": "Action (required fields): add (body); update (id).",
+        "description": "Action (required fields): add (body); stats; update (id).",
         "param_type": "string",
         "required": true,
         "enum": [
           "add",
+          "stats",
           "update"
         ]
       },
@@ -1825,6 +1826,42 @@
       {
         "name": "during_task",
         "description": "add: Task ID being worked on (unknown ID refused).",
+        "param_type": "string",
+        "required": false
+      },
+      {
+        "name": "scope",
+        "description": "stats: Read the current workspace or shared authorized workspaces.",
+        "param_type": "string",
+        "required": false
+      },
+      {
+        "name": "origin",
+        "description": "stats: Filter by the workspace where the report was filed.",
+        "param_type": "string",
+        "required": false
+      },
+      {
+        "name": "applies_to",
+        "description": "stats: Filter by workspace applicability.",
+        "param_type": "string",
+        "required": false
+      },
+      {
+        "name": "month",
+        "description": "stats: Optional YYYY-MM reporting and completion period.",
+        "param_type": "string",
+        "required": false
+      },
+      {
+        "name": "from",
+        "description": "stats: Optional RFC3339 lower bound for the reporting and completion period.",
+        "param_type": "string",
+        "required": false
+      },
+      {
+        "name": "to",
+        "description": "stats: Optional RFC3339 upper bound for the reporting and completion period.",
         "param_type": "string",
         "required": false
       },
@@ -2726,6 +2763,30 @@
         "name": "all_workspaces",
         "description": "Search all workspaces; refused in managed runs.",
         "param_type": "boolean",
+        "required": false
+      },
+      {
+        "name": "scope",
+        "description": "Friction scope: workspace or shared.",
+        "param_type": "string",
+        "required": false
+      },
+      {
+        "name": "origin",
+        "description": "Friction origin workspace.",
+        "param_type": "string",
+        "required": false
+      },
+      {
+        "name": "applies_to",
+        "description": "Friction applicability workspace.",
+        "param_type": "string",
+        "required": false
+      },
+      {
+        "name": "offset",
+        "description": "Skip this many friction matches.",
+        "param_type": "integer",
         "required": false
       }
     ],

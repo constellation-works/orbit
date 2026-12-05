@@ -99,6 +99,17 @@ then ID. It returns up to 1000 hits by default (also the maximum `limit`); each
 hit carries the full friction `record` (tags, model, `during_task`,
 `rehome_to`), and a `notes` entry reports a listing cut off at `limit`.
 
+To request shared scope, include `"scope":"shared"`. Only a host Operator
+grant extends the query beyond the bound workspace. Use `origin` to filter
+where a report was filed and `applies_to` to filter its workspace
+applicability. Both accept a workspace name or stable ID. Use `offset` with
+`limit` to page through authorized matches. The CLI list and dashboard API
+provide the same filters.
+
+`orbit_friction` action `stats` accepts the same scope and workspace filters.
+Use `month`, `from`, or `to` to bound the report and completion period.
+Applicability filters return counts without rates.
+
 The human `orbit friction list` command and the dashboard show search guidance
 notes. `orbit friction list --json` remains a bare record array for
 compatibility.
@@ -122,6 +133,9 @@ taxonomy.
 
 The refusal names each unknown tag and lists the valid tags, and nothing
 is recorded. Run `orbit friction tags` to see the accepted vocabulary before filing.
+To record applicability, include a tag such as `workspace:orbit`. The owner
+resolves it to a workspace ID. It follows renames and leaves the report's
+origin and permissions intact.
 Re-homing is the exception: a tag the owning taxonomy does not define is dropped,
 not refused (see [Re-homing](#re-homing-a-friction-to-its-owning-workspace)).
 

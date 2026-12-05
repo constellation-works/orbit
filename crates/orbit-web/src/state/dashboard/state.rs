@@ -101,7 +101,7 @@ pub(in crate::state) struct StateInner {
     agents: RuntimeMemo<(), orbit_core::app::agent::AgentFacts>,
     /// Per-server memo of each workspace runtime's friction rates, shared by
     /// the Frictions list and stats endpoints within one refresh.
-    friction_stats: RuntimeMemo<()>,
+    friction_stats: RuntimeMemo<i64>,
     /// Per-server cache of the last `orbit doctor` report for each workspace
     /// runtime, behind `/api/doctor`.
     doctor_reports: DoctorReports,
@@ -430,7 +430,7 @@ impl DashboardState {
     }
 
     /// Process-local friction rates memo for this server instance.
-    pub(crate) fn friction_stats_memo(&self) -> &RuntimeMemo<()> {
+    pub(crate) fn friction_stats_memo(&self) -> &RuntimeMemo<i64> {
         &self.inner.friction_stats
     }
 

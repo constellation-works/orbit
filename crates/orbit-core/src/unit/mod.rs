@@ -8,6 +8,8 @@ pub mod crew_pool;
 
 pub mod distributed;
 
+pub(crate) mod friction;
+
 pub mod landing;
 
 pub(crate) mod managed_asset;

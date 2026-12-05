@@ -440,6 +440,7 @@ fn friction_attention_does_not_recover_a_pending_task_commit() {
             tags: vec!["other".into()],
             status: orbit_types::record::FrictionStatus::Open,
             during_task: None,
+            applicable_workspace_ids: Vec::new(),
             created_at: chrono::Utc::now(),
         })
         .unwrap();
@@ -451,6 +452,7 @@ fn friction_attention_does_not_recover_a_pending_task_commit() {
             tags: vec!["other".into()],
             status: orbit_types::record::FrictionStatus::Triaged,
             during_task: None,
+            applicable_workspace_ids: Vec::new(),
             created_at: chrono::Utc::now(),
         })
         .unwrap();

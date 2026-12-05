@@ -163,3 +163,193 @@ fn dashboard_friction_routes_take_canonical_and_qualified_ids() {
         },
     );
 }
+
+#[test]
+fn shared_reads_scope_before_paging_and_counting() {
+    isolated(
+        "friction_writes::shared_reads_scope_before_paging_and_counting",
+        || {
+            use super::support::add_workspace;
+            use orbit_registry::workspace_registry::{
+                load_registry_from, registry_path_for, save_registry_to,
+            };
+
+            let fixture = Fixture::new();
+            let other = add_workspace(&fixture, "ws_reporting_other", "reporting-other");
+            use orbit_core::app::task::{self, TaskAddParams, TaskUpdateParams};
+            use orbit_types::task::TaskStatus;
+            for (runtime, title) in [
+                (&fixture.runtime, "Local completion"),
+                (&other, "Peer completion one"),
+                (&other, "Peer completion two"),
+            ] {
+                let task = task::add_task(
+                    runtime,
+                    TaskAddParams {
+                        title: title.into(),
+                        description: "Shared denominator fixture".into(),
+                        status: Some(TaskStatus::Backlog),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+                task::force_update_task_with_identity(
+                    runtime,
+                    &task.id,
+                    TaskUpdateParams {
+                        status: Some(TaskStatus::Done),
+                        implemented_by: Some(Some("codex".into())),
+                        ..Default::default()
+                    },
+                    None,
+                    None,
+                )
+                .unwrap();
+            }
+            let taxonomy_dir = fixture.runtime.data_root().join("frictions");
+            std::fs::create_dir_all(&taxonomy_dir).unwrap();
+            std::fs::write(taxonomy_dir.join("tags.yaml"), "tags: [checkout-flake]\n").unwrap();
+            let payload = json!({
+                "body": "Shared report",
+                "model": "codex",
+                "tags": ["checkout-flake", "workspace:reporting-other"]
+            });
+            let first = fixture
+                .runtime
+                .run_tool("orbit.friction.add", payload.clone())
+                .unwrap();
+            let duplicate = fixture
+                .runtime
+                .run_tool("orbit.friction.add", payload)
+                .unwrap();
+            let remote = other
+                .run_tool(
+                    "orbit.friction.add",
+                    json!({
+                        "body": "Another report", "model": "codex",
+                    }),
+                )
+                .unwrap();
+            assert_ne!(first["canonical_id"], duplicate["canonical_id"]);
+            assert_eq!(
+                first["applicable_workspace_ids"],
+                json!(["ws_reporting_other"])
+            );
+
+            // Make creation times tie across origins, including both reports
+            // that have the same scoped monthly ID.
+            let now = chrono::Utc::now();
+            let db = rusqlite::Connection::open(fixture.global.join("orbit.db")).unwrap();
+            assert_eq!(
+                db.execute(
+                    "UPDATE friction_records SET created_at = ?1",
+                    [now.to_rfc3339_opts(chrono::SecondsFormat::Nanos, true)],
+                )
+                .unwrap(),
+                3
+            );
+            drop(db);
+            assert_eq!(first["id"], remote["id"]);
+
+            let registry_path = registry_path_for(&fixture.global);
+            let mut registry = load_registry_from(&registry_path).unwrap();
+            registry
+                .workspaces
+                .iter_mut()
+                .find(|ws| ws.id == "ws_reporting_other")
+                .unwrap()
+                .name = "reporting-renamed".into();
+            save_registry_to(&registry, &registry_path).unwrap();
+
+            let server = fixture.server(true);
+            let shared = format!("/api/frictions{WORKSPACE}&scope=shared");
+            let scoped = json_ok(server.get(&format!("/api/frictions{WORKSPACE}")));
+            assert_eq!(scoped["stats"]["total"], 2);
+            let page = json_ok(server.get(&format!("{shared}&limit=1&offset=1")));
+            assert_eq!(page["items"][0]["canonical_id"], duplicate["canonical_id"]);
+            assert_eq!(page["stats"]["total"], 3);
+            assert_eq!(
+                page["stats"]["by_family"]["codex"],
+                json!({
+                    "frictions": 3, "tasks_done": 3, "frictions_per_10_tasks": 10.0
+                })
+            );
+            let month = now.format("%Y-%m");
+            let in_period = json_ok(server.get(&format!("{shared}&month={month}")));
+            assert_eq!(
+                in_period["stats"]["by_family"]["codex"],
+                page["stats"]["by_family"]["codex"]
+            );
+            let outside_period = json_ok(server.get(&format!("{shared}&month=2000-01")));
+            assert_eq!(
+                outside_period["stats"]["by_family"]["codex"],
+                json!({
+                    "frictions": 0, "tasks_done": 0, "frictions_per_10_tasks": "n/a"
+                })
+            );
+            let applicability = json_ok(server.get(&format!(
+                "{shared}&applies_to=reporting-renamed&origin=ws_http_fixture"
+            )));
+            assert_eq!(applicability["stats"]["total"], 2);
+            assert_eq!(
+                applicability["stats"]["by_family"]["codex"],
+                json!({"frictions":2})
+            );
+            assert_eq!(
+                applicability["items"][0]["tags"],
+                json!(["checkout-flake", "workspace:reporting-renamed"])
+            );
+
+            let target_only = json_ok(server.get(&format!("{shared}&origin=reporting-renamed")));
+            assert_eq!(
+                target_only["items"][0]["canonical_id"],
+                remote["canonical_id"]
+            );
+            assert_eq!(
+                target_only["items"][0]["origin_workspace_name"],
+                "reporting-renamed"
+            );
+            let search = json_ok(server.get(&format!(
+                "/api/search{WORKSPACE}&kind=friction&scope=shared&origin=reporting-renamed"
+            )));
+            assert_eq!(search["results"][0]["canonical_id"], remote["canonical_id"]);
+
+            let id = first["canonical_id"].as_str().unwrap();
+            fixture
+                .runtime
+                .run_tool(
+                    "orbit.friction.update",
+                    json!({
+                        "id": id, "tags": ["tooling"], "status": "triaged"
+                    }),
+                )
+                .unwrap();
+            let filtered = json_ok(server.get(&format!("{shared}&applies_to=ws_reporting_other")));
+            assert_eq!(filtered["stats"]["total"], 1);
+            let refreshed = json_ok(server.get(&format!("/api/frictions/stats{WORKSPACE}")));
+            assert_eq!(refreshed["triaged"], 1, "{refreshed}");
+            let legacy = format!("ws_http_fixture:{}", first["id"].as_str().unwrap());
+            fixture
+                .runtime
+                .run_tool("orbit.friction.resolve", json!({"id": legacy}))
+                .unwrap();
+            let refreshed = json_ok(server.get(&format!("/api/frictions/stats{WORKSPACE}")));
+            assert_eq!(refreshed["resolved"], 1, "{refreshed}");
+            drop(server);
+
+            let restricted = fixture.server(false);
+            let visible = json_ok(restricted.get(&shared));
+            assert_eq!(visible["stats"]["total"], 2);
+            let foreign = json_ok(restricted.get(&format!("{shared}&origin=reporting-renamed")));
+            assert_eq!(foreign["items"], json!([]));
+            assert_eq!(foreign["stats"]["total"], 0);
+            let remote_id = remote["canonical_id"].as_str().unwrap();
+            assert_eq!(
+                restricted
+                    .get(&format!("/api/frictions/{remote_id}{WORKSPACE}"))
+                    .status(),
+                404
+            );
+        },
+    );
+}

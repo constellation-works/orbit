@@ -1186,12 +1186,12 @@ async fn tools_list_advertises_the_bound_workspace_friction_taxonomy() {
         .expect("friction family is listed");
 
     assert_eq!(
-        friction.input_schema["properties"]["tags"]["items"]["enum"],
+        friction.input_schema["properties"]["tags"]["items"]["anyOf"][0]["enum"],
         json!(["workspace-only"])
     );
     assert_eq!(
         friction.input_schema["properties"]["tags"]["description"],
-        json!("Friction taxonomy tags.")
+        json!("Taxonomy tags or workspace:<selector>.")
     );
     assert_eq!(
         friction.input_schema["properties"]["title"]["maxLength"],

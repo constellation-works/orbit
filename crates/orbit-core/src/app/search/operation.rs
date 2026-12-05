@@ -18,6 +18,7 @@ pub(super) fn dispatch(
     runtime: &OrbitRuntime,
     verb: SearchVerb,
     input: &OperationInput,
+    hub_granted: bool,
 ) -> Result<Value, OrbitError> {
     match verb {
         SearchVerb::Query => {
@@ -40,9 +41,17 @@ pub(super) fn dispatch(
                     .optional_string_list("workspaces")?
                     .unwrap_or_default(),
                 all_workspaces: input.optional_bool("all_workspaces")?.unwrap_or(false),
+                scope: input.optional_string("scope")?,
+                origin: input.optional_string("origin")?,
+                applies_to: input.optional_string("applies_to")?,
+                offset: input.optional_count("offset")?.unwrap_or_default(),
             };
-            let result =
-                super::request::search_with_profile(runtime, SearchRequestProfile::Tool, request)?;
+            let result = super::request::search_with_profile(
+                runtime,
+                SearchRequestProfile::Tool,
+                request,
+                hub_granted,
+            )?;
             serde_json::to_value(result)
                 .map_err(|error| OrbitError::Execution(format!("serialize search result: {error}")))
         }

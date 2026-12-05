@@ -17,7 +17,7 @@ use crate::RuntimeKernel;
 use crate::workspace::catalog::WorkspaceScope;
 use workspace::validate_workspace_id;
 
-pub use metrics::completed_tasks_by_family;
+pub use metrics::{completed_tasks_by_family, current_month, render_stats};
 pub use reference::{
     FrictionPartition, FrictionReach, ResolvedFriction, parse_canonical_friction_id,
 };
@@ -84,6 +84,7 @@ impl RuntimeKernel {
         id: &str,
         to_workspace: &str,
         edits: Option<FrictionUpdateParams>,
+        applicability: Option<Vec<String>>,
     ) -> Result<FrictionRehomeOutcome, OrbitError> {
         let params = self.friction_rehome_target(to_workspace)?;
         let store = store_for(self)?;
@@ -103,7 +104,7 @@ impl RuntimeKernel {
                 )));
             }
             store.preflight_rehome(id, &params, &edits)?;
-            store.update(id, edits)?;
+            store.update_with_applicability(id, edits, applicability)?;
         }
         store.rehome(id, params)
     }

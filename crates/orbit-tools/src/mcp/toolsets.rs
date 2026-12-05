@@ -22,7 +22,8 @@ pub(crate) fn builtin_mcp_toolset(name: &str) -> Option<McpToolset> {
         | "orbit.task.update"
         | "orbit.task.artifact.put"
         | "orbit.friction.add"
-        | "orbit.friction.update" => T::TasksWrite,
+        | "orbit.friction.update"
+        | "orbit.friction.stats" => T::TasksWrite,
         "orbit.task.block_triage" => T::TaskTriage,
         "orbit.task.reconcile_review"
         | "orbit.task.recover_claim"

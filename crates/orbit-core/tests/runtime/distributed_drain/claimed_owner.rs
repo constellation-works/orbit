@@ -201,6 +201,19 @@ fn a_claimed_workers_model_free_friction_uses_claim_attribution() {
     assert_eq!(spoofed["model"], model, "{spoofed}");
     assert_eq!(friction_count(), before + 2);
 
+    let repeated = leaf
+        .bound
+        .run_tool(
+            "orbit.friction.add",
+            json!({
+                "body": "Friction naming a model the caller chose.",
+                "model": "gpt-5-caller-spoof",
+            }),
+        )
+        .expect("an identical second filing");
+    assert_ne!(repeated["canonical_id"], spoofed["canonical_id"]);
+    assert_eq!(friction_count(), before + 3);
+
     let (_, worker) = leaf.claim();
     task::mutate_execution_claim(
         owner,
@@ -223,7 +236,7 @@ fn a_claimed_workers_model_free_friction_uses_claim_attribution() {
     assert!(stale.contains("stale_claim"), "{stale}");
     assert_eq!(
         friction_count(),
-        before + 2,
+        before + 3,
         "a refused claim files no friction"
     );
 }

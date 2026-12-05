@@ -35,6 +35,7 @@ Names lists, in declared order, every app an app or frame module names today in 
 | `tool_fields` | frame | — |
 | `port` | binder | exempt |
 | `unit::managed_asset` | unit | chain rules |
+| `unit::friction` | unit | chain rules |
 | `remote_command` | leaf | — |
 | `skill` | leaf | — |
 | `tool` | leaf | — |
@@ -140,7 +141,7 @@ Design intent: [docs/design/orbit-core/](../../docs/design/orbit-core/) — this
 - `fan_out`: Bounded ordered index work shared by workspace aggregation and search.
 - `composition`: Composition root joining resolved configuration, bootstrap, `RuntimeKernel`, and adapters; imports `application`, `bootstrap`, `runtime`, and lower workspace crates.
 - `runtime`: Crate-private re-export of `orbit-runtime` and the `OrbitRuntime` wrapper over `RuntimeKernel` in shipped builds (public only under `test-support`); imports lower workspace crates only (never `application`, `adapter`, `bootstrap`, or `composition`).
-- `unit`: Shared subsystems with private flows and entry points re-exported from each subsystem's `mod.rs`. `unit::admission` owns backlog admission policy, dispatch ordering and deferred footprints for resumed published deliveries. `unit::backlog_forecast` forecasts the backlog's drain time and cost, stores canonical forecasts and scores earlier ones. `unit::distributed` serves the owner side of the distributed drain (pull admission, claim binding and settlement, the drain entry decision) and submits a follower's pull drain. `unit::landing` consumes the owner handoff outbox. `unit::managed_asset` is the leaf that reconciles managed catalogs and their provenance. `unit::pull_drain` refills follower drains and delivers claim settlements. `unit::sweep_filing` files CI-failure and repository security sweep evidence as tasks and owns CI-sweep admission policy. `unit::workspace_auto` runs the auto-drain's deterministic actions, readiness projection, concurrency mode, limiter accuracy and idle-with-work measurement.
+- `unit`: Shared subsystems with private flows and entry points re-exported from each subsystem's `mod.rs`. `unit::admission` owns backlog admission policy, dispatch ordering and deferred footprints for resumed published deliveries. `unit::backlog_forecast` forecasts the backlog's drain time and cost, stores canonical forecasts and scores earlier ones. `unit::friction` shares origin authorization and record projection between Friction and search. `unit::distributed` serves the owner side of the distributed drain (pull admission, claim binding and settlement, the drain entry decision) and submits a follower's pull drain. `unit::landing` consumes the owner handoff outbox. `unit::managed_asset` is the leaf that reconciles managed catalogs and their provenance. `unit::pull_drain` refills follower drains and delivers claim settlements. `unit::sweep_filing` files CI-failure and repository security sweep evidence as tasks and owns CI-sweep admission policy. `unit::workspace_auto` runs the auto-drain's deterministic actions, readiness projection, concurrency mode, limiter accuracy and idle-with-work measurement.
 
 ## Application module destinations
 

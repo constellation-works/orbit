@@ -44,6 +44,7 @@ fn landing_keeps_every_named_target_through_a_failed_history_read() {
                 tags: vec!["tooling".to_string()],
                 status,
                 during_task: None,
+                applicable_workspace_ids: Vec::new(),
                 created_at: Utc::now(),
             })
             .expect("add friction")
