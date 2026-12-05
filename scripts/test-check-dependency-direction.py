@@ -1798,6 +1798,7 @@ class RelativeImportTests(unittest.TestCase):
         ("crew/probe.rs", 2, "registry"),
         ("layering/probe.rs", 2, "store"),
         ("registry/probe.rs", 2, "resolved"),
+        ("resolved/probe.rs", 2, "layering"),
     )
     INLINE_DEPTH_ENGINE_CALLERS = (
         ("context/probe.rs", 2, "activity_job"),
@@ -2370,6 +2371,28 @@ class RelativeImportTests(unittest.TestCase):
         self.check_files(
             {snapshot: "use crate::crew_defaults::builtin_default_crews;\n"},
             rejected=False, base=self.root / "crates/orbit-config/src")
+
+    def test_config_resolved_cannot_name_layering(self):
+        # Layering admits documents through ResolvedConfig constructors, so the
+        # resolved view stays below it, however the loader is spelled.
+        src = self.root / "crates/orbit-config/src"
+        self.check_rows([(relative, source + "\n") for relative, source in (
+            ("resolved/config.rs", "use crate::layering::load_layered_resolved;"),
+            ("resolved/config.rs", "use crate::layering::{load_layered_resolved};"),
+            ("resolved/config.rs", "use crate::{layering::{self, load_layered_resolved}, raw::Probe};"),
+            ("resolved/crew.rs", "use crate::layering as layered;"),
+            ("resolved/crew.rs", "use super::super::layering::load::Probe;"),
+            ("resolved/execution_env.rs", "use crate::load_effective_config;"),
+            ("resolved/compatibility.rs", "use crate::{EffectiveConfigValue, ConfigFallback};"),
+            ("resolved/mod.rs", "fn probe() { let _ = crate::layering::load_layered_resolved; }"),
+        )], rejected=True, base=src)
+        self.check_rows([(relative, source + "\n") for relative, source in (
+            ("layering/load.rs", "use crate::resolved::{ResolvedConfig, warn_compatibility_keys};"),
+            ("layering/load.rs", "impl ResolvedConfig { pub fn load() {} }"),
+            ("resolved/config.rs", "use crate::config_document;"),
+            ("resolved/config.rs", "// use crate::layering::load_layered_resolved;"),
+            ("resolved/config.rs", 'const NOTE: &str = "crate::layering::load_layered_resolved";'),
+        )], rejected=False, base=src)
 
     def test_config_crew_defaults_leaf_reaches_nothing_higher(self):
         base = self.root / "crates/orbit-config/src"

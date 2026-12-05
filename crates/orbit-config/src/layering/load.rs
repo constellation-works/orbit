@@ -32,6 +32,22 @@ pub(crate) struct LoadedResolvedConfig {
     workspace: Option<ConfigDocument>,
 }
 
+impl ResolvedConfig {
+    /// Load config with per-key workspace-over-global layering.
+    ///
+    /// Persistence paths are always derived from the two roots (not configurable).
+    /// Config leaves must be regular files, never symlinks; missing files or
+    /// parent directories contribute no layer. Symlinked parents are supported.
+    ///
+    /// Ordinary keys inherit from global when absent from the workspace file.
+    /// Sandbox mode, approval policy, and the environment allowlist are the
+    /// exception: whenever a distinct workspace file exists, omissions for
+    /// those keys resolve to built-in defaults rather than global values.
+    pub fn load(env: &orbit_common::Env, roots: &ConfigRoots) -> Result<Self, OrbitError> {
+        load_layered_resolved(env, roots).map(|loaded| loaded.resolved)
+    }
+}
+
 /// Load the layered config and attribute every value to the layer it came from.
 pub fn load_effective_config(
     env: &orbit_common::Env,
@@ -50,10 +66,10 @@ pub fn load_effective_config(
     })
 }
 
-pub(crate) fn load_layered_resolved(
+fn load_layered_resolved(
     env: &orbit_common::Env,
     roots: &ConfigRoots,
-) -> Result<super::LoadedResolvedConfig, OrbitError> {
+) -> Result<LoadedResolvedConfig, OrbitError> {
     load_layered_resolved_with_staged(env, roots, None, None)
 }
 
