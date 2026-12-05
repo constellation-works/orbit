@@ -152,8 +152,8 @@ pub(crate) use delivery::{
     task_delivery_job_ids,
 };
 pub(crate) use delivery_attention::{
-    LANDING_REVIEW_SETTLE_STEP, StalledReviewDelivery, landing_review_gate_facts,
-    newest_single_task_delivery_run, stalled_review_deliveries,
+    LANDING_REVIEW_SETTLE_STEP, ReviewDeliverySource, StalledReviewDelivery,
+    landing_review_gate_facts, newest_single_task_delivery_run, stalled_review_deliveries,
 };
 #[cfg(not(feature = "test-support"))]
 pub(crate) use delivery_attention::{delivery_attention, delivery_attention_map};

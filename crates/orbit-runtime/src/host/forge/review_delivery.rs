@@ -42,6 +42,14 @@ type CachedDeliveries = HashMap<(PathBuf, u64), (Instant, ReviewDelivery)>;
 pub(super) struct ReviewDeliveryCache(Arc<Mutex<CachedDeliveries>>);
 
 impl ReviewDeliveryCache {
+    /// The stored observation for `(repo, number)`, including one past
+    /// [`FRESH_FOR`]. Does not call the forge and does not drop the entry.
+    pub(super) fn cached(&self, repo: &Path, number: u64) -> Option<ReviewDelivery> {
+        let key = (repo.to_path_buf(), number);
+        let cache = self.0.lock().unwrap_or_else(|poison| poison.into_inner());
+        cache.get(&key).map(|(_, delivery)| delivery.clone())
+    }
+
     pub(super) fn read(
         &self,
         env: &Env,

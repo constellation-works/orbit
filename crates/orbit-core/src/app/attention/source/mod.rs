@@ -29,6 +29,15 @@ pub(super) use item::{
 pub(super) use read::{pending_commit_message, read_attention_sources};
 pub(super) use subject::Subject;
 
+/// Whether an attention source may call a forge or provider.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ProviderRead {
+    /// Read the provider, using each source's own cache when it is fresh.
+    Live,
+    /// Read cached observations only. A miss records nothing and makes no call.
+    CacheOnly,
+}
+
 /// Shared inputs for sources that inspect one workspace in an attention query.
 pub(super) struct AttentionSourceContext<'a> {
     pub(super) runtime: &'a OrbitRuntime,
