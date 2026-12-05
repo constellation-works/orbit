@@ -5,13 +5,17 @@
 //!   `resident.keeper.open` audit, stopped seat staying stopped until resumed,
 //!   seat `pause`/`resume`, `list`/`show` reporting, and `resident_stalled`
 //!   attention for an unfilled seat.
+//! - an opening interrupted after the mandate is attached is finished on the
+//!   next tick, or stays stalled when the authorization witness is gone,
+//!   without a second mandate.
 
 use chrono::{FixedOffset, TimeZone, Utc};
 use orbit_core::adapter::command::ToolEntryPoint;
 use orbit_core::app::config::{self, ConfigScope, ConfigWriteInit};
 use orbit_core::app::resident::{
     self, ResidentShiftKeeperDecision, create_resident_mandate_for_test,
-    run_resident_shift_keeper_tick_in_tz_for_test, with_seat_admission_for_test,
+    run_resident_shift_keeper_tick_in_tz_for_test, with_next_keeper_rights_grant_failure,
+    with_seat_admission_for_test,
 };
 use orbit_core::app::task::{self, TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::OrbitRuntime;
@@ -686,9 +690,246 @@ fn stopped_seat_stays_stopped_and_keeper_shift_lifecycle() {
     );
 }
 
+fn keeper_shift_fixture() -> (tempfile::TempDir, OrbitRuntime) {
+    let temp = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let runtime = runtime_at(temp.path(), "alpha");
+    for (key, value) in [
+        ("resident.seats", json!({ "alpha": "sol@high" })),
+        ("resident.shift_start", json!("07:00")),
+        ("resident.default_rights", json!(["dispatch", "recover"])),
+        ("resident.keeper.enabled", json!(true)),
+    ] {
+        config::set_key(
+            &runtime,
+            key,
+            &value,
+            ConfigScope::Workspace,
+            ConfigWriteInit::RequireExisting,
+        )
+        .unwrap();
+    }
+    (temp, runtime)
+}
+
+fn shift_tick(runtime: &OrbitRuntime) -> ResidentShiftKeeperDecision {
+    let core = orbit_core::composition::core_for_command(runtime.clone());
+    let at_start = Utc.with_ymd_and_hms(2026, 12, 5, 7, 5, 0).unwrap();
+    run_resident_shift_keeper_tick_in_tz_for_test(
+        &core,
+        at_start,
+        &FixedOffset::east_opt(0).unwrap(),
+    )
+    .unwrap()
+    .expect("keeper decision")
+}
+
+fn resident_ids(runtime: &OrbitRuntime) -> Vec<String> {
+    task::list_tasks_by_tags(runtime, &[RESIDENT_TAG.to_string()])
+        .unwrap()
+        .into_iter()
+        .map(|task| task.id)
+        .collect()
+}
+
+fn assert_no_default_rights(runtime: &OrbitRuntime, task_id: &str) {
+    let shown = call(runtime, "orbit.resident.show", json!({"task_id": task_id})).unwrap();
+    assert_eq!(shown["effective_authority"]["rights"], json!([]), "{shown}");
+    assert_eq!(shown["authority"]["granted"], json!([]), "{shown}");
+}
+
+fn assert_granted_default_rights(runtime: &OrbitRuntime, task_id: &str) {
+    let shown = call(runtime, "orbit.resident.show", json!({"task_id": task_id})).unwrap();
+    assert_eq!(
+        shown["effective_authority"]["rights"],
+        json!(["dispatch", "recover"]),
+        "{shown}"
+    );
+    assert_eq!(
+        shown["authority"]["granted"].as_array().map(Vec::len),
+        Some(1),
+        "{shown}"
+    );
+    assert_eq!(shown["authority"]["granted"][0]["via"], "default_rights");
+}
+
+fn seat_list_row(runtime: &OrbitRuntime) -> Value {
+    call(runtime, "orbit.resident.list", json!({})).unwrap()["seats"][0].clone()
+}
+
+fn unfilled_stalls(runtime: &OrbitRuntime) -> Vec<Value> {
+    let attention = call(
+        runtime,
+        "orbit.attention",
+        json!({"kind": ["resident_stalled"]}),
+    )
+    .unwrap();
+    attention["items"]
+        .as_array()
+        .expect("attention items")
+        .iter()
+        .filter(|item| {
+            item["kind"] == "resident_stalled"
+                && item["refs"]["seat"] == "alpha"
+                && item["detail"]["kind"] == "seat_unfilled"
+        })
+        .cloned()
+        .collect()
+}
+
+fn successful_open_audits(runtime: &OrbitRuntime, task_id: &str) -> Vec<Value> {
+    runtime
+        .stores()
+        .host_store()
+        .read()
+        .unwrap()
+        .audit_event()
+        .list(&AuditEventFilter {
+            tool_name: Some("resident.keeper.open".into()),
+            target_id: Some(task_id.to_string()),
+            limit: 20,
+            ..Default::default()
+        })
+        .unwrap()
+        .into_iter()
+        .filter(|row| row.error_message.is_none())
+        .filter_map(|row| {
+            let args: Value = serde_json::from_str(row.arguments_json.as_deref()?).ok()?;
+            (args["mandate"] == task_id).then_some(args)
+        })
+        .collect()
+}
+
+/// The grant fails after the mandate is attached. The next tick finishes that
+/// same opening, and a later tick does not publish another mandate or audit.
+fn interrupted_opening_is_finished_on_the_next_tick() {
+    let (_temp, runtime) = keeper_shift_fixture();
+    let failed = with_next_keeper_rights_grant_failure(|| shift_tick(&runtime));
+    let ResidentShiftKeeperDecision::Failed { seat, error } = failed else {
+        panic!("expected Failed, got {failed:?}");
+    };
+    assert_eq!(seat, "alpha");
+    assert!(error.contains("injected failure"), "{error}");
+
+    let ids = resident_ids(&runtime);
+    assert_eq!(ids.len(), 1, "{ids:?}");
+    let task_id = ids[0].clone();
+    assert_no_default_rights(&runtime, &task_id);
+    let listed = seat_list_row(&runtime);
+    assert_eq!(listed["status"], "fill_failed");
+    assert_eq!(listed["stalled"], json!(true));
+    let stalls = unfilled_stalls(&runtime);
+    assert_eq!(stalls.len(), 1, "{stalls:?}");
+    assert!(
+        stalls[0]["detail"]["stall"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("injected failure"),
+        "{stalls:?}"
+    );
+
+    let opened = shift_tick(&runtime);
+    let ResidentShiftKeeperDecision::Opened {
+        seat,
+        task_id: opened_id,
+        rights,
+    } = opened
+    else {
+        panic!("expected the same opening to finish, got {opened:?}");
+    };
+    assert_eq!(seat, "alpha");
+    assert_eq!(opened_id, task_id);
+    assert_eq!(
+        rights,
+        vec![ResidentRight::Dispatch, ResidentRight::Recover]
+    );
+    assert_eq!(resident_ids(&runtime), vec![task_id.clone()]);
+    assert_granted_default_rights(&runtime, &task_id);
+    let audits = successful_open_audits(&runtime, &task_id);
+    assert_eq!(audits.len(), 1, "{audits:?}");
+    assert_eq!(audits[0]["rights"], json!(["dispatch", "recover"]));
+    assert_eq!(audits[0]["seat"], "alpha");
+
+    assert_eq!(
+        shift_tick(&runtime),
+        ResidentShiftKeeperDecision::Skipped {
+            seat: "alpha".into(),
+            reason: "seat_filled",
+        }
+    );
+    assert_eq!(resident_ids(&runtime), vec![task_id.clone()]);
+    assert_eq!(successful_open_audits(&runtime, &task_id).len(), 1);
+    assert!(unfilled_stalls(&runtime).is_empty());
+    let filled = seat_list_row(&runtime);
+    assert_eq!(filled["status"], "filled");
+    assert_eq!(filled["stalled"], json!(false));
+}
+
+/// The same interruption stays incomplete while the witness is gone, and the
+/// restored witness grants the original mandate rather than a second one.
+fn interrupted_opening_waits_when_the_witness_is_gone() {
+    let (_temp, runtime) = keeper_shift_fixture();
+    let failed = with_next_keeper_rights_grant_failure(|| shift_tick(&runtime));
+    assert!(
+        matches!(failed, ResidentShiftKeeperDecision::Failed { .. }),
+        "expected Failed, got {failed:?}"
+    );
+    let ids = resident_ids(&runtime);
+    assert_eq!(ids.len(), 1, "{ids:?}");
+    let task_id = ids[0].clone();
+
+    let witness = runtime.shared_root().join("resident-default-rights.json");
+    let witness_bytes = std::fs::read(&witness).unwrap();
+    std::fs::remove_file(&witness).unwrap();
+
+    let refused = shift_tick(&runtime);
+    let ResidentShiftKeeperDecision::Failed { error, .. } = refused else {
+        panic!("expected the retry to refuse the grant, got {refused:?}");
+    };
+    assert!(error.contains("resident.default_rights"), "{error}");
+    assert_eq!(resident_ids(&runtime), vec![task_id.clone()]);
+    assert_no_default_rights(&runtime, &task_id);
+    let listed = seat_list_row(&runtime);
+    assert_eq!(listed["status"], "fill_failed");
+    assert_eq!(listed["stalled"], json!(true));
+    let stalls = unfilled_stalls(&runtime);
+    assert_eq!(stalls.len(), 1, "{stalls:?}");
+    assert!(
+        stalls[0]["detail"]["stall"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("resident.default_rights"),
+        "{stalls:?}"
+    );
+    assert!(successful_open_audits(&runtime, &task_id).is_empty());
+
+    std::fs::write(&witness, witness_bytes).unwrap();
+    let opened = shift_tick(&runtime);
+    let ResidentShiftKeeperDecision::Opened {
+        task_id: opened_id,
+        rights,
+        ..
+    } = opened
+    else {
+        panic!("expected the restored witness to finish the opening, got {opened:?}");
+    };
+    assert_eq!(opened_id, task_id);
+    assert_eq!(
+        rights,
+        vec![ResidentRight::Dispatch, ResidentRight::Recover]
+    );
+    assert_eq!(resident_ids(&runtime), vec![task_id.clone()]);
+    assert_granted_default_rights(&runtime, &task_id);
+    let audits = successful_open_audits(&runtime, &task_id);
+    assert_eq!(audits.len(), 1, "{audits:?}");
+    assert_eq!(audits[0]["mandate"], task_id);
+    assert_eq!(audits[0]["rights"], json!(["dispatch", "recover"]));
+}
+
 crate::scenario_table!(
     resident_seat,
     one_mandate_per_seat_and_hand_opened_mandate_unchanged,
     competing_seat_writes_wait_for_admission_and_admit_one_live_mandate,
     stopped_seat_stays_stopped_and_keeper_shift_lifecycle,
+    interrupted_opening_is_finished_on_the_next_tick,
+    interrupted_opening_waits_when_the_witness_is_gone,
 );

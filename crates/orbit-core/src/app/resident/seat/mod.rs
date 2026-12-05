@@ -16,7 +16,7 @@ use orbit_registry::workspace_registry::{
     registry_path_for,
 };
 use orbit_types::task::TaskStatus;
-use orbit_types::workflow::{RESIDENT_TAG, ResidentMandate};
+use orbit_types::workflow::{RESIDENT_MANDATE_ARTIFACT, RESIDENT_TAG, ResidentMandate};
 use orbit_types::workspace::WorkspaceCheckoutRole;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -35,6 +35,9 @@ use crate::app::task;
 use crate::runtime::workspace::catalog::WorkspaceScope;
 
 pub use keeper::ResidentKeeperDecision;
+
+#[cfg(feature = "test-support")]
+pub use keeper::with_next_keeper_rights_grant_failure;
 
 /// Configuration key naming standing resident seats.
 pub(crate) const RESIDENT_SEATS_KEY: &str = "resident.seats";
@@ -130,6 +133,10 @@ pub(crate) struct SeatControlRecord {
     pub(crate) resumed_after_mandate_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) last_fill_error: Option<SeatFillError>,
+    /// Keeper opening whose rights grant finished. A live keeper mandate
+    /// with another id still needs that grant.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) opened_task_id: Option<String>,
 }
 
 /// Recorded keeper failure when trying to open a shift for a seat.
@@ -150,6 +157,8 @@ pub(super) struct SeatMandateEntry {
     pub(super) mandate: ResidentMandate,
     pub(super) human_stop: Option<(ResidentControlEntry, DateTime<Utc>)>,
     pub(super) handoff_pending: bool,
+    /// The shift keeper wrote this mandate's artifact.
+    pub(super) keeper_opened: bool,
 }
 
 /// Scanned mandates for one seat in the workspace task store.
@@ -396,7 +405,28 @@ impl ResidentSeats<'_> {
         let record = self.read_record(&seat.seat)?;
         let (today_start, tomorrow_start) = seat.shift_window(tz, now);
 
-        if let Some(live) = scan.live {
+        if let Some(live) = scan.live.as_ref() {
+            if keeper_opening_unfinished(live, &record) && !record.paused {
+                let reason = match &record.last_fill_error {
+                    Some(error) => keeper_fill_failure_reason(&seat.seat, &error.reason),
+                    None => attached_grant_pending_reason(&seat.seat),
+                };
+                return Ok(SeatStatus {
+                    seat: seat.seat.clone(),
+                    crew: seat.crew.clone(),
+                    shift_start: seat.start_label(),
+                    keeper_enabled,
+                    status: SeatStatusKind::FillFailed,
+                    paused: false,
+                    reason: Some(reason.clone()),
+                    task_id: Some(live.task_id.clone()),
+                    mandate_state: Some(live.state),
+                    last_mandate_id: scan.latest.as_ref().map(|entry| entry.task_id.clone()),
+                    next_start: live.mandate.deadline,
+                    stalled: true,
+                    stalled_reason: Some(reason),
+                });
+            }
             return Ok(SeatStatus {
                 seat: seat.seat.clone(),
                 crew: seat.crew.clone(),
@@ -410,9 +440,9 @@ impl ResidentSeats<'_> {
                         record.paused_reason.as_deref(),
                     )
                 }),
-                task_id: Some(live.task_id),
+                task_id: Some(live.task_id.clone()),
                 mandate_state: Some(live.state),
-                last_mandate_id: scan.latest.map(|entry| entry.task_id),
+                last_mandate_id: scan.latest.as_ref().map(|entry| entry.task_id.clone()),
                 next_start: live.mandate.deadline,
                 stalled: false,
                 stalled_reason: None,
@@ -463,10 +493,7 @@ impl ResidentSeats<'_> {
         }
 
         if keeper_enabled && let Some(fill_error) = &record.last_fill_error {
-            let reason = format!(
-                "keeper could not fill seat `{}`: {}",
-                seat.seat, fill_error.reason
-            );
+            let reason = keeper_fill_failure_reason(&seat.seat, &fill_error.reason);
             return Ok(SeatStatus {
                 seat: seat.seat.clone(),
                 crew: seat.crew.clone(),
@@ -518,7 +545,8 @@ impl ResidentSeats<'_> {
     }
 
     /// `resident_stalled` attention reading for this workspace's seat when the
-    /// keeper could not fill it.
+    /// keeper could not fill it, including a shift left attached without its
+    /// rights grant.
     pub(crate) fn unfilled_seat_stall(
         &self,
         now: DateTime<Utc>,
@@ -534,12 +562,32 @@ impl ResidentSeats<'_> {
             return Ok(None);
         };
         let scan = self.scan_seat_mandates(&seat.seat, None)?;
-        if scan.live.is_some() {
-            return Ok(None);
-        }
         let record = self.read_record(&seat.seat)?;
         if record.paused || active_human_stop(&scan.latest, &record).is_some() {
             return Ok(None);
+        }
+        if let Some(live) = scan.live.as_ref() {
+            if !keeper_opening_unfinished(live, &record) {
+                return Ok(None);
+            }
+            if let Some(fill_error) = &record.last_fill_error {
+                return Ok(Some(SeatUnfilledStall {
+                    seat: seat.seat,
+                    crew: seat.crew,
+                    reason: fill_error.reason.clone(),
+                    since: fill_error.since,
+                    last_attempt_at: fill_error.last_attempt_at,
+                }));
+            }
+            let _ = now;
+            let reason = attached_grant_pending_reason(&seat.seat);
+            return Ok(Some(SeatUnfilledStall {
+                seat: seat.seat,
+                crew: seat.crew,
+                reason,
+                since: live.created_at,
+                last_attempt_at: live.created_at,
+            }));
         }
         let Some(fill_error) = record.last_fill_error else {
             return Ok(None);
@@ -741,13 +789,19 @@ impl ResidentSeats<'_> {
             if exclude_task_id.is_some_and(|exclude| exclude == metadata.id) {
                 continue;
             }
-            let Ok(Ok(mandate)) = super::resident_mandate_from_artifact(self.0, &metadata.id)
+            let Ok(Some(artifact)) =
+                task::get_task_artifact(self.0, &metadata.id, RESIDENT_MANDATE_ARTIFACT)
             else {
+                continue;
+            };
+            let Ok(mandate) = check_resident_mandate(self.0, &artifact.content) else {
                 continue;
             };
             if mandate.seat.as_deref().map(str::trim) != Some(seat.trim()) {
                 continue;
             }
+            let keeper_opened =
+                artifact.created_by.as_deref() == Some(keeper::RESIDENT_SHIFT_KEEPER);
             let history = task::get_task_history(self.0, &metadata.id)?;
             let view = super::read::resident_view(self.0, metadata, &history)?;
             let state = view.state().0;
@@ -766,6 +820,7 @@ impl ResidentSeats<'_> {
                 handoff_pending: state == ResidentMandateState::Ended
                     && !super::resident_mandate_ended(view.task.status)
                     && view.task.status != TaskStatus::Review,
+                keeper_opened,
             };
             if entry.state.is_live()
                 && live.as_ref().is_none_or(|current| {
@@ -868,6 +923,19 @@ impl ResidentSeats<'_> {
         }
         Ok(aliases)
     }
+}
+
+/// A live keeper mandate whose rights grant has not finished.
+fn keeper_opening_unfinished(live: &SeatMandateEntry, record: &SeatControlRecord) -> bool {
+    live.keeper_opened && record.opened_task_id.as_deref() != Some(live.task_id.as_str())
+}
+
+fn keeper_fill_failure_reason(seat: &str, error: &str) -> String {
+    format!("keeper could not fill seat `{seat}`: {error}")
+}
+
+fn attached_grant_pending_reason(seat: &str) -> String {
+    format!("keeper attached the shift for seat `{seat}` but did not finish its rights grant")
 }
 
 /// Whether `entry` is an automated deadline expiry stop rather than a human/manager stop.
