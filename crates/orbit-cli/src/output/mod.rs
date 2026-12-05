@@ -10,4 +10,5 @@ pub mod common;
 pub mod config;
 pub mod doctor;
 
+pub mod inventory;
 pub mod notice;

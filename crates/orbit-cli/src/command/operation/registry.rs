@@ -192,6 +192,18 @@ impl Commands {
                 operation.skip_generation_pin = true;
                 operation
             }
+            Commands::Ps(_) => {
+                let mut operation = CommandOperation::new(
+                    RuntimeNeed::Forbidden,
+                    Some(admin_meta("ps", None, Some("process"), None)),
+                    None,
+                    dispatch_ps,
+                );
+                // Joining an authority could be refused while an update is
+                // pending, which is when the list is wanted.
+                operation.skip_generation_pin = true;
+                operation
+            }
             Commands::Run(command) => {
                 use super::super::run::RunSubcommand;
                 let (subcommand, target_type, target_id, runtime_need) = match &command.command {

@@ -23,6 +23,7 @@ pub mod gc;
 pub mod host;
 pub(crate) mod host_route;
 pub mod init;
+pub mod inventory;
 pub mod job;
 pub mod locks;
 pub mod log;
@@ -118,6 +119,7 @@ pub enum Commands {
     Audit(audit::AuditCommand),
     Log(log::LogCommand),
     Doctor(doctor::DoctorCommand),
+    Ps(inventory::PsCommand),
 
     // ── Analytics ──
     Agents(agents::AgentsCommand),

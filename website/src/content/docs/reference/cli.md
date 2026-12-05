@@ -186,6 +186,7 @@ Each `orbit gc` command reports what it would remove; `--confirm` removes it.
 | `orbit doctor providers` | Show each executor's provider CLI, sandbox readiness and usage limits. |
 | `orbit doctor fs-access <profile> <path>` | Dry-run a path against a [filesystem profile's](/reference/policy-format/) read and modify rules. |
 | `orbit doctor admission-receipts [--compact]` | Show owner admission receipt counts and sizes; `--compact` replaces idle and settled receipts with tombstones. |
+| `orbit ps [--all] [--json]` | List the live Orbit processes: role, pid, image start and whether each runs this executable (`same`) or another one (`other`), which is what to stop before an [update](/getting-started/install/#stay-current). It reads the authorities `orbit update` locks, works outside a workspace and changes nothing. By default it lists `mcp serve`, `mcp listen`, `dashboard` and `drain`; `--all` adds one-shot commands and clock ticks. With `--json`, `complete` is `false` and `reasons` says why when a root could not be read completely, or when the command runs inside an Orbit-managed activity, where the pids are not host pids. A process that cannot write under its authority, such as a sandboxed one, is not listed. |
 
 See [Investigate failures from the terminal](/how-to/diagnostics/).
 

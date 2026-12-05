@@ -17,7 +17,7 @@ related_artifacts: [ORB-32340, ORB-10594, ORB-10496]
 
 # Process Inventory — Design
 
-This doc proposes the mechanism. Nothing in it is built. §1 records what exists today,
+This doc proposes the mechanism. Only slice 1 of §9 is built (the participant read and `orbit ps`); the rest is not. §1 records what exists today,
 read at `agent-main` `a4655eec4` on 2026-12-05. §2 compares two ways to build the
 inventory and recommends one. §3 to §9 describe the recommended one. §10 lists the
 limits. It leaves out a scan for ports that Orbit did not open itself and any use of the
@@ -513,7 +513,7 @@ the operator chose `orbit ps` alone ([overview §4](./1_overview.md#4-settled-ch
 
 ## 9. Slices
 
-Each slice is usable alone and is one task to file. None is filed yet.
+Each slice is usable alone and is one task to file. Slice 1 is built; the others are not filed yet.
 
 | Slice | Contents | What it shows |
 |---|---|---|
