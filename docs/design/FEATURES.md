@@ -24,7 +24,7 @@ Live task progress is in Orbit; this board records what the feature lead last se
 | [Script Steps](./script-steps/1_overview.md) | File the explicit script_grant raise surface for orbit-office proposals (phase 4 part; unfiled) | claude |
 | [Standing Drain](./standing-drain/1_overview.md) | Phases 1 (intent and surfaces) and 2 (the opt-in keeper) are built; enabling the keeper is Daniel's; next is the deploy hold, ORB-25992 | claude |
 
-### Designing (10)
+### Designing (12)
 
 | Feature | Next | Lead |
 | --- | --- | --- |
@@ -34,7 +34,9 @@ Live task progress is in Orbit; this board records what the feature lead last se
 | [Orbit Hooks](./orbit-hook/1_overview.md) | Approve ORB-31611 (hook registry) once the blocking task-store migration is promoted. | codex |
 | [Owner Failover](./owner-failover/1_overview.md) | Daniel reviews the proposal and answers its open questions | claude |
 | [Performance admission](./performance-admission/1_overview.md) | Operator certification of the admission and measurement design (ORB-32041). | codex |
+| [Resident Consensus](./resident-consensus/1_overview.md) | The operator settles the seven open decisions in §4; nothing is approved to build (ORB-32037) | claude |
 | [Signal Acknowledgement](./signal-acknowledgement/1_overview.md) | Daniel promotes ORB-27754 from someday to start phase 1; phases 2 and 3 are unfiled | claude |
+| [Standing Residents](./standing-residents/1_overview.md) | The operator settles the four open decisions in §4; nothing is approved to build (ORB-32037) | claude |
 | [Symbol Risk Index](./symbol-risk-index/1_overview.md) | Daniel reviews this overview and 2_design.md; implementation tasks are filed after acceptance | claude |
 | [Task Risk](./task-risk/1_overview.md) | Review estimands and evidence prerequisites before authorizing implementation. | codex |
 | [SQLite task store](./task-store-sqlite/1_overview.md) | Operator promotes ORB-28173 to implementation; its scope is accepted in ORB-31621. | codex |
