@@ -83,6 +83,7 @@
         "fs/io/tests/lock.rs::read_file_lock_holder_rejects_a_final_symlink_swapped_after_the_path_check",
         "governance/consensus_policy/tests/classification.rs::floor_calls_stay_operator_only_and_a_weaker_listing_warns",
         "governance/consensus_policy/tests/classification.rs::most_specific_selector_wins_ties_go_stricter_and_file_order_is_irrelevant",
+        "governance/consensus_policy/tests/classification.rs::read_only_plugin_tool_is_not_a_consensus_write",
         "process/supervisor/tests/echo.rs::a_multiline_secret_split_on_its_newline_is_redacted",
         "process/supervisor/tests/echo.rs::a_secret_split_across_reads_is_still_redacted",
         "process/supervisor/tests/echo.rs::a_secret_split_across_the_forced_flush_is_redacted_for_many_chunkings",

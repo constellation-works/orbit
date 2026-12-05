@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use crate::governance::consensus_policy::{
-    ConsensusList, ConsensusTable, DecidedBy, RuleSource, Selector,
+    ConsensusList, ConsensusTable, DecidedBy, RuleSource, Selector, consensus_operation,
 };
 
 /// One expected classification: the call's inputs, its list and the
@@ -115,6 +115,30 @@ fn most_specific_selector_wins_ties_go_stricter_and_file_order_is_irrelevant() {
     assert_eq!(
         (unknown.list, unknown.decided_by),
         (Some(LeaderApproval), DecidedBy::NoMatch)
+    );
+}
+
+#[test]
+fn read_only_plugin_tool_is_not_a_consensus_write() {
+    let operation = consensus_operation("plugin.tool.read_only").expect("catalogue operation");
+    assert!(operation.reads);
+
+    let table = ConsensusTable::new(&[]);
+    assert!(
+        table
+            .rules()
+            .iter()
+            .all(|rule| rule.selector.operation().id != "plugin.tool.read_only")
+    );
+    let classification = table.classify("plugin.tool.read_only", &BTreeMap::new());
+    assert_eq!(
+        (classification.list, classification.decided_by),
+        (None, DecidedBy::Read)
+    );
+    assert!(
+        Selector::parse("plugin.tool.read_only")
+            .unwrap_err()
+            .contains("only reads")
     );
 }
 
