@@ -11,11 +11,13 @@ Residents report only through Orbit; there is no inbox to check.
 
 - `orbit.resident.list` — every mandate in the workspace: state, seat, goal,
   deadline, effective rights and workspaces, authority revision and open
-  grant request count, plus `seats` for configured standing seats (with why an
-  empty seat has no live mandate: `between_shifts`, `paused`, `stopped`, or
-  `fill_failed`). Assignments that are done, archived, or rejected are
-  hidden unless `include_ended` is set; a stopped mandate (state `ended`)
-  whose assignment moved to `review` is still listed without it.
+  grant request count, plus a `seats` array with zero or one row for the
+  selected workspace's configured standing seat. The row is included even
+  without a live mandate; its empty state explains why: `between_shifts`,
+  `paused`, `stopped`, or `fill_failed`. `include_ended` filters mandate rows
+  only: assignments that are done, archived, or rejected are hidden unless it
+  is set; a stopped mandate (state `ended`) whose assignment moved to `review`
+  remains listed without it.
 - `orbit.resident.show` with `task_id` (a mandate task id or a configured seat
   name) — the mandate artifact (or why it is
   missing or invalid), its `seat` and `seat_status` when present, the effective authority (rights and workspaces both the

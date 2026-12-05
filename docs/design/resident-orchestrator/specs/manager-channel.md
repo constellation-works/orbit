@@ -118,9 +118,14 @@ Each action is a history entry with the caller and reason.
 
 `show {task_id}` reports the mandate artifact (or why it is missing or invalid), effective authority
 and its grant/narrowing history, control and state, open grant requests, live cycle, latest parsed
-checkpoint and stalled status. `list {include_ended?}` returns `{count, mandates}` with each valid mandate's
-task, title, status, state and reason, goal/deadline, effective rights/workspaces, authority revision,
-open request count and stalled flag (`resident`-tagged tasks without a valid `resident/mandate.json` artifact are omitted [ORB-27745]). Both are read-only and scoped to the bound workspace.
+checkpoint and stalled status. `list {include_ended?}` returns `{count, mandates, seats}` with each
+valid mandate's task, title, status, state and reason, goal/deadline, effective rights/workspaces,
+authority revision, open request count and stalled flag (`resident`-tagged tasks without a valid
+`resident/mandate.json` artifact are omitted [ORB-27745]). `seats` has zero or one row for the
+selected workspace's configured standing seat, including when it has no live mandate.
+`include_ended` filters mandate rows only: assignments that are done, archived, or rejected are
+omitted unless it is set; a stopped mandate whose assignment moved to `review` remains listed
+without it. Both are read-only and scoped to the bound workspace.
 
 [ORB-21245] adds `control` (state and last action), the `paused` and `taken_over` mandate states,
 and `stalled` with `stalled_reason` to `show`; it adds `stalled` to each `list` row. Slice 1

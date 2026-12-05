@@ -125,7 +125,8 @@ orbit resident show <seat name>
 effective rights and workspaces, open grant requests and goal. It also prints
 the selected workspace's configured standing seat, if present, even when it is
 empty. Mandates whose assignment is done, archived or rejected appear only
-with `--all`; this filter does not change the workspace scope. `show` reports
+with `--all`; this filter affects mandate rows only, not the seat row or
+workspace scope. `show` reports
 one mandate in full, or one standing seat. A seat name with a live mandate is
 that mandate. A seat with none is the empty-seat state below.
 
@@ -147,8 +148,10 @@ the record belongs to, not the time it was written. `latest_checkpoint_at` is th
 a top-level field, and is null when the mandate has no checkpoint.
 `mandate_error` or `authority_error` appears when that record cannot be read.
 `list --json` adds each mandate's `seat` when it has one, deadline, authority
-revision and `stalled` flag, and a `seats` array of the configured standing
-seats. `show <seat name> --json` for a seat with no live mandate has null
+revision and `stalled` flag, and a `seats` array with zero or one row for the
+selected workspace's configured standing seat. The row is included even when
+that seat has no live mandate. `show <seat name> --json` for a seat with no
+live mandate has null
 `task_id` and null `mandate`. Its `state` is the empty-seat state, and
 `state_reason` says why.
 
