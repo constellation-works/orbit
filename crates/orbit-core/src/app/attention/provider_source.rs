@@ -89,6 +89,7 @@ fn call_provider(
     runtime: &OrbitRuntime,
     session: &ToolSessionContext,
     base_branch: &str,
+    head_sha: &str,
     timeout: Duration,
 ) -> Result<Vec<Value>, String> {
     // Bound the whole provider read by the source timeout: run it on a
@@ -97,6 +98,8 @@ fn call_provider(
     let runtime = runtime.clone();
     let session = session.clone();
     let branch = base_branch.to_string();
+    let head = head_sha.to_string();
+    let deadline = Instant::now() + timeout;
     let (sender, receiver) = std::sync::mpsc::sync_channel(1);
     let spawned = std::thread::Builder::new()
         .name("attention-ci-read".into())
@@ -120,18 +123,68 @@ fn call_provider(
                         json!({"branch": branch, "limit": CI_BRANCH_RUN_LIMIT}),
                         None,
                         None,
-                        session,
+                        session.clone(),
                     )
                     .map_err(|error| error.to_string())?;
-                Ok(listed["runs"].as_array().cloned().unwrap_or_default())
+                let mut runs = listed["runs"].as_array().cloned().unwrap_or_default();
+                let missing = newest_red_candidates(&runs, &branch, &head).1;
+                let _ = sender.send(Ok(runs.clone()));
+                for (key, _) in missing {
+                    let Some(id) = key.strip_prefix("id:") else {
+                        continue;
+                    };
+                    if id.parse::<u64>().is_err() || Instant::now() >= deadline {
+                        continue;
+                    }
+                    let Ok(history) = runtime.run_tool_command_with_session(
+                        "github.run.list",
+                        json!({
+                            "branch": branch,
+                            "workflow": id,
+                            "status": "completed",
+                            "limit": CI_BRANCH_RUN_LIMIT,
+                        }),
+                        None,
+                        None,
+                        session.clone(),
+                    ) else {
+                        continue;
+                    };
+                    if let Some(entries) = history["runs"].as_array() {
+                        runs.extend(
+                            entries
+                                .iter()
+                                .filter(|run| {
+                                    value_string(&run["workflow_id"]) == id
+                                        && value_string(&run["head_branch"]) == branch
+                                        && value_string(&run["status"]) == "completed"
+                                        && !value_string(&run["conclusion"]).is_empty()
+                                        && !value_string(&run["run_id"]).is_empty()
+                                        && (parse_time(&run["created_at"]).is_some()
+                                            || parse_time(&run["updated_at"]).is_some())
+                                })
+                                .cloned(),
+                        );
+                    }
+                    let _ = sender.send(Ok(runs.clone()));
+                }
+                Ok(runs)
             })();
             let _ = sender.send(result);
         });
     match spawned {
-        Ok(_) => match receiver.recv_timeout(timeout) {
-            Ok(result) => result,
-            Err(_) => Err("GitHub provider read timed out".to_string()),
-        },
+        Ok(_) => {
+            let mut latest = None;
+            loop {
+                match receiver.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                    Ok(Ok(runs)) => latest = Some(runs),
+                    Ok(Err(error)) => return Err(error),
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => break,
+                }
+            }
+            latest.ok_or_else(|| "GitHub provider read timed out".to_string())
+        }
         Err(error) => Err(error.to_string()),
     }
 }
@@ -372,7 +425,7 @@ pub(super) fn read_ci_attention(
         }
         None => {
             let timeout = Duration::from_secs(super::ATTENTION_SOURCE_TIMEOUT_SECONDS);
-            match call_provider(runtime, session, &base_branch, timeout) {
+            match call_provider(runtime, session, &base_branch, &head_sha, timeout) {
                 Ok(runs) => {
                     if let Ok(mut cache) = ci_cache().lock() {
                         cache.insert(

@@ -796,6 +796,103 @@ fn ci_red_degrades_when_full_page_omits_pending_workflow_history() {
     );
 }
 
+fn ci_red_recovers_filtered_workflow_history() {
+    let fixture = Fixture::new(true);
+    let older = fixture.head.clone();
+    let head = fixture.advance_remote_head();
+    let now = chrono::Utc::now().to_rfc3339();
+    let mut pending = fixture.run(101, "", &now, &head);
+    pending["status"] = json!("queued");
+    pending["workflowDatabaseId"] = json!(7);
+    let mut runs = vec![pending];
+    for id in 1..100 {
+        let mut run = fixture.run(id, "success", &now, &head);
+        run["workflowDatabaseId"] = json!(8);
+        runs.push(run);
+    }
+    fixture.set_runs(json!(runs));
+    let gh = fixture.repo.parent().unwrap().join("bin/gh");
+    let script = format!(
+        "#!/bin/sh\nstate='{}'\nprintf '%s\\n' \"$*\" >> \"$state/calls\"\ncase \"$1 ${{2:-}}\" in\n  'auth status') exit 0 ;;\n  'run list') case \"$*\" in\n    *--workflow*) case \"$*\" in *'--branch main --workflow 7 --status completed'*) cat \"$state/history.json\" ;; *) exit 2 ;; esac ;;\n    *) cat \"$state/runs.json\" ;; esac ;;\n  *) exit 2 ;;\nesac\n",
+        fixture.state.display()
+    );
+    std::fs::write(gh, script).unwrap();
+    for (index, conclusion) in ["success", "failure", "timed_out", "unavailable"]
+        .iter()
+        .enumerate()
+    {
+        let current = if index == 0 {
+            head.clone()
+        } else {
+            let output = std::process::Command::new("git")
+                .args([
+                    "commit-tree",
+                    "HEAD^{tree}",
+                    "-p",
+                    &older,
+                    "-m",
+                    &format!("head {index}"),
+                ])
+                .current_dir(&fixture.repo)
+                .output()
+                .unwrap()
+                .stdout
+                .iter()
+                .map(|b| *b as char)
+                .collect::<String>()
+                .trim()
+                .to_owned();
+            git(
+                &fixture.repo,
+                &["update-ref", "refs/remotes/origin/main", &output],
+            );
+            output
+        };
+        let mut listing = runs.clone();
+        listing[0]["headSha"] = json!(current);
+        fixture.set_runs(json!(listing));
+        let mut historic = fixture.run(777, conclusion, &now, &older);
+        historic["workflowDatabaseId"] = json!(if *conclusion == "unavailable" { 9 } else { 7 });
+        std::fs::write(
+            fixture.state.join("history.json"),
+            json!([historic]).to_string(),
+        )
+        .unwrap();
+        let response = call(&fixture.runtime, json!({"kind": "ci_red"}));
+        let items = response["items"].as_array().unwrap();
+        let degraded = response["degraded"].as_array().unwrap();
+        if *conclusion == "unavailable" {
+            assert!(
+                degraded.iter().any(|e| e["subject"] == "id:7"),
+                "{response}"
+            );
+        } else {
+            assert!(degraded.is_empty(), "{response}");
+            if *conclusion == "success" {
+                assert!(items.is_empty(), "{response}");
+            } else {
+                assert_eq!(items[0]["refs"]["run_id"], "777", "{response}");
+            }
+        }
+    }
+    let calls = fixture.calls();
+    assert_eq!(
+        calls
+            .lines()
+            .filter(|line| line.contains("--workflow 7 --status completed"))
+            .count(),
+        4,
+        "{calls}"
+    );
+    let before = calls.lines().count();
+    call(&fixture.runtime, json!({"kind": "ci_red"}));
+    assert_eq!(
+        fixture.calls().lines().count(),
+        before,
+        "cached reads must not call provider"
+    );
+}
+
 fn ci_red_uses_workflow_run_order_when_created_at_ties() {
     let fixture = Fixture::new(true);
     let advance = || {
@@ -1094,7 +1191,7 @@ fn ci_red_wait_wakes_when_degraded_workflow_membership_changes() {
     // following poll reads a refreshed full listing.
     let gh = fixture.repo.parent().unwrap().join("bin/gh");
     let script = format!(
-        "#!/bin/sh\nstate='{state}'\nprintf '%s\\n' \"$*\" >> \"$state/calls\"\ncase \"$1 ${{2:-}}\" in\n  \"auth status\") exit 0 ;;\n  \"run list\") cat \"$state/runs.json\"\n    if [ -f \"$state/next-runs.json\" ]; then\n      mv \"$state/next-runs.json\" \"$state/runs.json\"\n      git -C '{repo}' update-ref refs/remotes/origin/main \"$(cat \"$state/next-head\")\"\n    fi ;;\n  *) echo \"fake gh: unsupported: $*\" >&2; exit 2 ;;\nesac\n",
+        "#!/bin/sh\nstate='{state}'\nprintf '%s\\n' \"$*\" >> \"$state/calls\"\ncase \"$1 ${{2:-}}\" in\n  \"auth status\") exit 0 ;;\n  \"run list\") case \"$*\" in *--workflow*) echo '[]'; exit 0 ;; esac; cat \"$state/runs.json\"\n    if [ -f \"$state/next-runs.json\" ]; then\n      mv \"$state/next-runs.json\" \"$state/runs.json\"\n      git -C '{repo}' update-ref refs/remotes/origin/main \"$(cat \"$state/next-head\")\"\n    fi ;;\n  *) echo \"fake gh: unsupported: $*\" >&2; exit 2 ;;\nesac\n",
         state = fixture.state.display(),
         repo = fixture.repo.display()
     );
@@ -1276,7 +1373,7 @@ fn ci_red_wait_wakes_when_same_named_degraded_workflows_swap() {
 
     let gh = fixture.repo.parent().unwrap().join("bin/gh");
     let script = format!(
-        "#!/bin/sh\nstate='{state}'\nprintf '%s\\n' \"$*\" >> \"$state/calls\"\ncase \"$1 ${{2:-}}\" in\n  \"auth status\") exit 0 ;;\n  \"run list\") cat \"$state/runs.json\"\n    if [ -f \"$state/next-runs.json\" ]; then\n      mv \"$state/next-runs.json\" \"$state/runs.json\"\n      git -C '{repo}' update-ref refs/remotes/origin/main \"$(cat \"$state/next-head\")\"\n    fi ;;\n  *) echo \"fake gh: unsupported: $*\" >&2; exit 2 ;;\nesac\n",
+        "#!/bin/sh\nstate='{state}'\nprintf '%s\\n' \"$*\" >> \"$state/calls\"\ncase \"$1 ${{2:-}}\" in\n  \"auth status\") exit 0 ;;\n  \"run list\") case \"$*\" in *--workflow*) echo '[]'; exit 0 ;; esac; cat \"$state/runs.json\"\n    if [ -f \"$state/next-runs.json\" ]; then\n      mv \"$state/next-runs.json\" \"$state/runs.json\"\n      git -C '{repo}' update-ref refs/remotes/origin/main \"$(cat \"$state/next-head\")\"\n    fi ;;\n  *) echo \"fake gh: unsupported: $*\" >&2; exit 2 ;;\nesac\n",
         state = fixture.state.display(),
         repo = fixture.repo.display()
     );
@@ -1323,6 +1420,7 @@ crate::scenario_table!(
     ci_red_unavailable_base_head_degrades,
     ci_red_survives_a_pending_run_on_a_newer_base_head,
     ci_red_degrades_when_full_page_omits_pending_workflow_history,
+    ci_red_recovers_filtered_workflow_history,
     ci_red_uses_workflow_run_order_when_created_at_ties,
     ci_red_keeps_same_named_workflows_apart,
     ci_red_keeps_id_workflow_apart_from_name_spelling_its_key,
