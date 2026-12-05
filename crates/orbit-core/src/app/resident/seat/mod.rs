@@ -31,6 +31,7 @@ use super::read::check_resident_mandate;
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::runtime::workspace::catalog::WorkspaceScope;
+use decision::SeatControlWriter;
 
 pub use keeper::ResidentKeeperDecision;
 
@@ -120,11 +121,15 @@ pub(crate) struct SeatControlRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) paused_by: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) paused_by_session: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) paused_reason: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) resumed_at: Option<DateTime<Utc>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) resumed_by: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) resumed_by_session: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) resumed_reason: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -682,12 +687,15 @@ impl ResidentSeats<'_> {
     }
 
     /// Pause a seat (stops the keeper opening its next shift, and pauses any
-    /// active live mandate on the seat).
+    /// active live mandate on the seat). The session that acted is recorded
+    /// on the mandate's control entry, or on the seat record when no mandate
+    /// is live.
     pub(crate) fn pause_seat(
         &self,
         caller: &ResidentChannelCaller,
         seat: &ConfiguredSeat,
         reason: &str,
+        by_session: Option<&str>,
     ) -> Result<Value, OrbitError> {
         self.0.ensure_coordination_task_write_permitted()?;
         let writer = self
@@ -729,7 +737,7 @@ impl ResidentSeats<'_> {
                     &task_id,
                     ResidentControlAction::Pause,
                     reason,
-                    &writer,
+                    self.seat_control_writer(&writer, by_session),
                     now,
                 );
             }
@@ -737,6 +745,7 @@ impl ResidentSeats<'_> {
             record.paused = true;
             record.paused_at = Some(now);
             record.paused_by = Some(writer.clone());
+            record.paused_by_session = by_session.map(str::to_string);
             record.paused_reason = Some(reason.to_string());
             record.last_fill_error = None;
             self.save_state_doc(&doc)?;
@@ -752,12 +761,14 @@ impl ResidentSeats<'_> {
     }
 
     /// Resume a paused or stopped seat (lifts the pause or human-stop block,
-    /// and resumes any paused live mandate on the seat).
+    /// and resumes any paused live mandate on the seat). The session that
+    /// acted is recorded as `pause_seat` records it.
     pub(crate) fn resume_seat(
         &self,
         caller: &ResidentChannelCaller,
         seat: &ConfiguredSeat,
         reason: &str,
+        by_session: Option<&str>,
     ) -> Result<Value, OrbitError> {
         self.0.ensure_coordination_task_write_permitted()?;
         let writer = self
@@ -796,7 +807,7 @@ impl ResidentSeats<'_> {
                     &task_id,
                     ResidentControlAction::Resume,
                     reason,
-                    &writer,
+                    self.seat_control_writer(&writer, by_session),
                     now,
                 );
             }
@@ -804,6 +815,7 @@ impl ResidentSeats<'_> {
             record.paused = false;
             record.resumed_at = Some(now);
             record.resumed_by = Some(writer.clone());
+            record.resumed_by_session = by_session.map(str::to_string);
             record.resumed_reason = Some(reason.to_string());
             if let Some(mandate_id) = stopped_mandate {
                 record.resumed_after_mandate_id = Some(mandate_id);
@@ -818,37 +830,6 @@ impl ResidentSeats<'_> {
                 "by": writer,
             }))
         })
-    }
-
-    /// Commit a decision, then replay the live mandate and publish the seat
-    /// record. The caller holds the seat lock. A failure before the decision
-    /// is committed leaves both stores unchanged.
-    pub(super) fn commit_live_seat_control(
-        &self,
-        seat: &ConfiguredSeat,
-        task_id: &str,
-        action: ResidentControlAction,
-        reason: &str,
-        writer: &str,
-        at: DateTime<Utc>,
-    ) -> Result<Value, OrbitError> {
-        #[cfg(feature = "test-support")]
-        if let Some(error) = take_injected_mandate_control_failure() {
-            return Err(error);
-        }
-        let decision = decision::SeatControlDecision::new(
-            &seat.seat,
-            action,
-            task_id,
-            reason,
-            writer,
-            self.0.actor().kind == crate::runtime::context::ActorKind::Human
-                && !orbit_types::identity::is_automation_actor(writer),
-            at,
-        )?;
-        self.commit_decision(&decision)?;
-        self.apply_decision(&decision)?;
-        Ok(decision.response_value())
     }
 
     /// Clear any recorded fill failure for `seat` (best effort, e.g. on human stop).
@@ -996,6 +977,44 @@ impl ResidentSeats<'_> {
                 redact_home_dir(&path.display().to_string())
             ))
         })
+    }
+
+    /// Commit a decision, then replay the live mandate and publish the seat
+    /// record. The caller holds the seat lock. A failure before the decision
+    /// is committed leaves both stores unchanged.
+    fn commit_live_seat_control(
+        &self,
+        seat: &ConfiguredSeat,
+        task_id: &str,
+        action: ResidentControlAction,
+        reason: &str,
+        writer: SeatControlWriter<'_>,
+        at: DateTime<Utc>,
+    ) -> Result<Value, OrbitError> {
+        #[cfg(feature = "test-support")]
+        if let Some(error) = take_injected_mandate_control_failure() {
+            return Err(error);
+        }
+        let decision =
+            decision::SeatControlDecision::new(&seat.seat, action, task_id, reason, writer, at)?;
+        self.commit_decision(&decision)?;
+        self.apply_decision(&decision)?;
+        Ok(decision.response_value())
+    }
+
+    /// The writer of a seat control: its label, whether a person typed it,
+    /// and the session that acted.
+    fn seat_control_writer<'a>(
+        &self,
+        writer: &'a str,
+        by_session: Option<&'a str>,
+    ) -> SeatControlWriter<'a> {
+        SeatControlWriter {
+            by: writer,
+            human_actor: self.0.actor().kind == crate::runtime::context::ActorKind::Human
+                && !orbit_types::identity::is_automation_actor(writer),
+            by_session,
+        }
     }
 
     fn matches_current_workspace(&self, seat: &str) -> Result<bool, OrbitError> {
