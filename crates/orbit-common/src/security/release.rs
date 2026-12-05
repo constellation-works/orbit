@@ -13,7 +13,7 @@
 //! expiry and revocation testable without freezing wall-clock time.
 
 use chrono::NaiveDate;
-use rsa::RsaPublicKey;
+use rsa::PublicKey;
 use rsa::pkcs1v15::{Signature as RsaSignature, VerifyingKey};
 use rsa::pkcs8::DecodePublicKey;
 use rsa::signature::Verifier;
@@ -138,7 +138,7 @@ pub fn verify_checksum_signature_with_key(
     signature: &[u8],
     public_key_pem: &str,
 ) -> Result<(), OrbitError> {
-    let public_key = RsaPublicKey::from_public_key_pem(public_key_pem).map_err(|error| {
+    let public_key = PublicKey::from_public_key_pem(public_key_pem).map_err(|error| {
         OrbitError::Execution(format!(
             "failed to load trusted release checksum signing key: {error}"
         ))
