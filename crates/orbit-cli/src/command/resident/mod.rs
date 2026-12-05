@@ -15,3 +15,6 @@ mod show;
 mod support;
 
 pub use command::ResidentCommand;
+
+#[cfg(test)]
+mod tests;
