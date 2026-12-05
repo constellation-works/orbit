@@ -1,4 +1,5 @@
 //! Public CLI regression for the missing app-only authorization path.
+
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 

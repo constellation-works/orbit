@@ -64,13 +64,18 @@ use std::time::{Duration, Instant};
 use cleanup::ProviderChild;
 
 const CHILD: &str = "ORBIT_CLAIMED_REVIEW_BRIDGE_FIXTURE";
+
 /// The before-PR reviewer's catalog activity.
 const REVIEWER: &str = "agent_review_repair";
+
 /// The leaf run the claim is bound to; the reviewer runs in it.
 const LEAF: &str = "leaf-review-1";
+
 const LINEAGE: &str = "lineage-claimed-review";
+
 /// Content of the follower's SSH trust file. It must never reach the sandbox.
 const HOST_KEY_SECRET: &str = "owner-host ssh-ed25519 FIXTURE-HOST-KEY-SECRET";
+
 /// Content of the follower's SSH identity. It must never reach the sandbox.
 const PRIVATE_KEY_SECRET: &str =
     "-----BEGIN OPENSSH PRIVATE KEY-----\nFIXTURE-PRIVATE-KEY-SECRET\n";

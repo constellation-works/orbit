@@ -14,6 +14,7 @@ use std::path::Path;
 use tempfile::tempdir;
 
 const OLD_REMOTE: &str = "git@github.com:example/orbit.git";
+
 const NEW_REMOTE: &str = "ssh://github.com/example/orbit-renamed.git";
 
 fn force_init_binds_first_origin_and_preserves_task_partition_and_publication() {

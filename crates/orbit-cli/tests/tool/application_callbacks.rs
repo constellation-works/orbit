@@ -1,6 +1,7 @@
 //! Bound and read application callbacks: a plugin entry admitted under a
 //! constrained scope runs its Orbit callbacks under application authority,
 //! held to the entry's bound task and payload digest.
+
 use chrono::{Duration, SecondsFormat, Utc};
 use serde_json::{Value, json};
 

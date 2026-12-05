@@ -28,9 +28,13 @@ use super::isolated_test;
 
 /// The production claimed PR leaf definition.
 const JOB: &str = "task_claimed_pr_pipeline";
+
 const RUN_ID: &str = "jrun-claimed-review-source";
+
 const NEXT_RUN_ID: &str = "jrun-claimed-review-next";
+
 const REQUEST_ID: &str = "claimed-review-admission";
+
 const NEXT_REQUEST_ID: &str = "claimed-review-requeue";
 
 struct Host {

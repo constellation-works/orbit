@@ -1,6 +1,7 @@
 //! Payload-bound auto-task callbacks: a consented fixture plugin creates and
 //! updates a private definition only when the call matches the entry-bound
 //! artifact, and refuses everything outside that ceiling.
+
 use chrono::{Duration, SecondsFormat, Utc};
 use serde_json::{Value, json};
 
