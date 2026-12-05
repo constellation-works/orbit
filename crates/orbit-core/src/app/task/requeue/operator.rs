@@ -7,6 +7,9 @@ use orbit_types::task::{
     CANDIDATE_DISCARDED_EVENT, FINAL_RECOVERY_DECIDED_EVENT, RecordedFinalRecovery, Task,
     TaskComment, TaskDecision, TaskHistoryEntry, TaskStatus,
 };
+use orbit_types::workflow::{
+    UPGRADE_READMISSION_EXHAUSTED_EVENT, UPGRADE_READMISSION_RESET_EVENT, UpgradeReadmissionEpisode,
+};
 use serde_json::{Value, json};
 
 use super::authentication::authenticate_operator_requeue;
@@ -296,7 +299,15 @@ fn requeue_task_by(
             ),
             operation_id: None,
         };
-        let (status_note, preserved, history) = if discard {
+        let reset = upgrade_readmission_reset(
+            &current,
+            &task::get_task_history(rt, id)?,
+            &rt.paths().global_dir,
+            comment_label,
+            &actor,
+            &reason,
+        )?;
+        let (status_note, preserved, mut history) = if discard {
             let note = match current.job_run_id.as_deref() {
                 Some(run_id) => format!(
                     "discarded the candidate run `{run_id}` published; the next run implements fresh"
@@ -355,6 +366,7 @@ fn requeue_task_by(
                 (None, None) => (format!("requeued: {reason}"), None, Vec::new()),
             }
         };
+        history.extend(reset);
         let updated = write_candidate_requeue(
             rt,
             &current,
@@ -513,6 +525,56 @@ fn requeue_task_by(
 
 /// Refuse a requeue unless its status is eligible, its run has conclusively
 /// stopped, and (for non-blocked discard) a discardable candidate exists.
+/// [ORB-32026] The audited reset a requeue of a task the upgrade readmission
+/// breaker blocked writes beside its status change, starting a new episode.
+/// Only an operator resets it, and only once no Orbit upgrade is pending: a
+/// resident's requeue, or one while the upgrade has not settled, is refused
+/// with nothing written. Any other blocked task needs no reset.
+fn upgrade_readmission_reset(
+    task: &Task,
+    history: &[TaskHistoryEntry],
+    global_dir: &std::path::Path,
+    comment_label: &str,
+    actor: &str,
+    reason: &str,
+) -> Result<Option<TaskHistoryEntry>, OrbitError> {
+    if task.status != TaskStatus::Blocked {
+        return Ok(None);
+    }
+    let exhausted = history
+        .iter()
+        .rev()
+        .find(|entry| entry.to_status.is_some())
+        .is_some_and(|entry| entry.event == UPGRADE_READMISSION_EXHAUSTED_EVENT);
+    if !exhausted {
+        return Ok(None);
+    }
+    if comment_label != OPERATOR_REQUEUE_LABEL {
+        return Err(OrbitError::InvalidInput(format!(
+            "{} was blocked after repeated Orbit upgrade refusals; only an operator can requeue \
+             it. Nothing was changed.",
+            task.id
+        )));
+    }
+    if let Err(why) = task::upgrade_settled(global_dir) {
+        return Err(OrbitError::InvalidInput(format!(
+            "{} cannot be requeued yet: {why}. Nothing was changed; requeue it once the upgrade \
+             settles.",
+            task.id
+        )));
+    }
+    let episode = UpgradeReadmissionEpisode::of(history);
+    Ok(Some(
+        TaskHistoryEntry::new(Utc::now(), actor, UPGRADE_READMISSION_RESET_EVENT).with_note(Some(
+            format!(
+                "new automatic readmission episode after attempts {}; no Orbit upgrade is \
+                 pending: {reason}",
+                episode.attempts.join(", ")
+            ),
+        )),
+    ))
+}
+
 fn ensure_requeueable(
     rt: &OrbitRuntime,
     task: &Task,

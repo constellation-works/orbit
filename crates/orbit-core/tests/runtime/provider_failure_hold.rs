@@ -152,6 +152,18 @@ pub(super) fn fixture_in(
 }
 
 impl Fixture {
+    /// [`Self::admit`] under a worker process that has already exited, so
+    /// the run reads as conclusively stopped once it is finalized.
+    pub(super) fn admit_exited(&self, task: &str, crew: &str) -> String {
+        let mut child = std::process::Command::new("true").spawn().unwrap();
+        child.wait().unwrap();
+        self.admit_as(
+            task,
+            json!({ "task_ids": [task], "crew": crew }),
+            child.id(),
+        )
+    }
+
     /// An admissible backlog task that runs as `crew`.
     pub(super) fn task(&self, crew: &str) -> String {
         self.task_with_crew(Some(crew))
@@ -208,6 +220,11 @@ impl Fixture {
 
     /// A running local pipeline that admitted `task` with run `input`.
     fn admit_with_input(&self, task: &str, input: Value) -> String {
+        self.admit_as(task, input, std::process::id())
+    }
+
+    /// [`Self::admit_with_input`] under worker process `worker`.
+    fn admit_as(&self, task: &str, input: Value, worker: u32) -> String {
         let run = self
             .jobs
             .insert_job_run(
@@ -219,7 +236,7 @@ impl Fixture {
             )
             .unwrap();
         self.jobs
-            .mark_job_run_running(&run.run_id, Utc::now(), std::process::id())
+            .mark_job_run_running(&run.run_id, Utc::now(), worker)
             .unwrap();
         self.jobs
             .write_run_state(

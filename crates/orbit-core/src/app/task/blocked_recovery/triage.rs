@@ -270,12 +270,16 @@ pub fn triage_candidacy(
     // An in-pipeline escalation blocks the task with its own status entry,
     // which may be stamped after the decision it carries; that entry counts.
     let decision = FinalRecoveryRecord::newest_since(history, blocked_at);
-    let operator_prerequisite = history[start]
-        .note
-        .as_deref()
-        .and_then(orbit_store::contract::ClaimFailedNote::parse)
-        .and_then(|note| note.failure_class)
-        .is_some_and(orbit_types::workflow::ClaimFailureClass::requires_operator_decision);
+    // [ORB-32026] A task the upgrade readmission breaker blocked waits on
+    // an operator's reset as well.
+    let operator_prerequisite = history[start].event
+        == orbit_types::workflow::UPGRADE_READMISSION_EXHAUSTED_EVENT
+        || history[start]
+            .note
+            .as_deref()
+            .and_then(orbit_store::contract::ClaimFailedNote::parse)
+            .and_then(|note| note.failure_class)
+            .is_some_and(orbit_types::workflow::ClaimFailureClass::requires_operator_decision);
     let basis = match &decision {
         _ if operator_prerequisite => TriageBasis::ExternalPrerequisite,
         Some(record) if record.outcome == "escalated" => TriageBasis::Escalated,

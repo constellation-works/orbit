@@ -1861,6 +1861,7 @@ fn a_pending_decision_flag_on_a_release_stays_a_failure() {
             owner_busy: false,
             delivery_hold: false,
             os_requirement: None,
+            upgrade_pending: false,
         }),
         ..ClaimEvidence::default()
     });

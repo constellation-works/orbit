@@ -31,6 +31,8 @@ const SETTLEMENT_EVENTS: &[&str] = &[
     "claim_release_budget_exhausted",
     ReviewGateHistoryEvent::AwaitingEvidence.as_str(),
     BASELINE_RED_HOLD_EVENT,
+    orbit_types::workflow::UPGRADE_PENDING_REQUEUED_EVENT,
+    orbit_types::workflow::UPGRADE_READMISSION_EXHAUSTED_EVENT,
 ];
 
 /// One claimed leaf's failure or release settlement as this owner recorded it.
