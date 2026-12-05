@@ -1,5 +1,7 @@
 use orbit_common::OrbitError;
-use orbit_types::workflow::{PrAutoFixBlocker, pr_auto_fix_attempts, pr_base_update_reservations};
+use orbit_types::workflow::{
+    DeliveryRefusal, PrAutoFixBlocker, pr_auto_fix_attempts, pr_base_update_reservations,
+};
 use serde_json::{Value, json};
 use std::path::Path;
 
@@ -105,12 +107,15 @@ where
     }
     let remote = remote_branch_sha(&env, workspace, &head)?;
     if remote.as_deref() != Some(authorized) {
-        return Err(verdict::stopped(
-            pr_number,
-            &format!(
-                "published branch 'origin/{head}' moved away from {authorized} while its repair \
-                 ran, so the repair is not published over it"
+        return Err(verdict::hold_auto_fix_stop(
+            verdict::stopped(
+                pr_number,
+                &format!(
+                    "published branch 'origin/{head}' moved away from {authorized} while its repair \
+                     ran, so the repair is not published over it"
+                ),
             ),
+            DeliveryRefusal::HeadChanged,
         ));
     }
     let base = input_string_field(input, "base").ok_or_else(|| {
