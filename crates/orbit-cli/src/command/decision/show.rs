@@ -53,6 +53,12 @@ fn show_blocks(value: &Value) -> Vec<Block> {
     if let Some(apply) = value.get("plugin_apply").filter(|value| value.is_object()) {
         let _ = write!(out, "\nplugin apply: {apply}");
     }
+    if let Some(call) = value
+        .get("consensus_call")
+        .filter(|value| value.is_object())
+    {
+        consensus_call_section(&mut out, call);
+    }
     if let Some(resolution) = value.get("resolution").filter(|value| !value.is_null()) {
         let _ = write!(
             out,
@@ -119,5 +125,41 @@ fn script_grant_section(out: &mut String, grant: &Value) {
     }
     if grant["diff_truncated"].as_bool() == Some(true) {
         out.push_str("\n(diff truncated)");
+    }
+}
+
+/// What a `consensus_call` answer approves or declines: the operation, digest,
+/// consensus lifecycle state, route, reason, evidence, undo text and exact input.
+fn consensus_call_section(out: &mut String, call: &Value) {
+    let _ = write!(
+        out,
+        "\noperation: {} ({})\ndigest: {}\nroute: {} ({})",
+        text(&call["operation"]),
+        text(&call["state"]),
+        text(&call["input_digest"]),
+        text(&call["route"]["list"]),
+        text(&call["route"]["decided_by"]),
+    );
+    if let Some(reason) = call["reason"].as_str().filter(|reason| !reason.is_empty()) {
+        let _ = write!(out, "\nreason: {reason}");
+    }
+    if let Some(evidence) = call["evidence"]
+        .as_array()
+        .filter(|items| !items.is_empty())
+    {
+        let joined = evidence
+            .iter()
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>()
+            .join(", ");
+        let _ = write!(out, "\nevidence: {joined}");
+    }
+    let _ = write!(out, "\nundo: {}", text(&call["undo"]));
+    let _ = write!(out, "\ninput: {}", call["input"]);
+    if let Some(action_key) = call["action_key"].as_str() {
+        let _ = write!(out, "\naction: {action_key}");
+    }
+    if let Some(lapse) = call["lapse_reason"].as_str() {
+        let _ = write!(out, "\nlapsed: {lapse}");
     }
 }

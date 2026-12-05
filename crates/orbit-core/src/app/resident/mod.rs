@@ -29,6 +29,8 @@ mod automation_port;
 
 mod comment;
 
+mod consensus_hold;
+
 mod control;
 
 mod create;
@@ -86,6 +88,7 @@ pub(crate) use comment::{
     clear_resident_checkpoint_refusal_on_accept, ensure_resident_comment_redaction_safe,
     is_checkpoint_comment_json, record_resident_checkpoint_refusal_if_live,
 };
+pub(crate) use consensus_hold::take_consensus_input;
 pub(crate) use control::{
     ResidentControlState, hand_off_stopped_resident_at, resident_control_state,
 };

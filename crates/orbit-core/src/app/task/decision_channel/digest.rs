@@ -179,7 +179,8 @@ fn raise_approval_decision_request(
             | DecisionGate::ModelAnswerReview
             | DecisionGate::ResidentAuthority
             | DecisionGate::ScriptGrant
-            | DecisionGate::PluginRequest => {
+            | DecisionGate::PluginRequest
+            | DecisionGate::ConsensusCall => {
                 return Ok(());
             }
         };

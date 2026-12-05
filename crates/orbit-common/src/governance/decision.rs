@@ -53,6 +53,7 @@ pub const DECISION: NounSpec<DecisionVerb> = NounSpec {
 const GATES: &[EnumValue] = &[
     EnumValue::plain("agent_request"),
     EnumValue::plain("block_triage"),
+    EnumValue::plain("consensus_call"),
     EnumValue::plain("model_answer_review"),
     EnumValue::plain("pilot_admission"),
     EnumValue::plain("plugin_request"),

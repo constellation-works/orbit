@@ -19,6 +19,12 @@ pub const MODEL_ANSWER_CONFIRM: &str = "confirm";
 /// Answer id that vetoes a model answer.
 pub const MODEL_ANSWER_VETO: &str = "veto";
 
+/// Answer id that approves a held `consensus_call` request for one identical run.
+pub const CONSENSUS_CALL_APPROVE: &str = "approve";
+
+/// Answer id that declines a held `consensus_call` request.
+pub const CONSENSUS_CALL_DECLINE: &str = "decline";
+
 /// The gate a [`DecisionRequest`](super::model::DecisionRequest) waits on.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -52,6 +58,10 @@ pub enum DecisionGate {
     ScriptGrant,
     /// A plugin asks a human to decide what should happen to its object.
     PluginRequest,
+    /// A resident cycle write held by a consensus list: `approve` lets the
+    /// requester repeat the identical call once while its bindings hold,
+    /// `decline` refuses it.
+    ConsensusCall,
 }
 
 impl DecisionGate {
@@ -67,8 +77,27 @@ impl DecisionGate {
             "resident_authority" => Some(Self::ResidentAuthority),
             "script_grant" => Some(Self::ScriptGrant),
             "plugin_request" => Some(Self::PluginRequest),
+            "consensus_call" => Some(Self::ConsensusCall),
             _ => None,
         }
+    }
+
+    /// The two answers of a [`Self::ConsensusCall`] request, in presentation
+    /// order. [`DecisionRequest::new`](super::model::DecisionRequest::new)
+    /// marks both as authority-tier.
+    pub fn consensus_call_answers() -> Vec<DecisionAnswer> {
+        vec![
+            DecisionAnswer::plain(
+                CONSENSUS_CALL_APPROVE,
+                "Approve",
+                "Allow the requesting mandate to repeat this exact call once within 6 hours while its bindings hold.",
+            ),
+            DecisionAnswer::plain(
+                CONSENSUS_CALL_DECLINE,
+                "Decline",
+                "Decline this call; the resident may not execute it under this request.",
+            ),
+        ]
     }
 
     /// Stable gate name.
@@ -83,6 +112,7 @@ impl DecisionGate {
             Self::ResidentAuthority => "resident_authority",
             Self::ScriptGrant => "script_grant",
             Self::PluginRequest => "plugin_request",
+            Self::ConsensusCall => "consensus_call",
         }
     }
 
@@ -102,7 +132,8 @@ impl DecisionGate {
             | Self::ModelAnswerReview
             | Self::ResidentAuthority
             | Self::ScriptGrant
-            | Self::PluginRequest => return Vec::new(),
+            | Self::PluginRequest
+            | Self::ConsensusCall => return Vec::new(),
         };
         vec![
             DecisionAnswer::plain("approve", "Approve", approved),

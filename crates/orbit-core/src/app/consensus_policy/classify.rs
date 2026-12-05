@@ -30,5 +30,9 @@ pub(crate) fn classify_resident_write(
         decided_by = decided_by.as_str(),
         "resident write classified"
     );
-    Some(ResidentActionConsensus { list, decided_by })
+    Some(ResidentActionConsensus {
+        list,
+        decided_by,
+        request_id: None,
+    })
 }

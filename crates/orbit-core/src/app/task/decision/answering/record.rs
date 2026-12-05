@@ -612,6 +612,14 @@ fn apply_decision_answer(
             )?;
             Ok(DecisionAnswerEffects::default())
         }
+        DecisionGate::ConsensusCall => {
+            crate::app::port::TaskResident(rt).apply_consensus_call_decision_answer(
+                request,
+                answer_id,
+                actor_label,
+            )?;
+            Ok(DecisionAnswerEffects::default())
+        }
     }
 }
 

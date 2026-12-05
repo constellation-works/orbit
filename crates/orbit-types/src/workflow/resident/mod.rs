@@ -11,12 +11,14 @@
 
 mod authority;
 mod comments;
+mod consensus_call;
 mod consensus_list;
 mod cycle;
 mod mandate;
 
 pub use authority::*;
 pub use comments::*;
+pub use consensus_call::*;
 pub use consensus_list::*;
 pub use cycle::*;
 pub use mandate::*;

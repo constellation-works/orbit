@@ -61,4 +61,8 @@ pub struct ResidentActionConsensus {
     pub list: ConsensusList,
     /// The selector, the floor or the no-match rule that decided it.
     pub decided_by: String,
+    /// The `consensus_call` decision request that authorized this action,
+    /// when the call ran under a consensus approval.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<String>,
 }

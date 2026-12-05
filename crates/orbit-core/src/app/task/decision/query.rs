@@ -7,6 +7,7 @@ use orbit_types::task::{
 
 use crate::OrbitRuntime;
 use crate::app::task;
+use crate::app::task::TaskResidentPort;
 
 /// Where a decision read takes artifact manifests from: the manifest it has
 /// already loaded, if any, and whether it observes those artifacts.
@@ -188,6 +189,7 @@ fn task_decision_requests_with_audit(
     let mut requests =
         orbit_types::task::decision_requests_from_history(task, history, pilot_operation, now);
     super::raise::refresh_plugin_decision_states(rt, &mut requests)?;
+    crate::app::port::TaskResident(rt).refresh_consensus_call_states(&mut requests)?;
     super::handoff_landing::add_handoff_landing_answers_with(
         rt,
         task,
