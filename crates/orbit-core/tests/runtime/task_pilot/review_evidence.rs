@@ -14,13 +14,20 @@ use super::Workspace;
 /// The shape of a filed finding: the source paths its evidence cites, in
 /// the order the review filed them, plus the regression-test location.
 const DUPLICATES: &str = "file:src/dependabot/duplicates.rs";
+
 const FILING: &str = "file:src/dependabot/filing.rs";
+
 const ADMISSION: &str = "file:src/admission/duplicate_tasks.rs";
+
 const CODE_GROUPS: &str = "file:src/dependabot/code_groups.rs";
+
 const SWEEP_TEST: &str = "file:tests/runtime/security_alert_sweep.rs";
+
 const FILED: [&str; 5] = [DUPLICATES, FILING, ADMISSION, CODE_GROUPS, SWEEP_TEST];
+
 /// What a pilot proposing only the edit targets keeps.
 const NARROWED: [&str; 2] = [ADMISSION, SWEEP_TEST];
+
 const EXTRA: &str = "file:src/dependabot/mod.rs";
 
 impl Workspace {

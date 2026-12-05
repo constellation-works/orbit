@@ -44,12 +44,17 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 const UPDATE_ENV: &str = "ORBIT_UPDATE_SANDBOX_GOLDENS";
+
 /// Set on the child only: where it writes the rendered cases.
 const OUTPUT_ENV: &str = "ORBIT_TEST_SANDBOX_GOLDEN_OUTPUT";
+
 /// Set on the child only: the fixture root, which also holds its `HOME`.
 const ROOT_ENV: &str = "ORBIT_TEST_SANDBOX_GOLDEN_ROOT";
+
 const CHILD_TEST: &str = "render_resolved_sandboxes_in_a_pinned_environment";
+
 const CHILD_DEADLINE: Duration = orbit_common::test_env::CHILD_TEST_DEADLINE;
+
 const CASES: &[&str] = &["leaf_worker", "reviewer", "redirected_global_runtime_store"];
 
 /// Kills and reaps the renderer however the parent leaves.

@@ -16,8 +16,11 @@ use super::{Workspace, runtime_at};
 /// Existing material plus new module, test and directory targets, the shape
 /// of a task that adds a module beside the code it changes.
 const EXISTING: &str = "file:README.md";
+
 const NEW_MODULE: &str = "file:src/recovery_decision.rs";
+
 const NEW_TEST: &str = "file:tests/step_recovery.rs";
+
 const NEW_DIR: &str = "dir:src/review";
 
 impl Workspace {

@@ -30,6 +30,7 @@ use tempfile::TempDir;
 use super::dispatch_admission::isolated;
 
 const JOB: &str = "worker_exit_fixture";
+
 const DEADLINE: Duration = Duration::from_secs(30);
 
 /// Where [`signalled_worker`] finds the fixture root and the run it executes.

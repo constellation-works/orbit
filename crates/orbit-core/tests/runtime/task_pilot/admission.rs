@@ -21,6 +21,7 @@ fn backlog_task(workspace: &Workspace) -> Task {
 pub(super) fn hu(workspace: &Workspace, task: &Task, params: TaskUpdateParams) {
     hu_by(workspace, task, params, "human:fixture");
 }
+
 fn hu_by(workspace: &Workspace, task: &Task, params: TaskUpdateParams, by: &str) {
     task::update_task_as_human(&workspace.runtime, &task.id, params, by.into()).unwrap();
 }
@@ -33,6 +34,7 @@ fn hu_err(
     task::update_task_as_human(&workspace.runtime, &task.id, params, "human:fixture".into())
         .unwrap_err()
 }
+
 fn human_comment(workspace: &Workspace, task: &Task, comment: String) {
     hu(
         workspace,
@@ -43,6 +45,7 @@ fn human_comment(workspace: &Workspace, task: &Task, comment: String) {
         },
     );
 }
+
 fn human_comment_err(
     workspace: &Workspace,
     task: &Task,
@@ -57,6 +60,7 @@ fn human_comment_err(
         },
     )
 }
+
 fn agent_update(workspace: &Workspace, task: &Task, params: TaskUpdateParams) {
     task::update_task_with_identity(
         &workspace.runtime,
@@ -67,6 +71,7 @@ fn agent_update(workspace: &Workspace, task: &Task, params: TaskUpdateParams) {
     )
     .unwrap();
 }
+
 fn agent_comment(workspace: &Workspace, task: &Task, comment: String) {
     agent_update(
         workspace,
@@ -77,6 +82,7 @@ fn agent_comment(workspace: &Workspace, task: &Task, comment: String) {
         },
     );
 }
+
 fn bump_priority(workspace: &Workspace, task: &Task) {
     hu(
         workspace,
@@ -87,29 +93,36 @@ fn bump_priority(workspace: &Workspace, task: &Task) {
         },
     );
 }
+
 fn hist(workspace: &Workspace, task: &Task) -> Vec<TaskHistoryEntry> {
     task::get_task_history(&workspace.runtime, &task.id).unwrap()
 }
+
 fn has_event(workspace: &Workspace, task: &Task, event: &str) -> bool {
     hist(workspace, task)
         .iter()
         .any(|entry| entry.event == event)
 }
+
 fn event_count(workspace: &Workspace, task: &Task, event: &str) -> usize {
     hist(workspace, task)
         .iter()
         .filter(|entry| entry.event == event)
         .count()
 }
+
 fn assert_event(workspace: &Workspace, task: &Task, event: &str) {
     assert!(has_event(workspace, task, event), "{event}");
 }
+
 fn assert_no_event(workspace: &Workspace, task: &Task, event: &str) {
     assert!(!has_event(workspace, task, event), "{event}");
 }
+
 fn task_comments(workspace: &Workspace, task: &Task) -> Vec<TaskComment> {
     task::get_task_comments(&workspace.runtime, &task.id).unwrap()
 }
+
 fn last_audit(workspace: &Workspace, task: &Task) -> serde_json::Value {
     super::pilot_audit(
         &workspace.runtime,
@@ -121,6 +134,7 @@ fn last_audit(workspace: &Workspace, task: &Task) -> serde_json::Value {
 fn got(workspace: &Workspace, task: &Task) -> Task {
     task::get_task(&workspace.runtime, &task.id).unwrap()
 }
+
 fn verdicts(workspace: &Workspace, task: &Task) -> Vec<PilotAdmissionVerdict> {
     hist(workspace, task)
         .into_iter()
@@ -130,6 +144,7 @@ fn verdicts(workspace: &Workspace, task: &Task) -> Vec<PilotAdmissionVerdict> {
         })
         .collect()
 }
+
 fn assert_workflow_admitted(workspace: &Workspace, task: &Task) {
     assert_eq!(
         RunLifecycle::admit_task_for_workflow(
@@ -142,6 +157,7 @@ fn assert_workflow_admitted(workspace: &Workspace, task: &Task) {
         TaskStatus::InProgress
     );
 }
+
 fn workflow_refusal(workspace: &Workspace, task: &Task) -> String {
     RunLifecycle::admit_task_for_workflow(
         &orbit_core::test_support::EngineHost::new(&workspace.runtime),
@@ -151,6 +167,7 @@ fn workflow_refusal(workspace: &Workspace, task: &Task) -> String {
     .unwrap_err()
     .to_string()
 }
+
 fn update_task_history(workspace: &Workspace, task: &Task, params: TaskHistoryUpdateParams) {
     let registry = orbit_store::maintenance::task_registry::TaskRegistryStore::open(
         &orbit_store::maintenance::task_registry::task_registry_path(
@@ -169,6 +186,7 @@ fn update_task_history(workspace: &Workspace, task: &Task, params: TaskHistoryUp
     .update_task_history(&task.id, params)
     .unwrap();
 }
+
 fn seed_legacy(workspace: &Workspace, task: &Task, audit: &serde_json::Value, operation: &str) {
     let note = if operation == "legacy-host-pilot" {
         "host_operational (operation_id=legacy-host-pilot)".to_string()
@@ -203,6 +221,7 @@ fn seed_legacy(workspace: &Workspace, task: &Task, audit: &serde_json::Value, op
         },
     );
 }
+
 fn answer_req(
     workspace: &Workspace,
     request_id: &str,
@@ -219,6 +238,7 @@ fn answer_req(
     )
     .unwrap()
 }
+
 fn assert_answered(request: &DecisionRequest, answer: &str) {
     assert_eq!(request.state, DecisionRequestState::Answered);
     assert_eq!(request.resolution.as_ref().unwrap().answer_id, answer);
@@ -234,6 +254,7 @@ pub(super) fn to_backlog(workspace: &Workspace, task: &Task) {
         },
     );
 }
+
 fn priority_comment(workspace: &Workspace, task: &Task, comment: &'static str) {
     hu(
         workspace,
@@ -245,11 +266,13 @@ fn priority_comment(workspace: &Workspace, task: &Task, comment: &'static str) {
         },
     );
 }
+
 fn event_note(workspace: &Workspace, task: &Task, event: &str) -> serde_json::Value {
     let history = hist(workspace, task);
     let entry = history.iter().find(|entry| entry.event == event).unwrap();
     serde_json::from_str(entry.note.as_deref().unwrap()).unwrap()
 }
+
 fn assert_proposed_to_backlog(workspace: &Workspace, task: &Task) {
     assert!(
         hist(workspace, task)
@@ -259,6 +282,7 @@ fn assert_proposed_to_backlog(workspace: &Workspace, task: &Task) {
                 && entry.by == "human:fixture")
     );
 }
+
 fn assert_event_by(workspace: &Workspace, task: &Task, event: &str) {
     assert!(
         hist(workspace, task)
@@ -267,9 +291,11 @@ fn assert_event_by(workspace: &Workspace, task: &Task, event: &str) {
         "{event}"
     );
 }
+
 fn assert_open(request: &DecisionRequest) {
     assert_eq!(request.state, DecisionRequestState::Open);
 }
+
 fn attach_passed_eval(workspace: &Workspace, task: &Task) {
     hu(
         workspace,
@@ -284,6 +310,7 @@ fn attach_passed_eval(workspace: &Workspace, task: &Task) {
         },
     );
 }
+
 fn answer_req_refused(
     workspace: &Workspace,
     request_id: &str,
@@ -302,6 +329,7 @@ fn answer_req_refused(
     .expect_err(msg)
     .to_string()
 }
+
 fn set_deps(workspace: &Workspace, task: &Task, deps: Vec<String>) {
     hu(
         workspace,
@@ -312,12 +340,14 @@ fn set_deps(workspace: &Workspace, task: &Task, deps: Vec<String>) {
         },
     );
 }
+
 fn tool_update(workspace: &Workspace, value: serde_json::Value) {
     workspace
         .runtime
         .run_tool("orbit.task.update", value)
         .unwrap();
 }
+
 fn add_fixture_task(
     workspace: &Workspace,
     title: &str,
@@ -341,6 +371,7 @@ fn add_fixture_task(
     )
     .unwrap()
 }
+
 fn answer_ids(request: &DecisionRequest) -> Vec<&str> {
     request
         .answers
@@ -348,6 +379,7 @@ fn answer_ids(request: &DecisionRequest) -> Vec<&str> {
         .map(|answer| answer.id.as_str())
         .collect()
 }
+
 fn channel_held(field: &str, reason: &str) -> (Workspace, Task, DecisionRequest) {
     let workspace = decision_channel_workspace();
     let task = backlog_task(&workspace);
@@ -356,6 +388,7 @@ fn channel_held(field: &str, reason: &str) -> (Workspace, Task, DecisionRequest)
     let request = decision_requests(&workspace, &task).pop().unwrap();
     (workspace, task, request)
 }
+
 fn assert_snapshot_unchanged(
     workspace: &Workspace,
     task: &Task,
@@ -373,14 +406,17 @@ fn assert_snapshot_unchanged(
         "a refused answer writes no resolution or answered marker"
     );
 }
+
 fn assert_req0(requirements: &serde_json::Value, criterion: u64) {
     assert_eq!(requirements[0]["criterion"], criterion);
     assert_eq!(requirements[0]["tool"], "orbit.pipeline.invoke");
 }
+
 fn last_comment_record(workspace: &Workspace, task: &Task) -> serde_json::Value {
     let comments = task_comments(workspace, task);
     serde_json::from_str(comments.last().unwrap().message.split_once('\n').unwrap().1).unwrap()
 }
+
 fn channel_token(workspace: &Workspace, request_id: &str) -> String {
     task::register_decision_channel(
         &workspace.runtime,
@@ -392,16 +428,19 @@ fn channel_token(workspace: &Workspace, request_id: &str) -> String {
     .unwrap();
     task::mint_decision_token(&workspace.runtime, "email", request_id).unwrap()
 }
+
 fn fresh_backlog() -> (Workspace, Task) {
     let workspace = Workspace::new();
     let task = backlog_task(&workspace);
     (workspace, task)
 }
+
 fn fresh_validation(criterion: &str) -> (Workspace, Task) {
     let workspace = Workspace::new();
     let task = human_approved_validation_task(&workspace, criterion);
     (workspace, task)
 }
+
 fn set_criteria(workspace: &Workspace, task: &Task, criteria: Vec<String>) {
     hu(
         workspace,

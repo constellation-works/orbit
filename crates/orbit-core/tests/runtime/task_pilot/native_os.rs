@@ -1179,7 +1179,9 @@ fn compatible_and_unrestricted_pilot_assignments_still_apply() {
 }
 
 const GATED_FN: &str = "native_tree_attributes_a_build_like_workload";
+
 const GATE_PATH: &str = "crates/fixture/tree.rs";
+
 const GATED_SOURCE: &str = "\
 #[cfg(target_os = \"macos\")]
 #[test]
@@ -1368,6 +1370,7 @@ fn a_cfg_gate_citation_is_refused_for_each_neighbouring_miss() {
 }
 
 const GUIDE_PATH: &str = "CLAUDE.md";
+
 const GUIDE_SOURCE: &str = "\
 # Fixture guide
 Run a local CodeQL run when a task is tagged `security` or `security-review`.

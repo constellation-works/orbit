@@ -1,6 +1,7 @@
 //! A generic resume's final-recovery repair, refused at the commit boundary
 //! and then published by the failure hook, is recovered under its original
 //! checkpoint owner through the explicit operator path.
+
 use orbit_core::app::task;
 use orbit_engine::{
     FinalRecoveryAdmission, FinalRecoveryAdmissionRequest, FinalRecoveryApplication,
