@@ -21,8 +21,8 @@ use orbit_types::workflow::{
 use serde_json::{Value, json};
 
 use super::{
-    ConfiguredSeat, ResidentSeats, SeatControlRecord, SeatFillError, SeatMandateEntry,
-    SeatStateDocument, active_human_stop, covered_by_ended_shift,
+    ConfiguredSeat, ResidentSeats, SeatCompletedGrant, SeatControlRecord, SeatFillError,
+    SeatMandateEntry, SeatStateDocument, active_human_stop, covered_by_ended_shift,
 };
 use crate::app::resident::default_right::DefaultRightsGrant;
 use crate::app::task::{self, TaskAddParams, TaskRecordUpdateParams, TaskRecords};
@@ -172,6 +172,13 @@ impl ResidentSeats<'_> {
 
         match self.open_seat_shift(seat, tomorrow_start, now, tz) {
             Ok((task_id, rights, authority_revision)) => {
+                self.remember_completed_grant(
+                    &mut doc,
+                    seat,
+                    &task_id,
+                    &rights,
+                    authority_revision,
+                )?;
                 if let Err(error) = self.record_opening_success(
                     seat,
                     &seat.crew,
@@ -236,19 +243,32 @@ impl ResidentSeats<'_> {
                 reason: "seat_filled",
             });
         }
-        let (rights, authority_revision) =
-            if let Some(landed) = self.landed_default_rights(&task_id)? {
-                // The grant already landed. Do not call it again: a later
-                // missing witness must not fail the opening or write a second grant.
-                landed
-            } else {
-                match DefaultRightsGrant(self.0).grant(&task_id) {
-                    Ok(grant) => (grant.authority.rights, grant.authority.revision),
-                    Err(error) => {
-                        return self.record_open_failure(seat, doc, now, deadline, error);
-                    }
+        let recorded = doc
+            .seats
+            .get(&seat.seat)
+            .and_then(|record| record.completed_grant.as_ref())
+            .filter(|grant| grant.task_id == task_id)
+            .map(|grant| (grant.rights.clone(), grant.authority_revision));
+        let (rights, authority_revision) = if let Some(finished) = recorded {
+            // The grant step finished, even if it wrote nothing. Do not run
+            // it again: defaults changed since then apply only to future shifts.
+            finished
+        } else if let Some(landed) = self.landed_default_rights(&task_id)? {
+            // The grant already landed. Do not call it again: a later
+            // missing witness must not fail the opening or write a second grant.
+            landed
+        } else {
+            match DefaultRightsGrant(self.0).grant(&task_id) {
+                Ok(grant) => {
+                    let finished = (grant.authority.rights, grant.authority.revision);
+                    self.remember_completed_grant(doc, seat, &task_id, &finished.0, finished.1)?;
+                    finished
                 }
-            };
+                Err(error) => {
+                    return self.record_open_failure(seat, doc, now, deadline, error);
+                }
+            }
+        };
         if let Err(error) = self.record_opening_success(
             seat,
             &live.mandate.crew,
@@ -347,6 +367,26 @@ impl ResidentSeats<'_> {
         })
     }
 
+    /// Persist the finished default-rights step before its audit is written.
+    fn remember_completed_grant(
+        &self,
+        doc: &mut SeatStateDocument,
+        seat: &ConfiguredSeat,
+        task_id: &str,
+        rights: &[ResidentRight],
+        authority_revision: u64,
+    ) -> Result<(), OrbitError> {
+        doc.seats
+            .entry(seat.seat.clone())
+            .or_default()
+            .completed_grant = Some(SeatCompletedGrant {
+            task_id: task_id.to_string(),
+            rights: rights.to_vec(),
+            authority_revision,
+        });
+        self.save_state_doc(doc)
+    }
+
     fn mark_opening_finished(
         &self,
         doc: &mut SeatStateDocument,
@@ -356,6 +396,7 @@ impl ResidentSeats<'_> {
         {
             let record = doc.seats.entry(seat.seat.clone()).or_default();
             record.opened_task_id = Some(task_id.to_string());
+            record.completed_grant = None;
             record.last_fill_error = None;
         }
         self.save_state_doc(doc)

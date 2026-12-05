@@ -1112,23 +1112,7 @@ fn opening_audit_failure_is_retried_without_another_grant() {
                 ResidentShiftKeeperDecision::Failed { .. }
             ));
         }
-        let database = orbit_config::resolved_audit_db_path(
-            &orbit_common::Env::capture(),
-            &orbit_config::ConfigRoots::new(
-                temp.path().join("home/.orbit"),
-                temp.path().join("alpha/.orbit"),
-            ),
-        )
-        .unwrap();
-        let connection = rusqlite::Connection::open(database).unwrap();
-        connection
-            .execute_batch(
-                "CREATE TRIGGER fail_keeper_open_audit BEFORE INSERT ON audit_events
-             WHEN NEW.tool_name = 'resident.keeper.open' AND NEW.status = 'success'
-             BEGIN SELECT RAISE(ABORT, 'injected opening audit failure'); END;",
-            )
-            .unwrap();
-
+        let connection = fail_opening_audits(&temp);
         let ResidentShiftKeeperDecision::Failed { error, .. } = shift_tick(&runtime) else {
             panic!("the opening audit failure must leave the opening incomplete");
         };
@@ -1188,6 +1172,116 @@ fn opening_audit_failure_is_retried_without_another_grant() {
         assert_eq!(successful_open_audits(&runtime, task_id).len(), 1);
         assert!(unfilled_stalls(&runtime).is_empty());
     }
+}
+
+/// Make every success opening audit insert fail until the trigger is dropped.
+fn fail_opening_audits(temp: &tempfile::TempDir) -> rusqlite::Connection {
+    let database = orbit_config::resolved_audit_db_path(
+        &orbit_common::Env::capture(),
+        &orbit_config::ConfigRoots::new(
+            temp.path().join("home/.orbit"),
+            temp.path().join("alpha/.orbit"),
+        ),
+    )
+    .unwrap();
+    let connection = rusqlite::Connection::open(database).unwrap();
+    connection
+        .execute_batch(
+            "CREATE TRIGGER fail_keeper_open_audit BEFORE INSERT ON audit_events
+             WHEN NEW.tool_name = 'resident.keeper.open' AND NEW.status = 'success'
+             BEGIN SELECT RAISE(ABORT, 'injected opening audit failure'); END;",
+        )
+        .unwrap();
+    connection
+}
+
+fn set_default_rights(runtime: &OrbitRuntime, rights: Value) {
+    config::set_key(
+        runtime,
+        "resident.default_rights",
+        &rights,
+        ConfigScope::Workspace,
+        ConfigWriteInit::RequireExisting,
+    )
+    .unwrap();
+}
+
+/// An opening whose default-rights step succeeded without widening stays
+/// observe-only through audit recovery, even after the operator configures
+/// defaults. An opening whose step never completed still takes the current
+/// verified defaults when it finishes.
+fn observe_only_opening_survives_audit_retry_after_defaults_change() {
+    let (temp, runtime) = keeper_shift_fixture();
+    set_default_rights(&runtime, json!([]));
+    let connection = fail_opening_audits(&temp);
+    let ResidentShiftKeeperDecision::Failed { error, .. } = shift_tick(&runtime) else {
+        panic!("the opening audit failure must leave the opening incomplete");
+    };
+    assert!(error.contains("opening audit"), "{error}");
+    let ids = resident_ids(&runtime);
+    assert_eq!(ids.len(), 1);
+    let task_id = &ids[0];
+    assert_no_default_rights(&runtime, task_id);
+    assert!(successful_open_audits(&runtime, task_id).is_empty());
+
+    connection
+        .execute_batch("DROP TRIGGER fail_keeper_open_audit;")
+        .unwrap();
+    set_default_rights(&runtime, json!(["dispatch", "recover"]));
+    let ResidentShiftKeeperDecision::Opened {
+        task_id: id,
+        rights,
+        ..
+    } = shift_tick(&runtime)
+    else {
+        panic!("the same opening must finish after audit recovery");
+    };
+    assert_eq!(&id, task_id);
+    assert!(rights.is_empty(), "{rights:?}");
+    assert_eq!(resident_ids(&runtime), ids);
+    assert_no_default_rights(&runtime, task_id);
+    let shown = call(&runtime, "orbit.resident.show", json!({"task_id": task_id})).unwrap();
+    assert_eq!(shown["authority"]["revision"], 0, "{shown}");
+    let audits = successful_open_audits(&runtime, task_id);
+    assert_eq!(audits.len(), 1, "{audits:?}");
+    assert_eq!(audits[0]["rights"], json!([]));
+    assert_eq!(audits[0]["authority_revision"], 0);
+    assert!(matches!(
+        shift_tick(&runtime),
+        ResidentShiftKeeperDecision::Skipped { .. }
+    ));
+    assert_eq!(successful_open_audits(&runtime, task_id).len(), 1);
+    assert!(unfilled_stalls(&runtime).is_empty());
+
+    // The grant step itself failed before completing: the retry is the first
+    // grant, so it applies the defaults configured by then.
+    let (_temp, runtime) = keeper_shift_fixture();
+    set_default_rights(&runtime, json!([]));
+    assert!(matches!(
+        with_next_keeper_rights_grant_failure(|| shift_tick(&runtime)),
+        ResidentShiftKeeperDecision::Failed { .. }
+    ));
+    let task_id = resident_ids(&runtime).remove(0);
+    set_default_rights(&runtime, json!(["dispatch", "recover"]));
+    let ResidentShiftKeeperDecision::Opened {
+        task_id: id,
+        rights,
+        ..
+    } = shift_tick(&runtime)
+    else {
+        panic!("the interrupted opening must finish");
+    };
+    assert_eq!(id, task_id);
+    assert_eq!(
+        rights,
+        vec![ResidentRight::Dispatch, ResidentRight::Recover]
+    );
+    assert_eq!(resident_ids(&runtime), vec![task_id.clone()]);
+    assert_granted_default_rights(&runtime, &task_id);
+    let audits = successful_open_audits(&runtime, &task_id);
+    assert_eq!(audits.len(), 1, "{audits:?}");
+    assert_eq!(audits[0]["rights"], json!(["dispatch", "recover"]));
+    assert_eq!(audits[0]["authority_revision"], 1);
 }
 
 fn seat_state_path(runtime: &OrbitRuntime) -> std::path::PathBuf {
@@ -2013,6 +2107,7 @@ crate::scenario_table!(
     status_is_stable_around_local_midnight,
     interrupted_opening_waits_when_the_witness_is_gone,
     opening_audit_failure_is_retried_without_another_grant,
+    observe_only_opening_survives_audit_retry_after_defaults_change,
     pre_upgrade_finished_opening_stays_filled,
     interrupted_opening_survives_a_deadline_narrowing,
     narrowed_hand_opened_mandate_is_not_a_keeper_opening,
