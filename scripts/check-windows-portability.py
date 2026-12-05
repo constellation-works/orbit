@@ -137,7 +137,10 @@ def tokens(source):
                     raise ValueError("unterminated Rust raw string")
                 index = end + len(terminator)
                 raw_literal = source[start:index]
-                value = '"<raw-string>"'
+                # cfg matching consumes token values, while path attributes
+                # retain the original spelling in raw_literal.
+                content = source[match.end():end]
+                value = f'"{content}"' if value.startswith('r') else '"<raw-string>"'
             yield Token(value, start, raw_literal)
 
 
@@ -253,7 +256,10 @@ def cfg_values(values, platform="windows"):
     if len(values) == 1 and values[0] in flags:
         return {flags[values[0]]}
     if len(values) == 3 and values[1] == "=" and values[0] in options:
-        return {values[2] == f'"{options[values[0]]}"'}
+        literal = values[2]
+        if len(literal) < 2 or literal[0] != '"' or literal[-1] != '"':
+            return {False, True}
+        return {literal == f'"{options[values[0]]}"'}
     return {False, True}
 
 

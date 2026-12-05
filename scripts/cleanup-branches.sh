@@ -10,16 +10,28 @@ set -euo pipefail
 # Ensure we're in the invoking tree's root (the primary worktree or a linked one)
 cd "$(git rev-parse --show-toplevel)"
 
+# Capture both complete inventories before any destructive operation. A failed
+# producer can emit partial output, so process substitution is not safe here.
+if ! worktree_inventory=$(git worktree list --porcelain); then
+    echo "cleanup-branches: failed to enumerate worktrees" >&2
+    exit 1
+fi
+if ! branch_inventory=$(git for-each-ref --format '%(refname:short)' refs/heads/); then
+    echo "cleanup-branches: failed to enumerate branches" >&2
+    exit 1
+fi
+invoking_path=$(pwd -P)
+primary_path=$(printf '%s\n' "$worktree_inventory" | awk '/^worktree / && !seen { print substr($0, 10); seen = 1 }')
+if [[ -z "$primary_path" ]]; then
+    echo "cleanup-branches: worktree inventory is empty" >&2
+    exit 1
+fi
+primary_path=$(cd "$primary_path" 2>/dev/null && pwd -P || printf '%s' "$primary_path")
+
 echo "Pruning unreachable worktrees..."
 git worktree prune
 
 echo "Removing worktrees..."
-invoking_path=$(pwd -P)
-# The first entry of the worktree list is always the primary worktree. awk reads
-# the whole listing: exiting early would SIGPIPE git (141) under pipefail once
-# the listing outgrows the pipe buffer.
-primary_path=$(git worktree list --porcelain | awk '/^worktree / && !seen { print substr($0, 10); seen = 1 }')
-primary_path=$(cd "$primary_path" 2>/dev/null && pwd -P || printf '%s' "$primary_path")
 
 failures=0
 failed_items=()
@@ -47,7 +59,7 @@ while IFS=$'\t' read -r wt_path branch; do
         failed_items+=("worktree: $wt_path")
         failures=$((failures + 1))
     fi
-done < <(git worktree list --porcelain | awk '
+done < <(printf '%s\n' "$worktree_inventory" | awk '
     /^worktree / { path = substr($0, 10) }
     /^branch / { branch = substr($0, 8); sub(/^refs\/heads\//, "", branch) }
     /^$/ { print path "\t" branch; path = ""; branch = "" }
@@ -56,6 +68,7 @@ done < <(git worktree list --porcelain | awk '
 
 echo "Removing branches..."
 while read -r branch; do
+    [[ -n "$branch" ]] || continue
     keep=0
     for kept in main agent-main ${kept_branches[@]+"${kept_branches[@]}"}; do
         if [[ "$branch" == "$kept" ]]; then
@@ -71,7 +84,7 @@ while read -r branch; do
             failures=$((failures + 1))
         fi
     fi
-done < <(git for-each-ref --format '%(refname:short)' refs/heads/)
+done <<< "$branch_inventory"
 
 if [[ "$failures" -ne 0 ]]; then
     echo "cleanup-branches: $failures removal(s) failed:" >&2

@@ -51,8 +51,9 @@ if [[ ! -d "$crates_dir" ]]; then
 fi
 
 scan_err="$(mktemp)"
+scan_paths="$(mktemp)"
 scan_output=""
-trap 'rm -f "$scan_err"' EXIT
+trap 'rm -f "$scan_err" "$scan_paths"' EXIT
 
 # Run one ripgrep scan over every Rust source. Filenames travel in an
 # argument array, never through whitespace-splitting consumers, so roots
@@ -63,9 +64,14 @@ run_rg_scan() {
   scan_output=""
   local scan_files=()
   local file
+  if ! rust_sources "" >"$scan_paths"; then
+    echo "error-translation: failed to discover Rust sources for pattern '$pattern'" >&2
+    fail=1
+    return 1
+  fi
   while IFS= read -r -d '' file; do
     scan_files+=("$file")
-  done < <(rust_sources "")
+  done < "$scan_paths"
   if [[ "${#scan_files[@]}" -eq 0 ]]; then
     return 0
   fi

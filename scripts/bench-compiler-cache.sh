@@ -395,16 +395,11 @@ can_create_ns() {
 copy_tree() {
   local dest="$1"
   reset_bench_directory "$dest"
-  if git archive "$HEAD_SHA" >/dev/null 2>&1; then
-    git archive "$HEAD_SHA" | tar -x -C "$dest"
-  else
-    tar -C "$ROOT" --exclude target --exclude .git --exclude tmp -cf - . \
-      | tar -C "$dest" -xf -
-  fi
-  mkdir -p "$dest/.cargo" "$dest/scripts"
-  cp "$ROOT/.cargo/config.toml" "$dest/.cargo/config.toml"
-  cp "$ROOT/scripts/rustc-compiler-cache.sh" "$dest/scripts/rustc-compiler-cache.sh"
-  chmod +x "$dest/scripts/rustc-compiler-cache.sh"
+  git archive "$HEAD_SHA" | tar -x -C "$dest"
+  [[ -f "$dest/.cargo/config.toml" && -f "$dest/scripts/rustc-compiler-cache.sh" ]] || {
+    echo 'bench-compiler-cache: pinned archive lacks Cargo config or compiler wrapper' >&2
+    return 1
+  }
 }
 
 log "compiler-cache bench $STAMP"
@@ -510,7 +505,7 @@ log "same_path_note=stats were zeroed before the warm rebuild; warm hits come fr
 
 real_custom_cold=""
 real_custom_second=""
-if [[ -e /tmp/orbit-workspace/Cargo.toml && -e "$ROOT/Cargo.toml" ]] \
+if git diff --quiet "$HEAD_SHA" -- && [[ -e /tmp/orbit-workspace/Cargo.toml && -e "$ROOT/Cargo.toml" ]] \
   && [[ "$(stat -L -c '%d:%i' /tmp/orbit-workspace/Cargo.toml 2>/dev/null || stat -L -f '%d:%i' /tmp/orbit-workspace/Cargo.toml)" \
     == "$(stat -L -c '%d:%i' "$ROOT/Cargo.toml" 2>/dev/null || stat -L -f '%d:%i' "$ROOT/Cargo.toml")" ]]; then
   log ""
@@ -545,8 +540,8 @@ edition = "2021"
 [workspace]
 EOF
 printf 'pub fn value() -> i32 { 1 }\n' >"$WORKDIR/probe/src/lib.rs"
-cp "$ROOT/scripts/rustc-compiler-cache.sh" "$WORKDIR/probe/scripts/rustc-compiler-cache.sh"
-cp "$ROOT/.cargo/config.toml" "$WORKDIR/probe/.cargo/config.toml"
+cp "$WORKDIR/a/scripts/rustc-compiler-cache.sh" "$WORKDIR/probe/scripts/rustc-compiler-cache.sh"
+cp "$WORKDIR/a/.cargo/config.toml" "$WORKDIR/probe/.cargo/config.toml"
 chmod +x "$WORKDIR/probe/scripts/rustc-compiler-cache.sh"
 (cd "$WORKDIR/probe" && cargo generate-lockfile >/dev/null)
 reset_bench_directory "$WORKDIR/probe-target"
@@ -598,10 +593,10 @@ if can_create_ns; then
   printf 'fn main() { print!("{}", orbit_cache_probe::value() + 2); }\n' \
     >"$WORKDIR/probe-c/src/main.rs"
   cp "$WORKDIR/probe-c/src/main.rs" "$WORKDIR/probe-d/src/main.rs"
-  cp "$ROOT/scripts/rustc-compiler-cache.sh" "$WORKDIR/probe-c/scripts/"
-  cp "$ROOT/scripts/rustc-compiler-cache.sh" "$WORKDIR/probe-d/scripts/"
-  cp "$ROOT/.cargo/config.toml" "$WORKDIR/probe-c/.cargo/"
-  cp "$ROOT/.cargo/config.toml" "$WORKDIR/probe-d/.cargo/"
+  cp "$WORKDIR/a/scripts/rustc-compiler-cache.sh" "$WORKDIR/probe-c/scripts/"
+  cp "$WORKDIR/a/scripts/rustc-compiler-cache.sh" "$WORKDIR/probe-d/scripts/"
+  cp "$WORKDIR/a/.cargo/config.toml" "$WORKDIR/probe-c/.cargo/"
+  cp "$WORKDIR/a/.cargo/config.toml" "$WORKDIR/probe-d/.cargo/"
   (cd "$WORKDIR/probe-c" && cargo generate-lockfile >/dev/null)
   cp "$WORKDIR/probe-c/Cargo.lock" "$WORKDIR/probe-d/Cargo.lock"
   require_bench_ownership

@@ -2,6 +2,7 @@
 """Exercise build-budget benchmark path admission with command shims."""
 
 import json
+import importlib.util
 import os
 from pathlib import Path
 import select
@@ -11,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from unittest import mock
 
 
 TRANSPORT = r'''#!/usr/bin/env python3
@@ -659,11 +661,11 @@ def scenario_cancellation_spawn_window(root, script):
     hook.write_text(
         "set -T\n"
         "race_hook() {\n"
-        "  if [[ \"$BASH_COMMAND\" == 'ARM_PGID=\"$group_pid\"' && \"$BASHPID\" == \"$$\" ]]; then\n"
+        "  if [[ \"$BASH_COMMAND\" == 'ARM_SPAWNING=0' && \"$BASHPID\" == \"$$\" && -n \"${ARM_SUPERVISOR:-}\" ]]; then\n"
         "    trap - DEBUG\n"
-        "    printf '%s\\n' \"$group_pid\" > \"$RACE_ROOT/arm-pgid\"\n"
-        "    exec 9<> \"$RACE_ROOT/parent-release\"\n"
-        "    IFS= read -r -t 5 unused <&9 || true\n"
+        "    touch \"$RACE_ROOT/arm-ready\"\n"
+        "    exec 8<> \"$RACE_ROOT/parent-release\"\n"
+        "    IFS= read -r -t 5 unused <&8 || true\n"
         "  fi\n"
         "}\n"
         "trap race_hook DEBUG\n",
@@ -679,14 +681,14 @@ def scenario_cancellation_spawn_window(root, script):
     reservation = OwnedArmIdentity()
     try:
         deadline = time.monotonic() + 20
-        while not ((block / "ready.json").exists() and (block / "arm-pgid").exists()):
+        while not ((block / "ready.json").exists() and (block / "arm-ready").exists()):
             if process.poll() is not None or time.monotonic() > deadline:
                 errors.append("benchmark did not reach the spawn-window (ready + arm identity)")
                 return errors
             time.sleep(0.02)
         try:
-            pgid = int((block / "arm-pgid").read_text(encoding="utf-8").strip())
             pids = json.loads((block / "ready.json").read_text(encoding="utf-8"))["pids"]
+            pgid = read_arm_proc_identity(pids[0])[0]
         except (OSError, ValueError, KeyError):
             errors.append("spawn-window arm identity was not recorded")
             return errors
@@ -737,8 +739,8 @@ def scenario_cancellation_flag_clear(root, script):
         "  if [[ \"${ARM_SPAWNING:-0}\" == 1 && \"$BASHPID\" == \"$$\" ]]; then",
         "    trap - DEBUG",
         "    printf '%s\\n' held > \"$RACE_ROOT/flag-held\"",
-        "    exec 9<> \"$RACE_ROOT/parent-release\"",
-        "    IFS= read -r -t 5 unused <&9 || true",
+        "    exec 8<> \"$RACE_ROOT/parent-release\"",
+        "    IFS= read -r -t 5 unused <&8 || true",
         "    trap record_arm DEBUG",
         "  fi",
         "}",
@@ -804,10 +806,15 @@ def scenario_cancellation_flag_clear(root, script):
         "' \"$mode\" \"$target\"",
         "}",
         "record_arm() {",
-        "  if [[ \"$BASH_COMMAND\" == 'ARM_PGID=\"$group_pid\"' && \"$BASHPID\" == \"$$\" ]]; then",
+        "  if [[ \"$BASH_COMMAND\" == 'ARM_SPAWNING=0' && \"$BASHPID\" == \"$$\" ]]; then",
         "    trap - DEBUG",
+        "    if ! wait_for_path nonempty \"$RACE_ROOT/ready.json\"; then",
+        "      abandon_flag_clear_handshake",
+        "      return 0",
+        "    fi",
+        "    group_pid=${group_pid:-$(\"${HOOK_PYTHON:-python3}\" -c 'import json,os,sys; print(os.getpgid(json.load(open(sys.argv[1]))[\"pids\"][0]))' \"$RACE_ROOT/ready.json\")}",
         "    printf '%s\\n' \"$group_pid\" > \"$RACE_ROOT/arm-pgid\"",
-        "    if ! wait_for_path nonempty \"$RACE_ROOT/ready.json\" || ! publish_owned_arm \"$group_pid\"; then",
+        "    if ! publish_owned_arm \"$group_pid\"; then",
         "      abandon_flag_clear_handshake",
         "      return 0",
         "    fi",
@@ -949,7 +956,7 @@ def probe_expired_flag_clear_hook(hook_text, root):
         "wait_for_path() { [[ \"$1\" == nonempty && -s \"$2\" ]]; }",
         "trap record_arm DEBUG",
         "group_pid=424242",
-        "ARM_PGID=\"$group_pid\"",
+        "ARM_SPAWNING=0",
         "printf '%s\\n' returned_without_ack=1",
         "",
     ]), encoding="utf-8")
@@ -1248,11 +1255,48 @@ def scenario_cancellation_identity(root, script):
     return failures
 
 
+def scenario_supervisor_identities(root, script):
+    """Intercept child ownership and signals without PID reuse or host load."""
+    spec = importlib.util.spec_from_file_location("bench_arm_supervisor", script.with_name("bench-arm-supervisor.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    errors = []
+    for mode in ("exited", "cancel", "group_absent"):
+        events = []
+        child = mock.Mock(pid=1234)
+        child.wait.side_effect = lambda: events.append("wait") or 0
+        control = mock.MagicMock()
+        control.__enter__.return_value = control
+        control.read.return_value = b""
+        def send(pid, sig):
+            events.append((pid, sig))
+            if mode == "group_absent":
+                raise ProcessLookupError
+        peak = root / f"{mode}.peak"
+        real_open = open
+        def opened(path, *args, **kwargs):
+            return control if path == "control" else real_open(path, *args, **kwargs)
+        with mock.patch("builtins.open", opened), mock.patch.object(module.sys, "argv", ["bench", "control", str(peak), "cmd"]), \
+                mock.patch.object(module.subprocess, "Popen", return_value=child), \
+                mock.patch.object(module.os, "waitid", return_value=object() if mode == "exited" else None), \
+                mock.patch.object(module.os, "killpg", side_effect=send), \
+                mock.patch.object(module.select, "select", return_value=([control], [], [])), \
+                mock.patch.object(module.time, "sleep"):
+            module.main()
+        expected = (["wait"] if mode == "exited" else
+                    [(1234, signal.SIGTERM), "wait"] if mode == "group_absent" else
+                    [(1234, signal.SIGTERM), (1234, signal.SIGKILL), "wait"])
+        if events != expected:
+            errors.append(f"{mode}: {events!r} != {expected!r}")
+    return errors
+
+
 def main():
     script = Path(__file__).with_name("bench-build-budget.sh").resolve()
     scratch = Path(__file__).resolve().parent.parent / ".orbit" / "tmp"
     scratch.mkdir(parents=True, exist_ok=True)
     scenarios = (
+        ("supervisor-identities", scenario_supervisor_identities),
         ("existing-root", scenario_existing_root),
         ("invalid-process-count", scenario_invalid_process_count),
         ("root-symlink", scenario_root_symlink),

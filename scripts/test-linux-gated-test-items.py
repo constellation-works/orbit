@@ -20,6 +20,15 @@ def linux_test(body):
 
 
 class LinuxGatedTestItemTests(unittest.TestCase):
+    def test_raw_cfg_and_cfg_attr_match_ordinary_literals(self):
+        for literal in ('"linux"', 'r"linux"', 'r#"linux"#'):
+            source = ('use std::fs;\n' + f'#[cfg(target_os = {literal})]\n'
+                      '#[test]\nfn linux_only() { fs::read("x"); }\n')
+            self.check_tree({SUITE: source}, 1, 'import `fs`')
+            attr = f'#[cfg_attr(target_os = {literal}, allow(dead_code))]'
+            self.check_tree({SUITE: attr + '\nfn fixture() {}\n' + linux_test('fixture();')},
+                            1, 'test helper fn `fixture`')
+
     def setUp(self):
         scratch = SCRIPTS.parent / ".orbit/tmp"
         scratch.mkdir(parents=True, exist_ok=True)

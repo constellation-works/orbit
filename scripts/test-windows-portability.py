@@ -16,6 +16,13 @@ INCIDENTS = (
 
 
 class PortabilityTests(unittest.TestCase):
+    def test_raw_cfg_and_cfg_attr_reachability(self):
+        for literal in ('"windows"', 'r"windows"', 'r#"windows"#'):
+            for attr in (f'#[cfg(target_os = {literal})]',
+                         f'#[cfg_attr(target_os = {literal}, cfg(windows))]'):
+                with self.subTest(attr=attr):
+                    self.check_tree({"src/lib.rs": attr + '\n' + INCIDENTS[1]}, 1)
+
     def setUp(self):
         scratch = SCRIPTS.parent / ".orbit/tmp"
         scratch.mkdir(parents=True, exist_ok=True)

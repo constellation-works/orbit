@@ -35,8 +35,13 @@ for pattern in "${required_patterns[@]}"; do
   fi
 done
 
-if rg -n -- 'Create orbit task on CI failure|orbit\.task\.add|github-actions' "$workflow"; then
+scan_status=0
+rg -n -- 'Create orbit task on CI failure|orbit\.task\.add|github-actions' "$workflow" || scan_status=$?
+if [[ "$scan_status" -eq 0 ]]; then
   echo "CI runners must not create Orbit tasks or claim an unsupported filer identity" >&2
+  exit 1
+elif [[ "$scan_status" -ne 1 ]]; then
+  echo "CI failure reporting: failed to scan $workflow (rg exit $scan_status)" >&2
   exit 1
 fi
 

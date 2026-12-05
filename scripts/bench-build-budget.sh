@@ -272,28 +272,17 @@ PY
   exit 2
 }
 OWNED_WORKDIR=1
-ARM_PGID=""
+ARM_SUPERVISOR=""
 ARM_SPAWNING=0
 PENDING_CANCEL=""
 
-# Stop this invocation's isolated arm (its own session/process group, led by the
-# pid measure() recorded) and join it, so nothing still runs in the trees,
-# targets or locks that cleanup is about to remove.
+# Closing the control pipe asks the supervisor to settle its owned session.
+# Join the supervisor before removing trees, targets or locks.
 stop_arm() {
-  local pgid="$ARM_PGID" waited
-  [[ -n "$pgid" ]] || return 0
-  ARM_PGID=""
-  kill -TERM -- "-$pgid" 2>/dev/null || true
-  for waited in $(seq 1 100); do
-    kill -0 -- "-$pgid" 2>/dev/null || break
-    sleep 0.05
-  done
-  kill -KILL -- "-$pgid" 2>/dev/null || true
-  wait "$pgid" 2>/dev/null || true
-  for waited in $(seq 1 100); do
-    kill -0 -- "-$pgid" 2>/dev/null || break
-    sleep 0.05
-  done
+  [[ -n "$ARM_SUPERVISOR" ]] || return 0
+  exec 9>&-
+  wait "$ARM_SUPERVISOR" 2>/dev/null || true
+  ARM_SUPERVISOR=""
 }
 
 cancel() {
@@ -352,13 +341,16 @@ set +o noclobber
 measure() {
   local arm="$1"
   local timing="$WORKDIR/$arm.time" output="$WORKDIR/$arm.log"
-  local start end wall peak current
+  local start end wall peak
   validate_owned_path "$arm.time" absent
   validate_owned_path "$arm.log" absent
   validate_owned_path "$(basename "$RESULT")" file
   start="$(date +%s.%N)"
   PENDING_CANCEL="" ARM_SPAWNING=1
-  setsid /usr/bin/time -f '%U\t%S' -o "$timing" \
+  local fifo="$WORKDIR/locks/$arm.control" peak_file="$WORKDIR/$arm.peak"
+  mkfifo "$fifo"
+  python3 "$ROOT/scripts/bench-arm-supervisor.py" "$fifo" "$peak_file" \
+    /usr/bin/time -f '%U\t%S' -o "$timing" \
     env ORBIT_BUILD_BUDGET_BENCH_PACKAGE="$PACKAGE" \
     ORBIT_BUILD_BUDGET_BENCH_PROCESSES="$PROCESSES" \
     ORBIT_BUILD_BUDGET_BENCH_SLOTS="$SLOTS" \
@@ -367,22 +359,18 @@ measure() {
     ORBIT_BUILD_BUDGET_BENCH_RESULT="$RESULT" \
     ORBIT_BUILD_BUDGET_BENCH_OWNER="$OWNER_TOKEN" \
     "$SELF" __arm "$arm" >"$output" 2>&1 &
-  local group_pid=$!
-  ARM_PGID="$group_pid"
+  ARM_SUPERVISOR=$!
+  exec 9>"$fifo"
   ARM_SPAWNING=0
   if [[ -n "$PENDING_CANCEL" ]]; then
     cancel "$PENDING_CANCEL"
   fi
-  peak=0
-  while kill -0 "$group_pid" 2>/dev/null; do
-    current="$(ps -eo pgid=,rss= | awk -v pgid="$group_pid" '$1 == pgid { total += $2 } END { print total + 0 }')"
-    (( current > peak )) && peak="$current"
-    sleep 0.05
-  done
   local arm_status=0
-  wait "$group_pid" || arm_status=$?
-  ARM_PGID=""
+  wait "$ARM_SUPERVISOR" || arm_status=$?
+  ARM_SUPERVISOR=""
+  exec 9>&-
   (( arm_status == 0 )) || return "$arm_status"
+  peak="$(cat "$peak_file")"
   end="$(date +%s.%N)"
   wall="$(awk -v start="$start" -v end="$end" 'BEGIN { printf "%.3f", end - start }')"
   read -r user system <"$timing"
