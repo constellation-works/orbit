@@ -16,8 +16,10 @@ use crate::output::common::table::{Column, Table};
     long_about = "Show which resident writes need a second reader.\n\nEvery write a resident \
                   cycle makes lands in one list: no_approval, leader_approval, quorum_approval \
                   or operator_only. Each operation ships a default list; [consensus.tools] in \
-                  config.toml overrides it. The lists are logged with each write; no call is \
-                  held because of them yet.",
+                  config.toml overrides it. A resident write classified as leader_approval, \
+                  quorum_approval or operator_only is refused with consensus_held and opens a \
+                  consensus_call request. no_approval calls and orbit.resident.checkpoint are \
+                  not held.",
     subcommand_required = true
 )]
 pub struct ConsensusCommand {

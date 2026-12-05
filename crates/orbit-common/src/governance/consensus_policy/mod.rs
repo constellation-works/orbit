@@ -1,5 +1,7 @@
-//! Resident consensus lists: which of a resident's writes need a second
-//! reader. Only the classification is here; nothing is held yet.
+//! Resident consensus lists classify resident writes. A write classified as
+//! `leader_approval`, `quorum_approval` or `operator_only` is refused with
+//! `consensus_held` and opens a `consensus_call` request. `no_approval` calls
+//! and `orbit.resident.checkpoint` are not held.
 
 mod catalog;
 mod floor;
