@@ -1,7 +1,7 @@
 ---
 type: context
 summary: "Orbit agent guide: rules, branching, gates, code/tests, local CodeQL"
-last_validated: 2026-11-22
+last_validated: 2026-12-04
 ---
 
 # Orbit — agent guide
