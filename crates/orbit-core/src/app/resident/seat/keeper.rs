@@ -21,8 +21,8 @@ use orbit_types::workflow::{
 use serde_json::{Value, json};
 
 use super::{
-    ConfiguredSeat, ResidentSeats, SeatFillError, SeatMandateEntry, SeatStateDocument,
-    active_human_stop, covered_by_ended_shift,
+    ConfiguredSeat, ResidentSeats, SeatControlRecord, SeatFillError, SeatMandateEntry,
+    SeatStateDocument, active_human_stop, covered_by_ended_shift,
 };
 use crate::app::resident::default_right::DefaultRightsGrant;
 use crate::app::task::{self, TaskAddParams, TaskRecordUpdateParams, TaskRecords};
@@ -94,6 +94,19 @@ impl ResidentSeats<'_> {
         };
         let decision = self.lock_seat_state(|| self.evaluate_and_open_locked(&seat, now, tz))?;
         Ok(Some(decision))
+    }
+
+    /// Whether a read should report `live` as an unfinished keeper opening.
+    /// A recorded success audit proves the opening finished even when the
+    /// seat record predates `opened_task_id`; the next keeper tick writes the
+    /// marker, and a read never does.
+    pub(super) fn opening_unfinished_for_read(
+        &self,
+        live: &SeatMandateEntry,
+        record: &SeatControlRecord,
+    ) -> Result<bool, OrbitError> {
+        Ok(super::keeper_opening_unfinished(live, record)
+            && !self.keeper_open_succeeded(&live.task_id)?)
     }
 
     fn evaluate_and_open_locked<Tz: TimeZone>(
