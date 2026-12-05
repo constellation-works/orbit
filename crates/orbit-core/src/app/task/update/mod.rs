@@ -19,3 +19,4 @@ pub(crate) use entry::{
     update_task_as_precedent, update_task_as_system, update_task_with_owner,
 };
 pub(crate) use field::validate_and_normalize_task_field_edits;
+pub(crate) use locked::{ensure_seat_admitted, may_publish_live_mandate};

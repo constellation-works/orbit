@@ -482,9 +482,10 @@ pub(crate) use transition::{
     start_task_with_identity_and_crew,
 };
 pub(crate) use update::{
-    TaskFieldWriter, admit_agent_artifact, task_field_writer, update_task,
-    update_task_as_application, update_task_as_decision_automation, update_task_as_precedent,
-    update_task_as_system, update_task_with_owner, validate_and_normalize_task_field_edits,
+    TaskFieldWriter, admit_agent_artifact, ensure_seat_admitted, may_publish_live_mandate,
+    task_field_writer, update_task, update_task_as_application, update_task_as_decision_automation,
+    update_task_as_precedent, update_task_as_system, update_task_with_owner,
+    validate_and_normalize_task_field_edits,
 };
 #[cfg(not(feature = "test-support"))]
 pub(crate) use update::{

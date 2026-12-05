@@ -148,7 +148,7 @@ pub(super) fn update_task_applied(
 /// assignment's lock, which the keeper's scan waits on). A superset by design;
 /// the locked check itself refuses a write this misjudged rather than waiting
 /// on the boundary.
-fn may_publish_live_mandate(
+pub(crate) fn may_publish_live_mandate(
     params: &TaskUpdateParams,
     stored_task_is_resident: impl FnOnce() -> bool,
 ) -> bool {
@@ -169,6 +169,42 @@ fn may_publish_live_mandate(
             .iter()
             .any(|tag| tag == RESIDENT_TAG),
         None => stored_task_is_resident(),
+    }
+}
+
+/// Refuse a write that would leave `task` a live seated mandate while its
+/// seat already has another. Runs under the seat admission boundary that
+/// [`may_publish_live_mandate`] asks for; a mandate upsert is checked by its
+/// new bytes, a tag or status write by the stored mandate. Shared by the
+/// ordinary update and the guarded start, so neither can publish a second
+/// live mandate the other would refuse.
+pub(crate) fn ensure_seat_admitted(
+    resident: &dyn TaskResidentPort,
+    id: &str,
+    task: &Task,
+    params: &TaskUpdateParams,
+) -> Result<(), OrbitError> {
+    let resident_after_write = match params.tags.as_ref() {
+        Some(tags) => orbit_types::task::normalize_task_tags(tags.clone())
+            .iter()
+            .any(|tag| tag == RESIDENT_TAG),
+        None => task.tags.iter().any(|tag| tag == RESIDENT_TAG),
+    };
+    let status_after_write = params.status.unwrap_or(task.status);
+    if !resident_after_write
+        || status_after_write.is_terminal()
+        || status_after_write == TaskStatus::Review
+    {
+        return Ok(());
+    }
+    if let Some(artifact) = params.upsert_artifacts.iter().rev().find(|artifact| {
+        canonical_artifact_path(&artifact.path).ok().as_deref() == Some(RESIDENT_MANDATE_ARTIFACT)
+    }) {
+        resident.ensure_seat_mandate_bytes_allowed(id, &artifact.content)
+    } else if params.tags.is_some() || params.status.is_some() {
+        resident.ensure_stored_seat_mandate_allowed(id)
+    } else {
+        Ok(())
     }
 }
 
@@ -206,27 +242,7 @@ pub(super) fn update_task_locked(
             && canonical_model.is_none()
             && !agent_context_declared(&orbit_common::Env::capture()),
     )?;
-    let resident_after_write = match params.tags.as_ref() {
-        Some(tags) => orbit_types::task::normalize_task_tags(tags.clone())
-            .iter()
-            .any(|tag| tag == RESIDENT_TAG),
-        None => task.tags.iter().any(|tag| tag == RESIDENT_TAG),
-    };
-    let status_after_write = params.status.unwrap_or(task.status);
-    if resident_after_write
-        && !status_after_write.is_terminal()
-        && status_after_write != TaskStatus::Review
-    {
-        if let Some(artifact) = params.upsert_artifacts.iter().rev().find(|artifact| {
-            canonical_artifact_path(&artifact.path).ok().as_deref()
-                == Some(RESIDENT_MANDATE_ARTIFACT)
-        }) {
-            crate::app::port::TaskResident(rt)
-                .ensure_seat_mandate_bytes_allowed(id, &artifact.content)?;
-        } else if params.tags.is_some() || params.status.is_some() {
-            crate::app::port::TaskResident(rt).ensure_stored_seat_mandate_allowed(id)?;
-        }
-    }
+    ensure_seat_admitted(&crate::app::port::TaskResident(rt), id, &task, &params)?;
     let comment_only = params.is_comment_only();
     if params.review_settlement.is_some() && (!system_writer || params.comment.is_none()) {
         return Err(OrbitError::PolicyDenied(
