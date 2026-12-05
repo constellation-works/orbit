@@ -1233,6 +1233,30 @@ fn config_reference_lists_every_registry_key() {
     );
 }
 
+#[test]
+fn config_reference_documents_default_rights_pin_authority_gate() {
+    let page = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../website/src/content/docs/reference/config.md");
+    let page = std::fs::read_to_string(&page)
+        .unwrap_or_else(|error| panic!("read {}: {error}", page.display()));
+    let row = page
+        .lines()
+        .find(|line| line.starts_with("| `resident.default_rights` |"))
+        .expect("config reference has a `resident.default_rights` row");
+
+    for required_text in [
+        "writing one into a config file that does not already hold it",
+        "even when the global file already supplies it",
+        "applies immediately only when written by a human at a terminal",
+        "any other caller raises a `resident_authority` decision request and leaves the key unchanged until the human answers",
+    ] {
+        assert!(
+            row.contains(required_text),
+            "resident.default_rights row is missing {required_text:?}: {row}"
+        );
+    }
+}
+
 /// Inventory of record-output conversions in this change, and the remaining
 /// separately owned bypass that must not be treated as an omission here:
 /// `orbit doctor --fix-*` ([ORB-11597]). `orbit workspace init` now returns a
