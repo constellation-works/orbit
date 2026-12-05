@@ -279,10 +279,12 @@ and by a bind writer whose own write is rejected (step 2).
    serving unlisted. The fence comparison and publication must be atomic even if read-back and
    liveness checks happen later.
 
-   **TCP exception.** A rejected `tcp` claim publishes once more after the cleanup above when
-   both conditions hold. The publishing transaction checks them together with the
+   **TCP exception.** A rejected `tcp` claim may publish once more when both conditions hold;
+   the writer need not be the actor that removed the stale row. It may already be absent when
+   read back after another eligible actor's guarded retirement or reap, or the bounded cleanup
+   above may remove it. The publishing transaction checks both conditions together with the
    store-identity and fence comparison, and it reads the state under the guard that retirement
-   uses in step 2:
+   uses in step 2. A conflicting row still present at this guarded check blocks publication:
 
    - the claim's state is `open`, so its listener still holds the address it bound;
    - the row for `(tcp, address)` is absent.
@@ -362,10 +364,11 @@ and by a bind writer whose own write is rejected (step 2).
    | 4 | The TCP exception applies: A's listener is `open` and the row is absent. A inserts `(a1, 7)` and leaves the fence alone | `a1`, seq 7 | `(b2, 8)` |
    | 5 | A accepts connections and stays listed until it retires. A retry of B's `(b2, 8)` claim finds no matching row and drops | `a1`, seq 7 | `(b2, 8)` |
 
-   If a reader reaps B's row before A's cleanup reads it back, A finds the row absent and goes
-   to the exception at once, with the same result. The fence stays at `(b2, 8)`. Lowering it to
-   7 would let a delayed retry of B's `(b2, 8)` pass the fence and replace A's row with B's
-   stale claim.
+   Alternatively, a reader may reap B's row before A's cleanup reads it back. A then finds the
+   row absent and goes to the exception at once; with A still open, the guarded publication
+   succeeds just as it does when A's cleanup removes the row. If the guarded check still finds
+   a conflicting row, A remains unlisted. The fence stays at `(b2, 8)`. Lowering it to 7 would
+   let a delayed retry of B's `(b2, 8)` pass the fence and replace A's row with B's stale claim.
 
    If B's registration is still live when A's cleanup ends, A drops its claim and stays
    unlisted, as §10 records. In the listed cases A keeps its listener, so no fresh bind is
@@ -655,10 +658,11 @@ Each slice is usable alone and is one task to file. Slice 1 is built; the others
   sequence stays unlisted once a newer sequence has published at that address, even if its
   row is retired or reaped. The retained fence makes this necessary to prevent an older
   Unix listener from resurrecting a missing pathname. For TCP, the step 2 exception lists
-  such a bind once the stale row is gone, provided the bind is still open and its one
-  bounded cleanup removes that row. Fence rows grow with distinct addresses and cannot be
-  safely garbage-collected while older writes may still arrive. Drawing after the bind
-  would let a delayed writer overtake a newer bind.
+  such a bind when its row is absent at the guarded check and the bind is still open, whether
+  the writer's bounded cleanup or another eligible actor removed the stale row. A conflicting
+  row still present at the check blocks publication. Fence rows grow with distinct addresses
+  and cannot be safely garbage-collected while older writes may still arrive. Drawing after
+  the bind would let a delayed writer overtake a newer bind.
 - **The TCP exception needs bind exclusivity.** Step 2 lets a lower-sequence TCP claim
   publish because an open listener without `SO_REUSEPORT` holds its exact address. That
   needs the OS to refuse a second listener on the same address in the same network
