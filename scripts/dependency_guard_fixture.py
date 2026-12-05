@@ -17,6 +17,8 @@ failing closed. Every builder is idempotent and never overwrites an existing
 file, so a case may rebuild the layout after it parked or removed a path.
 """
 
+import json
+import os
 from pathlib import Path
 import shutil
 
@@ -242,3 +244,41 @@ def create_scan_layout(root: Path) -> None:
     create_web_paths(root)
     create_tools_paths(root)
     create_mcp_paths(root)
+
+
+def prepare_guard_workspace(
+    root: Path,
+    guard_source: Path | None = None,
+) -> tuple[Path, dict[str, str]]:
+    """Populate `root` with a minimal workspace, cargo metadata stub, and scan roots."""
+    scripts = root / "scripts"
+    scripts.mkdir(parents=True, exist_ok=True)
+    source = guard_source if guard_source is not None else SCRIPTS / "check-dependency-direction.sh"
+    guard = scripts / "check-dependency-direction.sh"
+    shutil.copy2(source, guard)
+    (root / "Cargo.toml").write_text("[workspace.dependencies]\n")
+    manifest = root / "crates/orbit-core/Cargo.toml"
+    manifest.parent.mkdir(parents=True, exist_ok=True)
+    manifest.write_text('[package]\nname = "orbit-core"\n')
+    metadata = root / "metadata.json"
+    metadata.write_text(json.dumps({
+        "workspace_members": ["orbit-core"],
+        "packages": [{
+            "id": "orbit-core",
+            "name": "orbit-core",
+            "manifest_path": str(manifest),
+            "dependencies": [],
+        }],
+    }))
+    bin_dir = root / "bin"
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    cargo = bin_dir / "cargo"
+    cargo.write_text('#!/bin/sh\nexec cat "$GUARD_TEST_METADATA"\n')
+    cargo.chmod(0o755)
+    create_scan_layout(root)
+    path_env = os.environ.get("PATH", "")
+    env_updates = {
+        "PATH": f"{bin_dir}:{path_env}" if path_env else str(bin_dir),
+        "GUARD_TEST_METADATA": str(metadata),
+    }
+    return guard, env_updates

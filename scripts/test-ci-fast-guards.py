@@ -15,6 +15,7 @@ import time
 import unittest
 
 import dependency_guard_fixture
+import self_test_inventory
 
 
 SCRIPTS = Path(__file__).resolve().parent
@@ -300,16 +301,10 @@ jobs:
         return result
 
     # Real test-* files that ci-guardrails.sh does not run as self-tests
-    # (bench/manual fixtures and a data allowlist), enumerated independently
-    # of the fixture stubs so a dropped run_guard line cannot shrink the
-    # expected set together with the actual set.
-    NON_GUARD_TEST_FILES = {
-        "test-bench-compiler-cache.py",
-        "test-codeql-path-barriers.py", "test-desktop-advisories.py",
-        "test-shell-waits-allowlist.json", "test-child-runner-allowlist.json",
-        "test-state-backup.py",
-        "test-visual-fixture-server.py",
-    }
+    # (bench/manual fixtures and a data allowlist), shared with
+    # check-self-test-registration.py so a dropped run_guard line cannot shrink
+    # the expected set together with the actual set.
+    NON_GUARD_TEST_FILES = self_test_inventory.NON_GUARD_TEST_FILES
 
     def assert_self_tests(self, ran, mode="--guards"):
         expected = {path.name for path in SCRIPTS.glob("test-*")
@@ -1097,6 +1092,104 @@ qa.main()
                                         text=True, capture_output=True)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertFalse(self.log.exists(), "invalid static mode launched Cargo")
+
+    def test_static_dependency_guard_fixture_catches_missing_scan_root(self):
+        """make ci-guards fails with the guard's missing-path line when a scan root drifts."""
+        self.prepare_ci()
+        shutil.copy2(SCRIPTS.parent / "Makefile", self.root / "Makefile")
+        dependency_guard_fixture.create_scan_layout(self.root)
+        (self.root / "Cargo.toml").write_text("[workspace.dependencies]\n")
+        manifest = self.root / "crates/orbit-core/Cargo.toml"
+        manifest.parent.mkdir(parents=True, exist_ok=True)
+        manifest.write_text('[package]\nname = "orbit-core"\n')
+        self.metadata.write_text(json.dumps({
+            "workspace_members": ["orbit-core"],
+            "packages": [{
+                "id": "orbit-core",
+                "name": "orbit-core",
+                "manifest_path": str(manifest),
+                "dependencies": [],
+            }],
+        }))
+        for name in ("check-dependency-guard-fixture.py", "check-dependency-direction.sh",
+                     "dependency_guard_fixture.py", "app_order.py", "rust_source.py"):
+            shutil.copy2(SCRIPTS / name, self.scripts / name)
+
+        clean = subprocess.run(["make", "ci-guards"], cwd=self.root,
+                               env=self.env, text=True, capture_output=True)
+        self.assertEqual(clean.returncode, 0, clean.stdout + clean.stderr)
+        self.assertIn("dependency guard fixture passed", clean.stdout)
+
+        # Simulate a PR that adds the directory to the real repo and guards it in
+        # check-dependency-direction.sh, while forgetting dependency_guard_fixture.py.
+        (self.root / "crates/orbit-core/src/app/missing_fixture_root").mkdir(parents=True)
+        guard = self.scripts / "check-dependency-direction.sh"
+        guard.write_text(guard.read_text().replace(
+            'echo "dependency direction guard passed"',
+            'if [[ ! -d "$repo_root/crates/orbit-core/src/app/missing_fixture_root" ]]; then\n'
+            '  echo "dependency scan path missing: $repo_root/crates/orbit-core/src/app/missing_fixture_root" >&2\n'
+            '  exit 1\n'
+            'fi\n'
+            'echo "dependency direction guard passed"',
+        ))
+        drifted = subprocess.run(["make", "ci-guards"], cwd=self.root,
+                                 env=self.env, text=True, capture_output=True)
+        self.assertNotEqual(drifted.returncode, 0, drifted.stdout + drifted.stderr)
+        self.assertNotIn("FAILED check-dependency-direction.sh", drifted.stderr)
+        self.assertIn("FAILED check-dependency-guard-fixture.py", drifted.stderr)
+        self.assertIn("dependency scan path missing:", drifted.stderr)
+        self.assertIn("crates/orbit-core/src/app/missing_fixture_root", drifted.stderr)
+
+    def test_static_self_test_registration_catches_unregistered_and_accepts_invoked_or_non_guard(self):
+        """make ci-guards rejects unregistered test-* files and accepts invoked or non-guard ones."""
+        self.prepare_ci()
+        shutil.copy2(SCRIPTS.parent / "Makefile", self.root / "Makefile")
+        for name in ("check-self-test-registration.py", "self_test_inventory.py"):
+            shutil.copy2(SCRIPTS / name, self.scripts / name)
+
+        clean = subprocess.run(["make", "ci-guards"], cwd=self.root,
+                               env=self.env, text=True, capture_output=True)
+        self.assertEqual(clean.returncode, 0, clean.stdout + clean.stderr)
+
+        example = self.scripts / "test-example.py"
+        self.write_executable(example, "#!/usr/bin/env python3\n")
+        unregistered = subprocess.run(["make", "ci-guards"], cwd=self.root,
+                                      env=self.env, text=True, capture_output=True)
+        self.assertNotEqual(unregistered.returncode, 0, unregistered.stdout + unregistered.stderr)
+        self.assertIn("FAILED check-self-test-registration.py", unregistered.stderr)
+        self.assertIn("scripts/test-example.py", unregistered.stderr)
+
+        inventory = self.scripts / "self_test_inventory.py"
+        original_inventory = inventory.read_text()
+        inventory.write_text(original_inventory.replace(
+            '"test-visual-fixture-server.py",',
+            '"test-visual-fixture-server.py",\n    "test-example.py",',
+        ))
+        listed = subprocess.run(["make", "ci-guards"], cwd=self.root,
+                                env=self.env, text=True, capture_output=True)
+        self.assertEqual(listed.returncode, 0, listed.stdout + listed.stderr)
+
+        inventory.write_text(original_inventory)
+        guardrails = self.scripts / "ci-guardrails.sh"
+        original_guardrails = guardrails.read_text()
+        guardrails.write_text(original_guardrails.replace(
+            'run_guard "$repo_root/scripts/check-self-test-registration.py"',
+            'run_guard "$repo_root/scripts/check-self-test-registration.py"\n'
+            '  # run_guard "$repo_root/scripts/test-example.py"',
+        ))
+        commented = subprocess.run(["make", "ci-guards"], cwd=self.root,
+                                   env=self.env, text=True, capture_output=True)
+        self.assertNotEqual(commented.returncode, 0, commented.stdout + commented.stderr)
+        self.assertIn("scripts/test-example.py", commented.stderr)
+
+        guardrails.write_text(original_guardrails.replace(
+            'run_guard "$repo_root/scripts/check-self-test-registration.py"',
+            'run_guard "$repo_root/scripts/check-self-test-registration.py"\n'
+            '  run_guard "$repo_root/scripts/test-example.py"',
+        ))
+        invoked = subprocess.run(["make", "ci-guards"], cwd=self.root,
+                                 env=self.env, text=True, capture_output=True)
+        self.assertEqual(invoked.returncode, 0, invoked.stdout + invoked.stderr)
 
     def test_fast_does_not_enumerate_or_compile_tests(self):
         self.prepare_ci()

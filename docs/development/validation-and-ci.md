@@ -63,7 +63,8 @@ asks for it. Keep the brief's evidence artifacts and execution summary.
 - `make ci-guards` (or `scripts/ci-guardrails.sh --static`) runs the offline
   subset of the fast repository guards before candidate handoff.
   It includes unit-test admissions, QA surface inventory, public artifact IDs,
-  test shell waits, test child runners, dependency direction, orphan modules,
+  test shell waits, test child runners, dependency direction (including its
+  shared clean fixture layout), self-test registration, orphan modules,
   vendored standards integrity (`docs/standards/check.sh`), doc links and
   indexes, the skill mirror check, and the body-history check
   (`python3 scripts/update-auto-task-body-history.py --check`). It validates

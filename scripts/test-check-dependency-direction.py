@@ -46,30 +46,11 @@ class RelativeImportTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory(prefix="dependency-direction-", dir=scratch)
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
-        scripts = self.root / "scripts"
-        scripts.mkdir()
-        self.guard = scripts / "check-dependency-direction.sh"
-        shutil.copy2(SCRIPTS / self.guard.name, self.guard)
-        (self.root / "Cargo.toml").write_text("[workspace.dependencies]\n")
-        manifest = self.root / "crates/orbit-core/Cargo.toml"
-        manifest.parent.mkdir(parents=True)
-        manifest.write_text('[package]\nname = "orbit-core"\n')
-        metadata = self.root / "metadata.json"
-        metadata.write_text(json.dumps({
-            "workspace_members": ["orbit-core"],
-            "packages": [{"id": "orbit-core", "name": "orbit-core",
-                          "manifest_path": str(manifest), "dependencies": []}],
-        }))
-        bin_dir = self.root / "bin"
-        bin_dir.mkdir()
-        cargo = bin_dir / "cargo"
-        cargo.write_text('#!/bin/sh\nexec cat "$GUARD_TEST_METADATA"\n')
-        cargo.chmod(0o755)
-        self.env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}",
-                        GUARD_TEST_METADATA=str(metadata))
+        # The mandatory scan roots and minimal workspace harness are shared with
+        # test-ci-fast-guards.py and check-dependency-guard-fixture.py.
+        self.guard, env_updates = dependency_guard_fixture.prepare_guard_workspace(self.root)
+        self.env = dict(os.environ, **env_updates)
         self.app = self.root / dependency_guard_fixture.CORE_APPLICATION
-        # The mandatory scan roots are shared with test-ci-fast-guards.py.
-        dependency_guard_fixture.create_scan_layout(self.root)
 
     def test_renamed_rusqlite_is_not_allowed_in_production_dependencies(self):
         manifest = self.root / "crates/orbit-core/Cargo.toml"
