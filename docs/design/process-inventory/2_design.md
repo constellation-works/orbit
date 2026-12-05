@@ -481,15 +481,19 @@ What an observation does not prove:
 
 ## 7. Read surfaces
 
-- **`orbit ps`.** Long-lived participants on this host by default (`--all` adds commands
-  and clock ticks): role, pid, image start, whether the image is the one answering,
-  and endpoints. A `drain` participant is joined to its `job_runs` row by pid when that
-  row's identity is `matched`. Each endpoint shows its owner status, and a child holder
-  shows its identity status. An endpoint whose owner is gone while its holder is not
-  `gone` is shown as an orphaned holder and kept.
-- **Before a binary update,** the same list is what to stop: every participant, with the
-  ones running another image than the one answering marked. `orbit ps` only lists them.
-  Stopping stays with the operator and each owner's stop path (§8).
+- **`orbit ps`.** Long-lived participants on this host by default; `--all` also adds
+  commands and clock ticks. It shows role, pid, image start, whether the image is the
+  one answering, and endpoints. A `drain` participant is joined to its `job_runs` row
+  by pid when that row's identity is `matched`. Each endpoint shows its owner status,
+  and a child holder shows its identity status. An endpoint whose owner is gone while
+  its holder is not `gone` is shown as an orphaned holder and kept.
+- **Before a binary update,** use `orbit ps --all` for the full participant-role view;
+  the default omits commands and clock ticks. It shows registered participants from
+  the authority roots the reader visits, not every process that may still run the old
+  image: processes without a registration are unlisted, and which roots a host-wide
+  read must visit is unresolved (§10). A partial result also cannot establish that all
+  registrations were found (below). Stopping stays with the operator and each owner's
+  stop path (§8).
 - **Degraded output is explicit.** The result carries `complete: false` and the reasons
   when an authority root, a participant-registry lookup, or the endpoint table cannot be
   read completely, or when the reader is in a sandbox. A partial list is never
