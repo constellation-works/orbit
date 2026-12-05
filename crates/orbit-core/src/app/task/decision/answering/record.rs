@@ -26,7 +26,7 @@ use crate::app::task::SYSTEM_ACTOR_LABEL;
 use crate::app::task::TaskRecordUpdateParams;
 use crate::app::task::TaskUpdateParams;
 use crate::app::task::TriageTarget;
-use crate::app::task::decision::handoff_landing::land_handoff_decision;
+use crate::app::task::decision::handoff_landing::admit_handoff_landing;
 use crate::app::task::is_application_consent_actor;
 use crate::app::task::pilot::PilotAdmissionHold;
 use crate::app::task::{
@@ -205,6 +205,8 @@ pub(super) fn answer_decision_request_admitted(
     // fresh read under that task's write lock, which the gate's effect
     // and the `decision_answered` record share: a task edit that lands
     // after this lookup supersedes the request before anything applies.
+    // A landing answer is judged under that lock but merges with it
+    // released; its completion write takes the lock again.
     let task_id = get_decision_request(rt, request_id)?
         .ok_or_else(not_found)?
         .task_id;
@@ -216,6 +218,28 @@ pub(super) fn answer_decision_request_admitted(
     let mut answered = None;
     let mut deferred = None;
     let mut plugin_apply = None;
+    let mut landing = None;
+    // The resolution an answer records. A landing answer composes it in its
+    // completion write, after the merge, so its time is the completion's.
+    let compose = |request_id: &str, apply: Option<DecisionApplyRecord>| {
+        let now = chrono::Utc::now();
+        let resolution = DecisionResolution {
+            request_id: request_id.to_string(),
+            answer_id: answer_id.to_string(),
+            answered_by: actor_label.clone(),
+            provenance: provenance.clone(),
+            note: note.clone(),
+            answered_at: now,
+            precedent: None,
+            model: None,
+            confirmation: None,
+            apply,
+        };
+        let entry = TaskHistoryEntry::new(now, actor_label.clone(), DECISION_ANSWERED_EVENT)
+            .with_note(serde_json::to_string(&resolution).ok())
+            .with_operation_id(Some(request_id.to_string()));
+        (resolution, entry)
+    };
     rt.stores()
         .tasks()
         .with_task_write_lock(&task_id, &mut || {
@@ -230,65 +254,41 @@ pub(super) fn answer_decision_request_admitted(
                 .iter()
                 .find(|answer| answer.id == answer_id)
                 .and_then(|answer| answer.option.as_ref());
-            let lands_handoff =
-                chosen_option.is_some_and(|option| option.action == Some(DecisionAction::Land));
+            if chosen_option.is_some_and(|option| option.action == Some(DecisionAction::Land)) {
+                // Judge every local refusal now; the forge calls and the
+                // merge run once this lock is released.
+                landing = Some(admit_handoff_landing(rt, &request, answer_id)?);
+                return Ok(());
+            }
             // A blocked task's reject option commits its status and this
             // answer's resolution in one store update, so the resolution
             // is composed before the apply step instead of after it.
             let rejects_blocked = request.gate == DecisionGate::BlockTriage
                 && chosen_option
                     .is_some_and(|option| option.action == Some(DecisionAction::Reject));
-            let compose = |apply: Option<DecisionApplyRecord>| {
-                let now = chrono::Utc::now();
-                let resolution = DecisionResolution {
-                    request_id: request.id.clone(),
-                    answer_id: answer_id.to_string(),
-                    answered_by: actor_label.clone(),
-                    provenance: provenance.clone(),
-                    note: note.clone(),
-                    answered_at: now,
-                    precedent: None,
-                    model: None,
-                    confirmation: None,
-                    apply,
-                };
-                let entry =
-                    TaskHistoryEntry::new(now, actor_label.clone(), DECISION_ANSWERED_EVENT)
-                        .with_note(serde_json::to_string(&resolution).ok())
-                        .with_operation_id(Some(request.id.clone()));
-                (resolution, entry)
-            };
-            let early = rejects_blocked.then(|| vec![compose(None).1]);
-            let effects = if lands_handoff {
-                DecisionAnswerEffects::default()
-            } else {
-                apply_decision_answer(
-                    rt,
-                    &request,
-                    answer_id,
-                    note.as_deref(),
-                    &actor_label,
-                    provenance.as_deref(),
-                    early.clone().unwrap_or_default(),
-                )?
-            };
+            let early = rejects_blocked.then(|| vec![compose(&request.id, None).1]);
+            let effects = apply_decision_answer(
+                rt,
+                &request,
+                answer_id,
+                note.as_deref(),
+                &actor_label,
+                provenance.as_deref(),
+                early.clone().unwrap_or_default(),
+            )?;
             deferred = effects.deferred_approval;
             plugin_apply = effects.plugin_apply;
             if early.is_none() {
                 let apply = plugin_apply.as_ref().map(|call| call.record.clone());
-                let (resolution, entry) = compose(apply);
-                if lands_handoff {
-                    land_handoff_decision(rt, &request, &resolution, entry)?;
-                } else {
-                    rt.stores().task_records().update(
-                        &task_id,
-                        TaskRecordUpdateParams {
-                            actor: actor_label.clone(),
-                            append_history: vec![entry],
-                            ..Default::default()
-                        },
-                    )?;
-                }
+                let entry = compose(&request.id, apply).1;
+                rt.stores().task_records().update(
+                    &task_id,
+                    TaskRecordUpdateParams {
+                        actor: actor_label.clone(),
+                        append_history: vec![entry],
+                        ..Default::default()
+                    },
+                )?;
             }
             // The answer is in history, so the block-triage request now
             // reads as answered. Requeue only then: the receipt has to be
@@ -304,6 +304,14 @@ pub(super) fn answer_decision_request_admitted(
                 .find(|candidate| candidate.id == request.id);
             Ok(())
         })?;
+    // A landing answer is durable only once its completion write lands, so
+    // the caller's synchronization is held until then.
+    if let Some(landing) = landing {
+        landing.land_handoff_decision(|| compose(request_id, None))?;
+        answered = get_task_decision_requests(rt, &task_id)?
+            .into_iter()
+            .find(|candidate| candidate.id == request_id);
+    }
     after_commit();
     // A review approval's effects on other records run only once this
     // task's lock is released.

@@ -21,6 +21,239 @@ use crate::runtime::task_pr_forge::PullRequestMergeOutcome;
 /// is the run that published the handoff.
 const HANDOFF_DECISION_MERGE_STEP: &str = "decision.handoff_land";
 
+/// A landing answer admitted under the task's write lock: the request, the
+/// task as it then read, and the receipt's exact candidate. Nothing is written
+/// yet; [`AdmittedHandoffLanding::land_handoff_decision`] merges it with no
+/// lock held.
+pub(super) struct AdmittedHandoffLanding<'rt> {
+    rt: &'rt OrbitRuntime,
+    request: DecisionRequest,
+    task: Task,
+    number: u64,
+    head_sha: String,
+    branch: String,
+    run_id: String,
+}
+
+impl AdmittedHandoffLanding<'_> {
+    /// Phases 2 and 3 of a landing answer; the caller holds no lock. The
+    /// forge reads, preflight, completion-hold diff and the exact-head merge
+    /// run unlocked, and every refusal still precedes the merge. Completion,
+    /// human sign-off and the resolution `compose` returns then share one
+    /// store write under the task lock, judged again on a fresh read: the
+    /// request still open and the task still `blocked`. When a concurrent
+    /// task change refuses that write after the merge, the task settles from
+    /// the merge through external-merge settlement and the error names the
+    /// merge.
+    pub(super) fn land_handoff_decision(
+        self,
+        compose: impl Fn() -> (DecisionResolution, TaskHistoryEntry),
+    ) -> Result<(), OrbitError> {
+        let Self {
+            rt,
+            request,
+            task,
+            number,
+            head_sha,
+            branch,
+            run_id,
+        } = self;
+        let repo = &rt.paths().repo_root;
+        let forge = rt.task_pr_forge();
+        let pull = forge
+            .handoff_landing_pull_request(repo, number)
+            .map_err(handoff_answer_refused)?
+            .ok_or_else(|| {
+                handoff_answer_refused(format!("pull request #{number} is closed or merged"))
+            })?;
+        if pull.draft {
+            return Err(handoff_answer_refused(format!(
+                "pull request #{number} is a draft"
+            )));
+        }
+        let blockers = &pull.blockers;
+        if blockers.head_sha != head_sha || blockers.pull.head_branch != branch {
+            return Err(handoff_answer_refused(
+                "the pull request head differs from the handoff candidate",
+            ));
+        }
+        if blockers.conflicting {
+            return Err(handoff_answer_refused(
+                "the pull request conflicts with its base",
+            ));
+        }
+        if !blockers.failed_required_checks.is_empty()
+            || !blockers.pending_required_checks.is_empty()
+        {
+            return Err(handoff_answer_refused(format!(
+                "required checks failed {:?} or are pending {:?}",
+                blockers.failed_required_checks, blockers.pending_required_checks,
+            )));
+        }
+        task::preflight_handoff_landing(rt, &task, &pull).map_err(handoff_answer_refused)?;
+        // Reuse the publication authenticator without persisting a requeue:
+        // immutable owner/task/checkpoint chain, exact PR, remote and candidate.
+        crate::app::port::TaskJob(rt)
+            .failure_handoff_preservation(&task)
+            .map_err(handoff_answer_refused)?;
+        let hold = orbit_engine::candidate_completion_hold(
+            rt.env(),
+            rt.completion_hold_rules(),
+            &task,
+            repo,
+            &pull.base_branch,
+            &head_sha,
+            &run_id,
+        )?;
+        let message = orbit_engine::compose_squash_merge_message(
+            rt.env(),
+            repo,
+            std::slice::from_ref(&task),
+            rt.pr_config(),
+            Some(&pull.base_branch),
+            &head_sha,
+            number,
+        );
+        let merge_commit = match audited_forge_merge(
+            rt,
+            forge,
+            repo,
+            number,
+            &head_sha,
+            &message,
+            &PullRequestMergeAttribution {
+                run_id: Some(&run_id),
+                step: HANDOFF_DECISION_MERGE_STEP,
+                task_id: Some(&task.id),
+            },
+        )? {
+            PullRequestMergeOutcome::Merged { merge_commit } => merge_commit,
+            PullRequestMergeOutcome::Refused { reason } => {
+                return Err(handoff_answer_refused(reason));
+            }
+        };
+        let base_branch = &pull.base_branch;
+        let note = format!(
+            "settled from pull request #{number}, merged into {base_branch} as {merge_commit} by owner decision"
+        );
+        let mut completed = None;
+        let written = rt.stores().tasks().with_task_write_lock(&task.id, &mut || {
+            // A fresh read: the request still open and offering the landing
+            // answer, and the task still blocked. Otherwise nothing is
+            // written here and the merge settles below.
+            let Some(request) = task::get_task_decision_requests(rt, &request.task_id)?
+                .into_iter()
+                .find(|candidate| candidate.id == request.id)
+                .filter(|current| current.state == DecisionRequestState::Open)
+            else {
+                return Ok(());
+            };
+            let current = task::get_task(rt, &request.task_id)?;
+            if current.status != TaskStatus::Blocked {
+                return Ok(());
+            }
+            let (resolution, answered) = compose();
+            let Ok((answer, approval)) = landing_answers(&request, &resolution.answer_id) else {
+                return Ok(());
+            };
+            let actor = &resolution.answered_by;
+            let mut history = vec![answered];
+            if let Some(hold) = hold.clone() {
+                history.push(
+                    TaskHistoryEntry::new(
+                        resolution.answered_at,
+                        actor.clone(),
+                        COMPLETION_HELD_EVENT,
+                    )
+                    .with_note(Some(format!(
+                        "{}; approved by the answering operator",
+                        hold.summary()
+                    )))
+                    .with_operation_id(Some(request.id.clone()))
+                    .with_decision(Some(TaskDecision::CompletionHeld(hold))),
+                );
+            }
+            let comment = decision_comment(
+                &request,
+                &answer.id,
+                &answer.label,
+                resolution
+                    .provenance
+                    .as_deref()
+                    .unwrap_or("operator surface"),
+                resolution.note.as_deref(),
+                &format!(
+                    "{}\nOriginal approval: {}\nOriginal approval consequence: {}\n{note}.",
+                    answer.consequence, approval.label, approval.consequence
+                ),
+            );
+            let mut refs = current.external_refs.clone();
+            push_external_ref_if_missing(&mut refs, ExternalRef::github_pr(number.to_string())?);
+            let updated = rt.stores().task_records().update(
+                &current.id,
+                TaskRecordUpdateParams {
+                    actor: actor.clone(),
+                    execution_summary: current
+                        .execution_summary
+                        .trim()
+                        .is_empty()
+                        .then(|| format!("Delivered by {actor}: {note}.")),
+                    status: Some(TaskStatus::Done),
+                    external_refs: Some(refs),
+                    status_event: Some(EXTERNAL_MERGE_SETTLED_EVENT.into()),
+                    status_note: Some(note.clone()),
+                    status_decision: Some(TaskDecision::ExternalMergeSettled(
+                        ExternalMergeSettlementEvidence {
+                            pr_number: number,
+                            base_branch: base_branch.clone(),
+                            merge_commit: merge_commit.clone(),
+                        },
+                    )),
+                    append_history: history,
+                    append_comments: vec![TaskComment {
+                        at: resolution.answered_at,
+                        by: actor.clone(),
+                        message: comment,
+                        operation_id: Some(request.id.clone()),
+                    }],
+                    expected_status: Some(vec![TaskStatus::Blocked]),
+                    ..Default::default()
+                },
+            )?;
+            completed = Some((current.status, updated));
+            Ok(())
+        });
+        if let (Ok(()), Some((previous, updated))) = (&written, &completed) {
+            task::record_resolves_side_effects(rt, *previous, updated);
+            task::close_task_prs_after_transition(rt, *previous, updated, Some(&note));
+            return Ok(());
+        }
+        // The merge happened; a concurrent change refused the answer's own
+        // completion, so the owner-approved external-merge settlement
+        // records it.
+        let why = match written {
+            Err(error) => error.to_string(),
+            Ok(()) => "a concurrent task change superseded this answer".to_string(),
+        };
+        let merged = format!(
+            "pull request #{number} was merged into {base_branch} as {merge_commit}, but the answer's completion write was refused ({why})"
+        );
+        let actor = compose().0.answered_by;
+        Err(
+            match task::settle_externally_merged_task_as(rt, &task.id, Some(&actor)) {
+                Ok(settled) => OrbitError::Execution(format!(
+                    "{merged}; task {} settled from that merge as an external merge and decision request `{}` was not answered",
+                    settled.task_id, request.id
+                )),
+                Err(error) => OrbitError::Execution(format!(
+                    "{merged}; settling task {} from that merge was refused ({error}); settle it once the task can settle",
+                    task.id
+                )),
+            },
+        )
+    }
+}
+
 /// Derive the answer without changing old stored requests. Eligibility is
 /// rechecked under the task lock when the human applies it.
 pub(in crate::app::task) fn add_handoff_landing_answers_with(
@@ -108,34 +341,20 @@ pub(in crate::app::task) fn add_handoff_landing_answers_with(
     Ok(())
 }
 
-/// The caller holds the task lock. Every refusal precedes the merge;
-/// completion, human sign-off and resolution then share one store write.
-pub(super) fn land_handoff_decision(
-    rt: &OrbitRuntime,
+/// Phase 1 of a landing answer. The caller holds the task's write lock; every
+/// local refusal is judged here on that fresh read, and nothing is written.
+pub(super) fn admit_handoff_landing<'rt>(
+    rt: &'rt OrbitRuntime,
     request: &DecisionRequest,
-    resolution: &DecisionResolution,
-    answered: TaskHistoryEntry,
-) -> Result<(), OrbitError> {
+    answer_id: &str,
+) -> Result<AdmittedHandoffLanding<'rt>, OrbitError> {
     if rt.actor().kind != crate::runtime::context::ActorKind::Human || rt.role().is_worker() {
         return Err(OrbitError::decision_refused(
             DecisionRefusalCode::CallerNotAllowed,
             "only the operator may land a failure handoff; agent sessions cannot apply this answer",
         ));
     }
-    let answer = request
-        .answers
-        .iter()
-        .find(|answer| answer.id == resolution.answer_id)
-        .ok_or_else(|| handoff_answer_refused("the landing option is not offered"))?;
-    let approval = request
-        .answers
-        .iter()
-        .find(|answer| {
-            answer.option.as_ref().is_some_and(|option| {
-                option.action == Some(DecisionAction::Requeue) && option.rewrite.is_none()
-            })
-        })
-        .ok_or_else(|| handoff_answer_refused("no approval requeue option is offered"))?;
+    landing_answers(request, answer_id)?;
     let task = task::get_task(rt, &request.task_id)?;
     if request.gate != DecisionGate::BlockTriage || task.status != TaskStatus::Blocked {
         return Err(handoff_answer_refused(
@@ -170,145 +389,37 @@ pub(super) fn land_handoff_decision(
         .pull_request
         .parse::<u64>()
         .map_err(|_| handoff_answer_refused("the receipt has no valid pull request number"))?;
-    let repo = &rt.paths().repo_root;
-    let forge = rt.task_pr_forge();
-    let pull = forge
-        .handoff_landing_pull_request(repo, number)
-        .map_err(handoff_answer_refused)?
-        .ok_or_else(|| {
-            handoff_answer_refused(format!("pull request #{number} is closed or merged"))
-        })?;
-    if pull.draft {
-        return Err(handoff_answer_refused(format!(
-            "pull request #{number} is a draft"
-        )));
-    }
-    let blockers = &pull.blockers;
-    if blockers.head_sha != receipt.head_sha || blockers.pull.head_branch != receipt.branch {
-        return Err(handoff_answer_refused(
-            "the pull request head differs from the handoff candidate",
-        ));
-    }
-    if blockers.conflicting {
-        return Err(handoff_answer_refused(
-            "the pull request conflicts with its base",
-        ));
-    }
-    if !blockers.failed_required_checks.is_empty() || !blockers.pending_required_checks.is_empty() {
-        return Err(handoff_answer_refused(format!(
-            "required checks failed {:?} or are pending {:?}",
-            blockers.failed_required_checks, blockers.pending_required_checks,
-        )));
-    }
-    task::preflight_handoff_landing(rt, &task, &pull).map_err(handoff_answer_refused)?;
-    // Reuse the publication authenticator without persisting a requeue:
-    // immutable owner/task/checkpoint chain, exact PR, remote and candidate.
-    crate::app::port::TaskJob(rt)
-        .failure_handoff_preservation(&task)
-        .map_err(handoff_answer_refused)?;
-    let hold = orbit_engine::candidate_completion_hold(
-        rt.env(),
-        rt.completion_hold_rules(),
-        &task,
-        repo,
-        &pull.base_branch,
-        &receipt.head_sha,
-        &receipt.run_id,
-    )?;
-    let message = orbit_engine::compose_squash_merge_message(
-        rt.env(),
-        repo,
-        std::slice::from_ref(&task),
-        rt.pr_config(),
-        Some(&pull.base_branch),
-        &receipt.head_sha,
-        number,
-    );
-    let merge_commit = match audited_forge_merge(
+    Ok(AdmittedHandoffLanding {
         rt,
-        forge,
-        repo,
+        request: request.clone(),
+        task,
         number,
-        &receipt.head_sha,
-        &message,
-        &PullRequestMergeAttribution {
-            run_id: Some(&receipt.run_id),
-            step: HANDOFF_DECISION_MERGE_STEP,
-            task_id: Some(&task.id),
-        },
-    )? {
-        PullRequestMergeOutcome::Merged { merge_commit } => merge_commit,
-        PullRequestMergeOutcome::Refused { reason } => {
-            return Err(handoff_answer_refused(reason));
-        }
-    };
-    let actor = &resolution.answered_by;
-    let mut history = vec![answered];
-    if let Some(hold) = hold {
-        history.push(
-            TaskHistoryEntry::new(resolution.answered_at, actor.clone(), COMPLETION_HELD_EVENT)
-                .with_note(Some(format!(
-                    "{}; approved by the answering operator",
-                    hold.summary()
-                )))
-                .with_operation_id(Some(request.id.clone()))
-                .with_decision(Some(TaskDecision::CompletionHeld(hold))),
-        );
-    }
-    let note = format!(
-        "settled from pull request #{number}, merged into {} as {merge_commit} by owner decision",
-        pull.base_branch
-    );
-    let comment = decision_comment(
-        request,
-        &answer.id,
-        &answer.label,
-        resolution
-            .provenance
-            .as_deref()
-            .unwrap_or("operator surface"),
-        resolution.note.as_deref(),
-        &format!(
-            "{}\nOriginal approval: {}\nOriginal approval consequence: {}\n{note}.",
-            answer.consequence, approval.label, approval.consequence
-        ),
-    );
-    let mut refs = task.external_refs.clone();
-    push_external_ref_if_missing(&mut refs, ExternalRef::github_pr(number.to_string())?);
-    let updated = rt.stores().task_records().update(
-        &task.id,
-        TaskRecordUpdateParams {
-            actor: actor.clone(),
-            execution_summary: task
-                .execution_summary
-                .trim()
-                .is_empty()
-                .then(|| format!("Delivered by {actor}: {note}.")),
-            status: Some(TaskStatus::Done),
-            external_refs: Some(refs.clone()),
-            status_event: Some(EXTERNAL_MERGE_SETTLED_EVENT.into()),
-            status_note: Some(note.clone()),
-            status_decision: Some(TaskDecision::ExternalMergeSettled(
-                ExternalMergeSettlementEvidence {
-                    pr_number: number,
-                    base_branch: pull.base_branch.clone(),
-                    merge_commit: merge_commit.clone(),
-                },
-            )),
-            append_history: history.clone(),
-            append_comments: vec![TaskComment {
-                at: resolution.answered_at,
-                by: actor.clone(),
-                message: comment.clone(),
-                operation_id: Some(request.id.clone()),
-            }],
-            expected_status: Some(vec![TaskStatus::Blocked]),
-            ..Default::default()
-        },
-    )?;
-    task::record_resolves_side_effects(rt, task.status, &updated);
-    task::close_task_prs_after_transition(rt, task.status, &updated, Some(&note));
-    Ok(())
+        head_sha: receipt.head_sha,
+        branch: receipt.branch,
+        run_id: receipt.run_id,
+    })
+}
+
+/// The landing answer and the plain requeue approval it signs off.
+fn landing_answers<'a>(
+    request: &'a DecisionRequest,
+    answer_id: &str,
+) -> Result<(&'a DecisionAnswer, &'a DecisionAnswer), OrbitError> {
+    let answer = request
+        .answers
+        .iter()
+        .find(|answer| answer.id == answer_id)
+        .ok_or_else(|| handoff_answer_refused("the landing option is not offered"))?;
+    let approval = request
+        .answers
+        .iter()
+        .find(|answer| {
+            answer.option.as_ref().is_some_and(|option| {
+                option.action == Some(DecisionAction::Requeue) && option.rewrite.is_none()
+            })
+        })
+        .ok_or_else(|| handoff_answer_refused("no approval requeue option is offered"))?;
+    Ok((answer, approval))
 }
 
 fn handoff_answer_refused(reason: impl std::fmt::Display) -> OrbitError {

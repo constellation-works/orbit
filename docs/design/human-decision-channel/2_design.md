@@ -283,10 +283,16 @@ per request:
   At answer time Orbit requires a stopped run, a failure-handoff receipt for the unchanged
   task, an open non-draft delivery PR into its target branch at exactly the receipt head,
   passed required checks and a clean merge. A refusal names the condition, changes nothing
-  and leaves the request open. The merge uses an exact-head lease and normal forge protection.
-  Completion, merge evidence, the answering human's sign-off and `decision_answered` are
-  saved together. A matching `completion.hold` rule is recorded and the human approval
-  satisfies it. Requeue keeps its existing behavior. The closed `DecisionAction` enum
+  and leaves the request open. The local conditions are judged under the task's write lock;
+  the forge reads and the merge then run with no lock held, so other task writes and host
+  admission never wait on the forge. The merge uses an exact-head lease and normal forge
+  protection. Under the task lock again, Orbit re-reads the request and task and saves
+  completion, merge evidence, the answering human's sign-off and `decision_answered`
+  together, only while the request is open and the task still `blocked`. If a task change
+  lands between the merge and that write, the task settles from the merge through
+  external-merge settlement instead, the request stays unanswered, and the answer reports
+  the merge rather than claiming nothing was applied. A matching `completion.hold` rule is
+  recorded and the human approval satisfies it. Requeue keeps its existing behavior. The closed `DecisionAction` enum
   still refuses unknown tags: a build predating `land` cannot deserialize a stored option
   carrying it and cannot silently interpret it as requeue. Existing stored options retain
   their original shape and behavior.
