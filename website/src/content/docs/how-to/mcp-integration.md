@@ -186,7 +186,7 @@ reports it as `mcp_toolset`.
 | `decisions` | `orbit.decision` |
 | `runs` | `orbit.run` actions `list`, `show`, `observe` |
 | `dispatch` | `orbit.workflow`, `orbit.run` action `resume` |
-| `pipelines` | `orbit.pipeline.invoke` |
+| `pipelines` | `orbit.pipeline.invoke`, `orbit.pipeline.cancel` |
 | `routines` | `orbit.routine.control` |
 | `automation` | `orbit.auto_task`, `orbit.automation.explain` |
 | `codebase` | `orbit.codebase` |
@@ -241,7 +241,7 @@ to enable all six:
 |---|---|
 | `automation` | `orbit.auto_task`, `orbit.automation.explain` |
 | `codebase` | `orbit.codebase` |
-| `pipelines` | `orbit.pipeline.invoke` |
+| `pipelines` | `orbit.pipeline.invoke`, `orbit.pipeline.cancel` |
 | `task-triage` | `orbit.task.block_triage` |
 | `ui` | `orbit.ui` (`orbit_ui`) |
 
@@ -301,7 +301,7 @@ Command execution and job submission need an operator session, such as
 | `orbit.task.*`, `orbit.search`, `orbit.friction` | [Tasks and lifecycle](/concepts/tasks/) and [First task](/getting-started/first-task/) |
 | `orbit.agents.*` | [Agents and crews](/concepts/agents/) |
 | `orbit.workflow`, `orbit.run` | [Delivery workflows](/getting-started/workflows/) and [Run a delivery window](/how-to/continuous-delivery/) |
-| `orbit.pipeline.invoke` | [Activities and jobs](/concepts/activities-jobs/), [Write an activity](/how-to/write-activity/), and [Activity and Job YAML](/reference/activity-job-yaml/) |
+| `orbit.pipeline.invoke`, `orbit.pipeline.cancel` | [Activities and jobs](/concepts/activities-jobs/), [Write an activity](/how-to/write-activity/), and [Activity and Job YAML](/reference/activity-job-yaml/) |
 | `orbit.routine.control`, `orbit.auto_task` | [Routines and auto-tasks](/concepts/scheduling/) and [Schedule recurring work](/how-to/recurring-work/) |
 | `orbit.decision`, `orbit.decision.digest`, `orbit.decision.submit` | [Decision channels](/how-to/decision-channels/). Agents cannot answer requests. |
 | `orbit.codebase` | [Use the dashboard](/how-to/dashboard/) |
@@ -394,9 +394,11 @@ one with its defaults:
 ```
 
 This form takes exactly `workspace`, `job_name`, and `default_input`; omit
-`input` and `priority`. It always refuses managed runs. Subroutines, disabled
-jobs, and task-delivery jobs are not eligible: ship tasks with the delivery
-tools.
+`input` and `priority`. A managed run is refused this form, except a resident
+cycle that holds the [`jobs` right](/reference/resident-mandates/#authority)
+for the workspace. That cycle submits through the resident route and cannot
+submit a drain or resident cycle job. Subroutines, disabled jobs, and
+task-delivery jobs are not eligible: ship tasks with the delivery tools.
 
 ### Observe the run
 
