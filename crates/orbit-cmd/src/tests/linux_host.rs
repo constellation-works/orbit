@@ -10,7 +10,9 @@ use crate::linux_host::{
 };
 
 const STAGED: &str = "/fixture/staged/bwrap";
+
 const STAGED_SHA256: &str = "5ea1ed";
+
 const PACKAGE_COMMANDS: [&str; 5] = [
     "/usr/bin/apt-get",
     "/usr/bin/dnf5",
@@ -20,13 +22,16 @@ const PACKAGE_COMMANDS: [&str; 5] = [
 ];
 
 const MISSING: &str = "trusted Bubblewrap not available at /usr/bin/bwrap";
+
 const UID_MAP: &str = "bwrap: setting up uid map: Permission denied";
+
 const NAMESPACE_DENIED: &str = "bwrap: Creating new namespace failed: Operation not permitted";
 
 const NO_BIND_FD: &str = "Bubblewrap at /usr/bin/bwrap does not support the required --bind-fd \
                           and --ro-bind-fd object-authority mounts, and no bundled Bubblewrap is installed";
 
 const BUNDLED_READY: &str = "ready-bundled:0.12.0";
+
 const BUNDLED_INSTALL: [&str; 2] = [
     "/usr/bin/install -d -o root -g root -m 0755 /usr/local/libexec/orbit",
     "/usr/bin/install -o root -g root -m 0755 /fixture/staged/bwrap /usr/local/libexec/orbit/bwrap",

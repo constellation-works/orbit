@@ -36,6 +36,7 @@ const CONFIG_TOML_FILE: &str = "config.toml";
 /// twenty seconds. The parent observer has no shorter kill deadline and keeps
 /// supervising an unclaimed pending child throughout this recovery window.
 const PIPELINE_WORKER_BOOTSTRAP_RETRY_DEADLINE: Duration = Duration::from_secs(15);
+
 const PIPELINE_WORKER_BOOTSTRAP_RETRY_INTERVAL: Duration = Duration::from_millis(100);
 
 /// One server-local workspace selected from the registry, before Core opens a
