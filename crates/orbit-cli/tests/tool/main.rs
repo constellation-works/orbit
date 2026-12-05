@@ -34,6 +34,7 @@ mod short_time;
 mod tool_input_hint_cases;
 
 mod artifact_source_cwd;
+mod claimed_recovery_launch_sandbox;
 mod claimed_review_bridge_sandbox;
 mod decision_channel_sandbox;
 mod github_broker_sandbox;
