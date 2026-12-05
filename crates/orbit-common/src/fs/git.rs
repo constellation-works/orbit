@@ -104,6 +104,7 @@ const ADMITTED_SUBCOMMANDS: &[&str] = &[
     "ls-tree",
     "ls-remote",
     "merge-base",
+    "merge-tree",
     "remote",
     "rev-parse",
     "status",

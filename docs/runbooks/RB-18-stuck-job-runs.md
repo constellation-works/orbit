@@ -1238,7 +1238,15 @@ commit, preparation, synchronization, review corrections, push and PR
 checkpoints must authenticate the published head P and candidate. The origin
 repository and current open, unmerged PR must match the bound identity; the
 remote branch and PR must name the bound branch and both heads must equal P
-exactly, with automatic merge disabled. Normally the retained local branch
+exactly, with automatic merge disabled, unless explicit operator source repair
+authenticates a **base-only merge** commit M on the remote branch and PR head
+(two-parent merge with first parent P, second parent an advancing commit on the
+first-parent lineage of `origin/<base_branch>`, exact clean merge tree equal to
+`git merge-tree --write-tree --no-messages P M^2`, unchanged task specification
+and no discard since the source started). For a verified base-only merge,
+`binding.head_sha` is M (the remote lease), `binding.candidate_head_sha` is P,
+`binding.base_only_merge` binds `(P, M^2, M^{tree})`, and the local branch must
+be at P or M. Normally the retained local branch
 also points to P. It may instead
 point to an unpublished candidate tip T when the source run's current
 host-certified clean base-chase checkpoints form an unambiguous chain from P
@@ -1251,13 +1259,13 @@ its edits (below) or discard them.
 
 The lineage check is separate from the publication checks above, and it runs
 first. Every newer execution of the task must be an acknowledged replacement: a
-conclusively stopped, cancelled or owner-local failed run (a failed one with a
-settled final recovery). For an inline
+conclusively stopped, cancelled, failed-before-source (with settled final
+recovery) or held-before-source owner-local run. For an inline
 publication, a completion retry whose publication checkpoints match the original
 is also acknowledged. The task must be bound to the newest of them. A
-footprint-held run is `held`, so it is not an acknowledged replacement, and its
-recommitted `commit` checkpoint does not match the original for a completion
-retry either. Inspection therefore refuses before the branch is bound, and the
+footprint-held run passed candidate adoption and recorded its own `commit`
+checkpoint, so it is neither a held-before-source replacement nor a matching
+completion retry. Inspection therefore refuses before the branch is bound, and the
 identical-tree recommit is not an input here. The next ordinary delivery adopts
 it instead (see *A cancelled published source repair*).
 
@@ -1722,14 +1730,19 @@ no commit, push, PR or landing-push checkpoint, step or step-start audit row.
 Gate and auto-dispatch wrappers are not bindings and are skipped. A run is
 either:
 
-- **cancelled**. Its retained files are left intact; or
+- **cancelled**. Its retained files are left intact;
 - **failed before producing source**, with a settled final recovery
   (escalated or requeued). It stopped at or before candidate adoption: no step
   after `resume_candidate` has a state or a step-start audit row, adoption did
-  not succeed, its failure handoff (if any) recorded `no_candidate`, and its
-  retained worktree has no uncommitted changes. A failed run that reached
-  implementation or left work behind is a resume candidate; resume or discard
-  it explicitly instead.
+  not succeed or record output, its failure handoff (if any) recorded
+  `no_candidate`, and its retained worktree has no uncommitted changes. A failed
+  run that reached implementation or left work behind is a resume candidate;
+  resume or discard it explicitly instead; or
+- **held before producing source**. It conclusively stopped `held` at or before
+  candidate adoption under the same pre-adoption, audit, no-handoff and clean
+  worktree guards without running final recovery. A held run that passed
+  candidate adoption (such as a footprint-held run) or left uncommitted work is
+  still refused; its receipts and historical run state are never edited.
 
 Missing, live, foreign, claimed, unsettled or candidate-producing runs anywhere
 in that chain refuse inspection, as does a publishing run older than the

@@ -2,6 +2,7 @@
 
 mod admission;
 mod adoption;
+mod base_only_merge;
 mod certified_rebase;
 mod completion;
 mod escalated_publication;
@@ -47,8 +48,8 @@ use inline_publication::{
     observe_inline_repair_lineage, observe_retained_patch, retained_patch_unchanged,
 };
 use observation::{
-    held_completion_retry_lineage, observe_escalated_publication_with, observe_held_retry_source,
-    observe_published_source,
+    PublicationMode, held_completion_retry_lineage, observe_escalated_publication_with,
+    observe_held_retry_source, observe_published_source,
 };
 use proof::authenticate_publication_chain_with;
 use published_owner::{
@@ -63,7 +64,8 @@ use resident::{
 };
 use resumed_recovery::{resumed_recovery, source_owner_unchanged};
 use successor::{
-    observe_source_successor, observe_successor_member, repairable_published_source,
+    observe_source_successor, observe_successor_member, refuse_active_task_deliveries,
+    refuse_unacknowledged_newer_deliveries, repairable_published_source,
     source_successor_unchanged,
 };
 

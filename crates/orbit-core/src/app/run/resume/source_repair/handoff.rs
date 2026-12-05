@@ -376,6 +376,7 @@ pub(super) fn observe_handoff_publication_with(
             base_branch,
             number,
             allow_missing_branch: true,
+            allow_base_only_merge: false,
             certified_tip: None,
             preserved_review_tip: None,
         },
