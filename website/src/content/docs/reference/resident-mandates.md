@@ -66,6 +66,7 @@ The crew must be a name from your `[crews]` table in
 | `crew` | Yes | The name of a configured crew. |
 | `cadence.heartbeat_minutes` | Yes | An integer of at least 5 and at least `floor_minutes`: the most minutes between heartbeat checks. |
 | `cadence.floor_minutes` | No | An integer of at least 5: the fewest minutes between two cycles. Defaults to `heartbeat_minutes`. Set it lower only when the mandate must react to a change faster than its heartbeat. |
+| `cadence.sweep_minutes` | No | An integer of at least `floor_minutes`. When no model cycle has started for this long, the mandate is due with reason `sweep` and a model cycle starts even if nothing changed. An unchanged heartbeat check starts no model and does not reset this clock. Unset means no sweep. |
 | `deadline` | No | An RFC 3339 instant. When it passes, the mandate ends with reason `deadline` and the assignment moves to review, whether or not the cycle routine runs. |
 | `watch` | No | `tasks` (task IDs) and `tags` whose changes wake the resident: any change to these tasks counts. Both default to empty. |
 | `continuity` | No | `prefer` (default) resumes the provider conversation when the adapter can. `off` starts every cycle fresh. |

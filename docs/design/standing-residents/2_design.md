@@ -140,7 +140,7 @@ Today one number, the heartbeat, is both the liveness check and the poll, and th
 | Sweep | The just-in-case look | Always | 6 h |
 
 - **None of the values is measured.** They are starting points for the would-wake log (§8) to correct.
-- **`sweep_minutes` is a third field of the mandate's `cadence`,** beside `floor_minutes` and `heartbeat_minutes`. A seat's shifts take the defaults. A hand-opened mandate may set its own.
+- **`sweep_minutes` is a third field of the mandate's `cadence`,** beside `floor_minutes` and `heartbeat_minutes`. A seat's shifts take the defaults. A hand-opened mandate may set its own. As built (ORB-32067), the field is optional and at least `floor_minutes`; unset means no sweep. The sweep clock is the start of the last cycle that started a model, so an unchanged heartbeat check (which records `unchanged`) does not reset it, and the wake reason is `sweep`.
 - **A busy seat is bounded by the floor,** as today: one model cycle per floor interval, which sees everything that accumulated.
 - **An idle seat costs four sweeps a day** and 24 unchanged heartbeat records, which start no model.
 

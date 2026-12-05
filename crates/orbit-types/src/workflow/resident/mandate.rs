@@ -92,6 +92,10 @@ pub struct ResidentCadence {
     pub floor_minutes: u32,
     /// Most minutes without a cycle.
     pub heartbeat_minutes: u32,
+    /// Most minutes without a model cycle: past it the mandate is due with
+    /// reason `sweep` even when nothing changed. Unset means no sweep.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sweep_minutes: Option<u32>,
 }
 
 /// The cadence as a mandate document may write it: `floor_minutes` is
@@ -102,6 +106,8 @@ struct ResidentCadenceInput {
     #[serde(default)]
     floor_minutes: Option<u32>,
     heartbeat_minutes: u32,
+    #[serde(default)]
+    sweep_minutes: Option<u32>,
 }
 
 impl From<ResidentCadenceInput> for ResidentCadence {
@@ -109,6 +115,7 @@ impl From<ResidentCadenceInput> for ResidentCadence {
         Self {
             floor_minutes: input.floor_minutes.unwrap_or(input.heartbeat_minutes),
             heartbeat_minutes: input.heartbeat_minutes,
+            sweep_minutes: input.sweep_minutes,
         }
     }
 }
@@ -209,6 +216,13 @@ impl ResidentMandate {
             return Err(ResidentMandateError::Cadence(
                 "mandate `cadence.heartbeat_minutes` must be at least `cadence.floor_minutes`"
                     .into(),
+            ));
+        }
+        if let Some(sweep) = self.cadence.sweep_minutes
+            && sweep < self.cadence.floor_minutes
+        {
+            return Err(ResidentMandateError::Cadence(
+                "mandate `cadence.sweep_minutes` must be at least `cadence.floor_minutes`".into(),
             ));
         }
         Ok(())

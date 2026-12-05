@@ -61,7 +61,7 @@ uses a shortened goal for a blank title. `orbit resident grant` never writes it,
 | `workspaces` | Workspaces the mandate is about; must be a superset of the authority's scope. v1: all owned by the assignment's owner host |
 | `watch` | Tasks and tags whose every change wakes the resident, in addition to the state changes of tasks its cycles acted on ([2_design.md §5.1](../2_design.md#51-slice-3-as-implemented)) |
 | `crew` | A registered crew; any provider |
-| `cadence` | `heartbeat_minutes` ≥ `floor_minutes`; `floor_minutes` ≥ max(5, clock cadence), optional, defaulting to `heartbeat_minutes` (set lower only when the operator asks for faster reaction) |
+| `cadence` | `heartbeat_minutes` ≥ `floor_minutes`; `floor_minutes` ≥ max(5, clock cadence), optional, defaulting to `heartbeat_minutes` (set lower only when the operator asks for faster reaction); `sweep_minutes` optional, ≥ `floor_minutes`: with no model cycle started for that long the mandate is due with reason `sweep` and a model starts even when nothing changed (unset: no sweep) |
 | `continuity` | `prefer` (resume a provider conversation when the adapter can) or `off` |
 | `probe` | `true` while the mandate is run interactively as a probe |
 
