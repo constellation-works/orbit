@@ -1064,6 +1064,36 @@ fn skipping_child() {{
 
 
 class ObservedPipeDrainTests(unittest.TestCase):
+    def test_partial_line_is_relayed_before_producer_finishes(self):
+        scratch = SCRIPTS.parent / '.orbit/tmp'
+        scratch.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=scratch) as directory:
+            root = Path(directory)
+            release = root / 'release'
+            os.mkfifo(release)
+            helper = root / 'helper.py'
+            helper.write_text(textwrap.dedent('''
+                import importlib.util, os, sys
+                spec = importlib.util.spec_from_file_location("affected", sys.argv[1])
+                module = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(module)
+                child = 'import os,sys; os.write(1,b"partial-progress"); open(sys.argv[1],"rb").read(); os.write(2,b"stderr-tail"); sys.exit(23)'
+                status, output = module.run_observed([sys.executable, '-c', child, sys.argv[2]], os.environ)
+                sys.exit(0 if status == 23 and 'partial-progress' in output and 'stderr-tail' in output else 1)
+            '''))
+            proc = spawn_fixture_helper([sys.executable, str(helper), str(SCRIPTS / 'ci-test-affected.py'), str(release)])
+            try:
+                ready, _, _ = select.select([proc.stdout], [], [], self.DEADLINE_SECONDS)
+                self.assertTrue(ready, 'unterminated output was not relayed')
+                self.assertEqual(os.read(proc.stdout.fileno(), len(b'partial-progress')), b'partial-progress')
+                with open(release, 'wb', buffering=0) as writer:
+                    writer.write(b'x')
+                stdout, stderr = proc.communicate(timeout=self.DEADLINE_SECONDS)
+                self.assertEqual(proc.returncode, 0, stdout + stderr)
+                self.assertIn(b'stderr-tail', stderr)
+            finally:
+                stop_owned_helper(proc)
+
     """A partial line must not stall the other captured pipe.
 
     The child fills stdout without a newline, then writes one more byte. That
@@ -1679,7 +1709,7 @@ class ObservedPipeDrainTests(unittest.TestCase):
             def __init__(self, line):
                 self.line = line
 
-            def readline(self):
+            def read1(self, size):
                 line, self.line = self.line, b""
                 return line
 

@@ -3059,6 +3059,20 @@ class ErrorTranslationGuardTests(unittest.TestCase):
         self.assertIn("maps 'TaskError' to OrbitError ad hoc", result.stdout)
         self.assertNotIn("error translation guard passed", result.stdout)
 
+    def test_failed_rust_discovery_rejects_each_scan_scope(self):
+        bindir = self.root / "bin"
+        bindir.mkdir()
+        find = bindir / "find"
+        env = dict(os.environ, PATH=str(bindir) + os.pathsep + os.environ["PATH"])
+        for partial in (False, True):
+            find.write_text("#!/bin/bash\n" + ("printf './orbit-cli/src/partial.rs\\0'\n" if partial else "") + "exit 2\n")
+            find.chmod(0o755)
+            result = subprocess.run(["/bin/bash", str(self.script), str(self.root)], env=env,
+                                    text=True, capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertGreaterEqual(result.stderr.count("failed to discover Rust sources"), 3)
+            self.assertNotIn("error translation guard passed", result.stdout)
+
     def test_scan_failure_cannot_yield_success(self):
         broken = self.root / "crates/orbit-cli/src/broken.rs"
         broken.parent.mkdir(parents=True, exist_ok=True)
@@ -3682,6 +3696,33 @@ class ScriptFailClosedTests(unittest.TestCase):
                 result = subprocess.run(["/bin/bash", str(guard)], capture_output=True, text=True)
                 self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_ci_failure_final_scan_fails_closed(self):
+        guard = self.root / "scripts/check-ci-failure-reporting.sh"
+        shutil.copy2(SCRIPTS / guard.name, guard)
+        workflow = self.root / ".github/workflows/ci.yml"
+        workflow.parent.mkdir(parents=True)
+        source = (SCRIPTS.parent / ".github/workflows/ci.yml").read_text()
+        workflow.write_text(source)
+        bindir = self.root / "bin"
+        bindir.mkdir()
+        rg = bindir / "rg"
+        real_rg = shutil.which("rg")
+        self.assertIsNotNone(real_rg)
+        rg.write_text(f'#!/bin/bash\nif [[ "$1" == "-n" ]]; then echo reader-error >&2; exit 2; fi\nexec "{real_rg}" "$@"\n')
+        rg.chmod(0o755)
+        env = os.environ.copy()
+        env["PATH"] = str(bindir) + os.pathsep + env["PATH"]
+        result = subprocess.run(["/bin/bash", str(guard)], env=env, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(str(workflow), result.stderr)
+        self.assertIn("failed to scan", result.stderr)
+        result = subprocess.run(["/bin/bash", str(guard)], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        workflow.write_text(source + "\n# github-actions\n")
+        result = subprocess.run(["/bin/bash", str(guard)], capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("must not create", result.stderr)
+
     def test_public_ids_after_test_only_non_module_items_are_rejected(self):
         guard = self.root / "scripts/check-public-artifact-ids.py"
         shutil.copy2(SCRIPTS / guard.name, guard)
@@ -3807,6 +3848,33 @@ mod fixtures {
                                 env=dict(os.environ, PATH=str(bin_dir)))
         self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("ripgrep", result.stderr)
+
+    def test_crate_guides_reject_failed_discovery_and_link_scans(self):
+        guard = self.root / "scripts/check-crate-agent-guides.sh"
+        shutil.copy2(SCRIPTS / guard.name, guard)
+        for name in ("orbit-cli", "orbit-cmd", "orbit-common", "orbit-core", "orbit-engine",
+                     "orbit-mcp", "orbit-runtime", "orbit-store", "orbit-types"):
+            directory = self.root / "crates" / name
+            directory.mkdir(parents=True)
+            (directory / "AGENTS.md").write_text("Guide\n")
+            (directory / "CLAUDE.md").write_text("@AGENTS.md\n")
+        (self.root / "AGENTS.md").write_text("# Guide\n")
+        (self.root / "CLAUDE.md").write_text("@AGENTS.md\n")
+        bindir = self.root / "bin"
+        bindir.mkdir()
+        env = dict(os.environ, PATH=str(bindir) + os.pathsep + os.environ["PATH"])
+        for tool, diagnostic in (("find", "failed to discover guides"), ("rg", "failed to scan links")):
+            stub = bindir / tool
+            stub.write_text("#!/bin/sh\necho partial\nexit 2\n")
+            stub.chmod(0o755)
+            result = subprocess.run(["/bin/bash", str(guard)], env=env, capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn(diagnostic, result.stderr)
+            stub.unlink()
+        (self.root / "AGENTS.md").write_text("[missing](missing.md)\n")
+        result = subprocess.run(["/bin/bash", str(guard)], env=env, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("does not resolve", result.stdout)
 
     def test_crate_guides_reject_empty_root_guide(self):
         guard = self.root / "scripts/check-crate-agent-guides.sh"
@@ -4283,6 +4351,54 @@ class RemovedDashboardLabelTests(unittest.TestCase):
         (self.root / "scripts/removed-dashboard-labels-allowlist.json").write_text(
             json.dumps(entries))
 
+    def test_comment_context_in_both_versions(self):
+        for replacement in (f'export const title = "New Panel"; // "{self.LABEL}"\n',
+                            f'/*\n"{self.LABEL}"\n*/\nexport const title = "New Panel";\n'):
+            with self.subTest(replacement=replacement):
+                self.panel.write_text(replacement)
+                result = self.run_check()
+                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn(self.LABEL, result.stderr)
+        self.panel.write_text(f'export const title = "{self.LABEL}"; // retained\n')
+        result = self.run_check()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_first_party_comment_context_is_consistent_by_file_type(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("dashboard_labels", self.root / "scripts/check-removed-dashboard-labels.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        for path, visible, hidden in (
+            ("panel.js", 'const title = "Old Panel";', '/* hidden\n"Old Panel"\n*/'),
+            ("panel.css", 'a::after { content: "Old Panel"; }', '/* hidden\ncontent: "Old Panel";\n*/'),
+            ("panel.html", '<div aria-label="Old Panel"></div>', '<!-- hidden\n<div aria-label="Old Panel">\n-->'),
+        ):
+            with self.subTest(path=path):
+                self.assertIn("Old Panel", module.file_labels(visible, path))
+                self.assertNotIn("Old Panel", module.file_labels(hidden, path))
+                self.assertNotIn("Old Panel", module.file_labels('visible text ' + hidden, path))
+
+    def test_unreadable_surviving_source_or_doc_fails(self):
+        self.panel.write_text("export const title = 'New Panel';\n")
+        for target in (self.panel, self.doc):
+            with self.subTest(target=target):
+                code = """import pathlib, runpy, sys
+original = pathlib.Path.read_text
+def read(self, *args, **kwargs):
+    if str(self) == sys.argv[2]:
+        raise OSError(13, 'fixture read failure', str(self))
+    return original(self, *args, **kwargs)
+pathlib.Path.read_text = read
+sys.path.insert(0, str(pathlib.Path(sys.argv[1]).parent))
+runpy.run_path(sys.argv[1], run_name='__main__')
+"""
+                result = subprocess.run([sys.executable, "-c", code,
+                                         str(self.root / "scripts/check-removed-dashboard-labels.py"),
+                                         str(target)], env=self.env, text=True, capture_output=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(str(target), result.stderr)
+                self.assertIn("fixture read failure", result.stderr)
+
     def test_removed_label_still_named_in_doc_fails(self):
         self.panel.write_text("export const title = 'New Panel';\n")
         result = self.run_check()
@@ -4593,6 +4709,36 @@ class RemovedCodeIdentifierTests(unittest.TestCase):
     def write_allowlist(self, entries):
         (self.root / "scripts/removed-code-identifiers-allowlist.json").write_text(
             json.dumps(entries))
+
+    def test_unreadable_source_document_and_base_blob_fail(self):
+        self.write(self.SOURCE, "// removed\n")
+        script = self.root / "scripts/check-removed-code-identifiers.py"
+        code = '''import pathlib, runpy, sys
+original = pathlib.Path.read_text
+def read(self, *args, **kwargs):
+    if str(self) == sys.argv[2]:
+        raise OSError(13, "fixture read failure", str(self))
+    return original(self, *args, **kwargs)
+pathlib.Path.read_text = read
+sys.path.insert(0, str(pathlib.Path(sys.argv[1]).parent))
+runpy.run_path(sys.argv[1], run_name="__main__")
+'''
+        for target in (self.root / self.SOURCE, self.root / self.DOC):
+            result = subprocess.run([sys.executable, "-c", code, str(script), str(target)],
+                                    env=self.env, text=True, capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(str(target), result.stderr)
+        bindir = self.root / "bin"
+        bindir.mkdir()
+        real_git = shutil.which("git")
+        shim = bindir / "git"
+        shim.write_text(f'#!/bin/sh\ncase "$*" in *" show "*) echo blob-failure >&2; exit 2;; esac\nexec "{real_git}" "$@"\n')
+        shim.chmod(0o755)
+        env = dict(self.env, PATH=str(bindir) + os.pathsep + self.env["PATH"])
+        result = subprocess.run([sys.executable, str(script)], env=env, text=True, capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(self.SOURCE, result.stderr)
+        self.assertIn("blob-failure", result.stderr)
 
     def test_removed_const_still_named_in_doc_fails(self):
         self.write(self.SOURCE, "// constant moved out of this module\n")

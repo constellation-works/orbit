@@ -232,7 +232,7 @@ def names_in(path, text):
 def read_text(relative):
     try:
         return (ROOT / relative).read_text(errors="replace")
-    except OSError:
+    except FileNotFoundError:
         return None
 
 
@@ -253,8 +253,15 @@ def changed_identifiers(base):
     for path in changed_paths(base):
         if not path.endswith(SOURCE_SUFFIXES):
             continue
+        entry = git("ls-tree", "--name-only", "-z", base, "--", path)
+        if entry.returncode:
+            raise ValueError(f"failed to inspect base path {path}: {entry.stderr.strip()}")
+        if path not in entry.stdout.split("\0"):
+            continue
         old = git("show", f"{base}:{path}")
-        old_names = names_in(path, old.stdout) if old.returncode == 0 else set()
+        if old.returncode:
+            raise ValueError(f"failed to read base blob {path}: {old.stderr.strip()}")
+        old_names = names_in(path, old.stdout)
         for name in old_names - names_in(path, read_text(path) or ""):
             removed.setdefault(name, set()).add(path)
     return removed

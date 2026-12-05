@@ -921,6 +921,9 @@ make cross-revision-check-test
 
 Same toolchain, unchanged `HEAD`, private target directories, equivalent
 command (`cargo check -p orbit-types --offline --locked` by default):
+The isolated arms and their Cargo configuration and wrapper come from the
+recorded Git revision; a missing archive fails the run. The optional real-mount
+arm runs only when the tracked checkout matches that revision.
 
 ```bash
 # Isolated bench (downloads pinned sccache into the bench workdir if needed;

@@ -4,9 +4,9 @@
 From the delivery diff against the guardrails base (the merge-base of HEAD and
 `CI_TEST_BASE`, so a base that moved on after the branch point adds nothing to
 the diff, with the agent-main merge-base fallback `scripts/ci-guardrails.sh`
-uses), take quoted multi-word
-labels on lines removed from `crates/orbit-web/assets/dashboard/**`, drop any
-label the same diff re-adds or the dashboard still renders elsewhere, and
+uses), compare quoted multi-word labels in changed files under
+`crates/orbit-web/assets/dashboard/**`, drop any label the changed files or
+the dashboard still render, and
 fail when the label is still present in current-state docs, the website or
 shipped skills. Removed, added and remaining labels are read by one rule
 (`labels_in`), so a label that survives only in a comment, a class list or a
@@ -144,44 +144,67 @@ def labels_in(line, path=""):
 
 
 def removed_and_added_labels(base):
-    result = git("diff", "--no-renames", "--unified=0", base, "--", DASHBOARD)
+    result = git("diff", "--no-renames", "--name-only", "-z", base, "--", DASHBOARD)
     if result.returncode != 0:
         raise ValueError(f"git diff against {base} failed: {result.stderr.strip()}")
     removed = {}
     added = set()
-    current_file = ""
-    for line in result.stdout.splitlines():
-        if line.startswith("--- a/"):
-            current_file = line[6:]
-        elif line.startswith("+++ b/"):
-            current_file = line[6:]
-        elif line.startswith("-") and not line.startswith("---"):
-            for label in labels_in(line[1:], current_file):
+    for current_file in filter(None, result.stdout.split("\0")):
+        entry = git("ls-tree", "--name-only", "-z", base, "--", current_file)
+        if entry.returncode:
+            raise ValueError(f"failed to inspect base path {current_file}: {entry.stderr.strip()}")
+        if current_file in entry.stdout.split("\0"):
+            old = git("show", f"{base}:{current_file}")
+            if old.returncode:
+                raise ValueError(f"failed to read base path {current_file}: {old.stderr.strip()}")
+            for label in file_labels(old.stdout, current_file):
                 removed.setdefault(label, set()).add(current_file)
-        elif line.startswith("+") and not line.startswith("+++"):
-            added.update(labels_in(line[1:], current_file))
+        try:
+            current = (ROOT / current_file).read_text(errors="replace")
+        except FileNotFoundError:
+            continue
+        added.update(file_labels(current, current_file))
     return {label: files for label, files in removed.items() if label not in added}
 
 
 def file_labels(text, path):
-    """Labels a whole dashboard file renders: `labels_in` on each line outside
-    the interior of a block comment that opens its line."""
+    """Read labels with comment state across the entire source file."""
     comment = COMMENT_ONLY_BLOCKS.get(os.path.splitext(path)[1])
     labels = set()
     inside = False
     for line in text.splitlines():
-        if inside:
-            closing = line.find(comment[1])
-            if closing < 0:
-                continue
-            inside = False
-            line = line[closing + len(comment[1]):]
-        elif comment is not None:
-            stripped = line.lstrip()
-            if stripped.startswith(comment[0]) and comment[1] not in stripped[len(comment[0]):]:
+        clean = []
+        index = 0
+        quote = None
+        while index < len(line):
+            if inside:
+                closing = line.find(comment[1], index)
+                if closing < 0:
+                    break
+                inside = False
+                index = closing + len(comment[1])
+            elif quote:
+                char = line[index]
+                clean.append(char)
+                index += 1
+                if char == "\\" and index < len(line):
+                    clean.append(line[index])
+                    index += 1
+                elif char == quote:
+                    quote = None
+            elif comment and line.startswith(comment[0], index):
                 inside = True
-                continue
-        labels.update(labels_in(line, path))
+                index += len(comment[0])
+                clean.append(" ")
+            elif path.endswith('.js') and line.startswith('//', index):
+                break
+            else:
+                char = line[index]
+                clean.append(char)
+                index += 1
+                if char in "\"'`":
+                    quote = char
+        labels.update(labels_in(''.join(clean), path))
     return labels
 
 
@@ -198,10 +221,7 @@ def filter_still_present(removed):
     for path in sorted(root.rglob("*")):
         if not path.is_file():
             continue
-        try:
-            text = path.read_text(errors="replace")
-        except OSError:
-            continue
+        text = path.read_text(errors="replace")
         remaining |= file_labels(text, path.relative_to(ROOT).as_posix())
     return {label: files for label, files in removed.items() if label not in remaining}
 
@@ -223,10 +243,7 @@ def doc_hits(labels):
     hits = {label: [] for label in labels}
     for path in doc_paths():
         relative = path.relative_to(ROOT).as_posix()
-        try:
-            lines = path.read_text(errors="replace").splitlines()
-        except OSError:
-            continue
+        lines = path.read_text(errors="replace").splitlines()
         fence = None
         for number, line in enumerate(lines, 1):
             closing = MARKDOWN_FENCE_CLOSE.match(line)
