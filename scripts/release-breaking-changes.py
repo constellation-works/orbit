@@ -569,20 +569,13 @@ def detect_persisted_fields(git, parent, commit, changed, renamed_from):
     paths = [path for path in changed if persisted_type_file(path)]
     if not paths:
         return []
-    old, locations = {}, {}
-    for path in paths:
-        for name, fields in deny_unknown_types(git.show(parent, renamed_from.get(path, path))).items():
-            old.setdefault(name, set()).update(fields)
-    new = {}
-    for path in paths:
-        for name, fields in deny_unknown_types(git.show(commit, path)).items():
-            new.setdefault(name, set()).update(fields)
-            locations.setdefault(name, path)
     found = []
-    for name in sorted(new):
-        if name in old:
+    for path in sorted(paths):
+        old = deny_unknown_types(git.show(parent, renamed_from.get(path, path)))
+        new = deny_unknown_types(git.show(commit, path))
+        for name in sorted(new.keys() & old.keys()):
             for field in sorted(new[name] - old[name]):
-                found.append(signal("persisted-field", locations[name],
+                found.append(signal("persisted-field", path,
                                     f"field `{field}` added to deny_unknown_fields type `{name}`"))
     return found
 
