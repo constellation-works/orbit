@@ -56,6 +56,10 @@ pub mod already {
                     scope::absorbed_regular_file_deletion_lands_and_records_its_file,
                 ),
                 (
+                    "deleted irregular anchors stay refused",
+                    scope::deleted_irregular_anchors_stay_refused,
+                ),
+                (
                     "absent anchor without deletion evidence stays refused",
                     scope::absent_anchor_without_deletion_evidence_stays_refused,
                 ),

@@ -701,6 +701,9 @@ fn deleted_by_covering(
     if !existing_ancestor.is_some_and(|ancestor| ancestor.starts_with(canonical_workspace)) {
         return Ok(false);
     }
+    if !commit_scope::regular_preimage(process_env, workspace, covering, path)? {
+        return Ok(false);
+    }
     // Delete-and-add is how Git reports a move once renames are off, so a
     // rename source is a move, not a deletion.
     let renames = git::git_output_exact_paths(

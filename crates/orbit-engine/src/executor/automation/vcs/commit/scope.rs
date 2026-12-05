@@ -416,7 +416,10 @@ pub(super) fn absorbed_candidate_anchors(
                 path,
             ],
         )?;
-        if entry.is_empty() || entry.starts_with("100644 ") || entry.starts_with("100755 ") {
+        if (entry.is_empty() && regular_preimage(process_env, workspace, candidate, path)?)
+            || entry.starts_with("100644 ")
+            || entry.starts_with("100755 ")
+        {
             continue;
         }
         refused.insert(path.clone());
@@ -447,6 +450,29 @@ pub(super) fn absorbed_candidate_anchors(
         return Ok(None);
     }
     Ok(Some(paths))
+}
+
+/// Check the exact path in the first-parent tree before accepting a deletion.
+pub(super) fn regular_preimage(
+    process_env: &orbit_common::Env,
+    workspace: &Path,
+    commit: &str,
+    path: &str,
+) -> Result<bool, OrbitError> {
+    let parent = format!("{commit}^1");
+    let entry = git_output(
+        process_env,
+        workspace,
+        &[
+            "--no-replace-objects",
+            "--literal-pathspecs",
+            "ls-tree",
+            &parent,
+            "--",
+            path,
+        ],
+    )?;
+    Ok(entry.starts_with("100644 ") || entry.starts_with("100755 "))
 }
 
 /// Assign every candidate path to the participating tasks that deliver it,
