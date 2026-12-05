@@ -90,7 +90,7 @@ while IFS= read -r guide; do
     echo "crate-agent-guides: $guide and its CLAUDE.md are $size bytes; the budget is $limit"
     fail=1
   fi
-done < <({ echo AGENTS.md; find crates -mindepth 2 -maxdepth 2 -name AGENTS.md; } | sort -u)
+done < <({ echo AGENTS.md; find crates -mindepth 2 -name AGENTS.md; } | sort -u)
 
 # Relative links inside each guide must resolve, so an example module renamed
 # out from under a guide fails here instead of misleading the next agent.

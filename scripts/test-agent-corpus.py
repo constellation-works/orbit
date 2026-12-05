@@ -11,6 +11,24 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 class CorpusFrontmatterRegression(unittest.TestCase):
+    def test_malformed_history_reports_an_error_without_traceback(self):
+        scratch = ROOT / ".orbit/tmp"
+        scratch.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="corpus-invalid-", dir=scratch) as directory:
+            repo = Path(directory)
+            (repo / "docs/agents/corpus").mkdir(parents=True)
+            records = repo / "history.json"
+            for history in ([None], [{"event": "agent_corpus_append", "by": "system"}],
+                            [{"event": "agent_corpus_append", "by": "system", "note": "[]"}]):
+                with self.subTest(history=history):
+                    records.write_text(json.dumps({"history": history}))
+                    result = subprocess.run([sys.executable, str(ROOT / "scripts/agent-corpus.py"),
+                                             "--repo-root", str(repo), "--records", str(records)],
+                                            capture_output=True, text=True, check=False)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("agent-corpus:", result.stderr)
+                    self.assertNotIn("Traceback", result.stderr)
+
     def test_hyphens_inside_a_link_do_not_end_frontmatter(self):
         scratch = ROOT / ".orbit/tmp"
         scratch.mkdir(parents=True, exist_ok=True)

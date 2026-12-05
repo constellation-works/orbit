@@ -433,6 +433,7 @@ exec {shlex.quote(sys.executable)} "$@"
         self.prepare_ci()
         self.init_ci_git()
         for path in ("scripts/new-guard.sh", ".github/new.yml", "Makefile",
+                     "rust-toolchain.toml", "rustfmt.toml", "desktop/rustfmt.toml", "clippy.toml",
                      ".config/nextest.toml",
                      "crates/orbit-engine/tests/engine/pr_landing/infrastructure/fixtures/legacy-codeql.yml",
                      "install.sh", "RELEASING.md", "docs/agents/records/qa/path-leases-listener-sudo.md",
@@ -2211,6 +2212,15 @@ class DocLinkGuardrailTests(unittest.TestCase):
         return subprocess.run(["python3", str(self.root / "scripts/check-doc-links.py")],
                               env=self.env, text=True, capture_output=True)
 
+    def test_desktop_source_paths_are_checked(self):
+        self.write("docs/guide.md", "# Guide\n`desktop/src/missing.rs`\n")
+        result = self.run_checker()
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("desktop/src/missing.rs", result.stderr + result.stdout)
+        self.write("desktop/src/missing.rs", "// exists\n")
+        result = self.run_checker()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_valid_links_slugs_and_examples(self):
         self.write("crates/demo/src/lib.rs", "// fixture source\n")
         self.write("docs/target.md", "# `snake_case` & *Details*\n# Repeat\n# Repeat\n"
@@ -2910,6 +2920,16 @@ class ErrorTranslationGuardTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("defines unregistered translator 'stray_error_to_orbit'", result.stdout)
 
+    def test_checkout_beneath_tests_directory_is_scanned(self):
+        root = self.root / "tests" / "checkout"
+        shutil.copytree(self.root / "crates", root / "crates")
+        bad = root / "crates/orbit-cli/src/stray.rs"
+        bad.parent.mkdir(parents=True, exist_ok=True)
+        bad.write_text("fn stray_error_to_orbit() {}\n")
+        result = subprocess.run(["/bin/bash", str(self.script), str(root)], text=True, capture_output=True)
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("stray_error_to_orbit", result.stdout)
+
     def test_space_root_and_spaced_quoted_filenames_are_scanned(self):
         spaced = self.root / "space root"
         shutil.copytree(self.root / "crates", spaced / "crates")
@@ -3527,6 +3547,38 @@ class ScriptFailClosedTests(unittest.TestCase):
         self.root = Path(temporary.name)
         (self.root / "scripts").mkdir()
 
+    def test_history_note_producers_cannot_use_qualified_or_literal_event(self):
+        guard = self.root / "scripts/check-history-note-size.sh"
+        shutil.copy2(SCRIPTS / guard.name, guard)
+        owner = self.root / "crates/orbit-engine/src/context/outcome.rs"
+        owner.parent.mkdir(parents=True)
+        shutil.copy2(SCRIPTS.parent / "crates/orbit-engine/src/context/outcome.rs", owner)
+        other = self.root / "crates/probe/src/lib.rs"
+        other.parent.mkdir(parents=True)
+        for event in ("orbit_engine::WORKFLOW_RUN_FAILED_EVENT", '"workflow_run_failed"'):
+            with self.subTest(event=event):
+                other.write_text(f"let value = Record {{ status_event: Some({event}.to_string()) }};\n")
+                result = subprocess.run(["/bin/bash", str(guard)], capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn("notes must be built", result.stdout)
+
+    def test_ci_failure_patterns_must_be_in_the_report_step(self):
+        guard = self.root / "scripts/check-ci-failure-reporting.sh"
+        shutil.copy2(SCRIPTS / guard.name, guard)
+        workflow = self.root / ".github/workflows/ci.yml"
+        workflow.parent.mkdir(parents=True)
+        source = (SCRIPTS.parent / ".github/workflows/ci.yml").read_text()
+        workflow.write_text(source)
+        result = subprocess.run(["/bin/bash", str(guard)], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for old, replacement in (("        if: failure()\n        env:", "        if: always()\n        env:"),
+                                 ("          exit 0\n\n  # [ORB-20394]", "          true\n\n  # [ORB-20394]")):
+            with self.subTest(pattern=old):
+                self.assertIn(old, source)
+                workflow.write_text(source.replace(old, replacement, 1) + "\n# if: failure()\n# exit 0\n")
+                result = subprocess.run(["/bin/bash", str(guard)], capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_public_ids_after_test_only_non_module_items_are_rejected(self):
         guard = self.root / "scripts/check-public-artifact-ids.py"
         shutil.copy2(SCRIPTS / guard.name, guard)
@@ -3672,6 +3724,12 @@ mod fixtures {
         result = subprocess.run(["/bin/bash", str(guard)], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("crate agent guide guard passed", result.stdout)
+        nested = self.root / "crates/orbit-core/src/nested/AGENTS.md"
+        nested.parent.mkdir(parents=True)
+        nested.write_text("# Nested guide\n")
+        result = subprocess.run(["/bin/bash", str(guard)], capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("CLAUDE.md", result.stdout + result.stderr)
 
     def test_cache_rejects_unset_or_empty_home_before_any_path_operation(self):
         guard = SCRIPTS / "compiler-cache.sh"
@@ -3834,6 +3892,12 @@ class DoctestFenceGuardTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(result.stdout, "check-doctest-fences: no runnable Rust doc fences\n")
         self.assertEqual(result.stderr, "")
+
+    def test_target_specific_ignore_fences_are_runnable_on_other_targets(self):
+        for info in ("ignore-windows", "ignore-linux", "rust,ignore-windows"):
+            with self.subTest(info=info):
+                self.assert_fence_at(f"/// ```{info}\n/// let value = 1;\n/// ```\n", 1)
+        self.assert_clean("/// ```ignore\n/// ignored\n/// ```\n")
 
     def test_block_doc_runnable_rust_fences_report_path_and_line(self):
         # The observed false negative: a block doc rustdoc runs and the guard missed.

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # DESTRUCTIVE: force-removes every worktree except the invoking tree and the
-# primary worktree, and force-deletes every local branch except main,
+# primary worktree and trees on main or agent-main, and force-deletes every local branch except main,
 # agent-main and the branches those two kept trees have checked out, with no
 # merged/dirty check, confirmation or dry-run. Run only when that
 # indiscriminate scope is intended.
@@ -57,7 +57,7 @@ done < <(git worktree list --porcelain | awk '
 echo "Removing branches..."
 while read -r branch; do
     keep=0
-    for kept in main agent-main "${kept_branches[@]}"; do
+    for kept in main agent-main ${kept_branches[@]+"${kept_branches[@]}"}; do
         if [[ "$branch" == "$kept" ]]; then
             keep=1
             break

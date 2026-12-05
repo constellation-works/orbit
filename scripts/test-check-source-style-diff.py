@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the source-style diff gate on seeded Rust fixtures in scratch repositories."""
 
+import importlib.util
 import os
 from pathlib import Path
 import resource
@@ -296,6 +297,26 @@ def rustfmt_check(test, root, path):
 
 class SourceStyleRules(unittest.TestCase):
     """R12's mod block, R27's use groups and the fixer, read by the checker itself."""
+
+    def test_lexer_does_not_copy_the_remaining_source_for_each_token(self):
+        spec = importlib.util.spec_from_file_location("source_style_checker", SCRIPTS / "check-source-style.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+
+        class SliceCountingText(str):
+            copied = 0
+
+            def __getitem__(self, key):
+                result = super().__getitem__(key)
+                if isinstance(key, slice):
+                    self.copied += len(result)
+                return result
+
+        source = SliceCountingText("a " * 10000 + 'r#"literal"# \'x\'')
+        lines, literals = module.lex(source)
+        self.assertEqual(len(literals), 1)
+        self.assertEqual(len(lines), 1)
+        self.assertLess(source.copied, len(source) * 2)
 
     def test_checker_crash_is_not_a_passing_fixture(self):
         failed = subprocess.CompletedProcess([], 2, "", "Traceback: checker failed")

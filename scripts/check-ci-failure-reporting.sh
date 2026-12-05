@@ -23,8 +23,13 @@ required_patterns=(
   'exit 0'
 )
 
+report_step="$(awk '
+  /^        name: Report CI failure for host sweep$/ { in_step=1 }
+  in_step && (/^      - / || /^  [a-zA-Z_][a-zA-Z_0-9-]*:/) { exit }
+  in_step { print }
+' "$workflow")"
 for pattern in "${required_patterns[@]}"; do
-  if ! rg -F -q -- "$pattern" "$workflow"; then
+  if ! printf '%s\n' "$report_step" | rg -F -q -- "$pattern"; then
     echo "CI failure reporting is missing required provenance or fail-open behavior: $pattern" >&2
     exit 1
   fi
