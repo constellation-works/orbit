@@ -644,7 +644,12 @@ impl ResidentSeats<'_> {
             .actor()
             .resolve_write_label(caller.agent.as_deref(), caller.model.as_deref())?;
         let now = Utc::now();
-        let (live_to_pause, live_id) = self.lock_seat_state(|| {
+        // The mandate control and the seat record move together under the seat
+        // lock, so a concurrent resume sees both records before or both after.
+        // The mandate is written first: a refusal leaves the seat record
+        // unchanged, and a failed record save leaves a paused mandate under an
+        // unpaused seat that a retried `pause` finishes.
+        let live_id = self.lock_seat_state(|| {
             let mut doc = self.load_state_doc()?;
             let scan = self.scan_seat_mandates(&seat.seat, None)?;
             let record = doc.seats.entry(seat.seat.clone()).or_default();
@@ -659,27 +664,18 @@ impl ResidentSeats<'_> {
                     seat.seat
                 )));
             }
+            if let Some(task_id) = &live_active {
+                let action = ResidentControlAction::Pause;
+                self.control_live_mandate(caller, task_id, action, reason)?;
+            }
             record.paused = true;
             record.paused_at = Some(now);
             record.paused_by = Some(writer.clone());
             record.paused_reason = Some(reason.to_string());
             record.last_fill_error = None;
             self.save_state_doc(&doc)?;
-            Ok((live_active, scan.live.map(|entry| entry.task_id)))
+            Ok(scan.live.map(|entry| entry.task_id))
         })?;
-        if let Some(task_id) = &live_to_pause {
-            control_resident(
-                self.0,
-                caller,
-                ResidentControlParams {
-                    task_id: task_id.clone(),
-                    action: ResidentControlAction::Pause,
-                    reason: reason.to_string(),
-                    status_request: false,
-                    by_session: None,
-                },
-            )?;
-        }
         Ok(json!({
             "seat": seat.seat,
             "task_id": live_id,
@@ -704,7 +700,9 @@ impl ResidentSeats<'_> {
             .actor()
             .resolve_write_label(caller.agent.as_deref(), caller.model.as_deref())?;
         let now = Utc::now();
-        let (live_to_resume, live_id) = self.lock_seat_state(|| {
+        // Same ordering as `pause_seat`: mandate first, record second, both
+        // under the seat lock; a retry finishes whichever half did not land.
+        let live_id = self.lock_seat_state(|| {
             let mut doc = self.load_state_doc()?;
             let scan = self.scan_seat_mandates(&seat.seat, None)?;
             let record = doc.seats.entry(seat.seat.clone()).or_default();
@@ -721,6 +719,10 @@ impl ResidentSeats<'_> {
                     seat.seat
                 )));
             }
+            if let Some(task_id) = &live_paused {
+                let action = ResidentControlAction::Resume;
+                self.control_live_mandate(caller, task_id, action, reason)?;
+            }
             record.paused = false;
             record.resumed_at = Some(now);
             record.resumed_by = Some(writer.clone());
@@ -729,21 +731,8 @@ impl ResidentSeats<'_> {
                 record.resumed_after_mandate_id = Some(mandate_id);
             }
             self.save_state_doc(&doc)?;
-            Ok((live_paused, scan.live.map(|entry| entry.task_id)))
+            Ok(scan.live.map(|entry| entry.task_id))
         })?;
-        if let Some(task_id) = &live_to_resume {
-            control_resident(
-                self.0,
-                caller,
-                ResidentControlParams {
-                    task_id: task_id.clone(),
-                    action: ResidentControlAction::Resume,
-                    reason: reason.to_string(),
-                    status_request: false,
-                    by_session: None,
-                },
-            )?;
-        }
         Ok(json!({
             "seat": seat.seat,
             "task_id": live_id,
@@ -923,6 +912,33 @@ impl ResidentSeats<'_> {
         }
         Ok(aliases)
     }
+
+    /// Apply `action` to the seat's live mandate. Callers hold the seat lock
+    /// and write the seat record only after this succeeds.
+    fn control_live_mandate(
+        &self,
+        caller: &ResidentChannelCaller,
+        task_id: &str,
+        action: ResidentControlAction,
+        reason: &str,
+    ) -> Result<(), OrbitError> {
+        #[cfg(feature = "test-support")]
+        if let Some(error) = take_injected_mandate_control_failure() {
+            return Err(error);
+        }
+        control_resident(
+            self.0,
+            caller,
+            ResidentControlParams {
+                task_id: task_id.to_string(),
+                action,
+                reason: reason.to_string(),
+                status_request: false,
+                by_session: None,
+            },
+        )?;
+        Ok(())
+    }
 }
 
 /// A live keeper mandate whose rights grant has not finished.
@@ -1099,4 +1115,36 @@ pub fn with_seat_admission_for_test<T>(
     op: impl FnOnce() -> Result<T, OrbitError>,
 ) -> Result<T, OrbitError> {
     ResidentSeats(core.runtime()).hold_seat_admission(op)
+}
+
+#[cfg(feature = "test-support")]
+thread_local! {
+    static FAIL_NEXT_MANDATE_CONTROL: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}
+
+/// Run `operation` with the next live-mandate control a seat `pause` or
+/// `resume` applies failing once, before the mandate is written.
+///
+/// The failure is cleared when `operation` returns, including on panic.
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub fn with_next_seat_mandate_control_failure<T>(operation: impl FnOnce() -> T) -> T {
+    FAIL_NEXT_MANDATE_CONTROL.with(|flag| flag.set(true));
+    struct Clear;
+    impl Drop for Clear {
+        fn drop(&mut self) {
+            FAIL_NEXT_MANDATE_CONTROL.with(|flag| flag.set(false));
+        }
+    }
+    let _clear = Clear;
+    operation()
+}
+
+#[cfg(feature = "test-support")]
+fn take_injected_mandate_control_failure() -> Option<OrbitError> {
+    FAIL_NEXT_MANDATE_CONTROL.with(|flag| {
+        flag.replace(false)
+            .then(|| OrbitError::Execution("injected failure applying the mandate control".into()))
+    })
 }
