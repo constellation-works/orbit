@@ -407,6 +407,7 @@
         "app/task/tests/write_response.rs::unreadable_job_runs_leave_dashboard_task_detail_without_triage",
         "app/update/tests/converge.rs::probe_timeouts_tear_down_descendants_before_and_after_parent_exit",
         "app/update/tests/flow.rs::installed_verification_failures_preserve_both_causes_when_restore_fails",
+        "app/update/tests/observation.rs::inventory_keeps_later_authority_when_earlier_root_changes",
         "app/update/tests/stage.rs::a_failed_atomic_restore_keeps_both_complete_files_and_cleans_staging",
         "app/update/tests/stage.rs::a_failed_executable_mode_change_removes_the_complete_staging_file",
         "app/update/tests/stage.rs::commit_syncs_the_backup_copy_before_installing",
