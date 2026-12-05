@@ -217,6 +217,43 @@ for arm in baseline candidate; do
     || fail "$arm target retained an artifact from the prior invocation"
 done
 
+# --- 2a. A non-directory arm occupant is cleared, not refused -----------------
+# A regular file or dangling symlink at an arm extract or target path cannot
+# contain the source checkout; run_arm's rm -rf clears it before rebuilding.
+# The guard must not pass such occupants to abs_path, which refuses them.
+
+for occupant in file dangling; do
+  for slot in baseline baseline-target candidate candidate-target; do
+    work="$TMP/work-occupant-$occupant-$slot"
+    mkdir -p "$work"
+    case "$occupant" in
+      file) printf 'stale occupant\n' >"$work/$slot" ;;
+      dangling) ln -s "$work/missing-target" "$work/$slot" ;;
+    esac
+    out="$TMP/occupant-$occupant-$slot.out"
+    status="$(run_helper "$out" --workdir "$work" -- ./probe.sh)"
+    assert_eq "$status" "0" "a $occupant at $slot must be cleared"
+    [[ -d "$work/$slot" && ! -L "$work/$slot" ]] \
+      || fail "a $occupant at $slot must be replaced by that arm's directory"
+  done
+done
+
+# The reported layout pairs both shapes at once: a file at one arm and a
+# dangling symlink at another.
+work="$TMP/work-occupant-combined"
+mkdir -p "$work"
+printf 'stale occupant\n' >"$work/baseline"
+ln -s "$work/missing-target" "$work/candidate-target"
+out="$TMP/occupant-combined.out"
+status="$(run_helper "$out" --workdir "$work" -- ./probe.sh)"
+assert_eq "$status" "0" "a file and a dangling symlink at arm paths must be cleared together"
+for slot in baseline baseline-target candidate candidate-target; do
+  [[ -d "$work/$slot" && ! -L "$work/$slot" ]] \
+    || fail "combined occupants must leave $slot as a directory"
+done
+assert_contains "$work/baseline.log" "marker=MARKER_BASELINE" "the cleared baseline arm runs its revision"
+assert_contains "$work/candidate.log" "marker=MARKER_CANDIDATE" "the cleared candidate arm runs its revision"
+
 # --- 2b. An arm writes only a log it owns ------------------------------------
 # A reused workdir's earlier logs are replaced, never appended to.
 
