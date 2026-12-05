@@ -27,10 +27,15 @@ use super::*;
 
 const CODEQL: &str = "scripts/codeql-rust-local.sh --ram 16384 \
                       codeql/rust-queries:codeql-suites/rust-security-extended.qls";
+
 const ARTIFACT: &str = "evidence/codeql-rust-linux.json";
+
 const SANDBOX: &str = "cargo test -p orbit-exec --test sandbox linux_sandbox";
+
 const SANDBOX_ARTIFACT: &str = "evidence/sandbox-linux.json";
+
 const CI: &str = "make ci";
+
 const CI_ARTIFACT: &str = "evidence/ci.json";
 
 /// The owner's rule: a change matching `paths` owes a Linux CodeQL run.

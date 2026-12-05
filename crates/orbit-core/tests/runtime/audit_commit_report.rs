@@ -21,6 +21,7 @@ use tracing_subscriber::layer::{Context, Layer};
 use tracing_subscriber::prelude::*;
 
 const FAILED_AUDIT_TITLE: &str = "audit insert fails after the task commits";
+
 const NORMAL_TITLE: &str = "audit insert commits with the task";
 
 fn committed_task_add_stays_success_when_its_audit_insert_fails() {

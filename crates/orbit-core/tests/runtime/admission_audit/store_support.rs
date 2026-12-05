@@ -9,9 +9,11 @@ pub(super) fn jobs(runtime: &OrbitRuntime) -> Arc<JobRuns> {
         runtime.workspace_id().unwrap(),
     )
 }
+
 pub(super) fn plugins(runtime: &OrbitRuntime) -> orbit_store::Store {
     runtime.sqlite_store().unwrap()
 }
+
 pub(super) fn tasks(runtime: &OrbitRuntime) -> Arc<TaskV2Store> {
     use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
     let registry = TaskRegistryStore::open(&task_registry_path(&runtime.global_root())).unwrap();

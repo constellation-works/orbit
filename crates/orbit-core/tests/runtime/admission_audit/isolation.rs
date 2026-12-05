@@ -5,7 +5,9 @@ use std::io::Write;
 use std::process::Command;
 
 const SCENARIO: &str = "ORBIT_TEST_ISOLATION_SCENARIO";
+
 const TEST: &str = "isolated_diagnostics_reach_the_test_command";
+
 const NOTE: &str = "test-note: isolated probe diagnostic";
 
 #[test]

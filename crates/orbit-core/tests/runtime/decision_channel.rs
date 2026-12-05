@@ -38,12 +38,19 @@ use tracing_subscriber::layer::{Context, Layer};
 use tracing_subscriber::prelude::*;
 
 const CHANNEL: &str = "email";
+
 const PLUGIN: &str = "decision-mail";
+
 const HUMAN: &str = "human:operator";
+
 const SENDER: &str = "operator@example.com";
+
 const AUTH_PASS: &str = "mx.example.com; dkim=pass header.d=example.com; spf=pass smtp.mailfrom=example.com; dmarc=pass";
+
 const AUTH_DMARC_FAIL: &str = "mx.example.com; dkim=pass; spf=pass; dmarc=fail";
+
 const FORGED: &str = "forged@example.net";
+
 const DECISION_CHANNEL_REFERENCE: &str =
     include_str!("../../assets/skills/orbit/references/tool-surface-decisions.md");
 

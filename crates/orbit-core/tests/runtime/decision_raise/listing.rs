@@ -13,7 +13,9 @@ use tracing_subscriber::{Layer, Registry};
 use super::{Fixture, raise_input};
 
 const ROOT: &str = "ORBIT_DECISION_LISTING_ROOT";
+
 const PHASE: &str = "ORBIT_DECISION_LISTING_PHASE";
+
 const ROW: &str = "fresh_processes_reuse_decision_proofs";
 
 #[derive(Clone, Default)]

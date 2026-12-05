@@ -30,12 +30,15 @@ impl TaskPrForge for MergeForge {
     fn open_pull_requests(&self, _: &Path) -> Result<Vec<ForgePullRequest>, OrbitError> {
         Ok(Vec::new())
     }
+
     fn merged_pull_requests(&self, _: &Path) -> Result<Vec<MergedPullRequest>, OrbitError> {
         Ok(self.merged.lock().unwrap().iter().cloned().collect())
     }
+
     fn authenticated_login(&self, _: &Path) -> Result<String, OrbitError> {
         Ok("orbit-bot".into())
     }
+
     fn close_pull_request(&self, _: &Path, _: u64, _: &str) -> Result<(), OrbitError> {
         Ok(())
     }
@@ -113,6 +116,7 @@ impl TaskPrForge for GreenForge {
     fn open_pull_requests(&self, _: &Path) -> Result<Vec<ForgePullRequest>, OrbitError> {
         Ok(Vec::new())
     }
+
     fn pull_request_blockers(
         &self,
         _: &Path,
@@ -134,9 +138,11 @@ impl TaskPrForge for GreenForge {
             requires_status_checks: None,
         }))
     }
+
     fn authenticated_login(&self, _: &Path) -> Result<String, OrbitError> {
         Ok("orbit-bot".into())
     }
+
     fn close_pull_request(&self, _: &Path, _: u64, _: &str) -> Result<(), OrbitError> {
         Ok(())
     }

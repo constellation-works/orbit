@@ -27,9 +27,12 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 const VALIDATION_PYTHON: &str = "Python 3.99.0 (validation_env)";
+
 const PROFILE_PYTHON: &str = "Python 3.9.6 (login profile)";
+
 /// A tool only the owner's login shell puts on PATH.
 const LOGIN_TOOL: &str = "orbit-login-only-tool";
+
 /// Names the owner home a re-executed reviewer fixture runs under.
 const OWNER_HOME_ENV: &str = "ORBIT_TEST_CODEX_OWNER_HOME";
 

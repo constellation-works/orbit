@@ -22,6 +22,7 @@ const CONFIG: &str = "[workflow]\ndefault_crew = \"sol\"\n\n\
      [crews.dk]\nkind = \"human\"\ndescription = \"Daniel's own work\"\n";
 
 const TODAY: &str = "2026-10-31";
+
 const FUTURE: &str = "2027-06-01";
 
 struct Fixture {

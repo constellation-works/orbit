@@ -5,6 +5,7 @@
 //! the recorded host and run minutes when there are some, every workspace on
 //! the store, reservation expiry, fresh reads on every call, and two admitter
 //! processes that cannot both fill one gap.
+
 use chrono::{DateTime, Duration, DurationRound, Utc};
 use orbit_config::AUTO_CONCURRENCY_HORIZON_CAP_MINUTES;
 use orbit_core::runtime::OrbitRuntime;
@@ -25,7 +26,9 @@ use tempfile::TempDir;
 const H: usize = AUTO_CONCURRENCY_HORIZON_CAP_MINUTES as usize;
 
 const GIB: u64 = 1024 * 1024 * 1024;
+
 const GIB_F: f64 = GIB as f64;
+
 const OTHER_WORKSPACE: &str = "ws_other_checkout";
 
 struct RunResourceSeries<'a> {
@@ -875,8 +878,10 @@ fn every_call_reads_running_reservations_and_baseline_fresh() {
 
 /// Set in the second admitter's process: the rendezvous directory.
 const RACER_ENV: &str = "ORBIT_TEST_ADMISSION_RACER";
+
 /// The isolation marker `dispatch_admission::isolated` honours.
 const ISOLATION_MARKER: &str = "ORBIT_TEST_DISPATCH_ADMISSION_CHILD";
+
 /// Cores free on the host: room for one four-core delivery, not two.
 const GAP_CORES: f64 = 6.0;
 

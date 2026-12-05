@@ -1,5 +1,6 @@
 #![allow(missing_docs)]
 #![allow(clippy::expect_used)]
+
 // [ORB-14815] Deterministic end-to-end coverage for the Claude executor's
 // completion guard. The fake `claude` binary drives Orbit's real runtime,
 // runner, and envelope adapter. A second `result` turn of prose after the
