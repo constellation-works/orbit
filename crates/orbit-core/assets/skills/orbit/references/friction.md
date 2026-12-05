@@ -110,17 +110,21 @@ Use `origin` for what one repository's agents hit and `applies_to` for what
 affects one repository. Filing a second report for a problem someone else
 already filed is correct: each occurrence stays its own record.
 
-To request shared scope, include `"scope":"shared"`. Only a host Operator
-grant extends the query beyond the bound workspace. Use `origin` to filter
-where a report was filed and `applies_to` to filter its workspace
-applicability. Both accept a workspace name or stable ID. Use `offset` with
-`limit` to page through authorized matches. The CLI list and dashboard API
-provide the same filters.
+To search across origins, include `"scope":"shared"`. Only a host Operator
+grant extends the query beyond the bound workspace. Without shared scope,
+friction hits come only from the bound workspace and omit `workspace`. Shared
+query hits identify their origin at `workspace.workspace_id`; shared listings
+(without `query`) also include the origin at `record.workspace_id`. Use
+`origin` to filter where a report was filed and `applies_to` to filter its
+workspace applicability. Both accept a workspace name or stable ID. Use
+`offset` with `limit` to page through authorized matches. The CLI list and
+dashboard API provide the same filters.
 
-Results carry `canonical_id` and the origin `workspace_id`. Scope never grants
-access: a record outside the caller's visibility is absent from results and
-counts, and answers a lookup as if it did not exist, so never copy a record's
-details into a workspace the reader cannot see.
+A hit carries its workspace-scoped monthly `id` and, when one exists, its
+`canonical_id`. Scope never grants access: a record outside the caller's
+visibility is absent from results and counts, and answers a lookup as if it
+did not exist, so never copy a record's details into a workspace the reader
+cannot see.
 
 `orbit_friction` action `stats` accepts the same scope and workspace filters.
 Use `month`, `from`, or `to` to bound the report and completion period.
@@ -312,13 +316,16 @@ orbit search "<terms>" --kind friction        # lexical friction search
 The `orbit friction` commands above are for people at a terminal. They are not
 `orbit.friction` actions, and that tool refuses `show`, `list` and `comment`. An
 MCP session or `orbit tool run` caller reads and lists only through
-`orbit.search`. `{"kind":"friction","query":"<ID>","all":true}` reads one record.
+`orbit.search`. `{"kind":"friction","query":"<ID>","all":true,"scope":"shared"}`
+searches for matching friction records across visible origins.
 
 The query is a substring match over several fields, so take the hit whose
 `canonical_id` or `id` equals `<ID>`. A legacy ID shared by several workspaces
-returns one hit per origin; choose by `workspace_id`. Over the CLI, a canonical
-ID or a qualified legacy ID selects one record directly, and an update or
-resolve through either form changes the same record:
+can return one hit per origin; with shared scope, choose the hit by
+`workspace.workspace_id`. Query hits omit `record`; on a shared listing without
+`query`, the origin is also available at `record.workspace_id`. Over the CLI,
+a canonical or qualified legacy ID selects one record directly, and an update
+or resolve through either form changes the same record:
 
 ```bash
 orbit friction show FR-0001
