@@ -14,9 +14,9 @@ use orbit_store::contract::AuditEventFilter;
 use orbit_types::task::{TaskArtifact, TaskComplexity, TaskOrigin};
 use orbit_types::telemetry::AuditEventStatus;
 use orbit_types::workflow::{
-    RESIDENT_MANDATE_ARTIFACT, RESIDENT_MANDATE_SCHEMA, RESIDENT_TAG, RESIDENT_VIA_DEFAULT_RIGHTS,
-    ResidentAuthority, ResidentCadence, ResidentContinuity, ResidentMandate, ResidentRight,
-    ResidentWatch,
+    RESIDENT_AUTHORITY_CHANGED_EVENT, RESIDENT_MANDATE_ARTIFACT, RESIDENT_MANDATE_SCHEMA,
+    RESIDENT_TAG, RESIDENT_VIA_DEFAULT_RIGHTS, ResidentAuthority, ResidentCadence,
+    ResidentContinuity, ResidentMandate, ResidentRight, ResidentWatch,
 };
 use serde_json::{Value, json};
 
@@ -174,6 +174,7 @@ impl ResidentSeats<'_> {
             Ok((task_id, rights, authority_revision)) => {
                 if let Err(error) = self.record_opening_success(
                     seat,
+                    &seat.crew,
                     &task_id,
                     tomorrow_start,
                     &rights,
@@ -248,9 +249,14 @@ impl ResidentSeats<'_> {
                     }
                 }
             };
-        if let Err(error) =
-            self.record_opening_success(seat, &task_id, deadline, &rights, authority_revision)
-        {
+        if let Err(error) = self.record_opening_success(
+            seat,
+            &live.mandate.crew,
+            &task_id,
+            deadline,
+            &rights,
+            authority_revision,
+        ) {
             return self.record_open_failure(seat, doc, now, deadline, error);
         }
         self.mark_opening_finished(doc, seat, &task_id)?;
@@ -273,12 +279,28 @@ impl ResidentSeats<'_> {
                 "the mandate's authority record is unreadable, so it cannot change: {error}"
             ))
         })?;
-        if authority
+        if let Some(grant) = authority
             .granted
             .iter()
-            .any(|entry| entry.via == RESIDENT_VIA_DEFAULT_RIGHTS)
+            .find(|entry| entry.via == RESIDENT_VIA_DEFAULT_RIGHTS)
         {
-            Ok(Some((authority.rights, authority.revision)))
+            let end = history
+                .iter()
+                .enumerate()
+                .filter(|(_, entry)| entry.event == RESIDENT_AUTHORITY_CHANGED_EVENT)
+                .nth((grant.revision - 1) as usize)
+                .map(|(index, _)| index + 1)
+                .ok_or_else(|| {
+                    OrbitError::Execution(
+                        "the opening grant is missing from authority history".into(),
+                    )
+                })?;
+            let at_grant = ResidentAuthority::from_history(&history[..end]).map_err(|error| {
+                OrbitError::Execution(format!(
+                    "the mandate's authority record is unreadable, so it cannot change: {error}"
+                ))
+            })?;
+            Ok(Some((at_grant.rights, at_grant.revision)))
         } else {
             Ok(None)
         }
@@ -300,6 +322,7 @@ impl ResidentSeats<'_> {
     fn record_opening_success(
         &self,
         seat: &ConfiguredSeat,
+        crew: &str,
         task_id: &str,
         deadline: DateTime<Utc>,
         rights: &[ResidentRight],
@@ -312,7 +335,7 @@ impl ResidentSeats<'_> {
             json!({
                 "seat": seat.seat,
                 "mandate": task_id,
-                "crew": seat.crew,
+                "crew": crew,
                 "deadline": deadline,
                 "rights": right_names,
                 "authority_revision": authority_revision,

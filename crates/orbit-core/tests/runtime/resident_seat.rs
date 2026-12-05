@@ -1149,14 +1149,38 @@ fn opening_audit_failure_is_retried_without_another_grant() {
         connection
             .execute_batch("DROP TRIGGER fail_keeper_open_audit;")
             .unwrap();
+        let narrowed = call(
+            &runtime,
+            "orbit.resident.grant",
+            json!({"task_id": task_id, "remove": ["dispatch"]}),
+        )
+        .unwrap();
+        assert_eq!(narrowed["outcome"], "narrowed");
+        config::set_key(
+            &runtime,
+            "resident.seats",
+            &json!({"alpha": "sol@low"}),
+            ConfigScope::Workspace,
+            ConfigWriteInit::RequireExisting,
+        )
+        .unwrap();
+        let history = task::get_task_history(&runtime, task_id).unwrap();
         std::fs::remove_file(runtime.shared_root().join("resident-default-rights.json")).unwrap();
         let ResidentShiftKeeperDecision::Opened { task_id: id, .. } = shift_tick(&runtime) else {
             panic!("the same opening must finish after audit recovery");
         };
         assert_eq!(&id, task_id);
         assert_eq!(resident_ids(&runtime), ids);
-        assert_granted_default_rights(&runtime, task_id);
-        assert_eq!(successful_open_audits(&runtime, task_id).len(), 1);
+        assert_eq!(task::get_task_history(&runtime, task_id).unwrap(), history);
+        let shown = call(&runtime, "orbit.resident.show", json!({"task_id": task_id})).unwrap();
+        assert_eq!(shown["effective_authority"]["rights"], json!(["recover"]));
+        assert_eq!(shown["authority"]["revision"], 2);
+        assert_eq!(shown["authority"]["granted"].as_array().unwrap().len(), 1);
+        let audits = successful_open_audits(&runtime, task_id);
+        assert_eq!(audits.len(), 1);
+        assert_eq!(audits[0]["rights"], json!(["dispatch", "recover"]));
+        assert_eq!(audits[0]["authority_revision"], 1);
+        assert_eq!(audits[0]["crew"], "sol@high");
         assert!(matches!(
             shift_tick(&runtime),
             ResidentShiftKeeperDecision::Skipped { .. }
