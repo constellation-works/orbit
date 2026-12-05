@@ -61,11 +61,24 @@ thread_local! {
 static ADMISSION_ARRIVAL_SIGNAL: std::sync::Mutex<Option<(PathBuf, std::sync::mpsc::Sender<()>)>> =
     std::sync::Mutex::new(None);
 
+/// Test hook immediately after the pre-lock arrival signal.
+#[cfg(feature = "test-support")]
+static ADMISSION_ARRIVAL_HOOK: std::sync::Mutex<Option<(PathBuf, SeatControlGapHook)>> =
+    std::sync::Mutex::new(None);
+
+/// Test hook at the actual lock attempt.
+#[cfg(feature = "test-support")]
+static ADMISSION_PROBE: std::sync::Mutex<Option<(PathBuf, SeatAdmissionProbe)>> =
+    std::sync::Mutex::new(None);
+
 /// A test's callback for the interval inside a live seat control, keyed by the
 /// seat state file.
 #[cfg(feature = "test-support")]
 static SEAT_CONTROL_GAP_HOOK: std::sync::Mutex<Option<(PathBuf, SeatControlGapHook)>> =
     std::sync::Mutex::new(None);
+
+#[cfg(feature = "test-support")]
+type SeatAdmissionProbe = std::sync::Arc<dyn Fn(bool) + Send + Sync>;
 
 #[cfg(feature = "test-support")]
 type SeatControlGapHook = std::sync::Arc<dyn Fn() + Send + Sync>;
@@ -1009,6 +1022,22 @@ impl ResidentSeats<'_> {
                 ))
             })?;
         }
+        #[cfg(feature = "test-support")]
+        if !self.admission_held() {
+            let probe = ADMISSION_PROBE.lock().ok().and_then(|slot| {
+                slot.as_ref()
+                    .filter(|(key, _)| *key == path)
+                    .map(|(_, probe)| probe.clone())
+            });
+            if let Some(probe) = probe {
+                let acquired = orbit_common::fs::io::try_with_exclusive_file_lock(
+                    &path,
+                    "resident seats probe",
+                    || Ok::<_, OrbitError>(()),
+                )?;
+                probe(acquired.is_none());
+            }
+        }
         let _held = HeldSeatLock::enter(path.clone());
         with_exclusive_file_lock(&path, "resident seats", op)
     }
@@ -1346,6 +1375,14 @@ fn notify_admission_arrival(state_path: &Path) {
     {
         let _ = signal.send(());
     }
+    let hook = ADMISSION_ARRIVAL_HOOK.lock().ok().and_then(|slot| {
+        slot.as_ref()
+            .filter(|(path, _)| path == state_path)
+            .map(|(_, hook)| hook.clone())
+    });
+    if let Some(hook) = hook {
+        hook();
+    }
 }
 
 /// Run `operation` with `signal` notified each time a writer that does not
@@ -1371,6 +1408,59 @@ pub fn with_seat_admission_arrival_signal_for_test<T>(
         }
     }
     set(Some((ResidentSeats(core.runtime()).state_path(), signal)));
+    let _clear = Clear;
+    operation()
+}
+
+/// Run a hook after the admission arrival signal and before the lock attempt.
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub fn with_seat_admission_arrival_hook_for_test<T>(
+    core: &crate::Core,
+    hook: impl Fn() + Send + Sync + 'static,
+    operation: impl FnOnce() -> T,
+) -> T {
+    struct Clear;
+    impl Drop for Clear {
+        fn drop(&mut self) {
+            if let Ok(mut slot) = ADMISSION_ARRIVAL_HOOK.lock() {
+                *slot = None;
+            }
+        }
+    }
+    if let Ok(mut slot) = ADMISSION_ARRIVAL_HOOK.lock() {
+        *slot = Some((
+            ResidentSeats(core.runtime()).state_path(),
+            std::sync::Arc::new(hook),
+        ));
+    }
+    let _clear = Clear;
+    operation()
+}
+
+/// Observe whether an admission lock attempt encounters an existing holder.
+/// The callback runs on the attempting thread before its normal acquisition.
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub fn with_seat_admission_probe_for_test<T>(
+    core: &crate::Core,
+    probe: impl Fn(bool) + Send + Sync + 'static,
+    operation: impl FnOnce() -> T,
+) -> T {
+    struct Clear;
+    impl Drop for Clear {
+        fn drop(&mut self) {
+            if let Ok(mut slot) = ADMISSION_PROBE.lock() {
+                *slot = None;
+            }
+        }
+    }
+    if let Ok(mut slot) = ADMISSION_PROBE.lock() {
+        *slot = Some((
+            ResidentSeats(core.runtime()).state_path(),
+            std::sync::Arc::new(probe),
+        ));
+    }
     let _clear = Clear;
     operation()
 }
