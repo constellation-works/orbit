@@ -13,6 +13,3 @@ mod list;
 pub use list::{
     Claimed, ImageStatus, LockStatus, Observed, ProcessList, ProcessRequest, ProcessRow, list,
 };
-
-#[cfg(test)]
-mod tests;

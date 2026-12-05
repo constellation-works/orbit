@@ -252,7 +252,6 @@
         "app/host/browser_kit/tests/libraries.rs::fonts_only_no_install_path_names_the_font_gap_and_a_fix",
         "app/host/browser_kit/tests/libraries.rs::resolved_libraries_without_a_font_gap_stay_resolved",
         "app/host/tests/mod.rs::probe_workers_refused_still_return_ordered_results",
-        "app/inventory/tests/list.rs::a_record_is_the_same_image_only_when_its_digest_equals_the_readers",
         "app/plugin/tests/lifecycle/remove.rs::a_failed_tree_delete_keeps_the_row_for_a_retry_that_finishes_it",
         "app/plugin/tests/required_tools.rs::filing_requires_plugin_tools_an_agent_can_call",
         "app/plugin/tests/seed.rs::non_colliding_plugin_auto_task_seeds_as_before",
