@@ -620,7 +620,7 @@ Each slice is usable alone and is one task to file. Slice 1 is built; the others
 | Slice | Contents | What it shows |
 |---|---|---|
 | 1 | The public read function over participant records; `orbit ps` listing processes, with image skew | Whether the existing list answers the update need with no new table |
-| 2 | The endpoint table; the dashboard server records its listeners | Whether record, replace, retire and reap hold across a crash, a `kill -9`, a reboot and a handover |
+| 2 | The endpoint table (`process_endpoints`), durable per-address fence (`process_endpoint_fence`) and singleton host-wide reservation counter (`process_endpoint_seq`); the dashboard server records its listeners | Whether record, replace, retire and reap hold across a crash, a `kill -9`, a reboot and a handover |
 | 3 | MCP TCP, broker sockets, tunnel children with their holder identity | Every recorded listener on one screen |
 | 4 | The `job_runs` join, with the capture mark its writers record (§6) | Which run a `drain` process serves, before it is stopped |
 | 5 | The dashboard view, local and through the host forward | The same answer for a registered host |
