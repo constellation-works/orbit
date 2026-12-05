@@ -69,6 +69,14 @@ pub enum TaskDecision {
         /// The typed hold handed off; the event names its kind.
         hold: Value,
     },
+    /// An ordinary writer's edit to requirements or `context_files` that
+    /// followed a pilot assessment, recorded on the `pilot_requirements_edited`
+    /// or `pilot_context_files_edited` event. The event names the edited
+    /// field; freshness and re-pilot selection match the receipt id.
+    PilotAssessmentEdited {
+        /// Operation id of the pilot receipt the edit followed.
+        assessment_operation_id: String,
+    },
     /// A task-pilot run finished without deciding about the task, recorded
     /// on the `task_pilot_unresolved` event. It holds the task until the
     /// task changes, and keys replays of the same run's settlement.

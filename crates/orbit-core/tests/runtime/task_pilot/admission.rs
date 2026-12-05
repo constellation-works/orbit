@@ -1355,8 +1355,131 @@ fn legacy_operator_warning_is_backfilled_once_at_admission_and_stales_on_edit() 
     )
     .unwrap();
     assert_admission(&workspace, &task, Some("pilot_assessment_stale"));
+    let edit = hist(&workspace, &task)
+        .into_iter()
+        .find(|entry| entry.event == "pilot_requirements_edited")
+        .unwrap();
+    assert_eq!(
+        edit.decision,
+        Some(TaskDecision::PilotAssessmentEdited {
+            assessment_operation_id: "legacy-pilot".into(),
+        })
+    );
     assess(&workspace, &task, None);
     assert_admission(&workspace, &task, None);
+}
+
+/// A requirements edit makes a legacy receipt, one that sealed no
+/// requirements, stale only when its recorded edit names that receipt: by its
+/// typed decision, or by its note when it has none.
+fn recorded_requirements_edit_stales_only_the_receipt_it_names() {
+    let operation = "legacy-pilot";
+    let note = |id: &str| json!({"pilot_operation_id": id}).to_string();
+    let typed = |id: &str| TaskDecision::PilotAssessmentEdited {
+        assessment_operation_id: id.into(),
+    };
+    let cases: [(&str, String, Option<TaskDecision>, bool); 7] = [
+        (
+            // typed
+            "pilot_requirements_edited",
+            note(operation),
+            Some(typed(operation)),
+            true,
+        ),
+        (
+            // typed decision outranks a stale note
+            "pilot_requirements_edited",
+            "not json".into(),
+            Some(typed(operation)),
+            true,
+        ),
+        (
+            // typed for another receipt
+            "pilot_requirements_edited",
+            note(operation),
+            Some(typed("other-pilot")),
+            false,
+        ),
+        (
+            // note only
+            "pilot_requirements_edited",
+            note(operation),
+            None,
+            true,
+        ),
+        (
+            // note only for another receipt
+            "pilot_requirements_edited",
+            note("other-pilot"),
+            None,
+            false,
+        ),
+        (
+            // malformed note
+            "pilot_requirements_edited",
+            "pilot_operation_id=legacy-pilot".into(),
+            None,
+            false,
+        ),
+        (
+            // unrelated event
+            "pilot_note_recorded",
+            note(operation),
+            None,
+            false,
+        ),
+    ];
+    let audit = json!({"assessment": {"duplicate_of": null, "already_landed": null}});
+    for (event, note, decision, stale) in cases {
+        let (workspace, task) = fresh_backlog();
+        seed_legacy(&workspace, &task, &audit, operation);
+        assert_admission(&workspace, &task, None);
+        update_task_history(
+            &workspace,
+            &task,
+            TaskHistoryUpdateParams {
+                actor: "human:fixture".into(),
+                append_history: vec![TaskHistoryEntry {
+                    at: chrono::Utc::now(),
+                    by: "human:fixture".into(),
+                    event: event.into(),
+                    note: Some(note),
+                    from_status: None,
+                    to_status: None,
+                    operation_id: None,
+                    decision,
+                    surface: None,
+                    caller: None,
+                }],
+                ..Default::default()
+            },
+        );
+        assert_admission(&workspace, &task, stale.then_some("pilot_assessment_stale"));
+    }
+}
+
+/// A history entry written before the decision existed, with only its JSON
+/// note, loads without a decision and keeps rendering its note.
+fn note_only_requirements_edit_entry_loads_with_its_note() {
+    let record = json!({
+        "at": "2026-01-02T03:04:05Z",
+        "by": "human:fixture",
+        "event": "pilot_requirements_edited",
+        "note": "{\"pilot_operation_id\":\"legacy-pilot\"}",
+    });
+    let entry: TaskHistoryEntry = serde_json::from_value(record).unwrap();
+    assert_eq!(entry.decision, None);
+    assert_eq!(
+        entry.note.as_deref(),
+        Some("{\"pilot_operation_id\":\"legacy-pilot\"}")
+    );
+    let typed = TaskDecision::PilotAssessmentEdited {
+        assessment_operation_id: "legacy-pilot".into(),
+    };
+    assert_eq!(
+        serde_json::to_value(&typed).unwrap(),
+        json!({"kind": "pilot_assessment_edited", "assessment_operation_id": "legacy-pilot"})
+    );
 }
 
 fn operator_validation_hold_is_retained_when_warnings_exceed_cap() {
@@ -2184,6 +2307,8 @@ crate::scenario_table!(
     owner_sign_off_criterion_is_flagged_as_operator_only,
     changed_criteria_make_the_pilot_validation_assessment_stale,
     legacy_operator_warning_is_backfilled_once_at_admission_and_stales_on_edit,
+    recorded_requirements_edit_stales_only_the_receipt_it_names,
+    note_only_requirements_edit_entry_loads_with_its_note,
     operator_validation_hold_is_retained_when_warnings_exceed_cap,
     operator_tool_named_as_the_change_subject_does_not_hold,
     operator_tool_the_criterion_must_invoke_still_holds,
