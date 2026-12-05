@@ -24,10 +24,12 @@ workspace assignment replaces that entry's global list while unrelated entries
 from both files remain. Crews merge by name and field, so a workspace
 can override one crew's `model` without restating the crew.
 
-Three security keys never inherit from global once a workspace file exists:
+Three security keys are replace-only when a workspace policy layer exists:
 `execution.codex.sandbox`, `execution.codex.approval_policy` and
-`execution.env.pass`. A workspace file that omits one gets the built-in
-default.
+`execution.env.pass`. An omitted key then resolves to its built-in default.
+A workspace file containing only `[plugin_enablement]` does not count as a
+policy layer, so these keys keep inheriting from global. Every other workspace
+file counts as a policy layer, including empty or comment-only files.
 
 ```bash
 orbit config path              # the config.toml in effect
