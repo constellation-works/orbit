@@ -29,6 +29,7 @@ impl MemberHost for FailingHost {
     fn head(&self, _: &str) -> Result<(String, SourceRevision), AutomationError> {
         Ok(("fixture-repo".into(), source()))
     }
+
     fn observe(&self, _: Option<&str>, now: DateTime<Utc>) -> Result<MemberPage, AutomationError> {
         Ok(MemberPage {
             candidates: self
@@ -56,9 +57,11 @@ impl MemberHost for FailingHost {
             next: None,
         })
     }
+
     fn admission(&self, _: &StateMember) -> Result<MemberAdmission, AutomationError> {
         Ok(MemberAdmission::Admit)
     }
+
     fn observable(&self, keys: &BTreeSet<String>) -> Result<BTreeSet<String>, AutomationError> {
         let (candidates, withheld) = (self.candidates.borrow(), self.withheld.borrow());
         Ok(keys
@@ -67,12 +70,15 @@ impl MemberHost for FailingHost {
             .cloned()
             .collect())
     }
+
     fn lookup(&self, _: &MemberAttempt) -> Result<Option<String>, AutomationError> {
         Ok(None)
     }
+
     fn admit(&self, attempt: &MemberAttempt) -> Result<String, AutomationError> {
         Ok(format!("run-{}", attempt.id))
     }
+
     fn outcome(&self, attempt: &MemberAttempt) -> Result<MemberOutcome, AutomationError> {
         let action_id = attempt.action_id.clone().unwrap_or_default();
         let applied = self.applied.borrow();

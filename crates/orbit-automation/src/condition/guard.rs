@@ -6,6 +6,7 @@ use super::evaluate::Truth;
 
 /// Reason code for a due fire a false guard holds.
 pub const GUARD_FALSE: &str = "guard_false";
+
 /// Reason code for a due fire an unknown guard holds.
 pub const GUARD_UNKNOWN: &str = "guard_unknown";
 

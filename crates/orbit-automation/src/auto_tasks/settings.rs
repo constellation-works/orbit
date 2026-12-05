@@ -28,6 +28,7 @@ use std::path::{Path, PathBuf};
 /// File name of the settings table inside the auto-task directory. It is not
 /// YAML, so definition discovery never mistakes it for a definition.
 pub const AUTO_TASK_SETTINGS_FILE: &str = ".orbit-auto-task-settings.json";
+
 const AUTO_TASK_SETTINGS_SCHEMA_VERSION: u32 = 1;
 
 /// Operator settings for one definition. An absent field leaves the body's
