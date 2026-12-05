@@ -19,10 +19,12 @@
 .drain-phase[data-drain-state="draining"] { color: var(--state-running); border-color: color-mix(in srgb, var(--state-running) 40%, transparent); background: color-mix(in srgb, var(--state-running) 10%, var(--bg-elev)); }
 .drain-phase[data-drain-state="winding_down"] { color: var(--warn-fg); border-color: var(--warn-line); background: var(--warn-wash); }
 .drain-phase[data-drain-state="pulling"] { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 40%, transparent); border-style: dashed; }
+.drain-phase[data-drain-state="unreachable"] { color: var(--danger-fg); border-color: color-mix(in srgb, var(--danger-fg) 40%, transparent); background: color-mix(in srgb, var(--danger-fg) 8%, var(--bg-elev)); }
 .drain-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--fg-mute); flex: 0 0 auto; }
 .drain-dot.draining, [data-drain-state="draining"] > .drain-dot { background: var(--state-running); animation: drain-pulse 1.5s ease-in-out infinite; }
 .drain-dot.winding_down, [data-drain-state="winding_down"] > .drain-dot { background: var(--warn-fg); }
 .drain-dot.pulling, [data-drain-state="pulling"] > .drain-dot { background: var(--accent); }
+.drain-dot.unreachable, [data-drain-state="unreachable"] > .drain-dot { background: var(--state-failed); }
 @keyframes drain-pulse { 50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--state-running) 25%, transparent); } }
 @media (prefers-reduced-motion: reduce) { .drain-dot.draining, [data-drain-state="draining"] > .drain-dot { animation: none; } }
 

@@ -1,6 +1,7 @@
 // Observe › Fleet: serving-host registry, probes and guarded registry mutations.
 import { captureFocus, el, escCloseButton, fetchJson, getHost, onWorkspaceChange, pinnedInfoHint, setRegisteredHosts, requestJson, requestPanel } from './common.js';
 import { readHealth, settledReading } from './fleet-health.js';
+import { holdFleetHost, releaseFleetHost } from './fleet-drains.js';
 import { fleetButton, fleetFacts, fleetHosts, fleetLiveDrains, fleetDrainSection, fleetRemoteAccessSections } from './fleet-view.js';
 import { closeMembershipDrawer, fleetWorkspaces, hostAvailability, resetMembershipView, workspacesBadge } from './fleet-membership.js';
 import { recordRoutedHref } from './router.js';
@@ -218,6 +219,10 @@ async function loadRemoteAccess() {
 function remember(rows) {
   for (const row of rows) {
     if (row.local || row.reachable == null) continue;
+    // A probe that reaches the host resumes fleet reads immediately. One that
+    // does not starts the quiet window, so the fleet poll does not ask again.
+    if (row.reachable === false) holdFleetHost(row.name);
+    else releaseFleetHost(row.name);
     live.set(row.machine_id, { ssh: row.ssh, offline: !!row.offline, fields: Object.fromEntries(LIVE_FIELDS.map((field) => [field, row[field]])) });
   }
 }

@@ -2,6 +2,7 @@
 // owner and pull drains of each workspace it reports. hosts.js owns when
 // readings are taken and how they are kept.
 import { fetchJson } from './common.js';
+import { fleetFailureHolds, fleetHostHeld, holdFleetHost, releaseFleetHost } from './fleet-drains.js';
 import { fetchHostResourcePayloadFor } from './host-resources.js';
 
 // A row that needs no resource read has its reading now. Such a row is not
@@ -27,17 +28,37 @@ export async function readHealth(row) {
   return { kind: "ready", receivedAt: Date.now(), ...resources, drains, workspaceCount: workspaces.length };
 }
 
+function unreachableDrains(workspaces) {
+  return workspaces.map((workspace) => ({
+    id: workspace.id,
+    name: workspace.name || workspace.id,
+    phase: null,
+    pull: false,
+    pullStopped: false,
+    error: "unreachable",
+  }));
+}
+
 async function readDrains(hostName, workspaces) {
   if (!workspaces.length) return [];
+  if (fleetHostHeld(hostName)) return unreachableDrains(workspaces);
   let items;
   let failure;
   try {
     const payload = await fetchJson(`/api/on/${encodeURIComponent(hostName)}/fleet/drains`);
     if (!Array.isArray(payload?.items)) throw new Error("drain unavailable");
+    releaseFleetHost(hostName);
     items = new Map(payload.items.map((item) => [item.workspace_id, item]));
   } catch (error) {
     // Older remote dashboards may predate the aggregate endpoint entirely.
-    if (error.status === 404) return Promise.all(workspaces.map((workspace) => readLegacyDrain(hostName, workspace)));
+    if (error.status === 404) {
+      releaseFleetHost(hostName);
+      return Promise.all(workspaces.map((workspace) => readLegacyDrain(hostName, workspace)));
+    }
+    if (fleetFailureHolds(error)) {
+      holdFleetHost(hostName);
+      return unreachableDrains(workspaces);
+    }
     failure = error.message || "drain unavailable";
   }
   return Promise.all(workspaces.map((workspace) => {
