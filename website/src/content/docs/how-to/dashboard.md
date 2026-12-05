@@ -962,8 +962,8 @@ the view and the three counts above it, independently of each other:
   workspace, wherever they were filed.
 
 Select a row to open the full record and triage it. The detail shows its
-origin, the workspaces it applies to and, when the report predates canonical
-IDs, its legacy ID:
+origin and the workspaces it applies to. When a record has both a canonical ID
+and a distinct monthly ID, the detail shows the monthly ID as **Legacy ID**:
 
 - **status** sets `open`, `triaged`, or `resolved`, and **tags** replaces
   the record's tags, as `orbit friction update` does. Add or remove a
