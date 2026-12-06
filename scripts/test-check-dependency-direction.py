@@ -2548,11 +2548,18 @@ class RelativeImportTests(unittest.TestCase):
                     (f"{layer}/root_group.rs", "use crate::{Other, AdmissionCall};\n"),
                     (f"{layer}/root_inline.rs", "fn probe() { crate::admission_refusal(); }\n"),
                     (f"{layer}/root_super.rs", "use super::super::TaskCoordination;\n"),
+                    # [ORB-33167] A crate-root glob re-exports the claim items.
+                    (f"{layer}/glob.rs", "pub use crate::*;\nfn probe(_: &TaskCoordination) {}\n"),
+                    (f"{layer}/glob_group.rs", "use crate::{Other, *};\n"),
+                    (f"{layer}/glob_super.rs", "pub use super::super::*;\n"),
                 ], rejected=True, base=store)
                 self.check_rows([
                     (f"{layer}/lower.rs", "use crate::contract::Probe;\n"),
                     (f"{layer}/root_lower.rs", "use crate::{Store, StoreTx};\n"),
                     (f"{layer}/comment.rs", "// use crate::TaskCoordination;\n"),
+                    (f"{layer}/glob_lower.rs", "pub use crate::contract::*;\n"),
+                    (f"{layer}/glob_self.rs", "mod tests { use super::*; }\n"),
+                    (f"{layer}/glob_comment.rs", "// pub use crate::*;\n"),
                 ], rejected=False, base=store)
         # The claim unit itself may name its own root exports and the boundary.
         self.check_rows([

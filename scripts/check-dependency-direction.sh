@@ -1324,7 +1324,16 @@ for path in paths:
 
         def matches(segments, at):
             def hit(candidate):
-                return any(candidate[:len(prefix)] == prefix for prefix in visible_prefixes(at))
+                # A crate-root glob `crate::*` names every root item, so it
+                # reaches a guarded prefix directly below the root:
+                # `pub use crate::*;` exposes `crate::TaskCoordination` and
+                # `crate::claim` [ORB-33167]. Nested globs such as
+                # `use crate::app::*;` stay governed by the named-path rules
+                # and the app-order guard.
+                root_glob = candidate[-1:] == ("*",) and candidate[:-1] == ("crate",)
+                return any(candidate[:len(prefix)] == prefix
+                           or (root_glob and len(prefix) == 2 and prefix[0] == "crate")
+                           for prefix in visible_prefixes(at))
             if hit(segments):
                 return True
             here = None if module_parts is None else [*module_parts, *suffixes[at]]
