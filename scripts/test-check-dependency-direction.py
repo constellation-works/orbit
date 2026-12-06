@@ -557,6 +557,41 @@ class RelativeImportTests(unittest.TestCase):
         self.check_rows([("stored/mod.rs", "pub use crate::assembly::build;\n")],
                         rejected=True, shared={"lib.rs": gated}, base=runtime)
 
+    def test_runtime_cfg_attr_disabled_module_keeps_builder_alias(self):
+        # `cfg(all())` beside `cfg_attr(not(test), cfg(any()))` leaves the module
+        # absent in production, so the `cfg(not(test))` builder alias stands in
+        # for it there and stays rejected [ORB-33042].
+        runtime = self.root / "crates/orbit-runtime/src"
+        source = (
+            "pub mod base { pub struct Binding; }\n"
+            "pub mod builder { pub struct Binding; }\n"
+            "#[cfg(all())]\n#[cfg_attr(not(test), cfg(any()))]\n"
+            "pub mod assembly { pub use crate::base::Binding; }\n"
+            "#[cfg(not(test))]\npub use crate::builder as assembly;\n"
+            "pub mod stored;\n"
+        )
+        files = {"lib.rs": source, "stored/mod.rs": "pub use crate::assembly::Binding;\n"}
+        self.assert_runtime_compiles(files)
+        self.check_rows([("stored/mod.rs", "pub use crate::assembly::Binding;\n")],
+                        rejected=True, shared={"lib.rs": source}, base=runtime)
+
+    def test_runtime_cfg_attr_disabled_stringifier_keeps_forwarder(self):
+        # A later stringifier with `cfg(all())` plus `cfg_attr(all(), cfg(any()))`
+        # is compiled out, so the earlier item forwarder still emits the alias.
+        forwarder = "macro_rules! emit { ($item:item) => { $item }; }\n"
+        stringifier = "macro_rules! emit {\n    ($item:item) => { const _: &str = stringify!($item); };\n}\n"
+        prelude = "pub mod base { pub mod shared { pub struct Value; } }\npub mod builder { pub struct Value; }\n"
+        source = (
+            prelude + forwarder
+            + "#[cfg(all())]\n#[cfg_attr(all(), cfg(any()))]\n" + stringifier
+            + "emit!(pub use crate::builder as foundation;);\npub mod stored;\n"
+        )
+        self.assert_runtime_compiles({
+            "lib.rs": source,
+            "stored/mod.rs": "pub use crate::foundation::Value;\n",
+        })
+        self.check_runtime_macro_scope(source, rejected=True)
+
     def test_engine_context_dispatch_contract_direction(self):
         # RuntimeHost owns the contracts below dispatch, including its null
         # host and test fixtures. Shared orbit-types paths remain legal.
