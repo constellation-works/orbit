@@ -135,7 +135,7 @@ No polling schedule, session hook, notification or live configuration change is 
 
 ### Waiting from a shell without a model turn
 
-A session spends a turn per poll. To spend none, mint a wait grant on a read and block in the shell
+A session spends a turn per poll. To spend none ([ORB-25277]), mint a wait grant on a read and block in the shell
 ([decision](../4_decisions.md#a-shell-waits-on-attention-only-through-a-grant-its-own-session-mints)):
 
 1. In the session, call `orbit.attention` with `wait_grant: true` (and the scope and filters of

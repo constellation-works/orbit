@@ -1,6 +1,6 @@
 ---
 type: design
-summary: "Spec (proposed, not built): orbit-store's boundary/ keeps only the commit protocol; the task record's store, the execution-claim rules, the journal rows and bulk maintenance each move to a unit named for them, in an order with no cycle"
+summary: "Spec (in progress, slices 1-5 built): orbit-store's boundary/ keeps only the commit protocol; the task record's store, the execution-claim rules, the journal rows and bulk maintenance each move to a unit named for them, in an order with no cycle"
 tags: ["architecture-restructure", "orbit-store"]
 last_validated: 2026-12-05
 last_updated: 2026-12-05
@@ -8,7 +8,7 @@ last_updated: 2026-12-05
 
 # Spec: Splitting the store's task boundary
 
-> **Status: in progress.** Slices 1 through 3 are built. Later slices remain proposed. It was written for the
+> **Status: in progress.** Slices 1 through 5 are built. Slice 6 remains proposed. It was written for the
 > operator on 2026-12-05 against Orbit at `84e4645141` [ORB-32340]. It extends
 > [2_design.md §7](../2_design.md#7-store), which named `boundary/` as "the one protocol
 > that writes two stores".
@@ -146,8 +146,8 @@ The slices touch the gate script and the architecture page, so they run one at a
   planned here.
 - **The journal rows stay methods of `Store`.** `repository/` reaches a record through
   `Snapshot` and `Tx` elsewhere; these open their own transactions.
-- **Files past 800 lines** keep their existing responsibilities (`v2/updates.rs`,
-  `v2/listing.rs`, `repository/task_bundle/store.rs`, `coordination/landing.rs`; STD-02 R18).
+- **Files past 800 lines** keep their existing responsibilities (`task/updates.rs`,
+  `task/listing.rs`, `repository/task_bundle/store.rs`, `claim/landing.rs`; STD-02 R18).
 
 ## Checks before a slice is filed
 
