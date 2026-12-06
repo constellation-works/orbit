@@ -2839,6 +2839,8 @@ def cfg_attribute_gates(attribute):
     always_present = (
         ["cfg", "(", "all", "(", ")", ")"],
         ["cfg", "(", "not", "(", "any", "(", ")", ")", ")"],
+        ["cfg", "(", "not", "(", "any", "(", ")", ")", ",", ")"],
+        ["cfg", "(", "not", "(", "any", "(", ")", ",", ")", ")"],
     )
     if attribute[:2] == ["cfg", "("]:
         return attribute not in always_present
