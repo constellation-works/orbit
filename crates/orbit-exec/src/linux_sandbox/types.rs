@@ -14,6 +14,7 @@ use super::write_grants::UnsatisfiedWriteGrant;
 /// Each worker's private namespace binds the real worktree here so toolchain
 /// caches that key on absolute paths can hit across worktrees. [ORB-11259]
 pub const LINUX_STABLE_WORKSPACE_MOUNT: &str = "/tmp/orbit-workspace";
+
 /// Language-neutral stable build-output mount (`<worktree>/target`) for the
 /// same path-normalization seam. Not a shared Cargo target directory.
 pub const LINUX_STABLE_BUILD_MOUNT: &str = "/tmp/orbit-build";

@@ -25,8 +25,11 @@ use std::time::{Duration, Instant};
 use wait_timeout::ChildExt;
 
 static FORWARDED_SIGNAL: AtomicI32 = AtomicI32::new(0);
+
 static FORWARD_PROBE_PID: AtomicI32 = AtomicI32::new(0);
+
 static FORWARDED_CHILD_PROBE: AtomicI32 = AtomicI32::new(0);
+
 static TEST_LOCK: Mutex<()> = Mutex::new(());
 
 const SIGTERM_HELPER_ENV: &str = "ORBIT_EXEC_SIGTERM_HELPER";

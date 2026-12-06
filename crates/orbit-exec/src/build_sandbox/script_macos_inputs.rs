@@ -1,4 +1,5 @@
 //! Bounded, pre-spawn input preparation for Seatbelt, which cannot bind inputs.
+
 // Keep this file as an unconditional module for Linux CodeQL extraction; the
 // implementation is only part of the macOS build.
 
