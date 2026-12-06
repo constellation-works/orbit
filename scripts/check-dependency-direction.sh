@@ -2872,33 +2872,33 @@ def strip_raw_identifier(token):
 
 def cfg_attribute_gates(attribute):
     # `attribute` holds the tokens between `[` and `]`. Returns True when the
-    # attribute can make its item absent from some configuration.
-    # A predicate list may end in a comma at any nesting depth, so drop each
-    # comma that directly precedes a closing parenthesis before comparing.
-    # Raw identifiers name the same attribute or operator as the plain
-    # spelling, so compare the stripped form.
-    attribute = [strip_raw_identifier(token) for token in attribute]
-    attribute = [
-        token for at, token in enumerate(attribute)
-        if not (token == "," and attribute[at + 1:at + 2] == [")"])]
-    always_present = (
-        ["cfg", "(", "all", "(", ")", ")"],
-        ["cfg", "(", "not", "(", "any", "(", ")", ")", ")"],
-    )
-    if attribute[:2] == ["cfg", "("]:
-        return attribute not in always_present
-    # `cfg_attr(<predicate>, cfg(<inner>))` adds a cfg whenever the predicate
-    # holds, so an item with any non-trivial inner cfg is absent from some
-    # configuration, even beside a literal always-present cfg. `any()` is false
-    # in every configuration, so its attributes are never applied.
-    if attribute[2:6] == ["any", "(", ")", ","]:
-        return False
-    return attribute[:2] == ["cfg_attr", "("] and any(
-        attribute[at:at + 2] == ["cfg", "("]
-        and not any(
-            attribute[at:at + len(gate)] == gate for gate in always_present
-        )
-        for at in range(2, len(attribute)))
+    # attribute can make its item absent from some configuration. Walk only
+    # cfg_attr branches whose predicates can hold; unknown predicates remain
+    # conservative. Nested attributes are split at top-level commas.
+    pending = [attribute]
+    while pending:
+        current = pending.pop()
+        head = [strip_raw_identifier(token) for token in current[:2]]
+        if head == ["cfg", "("]:
+            if cfg_predicate_value(current[2:-1])[0] is not True:
+                return True
+        elif head == ["cfg_attr", "("] and current[-1:] == [")"]:
+            inner = current[2:-1]
+            condition, at = cfg_predicate_value(inner)
+            if condition is False or inner[at:at + 1] != [","]:
+                continue
+            depth = 0
+            start = at + 1
+            for cursor in range(start, len(inner) + 1):
+                if cursor < len(inner) and inner[cursor] in ("(", "[", "{"):
+                    depth += 1
+                elif cursor < len(inner) and inner[cursor] in (")", "]", "}"):
+                    depth -= 1
+                elif depth == 0 and (cursor == len(inner) or inner[cursor] == ","):
+                    if cursor > start:
+                        pending.append(inner[start:cursor])
+                    start = cursor + 1
+    return False
 
 
 def cfg_gates_module(index):

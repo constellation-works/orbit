@@ -860,6 +860,11 @@ class RelativeImportTests(unittest.TestCase):
         for definition in (
             "#[cfg_attr(any(), cfg(any()))]\n" + stringifier,
             "#[cfg_attr(any(), cfg(any()))]\n#[macro_use]\nmod nested {\n" + stringifier + "}\n",
+            "#[cfg_attr(not(all()), cfg(any()))]\n" + stringifier,
+            "#[cfg_attr(all(), cfg_attr(any(), cfg(any())))]\n" + stringifier,
+            "#[cfg_attr(test, cfg_attr(not(all()), cfg(any())))]\n" + stringifier,
+            "#[cfg_attr(all(), cfg_attr(any(), cfg(any())))]\n#[macro_use]\nmod nested {\n"
+            + stringifier + "}\n",
         ):
             with self.subTest(definition=definition):
                 source = prelude + forwarder + definition + alias + call
@@ -892,16 +897,13 @@ class RelativeImportTests(unittest.TestCase):
         forwarder = "macro_rules! emit { ($item:item) => { $item }; }\n"
         stringifier = "macro_rules! emit {\n    ($item:item) => { const _: &str = stringify!($item); };\n}\n"
         prelude = "pub mod base { pub mod shared { pub struct Value; } }\npub mod builder { pub struct Value; }\n"
-        source = (
-            prelude + forwarder
-            + "#[cfg(all())]\n#[cfg_attr(all(), cfg(any()))]\n" + stringifier
-            + "emit!(pub use crate::builder as foundation;);\npub mod stored;\n"
-        )
-        self.assert_runtime_compiles({
-            "lib.rs": source,
-            "stored/mod.rs": "pub use crate::foundation::Value;\n",
-        })
-        self.check_runtime_macro_scope(source, rejected=True)
+        for gate in ("#[cfg(all())]\n#[cfg_attr(all(), cfg(any()))]",
+                     "#[cfg_attr(all(), cfg_attr(all(), cfg(any())))]",
+                     "#[cfg_attr(not(test), cfg(any()))]"):
+            with self.subTest(gate=gate):
+                source = (prelude + forwarder + gate + "\n" + stringifier
+                          + "emit!(pub use crate::builder as foundation;);\npub mod stored;\n")
+                self.check_runtime_macro_scope(source, rejected=True)
 
     def test_runtime_fixture_compile_deadline_holds_through_the_cli(self):
         # An ordinary fixture case, run through this script's CLI with its default
