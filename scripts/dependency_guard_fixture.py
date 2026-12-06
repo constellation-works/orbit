@@ -122,6 +122,8 @@ SCAN_FILES = (
     "crates/orbit-core/src/app/task/mutation_proposal.rs",
     "crates/orbit-core/src/app/task/screened.rs",
     "crates/orbit-core/src/app/task/write_response.rs",
+    # The Store facade's claim-direction check scans this file directly.
+    "crates/orbit-store/src/store.rs",
     # The final-recovery sibling DAG guard scans these files directly [STD-02 §R39].
     *(f"crates/orbit-core/src/app/task/final_recovery/{module}.rs" for module in (
         "requeue_count", "publication", "mechanical", "planning",

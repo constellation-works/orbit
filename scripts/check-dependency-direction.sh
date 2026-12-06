@@ -2255,6 +2255,13 @@ store_src="$repo_root/crates/orbit-store/src"
 # The claim unit's crate-root re-exports (`pub use claim::{…}` in lib.rs) are the
 # same edge as `crate::claim`, in every layer below the claim rules [ORB-33166].
 store_claim_names='crate::claim|crate::AdmissionCall|crate::TaskCoordination|crate::admission_refusal'
+# Claim snapshots use Store::read, so the lower Store facade must not point
+# back to claim-owned types through either the module or its crate-root exports.
+if ! super_chains_into "$store_src" store.rs "$store_claim_names" named-path; then
+  echo "orbit-store Store facade must not name claim rules"
+  fail=1
+fi
+
 # [ORB-33084] Contract, both drivers and the repositories sit below the claim
 # rules, so none of them may name `crate::claim` or its crate-root exports.
 if ! super_chains_into "$store_src" contract "crate::driver|crate::repository|crate::migrate|crate::boundary|${store_claim_names}" named-path ||
