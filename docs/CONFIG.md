@@ -127,7 +127,6 @@ See the [configuration reference index](config/README.md#orbit-configuration) fo
 ### [`[security_alert_sweep]` — security finding severity](config/13-operations.md#security_alert_sweep--security-finding-severity)
 ### [Path leases](config/03-workflow.md#path-leases)
 ### [`[experiments]` — experiments over agent treatments](config/14-extensions.md#experiments--experiments-over-agent-treatments)
-### [Crew memory — per-model memory (dormant, experiment-only)](config/14-extensions.md#crew-memory--per-model-memory-dormant-experiment-only)
 ### [`[seeding]` — which shipped defaults a workspace carries](config/14-extensions.md#seeding--which-shipped-defaults-a-workspace-carries)
 #### [Workspace presets](config/14-extensions.md#workspace-presets)
 

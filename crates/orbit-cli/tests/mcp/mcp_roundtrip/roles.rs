@@ -648,18 +648,18 @@ fn non_operator_roles_and_run_bound_surfaces_are_unchanged() {
         );
     }
 
-    // Run-bound tools remain unadvertised even under `--toolset all`.
+    // The retired memory tools remain absent under `--toolset all`.
     let mut all = workspace.serve_with_args(&["--operator", "--toolset", "all"]);
     let listed = all.tools_list();
     let names = tool_names(&listed);
-    for run_bound in [
+    for retired in [
         "orbit_memory_show",
         "orbit_memory_write",
         "orbit_memory_propose",
     ] {
         assert!(
-            !names.contains(&run_bound),
-            "run-bound tool {run_bound} must never appear under --toolset all"
+            !names.contains(&retired),
+            "retired tool {retired} must never appear under --toolset all"
         );
     }
 }

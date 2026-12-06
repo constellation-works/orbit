@@ -128,7 +128,6 @@ macro_rules! __orbit_test_host_dispatch {
                 _run_id: &str,
                 _activity_name: &str,
                 _input: &fixture::Value,
-                _model: Option<&str>,
             ) -> Result<
                 Vec<fixture::orbit_types::workflow::ExperimentActivityOverlay>,
                 $crate::DispatchError,

@@ -81,7 +81,6 @@ mod codebase_regressions;
 mod codebase_related;
 mod config_settings;
 mod crew_accounts;
-mod crew_memory;
 mod decision_channel;
 mod decision_precedent;
 mod decision_raise;

@@ -19,8 +19,8 @@ use crate::app::task::{
 use crate::app::task::{TaskResidentTicket, ToolCall, ToolCaller};
 use crate::app::tool_call;
 use crate::app::{
-    agent, attention, auto_task, automation, codebase, crew_memory, drain, evolution, experiment,
-    friction, notice, remote_command, run, search, workspace,
+    agent, attention, auto_task, automation, codebase, drain, evolution, experiment, friction,
+    notice, remote_command, run, search, workspace,
 };
 use crate::runtime::authorization::resolved_caller_capabilities;
 
@@ -607,24 +607,6 @@ fn execute_admitted(
             ),
         )?
         .into_value(),
-        OrbitBuiltinAction::Memory(verb) => crew_memory::exec(
-            core,
-            crew_memory::Command::new(
-                verb,
-                crew_memory::Input::from_tool_entry(
-                    input,
-                    tool_call::Caller {
-                        session: session_context.clone(),
-                        run_id: task_scope.run_id.clone(),
-                        task_id: task_scope.task_id.clone(),
-                        activity: None,
-                        agent: None,
-                        model,
-                    },
-                ),
-            ),
-        )
-        .map(crew_memory::Outcome::into_value),
         OrbitBuiltinAction::Evolution(verb) => evolution::exec(
             core,
             evolution::Command::new(

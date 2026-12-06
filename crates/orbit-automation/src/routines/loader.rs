@@ -33,6 +33,7 @@ pub const LOCAL_ROUTINES_SUBDIR: &str = "local";
 /// A job of the same name that the source workspace still defines itself
 /// resolves through the catalog first and is never treated as retired.
 pub const RETIRED_ROUTINE_JOBS: &[(&str, &str)] = &[
+    ("crew_memory_dream_pipeline", "crew memory was retired"),
     (
         "auto_task_scheduler_pipeline",
         "auto-task definitions are evaluated directly by every clock tick",

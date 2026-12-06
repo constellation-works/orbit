@@ -15,9 +15,6 @@ impl TagInstructionExperimentPort for TagInstructionPort<'_> {
         activity_name: &str,
         input: &Value,
     ) -> Result<Vec<ExperimentActivityOverlay>, TagInstructionFailure> {
-        // Selection has no dispatch model. Crew-memory delivery stays on the
-        // adapter's direct `experiment_overlays_for_activity` call, which
-        // passes one; this forward keeps the `None` the selection call used.
-        super::overlay::experiment_overlays_for_activity(self.0, run_id, activity_name, input, None)
+        super::overlay::experiment_overlays_for_activity(self.0, run_id, activity_name, input)
     }
 }

@@ -205,7 +205,6 @@
         "app/agent/tests/api.rs::crew_label_effort_counts_when_no_effort_is_recorded",
         "app/agent/tests/api.rs::implementer_rows_group_by_model_and_recorded_effort",
         "app/agent/tests/api.rs::implementer_rows_use_launch_effort_when_invocation_never_completed",
-        "app/agent/tests/api.rs::memory_evidence_charges_implementers_only_for_judged_implementation_faults",
         "app/agent/tests/api.rs::pilot_interval_resamples_settled_warnings_on_unassessed_tasks",
         "app/agent/tests/api.rs::pilot_rows_keep_each_rounds_own_effort",
         "app/agent/tests/api.rs::pilot_selectors_cover_the_generated_feature_board_from_design_docs",

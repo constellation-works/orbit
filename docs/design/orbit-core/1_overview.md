@@ -298,9 +298,8 @@ moved the backlog forecast out of `task` to its own place in the chain:
   (`task_experiment_assignment_readout`, `task_has_experiment_crew_pool`).
   [ORB-30484] moved the experiment and drain reads that crew selection uses
   into `unit::crew_pool`, which owns two ports. `crew_pool::CrewPoolExperimentPort`
-  supplies the four selection operations: `job_experiment_crew_pool`,
-  `job_existing_experiment_capture`, `install_job_experiment_capture` and
-  `install_job_experiment_memory`. `crew_pool::CrewPoolDrainPort` supplies the
+  supplies `job_experiment_crew_pool`, `job_existing_experiment_capture` and
+  `install_job_experiment_capture`. `crew_pool::CrewPoolDrainPort` supplies the
   provider-hold read (`host_provider_holds`), which final recovery's crew draw
   uses, and the claim's admission-receipt read (`claim_admission_receipt`),
   which claimed-leaf write-back uses. Job keeps only two claimed-leaf
@@ -541,7 +540,7 @@ connected component both modules still sit in.
 rows, shared by agent facts and experiment readout. Experiment reads agent
 facts, while the dependency guard rejects agents paths, grouped imports,
 `super::` chains and calls to experiment-owned inherent methods. This cuts
-the direct agents/experiment cycle; the separate crew_memory cycle remains.
+the direct agents/experiment cycle.
 
 `app::codebase` (the analytics behind `orbit codebase`) sits outside the chain
 but above `task` [ORB-22625]. Task owns the pure block classification

@@ -98,7 +98,7 @@ What that buys, with no core change:
 - **No lock conflicts with delivery.** The lock index is per workspace. In the live workspace a replay candidate in `in-progress` would hold real `context_files` against real work.
 - **Clean records.** Hundreds of candidate tasks stay out of the live task list, search, attention list, scorecards, model ranking and experiment populations.
 - **A real task for every run.** The shipped activities (`worktree_setup`, `agent_implement`, `git_commit`, the review gate) work unchanged, because the candidate is an ordinary `backlog` task with no history.
-- **Leakage control by configuration.** The workspace's own `config.toml` turns off mid-run steering (`workflow.mid_run_steering.enabled`) and experiments (which also keeps crew memory off, since it runs only under a memory-arm experiment), and holds no workspace notices.
+- **Leakage control by configuration.** The workspace's own `config.toml` turns off mid-run steering (`workflow.mid_run_steering.enabled`) and experiments, and holds no workspace notices.
 - **A capacity cap.** The workspace's drain has its own concurrency (§9).
 
 What it costs: a second clone with cold build caches; a `config.toml` that has to mirror the live workspace's validation commands, tag instructions and crews by hand (`config.toml` is read-only to a plugin: [plugins 2_design.md §4.3](../plugins/2_design.md)); and no priority relation between the two workspaces' drains.
@@ -155,7 +155,6 @@ What reaches an implementer besides the task, and what replay does about each:
 | Task plan, comments, summary, PR link, status | Live record (`task_context.rs:360-427`) | Absent: the candidate is a fresh task |
 | Repository guide (`CLAUDE.md`, `AGENTS.md`), tag-instruction files | The worktree, or files read at the run base | Pinned by the base commit |
 | Tag selection | Live tags | Tags copied from the snapshot, under the OS rule (§1.3) |
-| Crew memory | Newest revision at dispatch | Off in the evaluation workspace |
 | Mid-run steering, workspace notices, experiments | Live | Off or empty in the evaluation workspace |
 | Project learnings | Retired; `.orbit/learnings/` is no longer read ([project-learnings](../_archived/project-learnings/4_decisions.md)) | Nothing to do |
 | Skills and the `agent_implement` instruction | Embedded in the installed binary (`crates/orbit-runtime/src/host/exec/assets.rs`) | **Not pinned.** Every arm runs under today's harness |

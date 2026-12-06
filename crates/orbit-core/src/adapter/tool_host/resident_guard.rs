@@ -15,7 +15,6 @@ use orbit_common::governance::decision::DecisionVerb;
 use orbit_common::governance::drain::DrainVerb;
 use orbit_common::governance::evolution::EvolutionVerb;
 use orbit_common::governance::friction::FrictionVerb;
-use orbit_common::governance::memory::MemoryVerb;
 use orbit_common::governance::notice::NoticeVerb;
 use orbit_common::governance::operation::{Effect, OperationVerb};
 use orbit_common::governance::resident::ResidentVerb;
@@ -151,12 +150,6 @@ pub(super) fn resident_guard_class(action: OrbitBuiltinAction, input: &Value) ->
             | DecisionVerb::ApplyToolAllow
             | DecisionVerb::ApplyToolRevoke
             | DecisionVerb::ApplyToolList => Refused,
-        },
-        OrbitBuiltinAction::Memory(verb) => match verb {
-            MemoryVerb::Show => Read,
-            // Every crew memory write is a dreaming run's, never a resident
-            // cycle's.
-            MemoryVerb::Write | MemoryVerb::Propose => Refused,
         },
         OrbitBuiltinAction::Notice(verb) => match verb {
             NoticeVerb::List | NoticeVerb::Show => Read,

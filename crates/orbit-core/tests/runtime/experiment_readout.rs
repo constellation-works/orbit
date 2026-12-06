@@ -3,7 +3,6 @@
 
 mod delivery;
 mod per_line;
-mod shadow_memory;
 
 use chrono::{Duration, Utc};
 use orbit_core::app::experiment::{
@@ -919,7 +918,7 @@ fn readout_counts_tasks_with_a_recorded_explorer_call() {
             .find(|arm| arm.name == name)
             .unwrap_or_else(|| panic!("missing arm {name}"))
     };
-    assert_eq!(readout.schema_version, 1);
+    assert_eq!(readout.schema_version, 2);
     assert_eq!(readout.enrollment.analysed, 10);
     assert_eq!(readout.enrollment.interactive_excluded, 0);
     assert_eq!(
@@ -936,7 +935,7 @@ fn readout_counts_tasks_with_a_recorded_explorer_call() {
     assert_eq!(arm("control").tasks_with_explorer_call, 1);
 
     let json = serde_json::to_value(&readout).unwrap();
-    assert_eq!(json["schema_version"], 1);
+    assert_eq!(json["schema_version"], 2);
     for (name, tasks) in [("treatment", 6), ("control", 1)] {
         let row = json["arms"]
             .as_array()

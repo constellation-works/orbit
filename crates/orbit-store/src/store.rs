@@ -17,7 +17,6 @@ use crate::repository::automation::AutomationRepository;
 use crate::repository::backlog_forecast::BacklogForecastRepository;
 use crate::repository::codebase_fact::{AgentFactRepository, CodebaseFactRepository};
 use crate::repository::condition::ConditionRepository;
-use crate::repository::crew_memory::CrewMemoryRepository;
 use crate::repository::drain_intent::DrainIntentRepository;
 use crate::repository::evolution::EvolutionRepository;
 use crate::repository::experiment::{ExperimentAssignmentRepository, ExperimentRepository};
@@ -154,10 +153,6 @@ impl Snapshot<'_> {
     /// Read-only access to lease notices in this snapshot.
     pub fn lease_notice(&self) -> LeaseNoticeRepository<'_, Self> {
         LeaseNoticeRepository::for_snapshot(self)
-    }
-    /// Read-only access to crew memory revisions, events and proposals in this snapshot.
-    pub fn crew_memory(&self) -> CrewMemoryRepository<'_, Self> {
-        CrewMemoryRepository::for_snapshot(self)
     }
 
     /// Read-only access to experiment records in this snapshot.
@@ -336,10 +331,6 @@ impl Tx<'_> {
     /// Read-write access to lease notices inside this transaction.
     pub fn lease_notice(&self) -> LeaseNoticeRepository<'_, Self> {
         LeaseNoticeRepository::for_tx(self)
-    }
-    /// Read-write access to crew memory revisions, events and proposals inside this transaction.
-    pub fn crew_memory(&self) -> CrewMemoryRepository<'_, Self> {
-        CrewMemoryRepository::for_tx(self)
     }
 
     /// Read-write access to experiment records inside this transaction.

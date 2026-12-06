@@ -100,7 +100,6 @@ impl_test_host! {
             _run_id: &str,
             _activity_name: &str,
             _input: &serde_json::Value,
-            _model: Option<&str>,
         ) -> Result<Vec<ExperimentActivityOverlay>, DispatchError> {
             Ok(self.experiment_overlays.clone())
         }

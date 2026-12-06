@@ -185,6 +185,6 @@ fragmentation this feature exists to end.
 - [ORB-22844] retired the `finding_verification`, `pilot_warning_triage`, `evolution_pass` and `ux-rules` routines.
 - [ORB-22688] split the clock into its own `orbit-clock` crate to cut serial `orbit-core` compile work.
 - [ORB-23115] added the seeded `crew_memory_dream` routine, which mints nothing unless a memory experiment runs.
-- [ORB-27813] retired `crew_memory_dream` as a shipped default; its job and activity still ship.
+- [ORB-27813] retired `crew_memory_dream` as a shipped default. Its job and activity were subsequently retired.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

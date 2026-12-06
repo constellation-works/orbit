@@ -7,39 +7,27 @@ use orbit_types::workflow::TagInstructionRole;
 use serde_json::Value;
 
 use crate::OrbitRuntime;
-use crate::app::crew_memory::CREW_MEMORY_DREAM_TAG;
 use crate::app::experiment::assignment::{EXPLICIT_CREW_EXCLUSION, SURFACE_CONFLICT_EXCLUSION};
 use crate::app::experiment::definition::{
     ExperimentOverlay, Kind, METRIC_SPECS, experiment_metric_is_review_derived, metric_spec,
     validate_metric,
 };
 use crate::app::experiment::experiment_horizon_at;
-use crate::app::experiment::memory_arm::memory_arm_names;
 use crate::app::experiment::overlay::instruction_role;
 use crate::app::experiment::readout::outcome::{
     Observed, Outcome, REGRESSION_WINDOW_DAYS, TaskOutcome,
 };
-use crate::app::task;
 
 use super::model::{
-    ArmDelivery, CrewCount, DreamingOverhead, EXPERIMENT_READOUT_SCHEMA_VERSION, ExperimentReadout,
-    GuardrailReadout, Lagging, MemoryRevisionStratum, MemoryTaskCapture, PerProtocolReadout,
-    PrimaryObservation, ReadoutArm, ReadoutEnrollment, ReadoutExperiment, ReadoutMetric,
-    ReadoutWarning, SAMPLE_RATIO_ALPHA, SampleRatio, SampleRatioSegment, SegmentCount,
-    TaskMemoryDelivery,
+    ArmDelivery, CrewCount, EXPERIMENT_READOUT_SCHEMA_VERSION, ExperimentReadout, GuardrailReadout,
+    Lagging, PerProtocolReadout, PrimaryObservation, ReadoutArm, ReadoutEnrollment,
+    ReadoutExperiment, ReadoutMetric, ReadoutWarning, SAMPLE_RATIO_ALPHA, SampleRatio,
+    SampleRatioSegment, SegmentCount,
 };
 use super::{metrics, stats, verdict};
 
 /// The label of the per-protocol view.
 const PER_PROTOCOL_LABEL: &str = "per-protocol (delivered runs only)";
-
-/// The dreaming cost a readout added, and where.
-struct DreamingAttribution {
-    arms: BTreeSet<String>,
-    /// The memory-arm tasks whose `cost_usd` carries a share.
-    measured: BTreeSet<String>,
-    summary: DreamingOverhead,
-}
 
 struct TreatmentRequirements {
     roles: BTreeSet<TagInstructionRole>,
@@ -74,15 +62,13 @@ pub fn experiment_readout(
         .iter()
         .filter(|row| row.arm.is_some() && !row.forced)
         .collect();
-    let mut observed = super::outcome::experiment_outcomes(
+    let observed = super::outcome::experiment_outcomes(
         rt,
         &record.experiment.id,
         record.experiment.created_at,
         &enrolled,
         now,
-        record.experiment.mode == "shadow",
     )?;
-    let dreaming = attribute_dreaming_cost(rt, &record, &mut observed.tasks, now)?;
     let excluded = |reason: &str| {
         rows.iter()
             .filter(|row| row.arm.is_none() && row.exclusion_reason.as_deref() == Some(reason))
@@ -115,42 +101,6 @@ pub fn experiment_readout(
             since: Some(record.experiment.created_at),
             until: now,
         })?;
-    if let Some(overhead) = &dreaming {
-        for arm in readout
-            .arms
-            .iter_mut()
-            .filter(|arm| overhead.arms.contains(&arm.name))
-        {
-            arm.dreaming_overhead = Some(DreamingOverhead {
-                spread_over: observed
-                    .tasks
-                    .iter()
-                    .filter(|task| {
-                        task.arm == arm.name && overhead.measured.contains(&task.task_id)
-                    })
-                    .count(),
-                ..overhead.summary.clone()
-            });
-        }
-        if overhead.summary.cost_usd > 0.0 && overhead.summary.per_task_usd.is_none() {
-            readout.warnings.push(ReadoutWarning {
-                    kind: "dreaming_cost_unattributed",
-                    message: format!(
-                        "crew memory dreaming cost ${:.4} could not be added to the memory arm's cost_usd yet: none of its tasks has a measured cost",
-                        overhead.summary.cost_usd
-                    ),
-                });
-        }
-        if overhead.summary.unpriced_tasks > 0 {
-            readout.warnings.push(ReadoutWarning {
-                    kind: "dreaming_cost_unpriced",
-                    message: format!(
-                        "{} crew memory dreaming task(s) have an unpriced invocation, so the dreaming cost added to the memory arm's cost_usd is a lower bound",
-                        overhead.summary.unpriced_tasks
-                    ),
-                });
-        }
-    }
     for arm in &mut readout.arms {
         let assigned = observed
             .tasks
@@ -171,70 +121,6 @@ pub fn experiment_readout(
         .warnings
         .extend(crew_pool_mismatches(rt, &record, &observed.tasks)?);
     Ok(readout)
-}
-
-/// Add the crew memory dreaming cost (design §6.4) to the memory arms'
-/// `cost_usd`: every task tagged `crew-memory-dream` created between the
-/// experiment's start and its end (or now), its complete cost spread
-/// evenly over the memory arms' tasks with a measured cost. `None` for an
-/// experiment without a memory arm, which carries no dreaming cost.
-fn attribute_dreaming_cost(
-    rt: &OrbitRuntime,
-    record: &ExperimentRecord,
-    tasks: &mut [TaskOutcome],
-    now: DateTime<Utc>,
-) -> Result<Option<DreamingAttribution>, OrbitError> {
-    let arms = memory_arm_names(record)?;
-    if arms.is_empty() {
-        return Ok(None);
-    }
-    let started = record
-        .events
-        .iter()
-        .find(|event| event.kind == "started")
-        .map_or(record.experiment.created_at, |event| event.at);
-    let ended = record
-        .events
-        .iter()
-        .rev()
-        .find(|event| matches!(event.kind.as_str(), "concluded" | "abandoned"))
-        .map_or(now, |event| event.at);
-    let ids: BTreeSet<String> = task::list_tasks_by_tags(rt, &[CREW_MEMORY_DREAM_TAG.to_string()])?
-        .into_iter()
-        .filter(|task| task.created_at >= started && task.created_at < ended)
-        .map(|task| task.id)
-        .collect();
-    let (cost_usd, unpriced_tasks) = super::outcome::dreaming_spend(rt, &ids, started)?;
-    let measured: BTreeSet<String> = tasks
-        .iter()
-        .filter(|task| {
-            arms.contains(&task.arm)
-                && matches!(task.values.get("cost_usd"), Some(Outcome::Value(_)))
-        })
-        .map(|task| task.task_id.clone())
-        .collect();
-    let per_task_usd = (!measured.is_empty()).then(|| cost_usd / measured.len() as f64);
-    if let Some(share) = per_task_usd {
-        for task in tasks
-            .iter_mut()
-            .filter(|task| measured.contains(&task.task_id))
-        {
-            if let Some(Outcome::Value(cost)) = task.values.get_mut("cost_usd") {
-                *cost += share;
-            }
-        }
-    }
-    Ok(Some(DreamingAttribution {
-        arms,
-        measured,
-        summary: DreamingOverhead {
-            dreaming_tasks: ids.len(),
-            unpriced_tasks,
-            cost_usd,
-            spread_over: 0,
-            per_task_usd,
-        },
-    }))
 }
 
 /// One `crew_mismatch` warning per analysed task whose crew is outside
@@ -411,7 +297,6 @@ fn build_readout(
     }
 
     let dispatch_roles = arm_dispatch_roles(record)?;
-    let shadow = record.experiment.mode == "shadow";
     let arms: Vec<ReadoutArm> = record
         .arms
         .iter()
@@ -421,7 +306,6 @@ fn build_readout(
                 tasks,
                 observed.run_digests.get(&arm.name),
                 dispatch_roles.get(&arm.name),
-                shadow,
             )
         })
         .collect();
@@ -642,7 +526,6 @@ fn arm_readout(
     tasks: &[TaskOutcome],
     run_digests: Option<&BTreeSet<String>>,
     dispatch_roles: Option<&TreatmentRequirements>,
-    shadow: bool,
 ) -> ReadoutArm {
     let mine: Vec<&TaskOutcome> = tasks.iter().filter(|task| task.arm == arm.name).collect();
     let mut segments: BTreeMap<u32, usize> = BTreeMap::new();
@@ -697,31 +580,6 @@ fn arm_readout(
             rate: (settled > 0).then(|| delivered_count as f64 / settled as f64),
         }
     });
-    let memory_captures: Vec<MemoryTaskCapture> = if shadow {
-        mine.iter()
-            .filter_map(|task| {
-                task.captured_memory
-                    .as_ref()
-                    .map(|memory| MemoryTaskCapture {
-                        task_id: task.task_id.clone(),
-                        digest: memory.digest.clone(),
-                        model: memory.model.clone(),
-                        model_revision: memory.model_revision,
-                        global_revision: memory.global_revision,
-                        renderer_version: memory.renderer_version,
-                        week: memory.week.clone(),
-                    })
-            })
-            .collect()
-    } else {
-        Vec::new()
-    };
-    let memory_capture_strata = if shadow {
-        memory_strata(mine.iter().filter_map(|task| task.captured_memory.as_ref()))
-    } else {
-        Vec::new()
-    };
-    let memory_strata = memory_strata(mine.iter().filter_map(|task| task.memory.as_ref()));
     let task_ids = mine.iter().map(|task| task.task_id.clone()).collect();
     let drifted = assignment_digests.len() > 1 || run_digests.len() > 1;
 
@@ -743,34 +601,8 @@ fn arm_readout(
         run_digests,
         drifted,
         delivery,
-        memory_strata,
-        dreaming_overhead: None,
         task_ids,
-        memory_captures,
-        memory_capture_strata,
     }
-}
-
-/// Group each participating task's chosen memory by revision week.
-fn memory_strata<'a>(
-    memories: impl IntoIterator<Item = &'a TaskMemoryDelivery>,
-) -> Vec<MemoryRevisionStratum> {
-    let mut strata: BTreeMap<String, (usize, BTreeSet<String>)> = BTreeMap::new();
-    for memory in memories {
-        let stratum = strata
-            .entry(memory.week.clone().unwrap_or_else(|| "empty".into()))
-            .or_default();
-        stratum.0 += 1;
-        stratum.1.insert(memory.digest.clone());
-    }
-    strata
-        .into_iter()
-        .map(|(week, (tasks, digests))| MemoryRevisionStratum {
-            week,
-            tasks,
-            digests: digests.into_iter().collect(),
-        })
-        .collect()
 }
 
 /// Each segment's active-arm weights, from the start and reweight events.

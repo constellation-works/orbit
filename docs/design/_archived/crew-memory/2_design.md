@@ -4,7 +4,7 @@ owner: claude
 created_date: 2026-11-08
 updated_date: 2026-11-30
 last_validated: 2026-11-09
-status: Accepted
+status: Deprecated
 feature: crew-memory
 doc_role: design
 type: design
@@ -16,6 +16,8 @@ related_artifacts: [ORB-23105, ORB-23113, ORB-23114, ORB-23115, ORB-23116, ORB-2
 ---
 
 # Crew Memory — Design
+
+Archived after the [runtime retirement decision](4_decisions.md#retire-the-crew-memory-runtime).
 
 This doc is the accepted design, now parked. On 2026-11-21 the live experiment ended with no difference, and the external surface (the operator CLI, the `crew_memory.enabled` key, the dashboard view, the web routes and every grantable or listed `orbit.memory.*` tool) was removed. The machinery below is kept dormant for variant experiments and runs only while an experiment has a memory arm ([Keep the machinery dormant after the no-difference readout](./4_decisions.md#keep-the-machinery-dormant-after-the-no-difference-readout)). Sections that describe a removed surface say so. Slices M1–M4 (§10) were built: the store (§3), the write rules (§4), the memory key (§2) and the operator CLI (§9), behind `crew_memory.enabled`; the `memory` overlay surface (§5) with its capture, envelope field and readout strata (§7); and dreaming (§6): the `crew_memory_dream` routine, the evidence pack, the key-scoped agent tools and the readout's dreaming overhead; plus operator review of global-memory proposals (§8). Memory reaches a prompt only in a `live` memory arm. It covers:
 - the experimental gate (§1);
@@ -47,7 +49,7 @@ Crew memory is off by default, and the gate is structural, not just a setting:
 
 ## 2. Memory Key
 
-The key is the **model** a scorecard row reports. A scorecard row is (crew, model) ([agent scorecards §2](../agent-scorecards/2_design.md#2-ranking-unit)). Crews of one model, such as `opus` and `opus@medium`, which `resolve_crew` and `same_crew_family` in `crates/orbit-types/src/identity/agent_pair.rs` treat as one family, share a key. The run's recorded `crew_model` (`record_run_crew_from_input`, `crates/orbit-runtime/src/run/engine/crew/run_input.rs`) is the source. A run with no recorded model gets no memory, never a guessed one. That is the same rule that makes the scorecards show `model unknown`.
+The key is the **model** a scorecard row reports. A scorecard row is (crew, model) ([agent scorecards §2](../../agent-scorecards/2_design.md#2-ranking-unit)). Crews of one model, such as `opus` and `opus@medium`, which `resolve_crew` and `same_crew_family` in `crates/orbit-types/src/identity/agent_pair.rs` treat as one family, share a key. The run's recorded `crew_model` (`record_run_crew_from_input`, `crates/orbit-runtime/src/run/engine/crew/run_input.rs`) is the source. A run with no recorded model gets no memory, never a guessed one. That is the same rule that makes the scorecards show `model unknown`.
 
 Why model rather than crew: [Memory is keyed by model, not crew](./4_decisions.md#memory-is-keyed-by-model-not-crew).
 
@@ -129,7 +131,7 @@ As built (M3): the routine was a shipped default (`crew_memory_dream.yaml`, cron
 
 ### 6.2 The evidence pack
 
-The routine builds the pack at mint time from the detail payloads (`orbit agents show`, [agent scorecards §6–7](../agent-scorecards/2_design.md#7-cli-and-mcp)), pooled over the key's crews:
+The routine builds the pack at mint time from the detail payloads (`orbit agents show`, [agent scorecards §6–7](../../agent-scorecards/2_design.md#7-cli-and-mcp)), pooled over the key's crews:
 
 | Role | Window | Included |
 |---|---|---|

@@ -4,7 +4,7 @@ owner: claude
 created_date: 2026-11-08
 updated_date: 2026-11-28
 last_validated: 2026-11-08
-status: Accepted
+status: Deprecated
 feature: crew-memory
 doc_role: vision
 type: design
@@ -16,6 +16,8 @@ related_artifacts: [ORB-23105]
 ---
 
 # Crew Memory — Vision
+
+Archived after the [runtime retirement decision](4_decisions.md#retire-the-crew-memory-runtime).
 
 This doc looks forward. Everything here is speculation until the first experiment concludes (see [2_design.md §7](./2_design.md#7-the-experiment-and-adoption)). If that readout doesn't favour memory, the feature is removed and none of this is built.
 
@@ -62,9 +64,9 @@ Nothing here is proven yet.
 
 - [Crew Memory — Design](./2_design.md)
 - [Outcome-checked memory consolidation (proposal)](./specs/consolidation.md)
-- [Experiments scope](../experiments/1_overview.md)
-- [Agent Scorecards — Design](../agent-scorecards/2_design.md)
-- [Project Learnings — Decisions](../_archived/project-learnings/4_decisions.md)
+- [Experiments scope](../../experiments/1_overview.md)
+- [Agent Scorecards — Design](../../agent-scorecards/2_design.md)
+- [Project Learnings — Decisions](../project-learnings/4_decisions.md)
 
 **External**
 

@@ -134,9 +134,8 @@ impl Dispatch for EngineHost<'_> {
         run_id: &str,
         activity_name: &str,
         input: &Value,
-        model: Option<&str>,
     ) -> Result<Vec<ExperimentActivityOverlay>, DispatchError> {
-        agent::experiment_overlays_for_activity(self.runtime, run_id, activity_name, input, model)
+        agent::experiment_overlays_for_activity(self.runtime, run_id, activity_name, input)
     }
 
     fn acquire_deferred_footprint(

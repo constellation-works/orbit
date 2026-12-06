@@ -60,10 +60,9 @@ pub(super) fn experiment_overlays_for_activity(
     run_id: &str,
     activity_name: &str,
     input: &Value,
-    model: Option<&str>,
 ) -> Result<Vec<ExperimentActivityOverlay>, DispatchError> {
-    experiment::experiment_overlays_for_activity(runtime, run_id, activity_name, input, model)
-        .map_err(|failure| match failure {
+    experiment::experiment_overlays_for_activity(runtime, run_id, activity_name, input).map_err(
+        |failure| match failure {
             TagInstructionFailure::Store(error) => DispatchError::CliInvocationFailed(format!(
                 "load experiment overlays for `{activity_name}` (run {run_id}): {error}"
             )),
@@ -71,5 +70,6 @@ pub(super) fn experiment_overlays_for_activity(
             TagInstructionFailure::Refused(error) => {
                 DispatchError::CliInvocationPermanent(error.to_string())
             }
-        })
+        },
+    )
 }
