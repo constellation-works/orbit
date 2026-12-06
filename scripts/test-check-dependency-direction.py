@@ -2547,6 +2547,31 @@ class RelativeImportTests(unittest.TestCase):
             ("claim/probe.rs", "use crate::task::Probe;\n"),
         ], rejected=True, base=store)
 
+    def test_lower_store_layers_cannot_import_claim_root_exports(self):
+        # [ORB-33166] The claim unit's crate-root re-exports (`TaskCoordination`,
+        # `AdmissionCall`, `admission_refusal`) are the same edge as `crate::claim`
+        # for the layers below the claim rules. Contract and both drivers reject
+        # them direct, grouped, inline and through `super::`, beside the literal
+        # path. Their legal imports and a commented line still pass.
+        store = self.root / "crates/orbit-store/src"
+        for layer, climb, legal in (
+            ("contract", "super::super", "use orbit_types::Probe;\n"),
+            ("driver/file", "super::super::super", "use crate::contract::Probe;\n"),
+            ("driver/sqlite", "super::super::super", "use crate::contract::Probe;\n"),
+        ):
+            with self.subTest(layer=layer):
+                self.check_rows([
+                    (f"{layer}/root.rs", "use crate::TaskCoordination;\n"),
+                    (f"{layer}/root_group.rs", "use crate::{Other, AdmissionCall};\n"),
+                    (f"{layer}/root_inline.rs", "fn probe() { crate::admission_refusal(); }\n"),
+                    (f"{layer}/root_super.rs", f"use {climb}::TaskCoordination;\n"),
+                    (f"{layer}/literal.rs", "use crate::claim::TaskCoordination;\n"),
+                ], rejected=True, base=store)
+                self.check_rows([
+                    (f"{layer}/legal.rs", legal),
+                    (f"{layer}/comment.rs", "// use crate::TaskCoordination;\n"),
+                ], rejected=False, base=store)
+
     def test_inline_module_super_resolves_at_its_lexical_depth(self):
         # [ORB-26522] `mod nested` in a file directly under application adds
         # one module. Two `super` segments there name application::adapter,

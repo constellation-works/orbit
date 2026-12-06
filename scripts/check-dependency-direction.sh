@@ -2252,28 +2252,28 @@ fi
 # rules sit above the boundary, the task store above both, and repositories
 # below all three.
 store_src="$repo_root/crates/orbit-store/src"
+# The claim unit's crate-root re-exports (`pub use claim::{…}` in lib.rs) are the
+# same edge as `crate::claim`, in every layer below the claim rules [ORB-33166].
+store_claim_names='crate::claim|crate::AdmissionCall|crate::TaskCoordination|crate::admission_refusal'
 # [ORB-33084] Contract, both drivers and the repositories sit below the claim
-# rules, so none of them may name `crate::claim`.
-if ! super_chains_into "$store_src" contract 'crate::driver|crate::repository|crate::migrate|crate::boundary|crate::claim' named-path ||
+# rules, so none of them may name `crate::claim` or its crate-root exports.
+if ! super_chains_into "$store_src" contract "crate::driver|crate::repository|crate::migrate|crate::boundary|${store_claim_names}" named-path ||
   dependency_matches -n '\brusqlite\b' \
     "$store_src/contract" -g '*.rs' -g '!**/tests/**'; then
   echo "orbit-store contract must not import persistence implementations"
   fail=1
 fi
 
-if ! super_chains_into "$store_src" driver/file 'crate::driver::sqlite|crate::repository|crate::migrate|crate::boundary|crate::claim|crate::Store|crate::StoreTx' named-path; then
+if ! super_chains_into "$store_src" driver/file "crate::driver::sqlite|crate::repository|crate::migrate|crate::boundary|${store_claim_names}|crate::Store|crate::StoreTx" named-path; then
   echo "orbit-store file driver must not import SQLite, repositories, migrations, or the task boundary"
   fail=1
 fi
 
-if ! super_chains_into "$store_src" driver/sqlite 'crate::driver::file|crate::repository|crate::migrate|crate::boundary|crate::claim' named-path; then
+if ! super_chains_into "$store_src" driver/sqlite "crate::driver::file|crate::repository|crate::migrate|crate::boundary|${store_claim_names}" named-path; then
   echo "orbit-store SQLite driver must not import file drivers, repositories, migrations, or the task boundary"
   fail=1
 fi
 
-# The claim unit's crate-root re-exports (`pub use claim::{…}` in lib.rs) are the
-# same edge as `crate::claim`.
-store_claim_names='crate::claim|crate::AdmissionCall|crate::TaskCoordination|crate::admission_refusal'
 if ! super_chains_into "$store_src" repository "crate::boundary|${store_claim_names}|crate::task|crate::migrate" named-path include-tests; then
   echo "orbit-store repository must not import the task boundary, claim rules, the task store or migrations"
   fail=1
