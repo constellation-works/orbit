@@ -1,6 +1,6 @@
-use super::*;
+use orbit_types::identity::OrbitId;
 
-pub(super) fn render_acceptance(criteria: &[String]) -> String {
+pub(crate) fn render_acceptance(criteria: &[String]) -> String {
     if criteria.is_empty() {
         return String::new();
     }
@@ -13,7 +13,7 @@ pub(super) fn render_acceptance(criteria: &[String]) -> String {
     out
 }
 
-pub(super) fn parse_acceptance(content: &str) -> Vec<OrbitId> {
+pub(crate) fn parse_acceptance(content: &str) -> Vec<OrbitId> {
     content
         .lines()
         .map(str::trim)

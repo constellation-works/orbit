@@ -20,8 +20,11 @@ use std::rc::Rc;
 use super::git_fixture;
 
 const CI_CURRENT_GATES: &str = "ci.current_gates";
+
 const HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
+
 const START_MS: u64 = 1_000_000;
+
 const PULL_READ: &str = "repos/{owner}/{repo}/pulls/42";
 
 struct Fixture {

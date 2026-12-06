@@ -13,8 +13,10 @@ use super::{
 };
 use crate::boundary::coordination::lifecycle::{codec, fresh_offer_history};
 use crate::boundary::coordination::selection::{AdmissionSnapshot, DependencyReach, Screen};
-use crate::boundary::v2::{task_comment_from_row, task_from_bundle, task_history_from_events};
 use crate::contract::*;
+use crate::repository::task_bundle::{
+    task_comment_from_row, task_from_bundle, task_history_from_events,
+};
 
 impl TaskCommitBoundary {
     /// One internal owner admission. Identity and resolved ship authority are

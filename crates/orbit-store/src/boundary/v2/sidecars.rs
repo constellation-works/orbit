@@ -354,28 +354,3 @@ fn comments_read_span(id: &str) -> orbit_common::tracing::span::EnteredSpan {
     )
     .entered()
 }
-
-/// Project a bundle's event rows as the task history read surface.
-pub(crate) fn task_history_from_events(events: Vec<TaskEventRowV2>) -> Vec<TaskHistoryEntry> {
-    events
-        .into_iter()
-        .map(|event| {
-            TaskHistoryEntry::new(event.at, event.by, event.event_type)
-                .with_note(event.note)
-                .with_status_change(event.from_status, event.to_status)
-                .with_operation_id(event.operation_id)
-                .with_decision(event.decision)
-                .with_provenance(event.surface, event.caller)
-        })
-        .collect()
-}
-
-/// Project a bundle's comment row as the task comment read surface.
-pub(crate) fn task_comment_from_row(comment: TaskCommentRowV2) -> TaskComment {
-    TaskComment {
-        at: comment.at,
-        by: comment.by,
-        message: comment.body,
-        operation_id: comment.operation_id,
-    }
-}

@@ -7,7 +7,7 @@
 
 use orbit_common::OrbitError;
 
-use crate::boundary::v2_bundle::TaskBundleStoreV2;
+use crate::repository::task_bundle::TaskBundleStoreV2;
 use crate::repository::task_index::{DanglingRelationTarget, TaskRegistryStore};
 
 /// What a relation audit found and what it could not look at.

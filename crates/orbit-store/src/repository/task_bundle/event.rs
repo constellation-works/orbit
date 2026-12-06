@@ -1,0 +1,88 @@
+use chrono::Utc;
+use orbit_types::task::{
+    TAGS_CHANGED_EVENT, TASK_ARTIFACT_SCHEMA_VERSION, TagsChanged, TaskDecision, TaskEventRowV2,
+    TaskHistoryEntry, TaskStatus, named_friction_targets, pending_resolves_entries,
+};
+
+use super::{TaskBundleV2, next_event_id};
+
+/// A history row with no status transition, receipt, decision or write
+/// surface; callers set the few fields their event carries.
+pub(crate) fn event_row(
+    event_id: String,
+    at: chrono::DateTime<Utc>,
+    by: &str,
+    event_type: impl Into<String>,
+    note: Option<String>,
+) -> TaskEventRowV2 {
+    TaskEventRowV2 {
+        schema_version: TASK_ARTIFACT_SCHEMA_VERSION,
+        event_id,
+        at,
+        by: by.to_string(),
+        event_type: event_type.into(),
+        note,
+        from_status: None,
+        to_status: None,
+        operation_id: None,
+        decision: None,
+        surface: None,
+        caller: None,
+    }
+}
+
+/// The `tags_changed` event a write appends when it leaves different tags
+/// than it found, carrying both lists so a reader can replay the tags in
+/// force at any earlier time.
+pub(crate) fn tags_changed_event(
+    bundle: &TaskBundleV2,
+    actor: &str,
+    at: chrono::DateTime<Utc>,
+    previous: Vec<String>,
+    tags: Vec<String>,
+) -> TaskEventRowV2 {
+    let render = |list: &[String]| {
+        if list.is_empty() {
+            "(none)".to_string()
+        } else {
+            list.join(", ")
+        }
+    };
+    TaskEventRowV2 {
+        decision: Some(TaskDecision::TagsChanged(TagsChanged {
+            previous: previous.clone(),
+            tags: tags.clone(),
+        })),
+        ..event_row(
+            next_event_id(&bundle.events),
+            at,
+            actor,
+            TAGS_CHANGED_EVENT,
+            Some(format!(
+                "tags changed: {} → {}",
+                render(&previous),
+                render(&tags)
+            )),
+        )
+    }
+}
+
+/// The retry-resolution entries owed by a transition into done.
+pub(crate) fn pending_done_resolves(
+    bundle: &TaskBundleV2,
+    actor: &str,
+    now: chrono::DateTime<Utc>,
+    status_transition: Option<(TaskStatus, TaskStatus)>,
+) -> Vec<TaskHistoryEntry> {
+    if !status_transition.is_some_and(|(_, to)| to == TaskStatus::Done) {
+        return Vec::new();
+    }
+    pending_resolves_entries(
+        &named_friction_targets(
+            &bundle.envelope.relations,
+            [bundle.description.as_str(), bundle.acceptance.as_str()],
+        ),
+        actor,
+        now,
+    )
+}

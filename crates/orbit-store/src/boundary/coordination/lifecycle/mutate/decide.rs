@@ -12,8 +12,8 @@ use super::super::codec::{HANDOFF_SETTLEMENT, LEAF_RUN_EVIDENCE};
 use super::super::{decode_state, invalid, row};
 use super::landing::LandingHistoryRecord;
 use crate::boundary::coordination::landing::ExternalMerge;
-use crate::boundary::v2_bundle::TaskBundleV2;
 use crate::contract::*;
+use crate::repository::task_bundle::TaskBundleV2;
 
 /// What a claim mutation has decided so far. The decision phase fills it in,
 /// and the commit phase reads it.

@@ -256,9 +256,9 @@ impl TaskCommitBoundary {
                 .comments
                 .iter()
                 .cloned()
-                .map(crate::boundary::v2::task_comment_from_row)
+                .map(crate::repository::task_bundle::task_comment_from_row)
                 .collect::<Vec<_>>();
-            let task = crate::boundary::v2::task_from_bundle(bundle);
+            let task = crate::repository::task_bundle::task_from_bundle(bundle);
             if proof.schema_version != 1
                 || proof.task_id != handoff.task_id
                 || proof.covering_task_id != handoff.task_id

@@ -15,11 +15,10 @@ pub(crate) struct RoutineSweepLock {
     _guard: FileLockGuard,
 }
 
-/// Try to take this host's sweep lock without queueing behind a live holder.
-/// `Ok(None)` means another sweep pass is in flight and the caller should exit
-/// cleanly — overlapping invocations from a slow prior pass must not
-/// double-fire. A refusal no holder claims is not such a pass; see
-/// `orbit_common::fs::file_lock::try_acquire_exclusive_file_lock`.
+/// Try to take the host lock shared by sweeps and automation pin cleanup.
+/// `Ok(None)` means a recorded holder prevented acquisition, or an unclaimed
+/// refusal persisted past the grace period. The caller should retry later; the
+/// refusal alone does not identify the operation holding the lock.
 pub(crate) fn try_acquire_routine_sweep_lock(
     global_state_dir: &Path,
 ) -> Result<Option<RoutineSweepLock>, OrbitError> {

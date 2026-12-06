@@ -19,9 +19,9 @@ impl TaskV2Store {
             .comments
             .iter()
             .cloned()
-            .map(super::sidecars::task_comment_from_row)
+            .map(super::task_comment_from_row)
             .collect();
-        let history = super::sidecars::task_history_from_events(bundle.events.clone());
+        let history = super::task_history_from_events(bundle.events.clone());
         let artifacts = bundle
             .artifact_manifest
             .as_ref()
@@ -88,7 +88,7 @@ impl TaskV2Store {
         reject_forged_grant(&p.append_history)?;
         self.with_task_lock(id, || {
             let mut b = self.read_existing_bundle(id)?;
-            let history = super::sidecars::task_history_from_events(b.events.clone());
+            let history = super::task_history_from_events(b.events.clone());
             for entry in history.iter().filter(|h| h.event == "desktop_mutation") {
                 if let Some(receipt) = DesktopMutationReceipt::from_entry(entry, &p.request_id)
                     .map_err(|e| OrbitError::InvalidInput(e.to_string()))?

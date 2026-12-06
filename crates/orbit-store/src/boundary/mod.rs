@@ -5,7 +5,6 @@
 pub(crate) mod coordination;
 mod operations;
 pub(crate) mod v2;
-pub(crate) mod v2_bundle;
 mod workspace;
 
 pub use coordination::{AdmissionCall, TaskCommitBoundary, TaskCoordination, admission_refusal};

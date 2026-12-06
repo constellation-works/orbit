@@ -13,12 +13,13 @@ mod steering;
 use orbit_types::task::{ArtifactManifestV2, TaskCommentRowV2, TaskStatus};
 use serde::{Deserialize, Serialize};
 
-use crate::boundary::v2_bundle::TaskBundleV2;
 use crate::contract::{ClaimInspection, ClaimMutationResult, ExecutionClaim, TaskCoordinationRow};
+use crate::repository::task_bundle::TaskBundleV2;
 
 #[cfg(test)]
 pub(super) use codec::STATE_DECODES;
 pub(super) use codec::{CLAIM, STATE, decode, decode_state, encode, invalid, row};
+pub(crate) use evidence::{coverage_witness, reject_reserved_artifact, review_report_history};
 pub(super) use releases::{DrainReleases, fresh_offer_history};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

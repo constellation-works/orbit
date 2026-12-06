@@ -5,8 +5,8 @@ use super::super::super::TaskCommitBoundary;
 use super::super::codec::{CLAIM, STATE};
 use super::super::{ClaimAuthority, decode, invalid};
 use crate::boundary::coordination::lifecycle::decode_pulled_by;
-use crate::boundary::v2_bundle::TaskBundleV2;
 use crate::contract::*;
+use crate::repository::task_bundle::TaskBundleV2;
 
 impl TaskCommitBoundary {
     /// The claim `auth` acts under, refused as `stale_claim` unless it is the

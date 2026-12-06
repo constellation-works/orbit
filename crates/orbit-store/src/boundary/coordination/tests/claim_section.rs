@@ -31,6 +31,7 @@ use crate::boundary::v2::listing::listing_status_checkpoint;
 use crate::boundary::v2::pending_document_write_checkpoint;
 use crate::contract::*;
 use crate::driver::file::task_bundle::{PENDING_WRITE_FILE_NAME, bundle_lock_target};
+use crate::repository as store_records;
 use crate::repository::task_index::{BindWorkspaceParams, TaskRegistryStore, task_registry_path};
 
 const PARTITION: &str = "orbit-test-123456";
@@ -578,10 +579,10 @@ fn a_slow_claim_apply_holds_its_bundle_and_not_its_partition() {
     // [ORB-31415] While the apply holds `task_id`'s bundle lock, `query_task_rows`
     // serves the decided state immediately without waiting or scanning.
     let bundle_reads = |op: &dyn Fn() -> TaskPage| {
-        let before = crate::boundary::v2_bundle::LISTING_BUNDLE_READS.with(std::cell::Cell::get);
+        let before = store_records::task_bundle::LISTING_BUNDLE_READS.with(std::cell::Cell::get);
         let (page, events) = lock_events_observed(op, |_| {});
         let reads =
-            crate::boundary::v2_bundle::LISTING_BUNDLE_READS.with(std::cell::Cell::get) - before;
+            store_records::task_bundle::LISTING_BUNDLE_READS.with(std::cell::Cell::get) - before;
         (page, events, reads)
     };
     for (filter, limit, expected_total, expect_in_progress) in [
@@ -800,10 +801,10 @@ fn assert_slow_commit_dependency_overlay(owner: &Owner, reader_tasks: &Arc<TaskV
         task_dependencies_ready_with_index(task, statuses, &reference_index)
     };
     let measure = |op: &dyn Fn() -> TaskPage| {
-        let before = crate::boundary::v2_bundle::LISTING_BUNDLE_READS.with(std::cell::Cell::get);
+        let before = store_records::task_bundle::LISTING_BUNDLE_READS.with(std::cell::Cell::get);
         let (page, events) = lock_events_observed(op, |_| {});
         let reads =
-            crate::boundary::v2_bundle::LISTING_BUNDLE_READS.with(std::cell::Cell::get) - before;
+            store_records::task_bundle::LISTING_BUNDLE_READS.with(std::cell::Cell::get) - before;
         assert!(
             !events.iter().any(|event| {
                 matches!(
@@ -1149,7 +1150,7 @@ fn assert_slow_commit_dependency_overlay(owner: &Owner, reader_tasks: &Arc<TaskV
                     .expect("release listing status lookup after publish");
             });
             let before =
-                crate::boundary::v2_bundle::LISTING_BUNDLE_READS.with(std::cell::Cell::get);
+                store_records::task_bundle::LISTING_BUNDLE_READS.with(std::cell::Cell::get);
             let (page, events) = lock_events_observed(
                 || {
                     reader_tasks_clone
@@ -1168,7 +1169,7 @@ fn assert_slow_commit_dependency_overlay(owner: &Owner, reader_tasks: &Arc<TaskV
                 },
                 |_| {},
             );
-            let reads = crate::boundary::v2_bundle::LISTING_BUNDLE_READS.with(std::cell::Cell::get)
+            let reads = store_records::task_bundle::LISTING_BUNDLE_READS.with(std::cell::Cell::get)
                 - before;
             result_tx
                 .send((
@@ -1532,7 +1533,7 @@ fn assert_cross_workspace_pending_document_write_completed_archive() {
     };
     let run_compact_ready = |variant: usize| {
         listing_status_checkpoint::clear_counts();
-        let before = crate::boundary::v2_bundle::LISTING_BUNDLE_READS.with(std::cell::Cell::get);
+        let before = store_records::task_bundle::LISTING_BUNDLE_READS.with(std::cell::Cell::get);
         let (page, events) = lock_events_observed(
             || {
                 let hydration = TaskListHydration::EnvelopeOnly;
@@ -1571,7 +1572,7 @@ fn assert_cross_workspace_pending_document_write_completed_archive() {
             |_| {},
         );
         let reads =
-            crate::boundary::v2_bundle::LISTING_BUNDLE_READS.with(std::cell::Cell::get) - before;
+            store_records::task_bundle::LISTING_BUNDLE_READS.with(std::cell::Cell::get) - before;
         assert!(
             !events.iter().any(|event| {
                 matches!(

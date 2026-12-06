@@ -2,8 +2,8 @@
 //! envelope-derived fields a hydrated page carries.
 
 use super::v2::*;
-use crate::boundary::v2_bundle::LISTING_BUNDLE_READS;
 use crate::contract::{TaskListFilter, TaskListHydration};
+use crate::repository::task_bundle::LISTING_BUNDLE_READS;
 
 fn bundle_reads<T>(op: impl FnOnce() -> T) -> (T, u64) {
     let before = LISTING_BUNDLE_READS.with(std::cell::Cell::get);

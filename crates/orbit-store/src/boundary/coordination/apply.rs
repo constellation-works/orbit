@@ -8,7 +8,7 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
 use super::{BoundaryDepth, TaskCommitBoundary, TaskCommitIntent};
-use crate::boundary::v2_bundle::{BundleWriteHold, COMMIT_LEASE_DIR, commit_lease_path};
+use crate::repository::task_bundle::{BundleWriteHold, COMMIT_LEASE_DIR, commit_lease_path};
 
 thread_local! {
     /// The applies each outermost admission section on this thread owes,

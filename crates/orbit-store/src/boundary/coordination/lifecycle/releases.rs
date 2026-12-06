@@ -192,7 +192,7 @@ impl TaskCommitBoundary {
         };
         let bundle_dir = self.bundle_store.bundle_path(task_id)?;
         let Some(path) =
-            crate::boundary::v2::resolve_v2_artifact_file_path(&bundle_dir, &file.blob)?
+            crate::repository::task_bundle::resolve_v2_artifact_file_path(&bundle_dir, &file.blob)?
         else {
             return Ok(());
         };
@@ -332,7 +332,7 @@ impl TaskCommitBoundary {
         &self,
         task_id: &str,
     ) -> Result<orbit_types::task::Task, OrbitError> {
-        Ok(crate::boundary::v2::task_from_bundle(
+        Ok(crate::repository::task_bundle::task_from_bundle(
             self.bundle_store.read_bundle(task_id)?,
         ))
     }

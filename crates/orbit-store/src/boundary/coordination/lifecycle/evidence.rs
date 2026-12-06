@@ -7,20 +7,23 @@ use orbit_types::task::{
     TASK_ARTIFACTS_DIR_NAME, TASK_COMMENTS_FILE_NAME, TaskArtifact, TaskCommentRowV2, TaskRelation,
     TaskRelationType, push_external_ref_if_missing,
 };
-use orbit_types::workflow::REVIEW_REPORT_HISTORY_ARTIFACT;
 use orbit_types::workflow::automation::{COVERAGE_ARTIFACT, ClaimedSubmission};
+use orbit_types::workflow::{
+    REVIEW_REPORT_ARTIFACT, REVIEW_REPORT_HISTORY_ARTIFACT, ReviewReport, ReviewReportHistory,
+    ReviewReportRevision,
+};
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
 use std::path::Path;
 
 use super::super::{TaskCommitBoundary, TaskCommitIntent};
 use super::invalid;
-use crate::boundary::v2::{
-    coverage_witness, normalize_v2_artifact_path, reject_reserved_artifact, review_report_history,
-    task_from_bundle,
-};
-use crate::boundary::v2_bundle::{TaskBundleV2, TaskDocumentV2};
 use crate::contract::{ClaimCommitEffects, ClaimEvidence, ClaimRun};
 use crate::driver::file::task_bundle::{jsonl_valid_prefix_len, truncate_jsonl_file};
+use crate::repository::task_bundle::{
+    self, TaskBundleV2, TaskDocumentV2, normalize_v2_artifact_path, resolve_v2_artifact_file_path,
+    task_from_bundle,
+};
 
 impl TaskCommitBoundary {
     /// Measure the failure's committed task, while its bundle is still locked,
@@ -44,9 +47,9 @@ impl TaskCommitBoundary {
             .comments
             .iter()
             .cloned()
-            .map(crate::boundary::v2::task_comment_from_row)
+            .map(crate::repository::task_bundle::task_comment_from_row)
             .collect::<Vec<_>>();
-        let history = crate::boundary::v2::task_history_from_events(failed.events.clone());
+        let history = task_bundle::task_history_from_events(failed.events.clone());
         let task = task_from_bundle(failed);
         let revision = crate::contract::FinalRecoveryTaskRevision::of(&task, &comments, &history);
         for row in rows
@@ -130,7 +133,7 @@ impl TaskCommitBoundary {
                 .bundle_path(&intent.task_id)?
                 .join(TASK_COMMENTS_FILE_NAME);
             intent.evidence.comments_len = Some(jsonl_valid_prefix_len(&path)?);
-            let next = crate::boundary::v2::sequencing::next_sequence(&bundle.comments, "C-");
+            let next = crate::repository::task_bundle::next_sequence(&bundle.comments, "C-");
             for (offset, (by, message)) in comments.into_iter().enumerate() {
                 let comment = TaskCommentRowV2 {
                     schema_version: TASK_ARTIFACT_SCHEMA_VERSION,
@@ -147,7 +150,7 @@ impl TaskCommitBoundary {
                 {
                     let entry = settlement.history_entry(comment.at, by);
                     let next_event =
-                        crate::boundary::v2::sequencing::next_sequence(&bundle.events, "EV-")
+                        crate::repository::task_bundle::next_sequence(&bundle.events, "EV-")
                             + intent.events.len();
                     intent.events.push(orbit_types::task::TaskEventRowV2 {
                         schema_version: TASK_ARTIFACT_SCHEMA_VERSION,
@@ -369,4 +372,133 @@ impl TaskCommitBoundary {
         }
         Ok(())
     }
+}
+
+pub(crate) fn review_report_history(
+    bundle_dir: &Path,
+    held: &BTreeMap<String, ArtifactManifestFileV2>,
+    artifacts: &[TaskArtifact],
+    actor: &str,
+    now: chrono::DateTime<Utc>,
+    reviewer_can_correct: bool,
+) -> Result<Option<TaskArtifact>, OrbitError> {
+    let Some(report) = artifacts.iter().rev().find(|artifact| {
+        normalize_v2_artifact_path(&artifact.path).ok().as_deref() == Some(REVIEW_REPORT_ARTIFACT)
+    }) else {
+        return Ok(None);
+    };
+    let Ok(parsed) = ReviewReport::parse(&report.content) else {
+        return Ok(None);
+    };
+    if reviewer_can_correct {
+        ReviewReportHistory::check_required_record_ids(&parsed)?;
+    }
+    let mut history = match held.get(REVIEW_REPORT_HISTORY_ARTIFACT) {
+        Some(file) => {
+            let path = resolve_v2_artifact_file_path(bundle_dir, &file.blob)?.ok_or_else(|| {
+                OrbitError::Store(format!(
+                    "{REVIEW_REPORT_HISTORY_ARTIFACT} blob {} is missing",
+                    file.blob
+                ))
+            })?;
+            let content = fs::read(&path).map_err(|err| OrbitError::Io(err.to_string()))?;
+            ReviewReportHistory::parse(&content)?
+        }
+        None => {
+            // A report written before revision retention was introduced is
+            // still an obligation source. Import the held report before
+            // replacing it, in this same locked manifest rewrite. Otherwise
+            // the first new-version put can erase a required failure before
+            // settlement ever has a chance to observe it.
+            let mut history = ReviewReportHistory::default();
+            if let Some(file) = held.get(REVIEW_REPORT_ARTIFACT) {
+                let path = resolve_v2_artifact_file_path(bundle_dir, &file.blob)?.ok_or_else(|| {
+                    OrbitError::Store(format!(
+                        "legacy {REVIEW_REPORT_ARTIFACT} blob {} is missing; refusing to replace evidence whose obligations cannot be established",
+                        file.blob
+                    ))
+                })?;
+                let content = fs::read(&path).map_err(|err| OrbitError::Io(err.to_string()))?;
+                let legacy = ReviewReport::parse(&content).map_err(|error| {
+                    OrbitError::Store(format!(
+                        "legacy {REVIEW_REPORT_ARTIFACT} is unreadable; refusing to replace evidence whose obligations cannot be established: {error}"
+                    ))
+                })?;
+                history.record(ReviewReportRevision {
+                    attempt_id: legacy.attempt_id,
+                    sha256: sha256_hex(&content),
+                    observed_at: file.created_at,
+                    recorded_by: file.created_by.clone(),
+                    verdict: legacy.verdict,
+                    validation: legacy.validation,
+                    record_id_contract_checked: None,
+                })?;
+            }
+            history
+        }
+    };
+    // Name the dropped record while the reviewer can still correct it; at
+    // settlement nobody could.
+    if reviewer_can_correct {
+        history.check_record_continuity(&parsed)?;
+    }
+    let recorded = history.record(ReviewReportRevision {
+        attempt_id: parsed.attempt_id,
+        sha256: sha256_hex(&report.content),
+        observed_at: now,
+        recorded_by: actor.to_string(),
+        verdict: parsed.verdict,
+        validation: parsed.validation,
+        record_id_contract_checked: Some(reviewer_can_correct),
+    })?;
+    if !recorded {
+        return Ok(None);
+    }
+    Ok(Some(TaskArtifact {
+        path: REVIEW_REPORT_HISTORY_ARTIFACT.to_string(),
+        media_type: "application/json".to_string(),
+        content: serde_json::to_vec_pretty(&history)
+            .map_err(|err| OrbitError::Store(err.to_string()))?,
+        created_by: None,
+    }))
+}
+
+pub(crate) fn reject_reserved_artifact(path: &str, claimed: bool) -> Result<(), OrbitError> {
+    use orbit_types::workflow::automation::EVIDENCE_AUTHORITY_ARTIFACT;
+    if path == EVIDENCE_AUTHORITY_ARTIFACT {
+        return Err(OrbitError::InvalidInput(if claimed {
+            "automation evidence authority is reserved".into()
+        } else {
+            "automation evidence authority is reserved for the artifact store".into()
+        }));
+    }
+    if path == REVIEW_REPORT_HISTORY_ARTIFACT {
+        return Err(OrbitError::InvalidInput(if claimed {
+            "review report history is reserved".into()
+        } else {
+            format!("{REVIEW_REPORT_HISTORY_ARTIFACT} is reserved for the artifact store")
+        }));
+    }
+    Ok(())
+}
+
+pub(crate) fn coverage_witness(
+    task_id: &str,
+    content: &[u8],
+    run_id: &str,
+    claim: Option<orbit_types::workflow::automation::ClaimedSubmission>,
+) -> Result<TaskArtifact, OrbitError> {
+    use orbit_types::workflow::automation::{EVIDENCE_AUTHORITY_ARTIFACT, EvidenceSubmission};
+    let witness = EvidenceSubmission {
+        action_id: task_id.into(),
+        evidence_digest: sha256_hex(content),
+        run_id: run_id.into(),
+        claim,
+    };
+    Ok(TaskArtifact {
+        path: EVIDENCE_AUTHORITY_ARTIFACT.into(),
+        media_type: "application/json".into(),
+        content: serde_json::to_vec(&witness).map_err(|e| OrbitError::Store(e.to_string()))?,
+        created_by: None,
+    })
 }

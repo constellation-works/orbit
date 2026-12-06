@@ -8,7 +8,7 @@ use orbit_types::task::{
 use std::fs;
 use tempfile::TempDir;
 
-use super::super::v2_bundle::*;
+use crate::repository::task_bundle::*;
 use crate::repository::task_index::{BindWorkspaceParams, TaskRegistryStore, task_registry_path};
 
 pub(crate) fn sample_bundle(id: &str) -> TaskBundleV2 {

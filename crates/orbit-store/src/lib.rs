@@ -66,9 +66,9 @@ pub mod recovery_authority {
 #[cfg(feature = "test-support")]
 pub mod test_support {
     pub use crate::boundary::coordination::fallback_hook::with_repair_owner_fallback_elapsed;
-    pub use crate::boundary::coordination::lock_timeout_hook::with_task_commit_lock_timeout;
     pub use crate::boundary::coordination::task_write_hold_hook::with_task_commit_write_hold;
     pub use crate::repository::recovery_authority::seed_legacy_authority_certificate;
+    pub use crate::repository::task_bundle::lock_timeout_hook::with_task_commit_lock_timeout;
 
     /// Target path used to lock a task bundle directory.
     pub fn bundle_lock_target(bundle_dir: &std::path::Path) -> std::path::PathBuf {
@@ -77,17 +77,17 @@ pub mod test_support {
 
     /// Canonical (artifact-hashing) task-bundle reads on this thread.
     pub fn canonical_bundle_reads() -> u64 {
-        crate::boundary::v2_bundle::CANONICAL_BUNDLE_READS.with(std::cell::Cell::get)
+        crate::repository::task_bundle::CANONICAL_BUNDLE_READS.with(std::cell::Cell::get)
     }
 
     /// Lightweight task-bundle reads on this thread, listing or by id.
     pub fn lightweight_bundle_reads() -> u64 {
-        crate::boundary::v2_bundle::LIGHTWEIGHT_BUNDLE_READS.with(std::cell::Cell::get)
+        crate::repository::task_bundle::LIGHTWEIGHT_BUNDLE_READS.with(std::cell::Cell::get)
     }
 
     /// Listing-path task-bundle reads on this thread.
     pub fn listing_bundle_reads() -> u64 {
-        crate::boundary::v2_bundle::LISTING_BUNDLE_READS.with(std::cell::Cell::get)
+        crate::repository::task_bundle::LISTING_BUNDLE_READS.with(std::cell::Cell::get)
     }
 
     /// Full job-run step hydrations (`read_steps` / `read_steps_for_runs`) on

@@ -35,9 +35,13 @@ use std::path::Path;
 use super::provider_capacity::{CapacityHost, FakeProvider, agent_spec, outcome_writer};
 
 const CODEX_STDOUT: &str = include_str!("fixtures/provider_usage/codex_exec_stdout.jsonl");
+
 const CODEX_ROLLOUT: &str = include_str!("fixtures/provider_usage/codex_rollout.jsonl");
+
 const CODEX_THREAD: &str = "01a11e3d-4d1d-7102-a520-fcba3210177d";
+
 const CLAUDE_STREAM: &str = include_str!("fixtures/provider_usage/claude_stream.jsonl");
+
 const GROK_BILLING: &str =
     include_str!("../../../orbit-agent/tests/provider_invocation/fixtures/grok_billing.json");
 

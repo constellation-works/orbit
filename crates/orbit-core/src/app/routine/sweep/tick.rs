@@ -135,10 +135,9 @@ pub fn run_sweep_pass(
     };
     // One pass per host at a time: overlapping invocations from a slow prior
     // pass must not double-fire. flock releases on process death, so a
-    // crashed sweep never wedges the next one. `lock_busy` means a pass that
-    // recorded itself as the holder is in flight — not merely that the OS
-    // refused the lock, which a descriptor inherited by a child this process
-    // forked can also do [ORB-12532].
+    // crashed sweep never wedges the next one. `lock_busy` reports a recorded
+    // holder or a refusal that persisted past the unclaimed-lock grace period;
+    // pin cleanup also uses this lock, and a refusal need not identify a holder.
     let lock = try_acquire_routine_sweep_lock(&global_root.join("state"))?;
     let Some(_lock) = lock else {
         return Ok(SweepOutcome {

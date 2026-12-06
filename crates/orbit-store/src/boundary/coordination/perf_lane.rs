@@ -12,8 +12,8 @@ use orbit_types::task::{
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::TaskCommitBoundary;
-use crate::boundary::v2_bundle::TaskBundleStoreV2;
 use crate::contract::{ExecutionClaim, TaskIndexFilter};
+use crate::repository::task_bundle::TaskBundleStoreV2;
 
 impl TaskCommitBoundary {
     /// Read `task_id`'s settled envelope from whichever workspace partition on

@@ -9,8 +9,10 @@
 //! v2 runtime integration coverage: deterministic binding, `parallel:`/`fan_out:`/`loop:` join
 //! semantics through `execute_job_with_resume`, and shipped `review` step retry/recovery.
 //! Runs under `cargo nextest run -p orbit-engine --test engine -E 'test(/^v2_runtime::/)'`.
+
 mod gate_deadline;
 mod worktree_failure;
+
 use orbit_agent::loop_engine::InMemorySink;
 use orbit_common::OrbitError;
 use orbit_engine::activity_job::{V2ActivityCatalog, load_job_asset};
@@ -46,6 +48,7 @@ macro_rules! runtime_contracts {
 }
 
 pub(crate) const REVIEWER: &str = "agent_review_repair";
+
 pub(crate) const RECOVERY: &str = "step_failure_recovery";
 
 struct GraphRun {
@@ -53,13 +56,16 @@ struct GraphRun {
     result: Result<JobOutcome, DispatchError>,
     events: Vec<V2AuditEvent>,
 }
+
 impl GraphRun {
     fn succeeded(&self) -> bool {
         matches!(&self.result, Ok(outcome) if outcome.success)
     }
+
     fn outcome(&self) -> &JobOutcome {
         self.result.as_ref().expect("job ran to an outcome")
     }
+
     fn loop_iteration_ends(&self) -> Vec<(u32, bool)> {
         let mut ends = Vec::new();
         for event in &self.events {
@@ -72,11 +78,13 @@ impl GraphRun {
         }
         ends
     }
+
     fn did_not_converge(&self) -> bool {
         has_event(&self.events, |kind| {
             matches!(kind, V2AuditEventKind::LoopDidNotConverge { .. })
         })
     }
+
     fn step_join_outcomes(&self, step_id: &str, mode: &str) -> Option<Vec<(String, String)>> {
         for event in &self.events {
             if let V2AuditEventKind::StepJoin {
@@ -96,24 +104,28 @@ impl GraphRun {
         }
         None
     }
+
     fn fanout_dispatched(&self, step_id: &str, count: u32) -> bool {
         has_event(&self.events, |kind| {
             matches!(kind, V2AuditEventKind::FanoutDispatched { step_id: id, worker_count }
                 if id == step_id && *worker_count == count)
         })
     }
+
     fn fanin_joined(&self, collected: u32, failed: u32) -> bool {
         has_event(&self.events, |kind| {
             matches!(kind, V2AuditEventKind::FaninJoined { collected: c, failed: f, .. }
                 if *c == collected && *f == failed)
         })
     }
+
     fn step_skipped(&self, step_id: &str) -> bool {
         has_event(
             &self.events,
             |kind| matches!(kind, V2AuditEventKind::StepSkipped { step_id: id, .. } if id == step_id),
         )
     }
+
     fn has_worker_state(&self) -> bool {
         has_event(&self.events, |kind| {
             matches!(kind, V2AuditEventKind::WorkerState { .. })
@@ -130,10 +142,12 @@ struct GraphHost {
     in_flight: AtomicUsize,
     peak_in_flight: AtomicUsize,
 }
+
 impl GraphHost {
     fn calls(&self) -> Vec<Value> {
         self.calls.lock().expect("call log").clone()
     }
+
     fn labels(&self) -> Vec<String> {
         let mut labels = Vec::new();
         for input in self.calls() {
@@ -141,6 +155,7 @@ impl GraphHost {
         }
         labels
     }
+
     fn peak_in_flight(&self) -> usize {
         self.peak_in_flight.load(Ordering::SeqCst)
     }
@@ -274,6 +289,7 @@ struct ScriptedHost {
     implement_output: Value,
     calls: Mutex<Vec<(String, Value)>>,
 }
+
 impl ScriptedHost {
     fn new(implement_output: Value) -> Self {
         Self {
@@ -281,6 +297,7 @@ impl ScriptedHost {
             calls: Mutex::new(Vec::new()),
         }
     }
+
     fn preserve_call(&self) -> Value {
         for (action, input) in self.calls.lock().expect("call log").iter() {
             if action == "preserve_candidate" {
@@ -289,11 +306,13 @@ impl ScriptedHost {
         }
         panic!("failure activity ran")
     }
+
     fn expect_actions(&self, expected: &[&str], case: &str) {
         let actions = self.actions();
         let refs: Vec<&str> = actions.iter().map(String::as_str).collect();
         assert_eq!(refs, expected, "{case}: dispatch sequence");
     }
+
     fn actions(&self) -> Vec<String> {
         let mut actions = Vec::new();
         for (action, _) in self.calls.lock().expect("call log").iter() {
@@ -346,6 +365,7 @@ struct ReviewerHost {
     calls: Mutex<Vec<&'static str>>,
     invocations: Mutex<Vec<ReviewerInvocationRequest>>,
 }
+
 impl ReviewerHost {
     fn failing(failures: usize) -> Self {
         Self {
@@ -354,9 +374,11 @@ impl ReviewerHost {
             invocations: Mutex::default(),
         }
     }
+
     fn calls(&self) -> Vec<&'static str> {
         self.calls.lock().expect("call log").clone()
     }
+
     fn invocations(&self) -> Vec<ReviewerInvocationRequest> {
         self.invocations.lock().expect("invocations").clone()
     }
@@ -527,6 +549,7 @@ fn a_deterministic_step_binds_its_task_and_run_from_the_dispatch_not_the_tool_ar
     assert_eq!(binding.job_run_id, "jrun-host");
     assert_eq!(binding.task_id, None, "a step serving no task names none");
 }
+
 pub(crate) fn build_writer_and_sinks(
     audit_root: &std::path::Path,
     run_id: &str,
@@ -546,6 +569,7 @@ pub(crate) fn build_writer_and_sinks(
     );
     (writer, envelope, inner)
 }
+
 pub(crate) fn workspace_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .ancestors()
@@ -553,6 +577,7 @@ pub(crate) fn workspace_root() -> PathBuf {
         .expect("workspace root")
         .to_path_buf()
 }
+
 /// `parallel:` decides the block from its `join` policy, reports branches in order, and turns a panic into a failed branch.
 fn parallel_join_policy_decides_the_block_from_its_branches() {
     let cases = [
@@ -590,6 +615,7 @@ fn parallel_join_policy_decides_the_block_from_its_branches() {
         }
     }
 }
+
 /// `fan_out:` collects outputs in item order under the worker cap and the `fan_in.collect` alias.
 fn fan_out_collects_outputs_in_item_order_within_the_worker_cap() {
     let mut items = Vec::new();
@@ -617,6 +643,7 @@ fn fan_out_collects_outputs_in_item_order_within_the_worker_cap() {
     let peak = run.host.peak_in_flight();
     assert_eq!(peak, 2, "workers overlap within the cap");
 }
+
 /// `fan_in.join` judges workers; failed or panicked workers collect as `null` and count on `fanin.joined`.
 fn fan_in_join_policy_decides_the_block_from_its_workers() {
     let cases = [
@@ -669,6 +696,7 @@ fn fan_in_join_policy_decides_the_block_from_its_workers() {
         }
     }
 }
+
 /// `loop:` stops at `break_when`, failure, or budget, and refuses over-budget lists before running.
 fn loop_iterates_until_break_failure_or_budget() {
     let make = |stops: &str| -> Vec<Value> {
@@ -716,6 +744,7 @@ fn loop_iterates_until_break_failure_or_budget() {
         }
     }
 }
+
 /// `fail_when_exhausted` fails a loop that spends its ceiling without `break_when`; the default, an early break and a spent time budget keep success.
 fn a_loop_opting_in_fails_when_it_exhausts_its_ceiling() {
     let counting_loop = |opt_in: Option<bool>, stop: bool, timeout: Option<&str>| {
@@ -808,6 +837,7 @@ fn a_loop_opting_in_fails_when_it_exhausts_its_ceiling() {
         );
     }
 }
+
 /// The shipped pull drain fails closed when it spends its ceiling.
 fn the_shipped_pull_drain_loop_fails_when_exhausted() {
     use orbit_types::workflow::activity_job::JobV2StepBody;
@@ -826,6 +856,7 @@ fn the_shipped_pull_drain_loop_fails_when_exhausted() {
     };
     assert!(loop_.fail_when_exhausted && loop_.break_when.is_some());
 }
+
 /// Non-array JSON items fail naming `fan_out.items`/`loop.items`; arrays and bare `A, B` still parse.
 fn items_expression_rejects_non_array_json() {
     let rejected = [
@@ -881,6 +912,7 @@ fn items_expression_rejects_non_array_json() {
         assert_eq!(loop_values, items, "loop {case}: item order");
     }
 }
+
 /// A false `when:` guard skips at INFO; other skips (such as resumed steps) stay at WARN.
 fn when_false_step_skips_log_below_warn_and_other_skips_keep_warn() {
     // Tracing callsite interest is shared by parallel libtest bodies. Keep
@@ -943,38 +975,46 @@ fn when_false_step_skips_log_below_warn_and_other_skips_keep_warn() {
         },
     );
 }
+
 fn join(mode: &str, n: Option<u32>) -> Value {
     match n {
         Some(n) => json!({"mode": mode, "n": n}),
         None => json!({"mode": mode}),
     }
 }
+
 /// One kind character per branch, worker or iteration: `+` succeeds, `-`
 /// fails, `!` panics.
 fn probe_input(kind: char, index: usize) -> Value {
     json!({"label": format!("item-{index}"), "fail": kind == '-', "panic": kind == '!', "sleep_ms": 0})
 }
+
 fn probe_step(id: &str, default_input: Value) -> Value {
     json!({"id": id, "default_input": default_input, "spec": {"type": "deterministic", "action": "probe", "config": {}}})
 }
+
 fn echo_item_step(id: &str) -> Value {
     probe_step(id, json!({ "value": "{{ item }}" }))
 }
+
 fn echo_fan_out_job() -> orbit_types::workflow::JobV2 {
     job_asset(
         json!([{"id": "scatter", "fan_in": {"join": join("all", None)},
         "fan_out": {"items": "{{ input.list }}", "max_workers": 2, "worker": echo_item_step("worker")}}]),
     )
 }
+
 fn echo_loop_job() -> orbit_types::workflow::JobV2 {
     job_asset(
         json!([{"id": "spin", "loop": {"items": "{{ input.list }}", "max_iterations": 8, "steps": [echo_item_step("body")]}}]),
     )
 }
+
 fn fan_out_step(max_workers: u32, join: Value) -> Value {
     json!({"id": "scatter", "fan_in": {"join": join, "collect": "results"},
         "fan_out": {"items": "{{ input.items }}", "max_workers": max_workers, "worker": probe_step("worker", item_fields())}})
 }
+
 fn loop_job(max_iterations: u32) -> orbit_types::workflow::JobV2 {
     let mut body = item_fields();
     body["stop"] = json!("{{ item.stop }}");
@@ -983,9 +1023,11 @@ fn loop_job(max_iterations: u32) -> orbit_types::workflow::JobV2 {
         "break_when": "{{ steps.body.output.stop }} == true", "steps": [probe_step("body", body)]}}]),
     )
 }
+
 fn item_fields() -> Value {
     json!({"label": "{{ item.label }}", "fail": "{{ item.fail }}", "panic": "{{ item.panic }}", "sleep_ms": "{{ item.sleep_ms }}"})
 }
+
 /// Load steps as a job asset (JSON is valid YAML, so the loader reads it unchanged).
 pub(crate) fn job_asset(steps: Value) -> orbit_types::workflow::JobV2 {
     let asset = json!({"schemaVersion": 2, "kind": "Job", "metadata": {"name": "graph_fixture"},
@@ -994,6 +1036,7 @@ pub(crate) fn job_asset(steps: Value) -> orbit_types::workflow::JobV2 {
         .expect("fixture job asset loads")
         .spec
 }
+
 /// A catalog mapping each name to a scripted deterministic action (`name -> action`).
 fn catalog_with(entries: &[(&str, &str)]) -> V2ActivityCatalog {
     let mut catalog = V2ActivityCatalog::new();
@@ -1002,6 +1045,7 @@ fn catalog_with(entries: &[(&str, &str)]) -> V2ActivityCatalog {
     }
     catalog
 }
+
 fn shipped_pipeline() -> orbit_types::workflow::JobV2 {
     let path = workspace_root().join("crates/orbit-core/assets/jobs/task_pr_pipeline.yaml");
     let shipped = std::fs::read_to_string(path).expect("read the shipped PR pipeline");
@@ -1009,6 +1053,7 @@ fn shipped_pipeline() -> orbit_types::workflow::JobV2 {
         .expect("the shipped PR pipeline loads")
         .spec
 }
+
 /// Resume state carrying every checkpointed step of `run` as succeeded.
 fn checkpoint_resume(run: &GraphRun, input: &Value) -> PipelineState {
     let mut resume = PipelineState::new("graph-run".into(), "graph_fixture".into(), input.clone());
@@ -1020,15 +1065,18 @@ fn checkpoint_resume(run: &GraphRun, input: &Value) -> PipelineState {
     }
     resume
 }
+
 fn resumed_graph(job: &orbit_types::workflow::JobV2, input: &Value, run: &GraphRun) -> GraphRun {
     run_graph_job_with_resume(job, input.clone(), Some(&checkpoint_resume(run, input)))
 }
+
 /// A join gate: the block outcome and whether the following step ran.
 fn assert_join_gate(run: &GraphRun, case: &str, expect_success: bool) {
     assert_eq!(run.succeeded(), expect_success, "{case}: {:?}", run.result);
     let after_ran = run.host.labels().iter().any(|label| label == "after");
     assert_eq!(after_ran, expect_success, "{case}: next step on success");
 }
+
 fn has_event(events: &[V2AuditEvent], pred: impl Fn(&V2AuditEventKind) -> bool) -> bool {
     events.iter().any(|event| pred(&event.kind))
 }
@@ -1039,10 +1087,12 @@ fn det_job(ids: &[&str]) -> orbit_types::workflow::JobV2 {
         .map(|id| json!({"id": id, "spec": {"type": "deterministic", "action": id, "config": {}}}))
         .collect::<Vec<_>>()))
 }
+
 fn assert_empty_block(run: &GraphRun, case: &str, step_id: &str, success: bool) {
     assert_eq!(run.outcome().pipeline[step_id], json!([]), "{case}");
     assert_eq!(run.host.calls().len(), usize::from(success), "{case}");
 }
+
 fn assert_no_retry_or_recovery(events: &[V2AuditEvent], case: &str) {
     assert!(
         !has_event(events, |kind| matches!(
@@ -1056,6 +1106,7 @@ fn assert_no_retry_or_recovery(events: &[V2AuditEvent], case: &str) {
 fn run_graph_job(job: &orbit_types::workflow::JobV2, input: Value) -> GraphRun {
     run_graph_job_with_resume(job, input, None)
 }
+
 fn run_graph_job_with_resume(
     job: &orbit_types::workflow::JobV2,
     input: Value,
@@ -1096,6 +1147,7 @@ fn assert_empty_join_resume(
     let skipped = resumed.step_skipped(step_id);
     assert_eq!(skipped, success, "{step_id}: resume skip");
 }
+
 /// Ordinary resume keeps the seeded conflict; step recovery replaces it with the newer one.
 fn incomplete_conflict_diagnostics_survive_resumed_execution_and_success_checkpoint() {
     use orbit_common::{ConflictedFile, RecoverableVcsConflict};
@@ -1339,6 +1391,7 @@ fn provider_unavailable_dispatch_errors_do_not_attempt_recovery() {
     });
     assert!(!recovered, "provider-unavailable consumes no recovery");
 }
+
 /// A typed blocker on `implement_one` ends the bundle with no retry, recovery, commit or final recovery; the failure activity gets `task_blocked_by_agent` and the kind.
 fn an_implementer_blocker_ends_implement_one_without_recovery() {
     let marker = orbit_types::workflow::TASK_BLOCKED_BY_AGENT_MARKER;
@@ -1374,6 +1427,7 @@ fn an_implementer_blocker_ends_implement_one_without_recovery() {
         "implement_one ends with the blocker: {events:?}"
     );
 }
+
 /// Every spelling of an upgrade refusal ends the step like a blocker, but under `upgrade_pending` (transient for claimed leaves).
 fn an_upgrade_refusal_blocker_ends_the_step_as_upgrade_pending() {
     for kind in [
@@ -1402,6 +1456,7 @@ fn an_upgrade_refusal_blocker_ends_the_step_as_upgrade_pending() {
         assert_eq!(preserve["error_code"], "upgrade_pending", "{kind}");
     }
 }
+
 /// An upgrade refusal ends any agent step; a task blocker only the implementer's.
 fn an_upgrade_refusal_ends_any_step_but_a_task_blocker_only_the_implementers() {
     for (kind, stops) in [("conflict", false), ("upgrade_admission_refused", true)] {
@@ -1420,6 +1475,7 @@ fn an_upgrade_refusal_ends_any_step_but_a_task_blocker_only_the_implementers() {
         }
     }
 }
+
 /// A malformed blocker stays ordinary success; a resolved `agent_implement` target honors a well-formed one under any step id.
 fn a_malformed_blocker_is_not_a_stop_and_the_catalog_name_is() {
     let malformed = ScriptedHost::new(json!({
@@ -1443,6 +1499,7 @@ fn a_malformed_blocker_is_not_a_stop_and_the_catalog_name_is() {
         .is_some_and(|message| message.contains("kind=conflict"));
     assert!(has_kind, "the kind is on the outcome: {outcome:?}");
 }
+
 /// A blocker whose evidence quotes another unrepairable marker still stops the retry loop after one attempt, as a plain blocker does.
 fn a_blocker_quoting_another_unrepairable_marker_is_not_retried() {
     for quoted in [
@@ -1460,6 +1517,7 @@ fn a_blocker_quoting_another_unrepairable_marker_is_not_retried() {
         host.expect_actions(&["implement"], quoted);
     }
 }
+
 /// Malformed `unfiled_findings` fail at `implement_one` before delivery [ORB-14927]; well-formed or absent findings still deliver.
 fn malformed_unfiled_findings_fail_implement_one_before_delivery() {
     let malformed = [
@@ -1490,6 +1548,7 @@ fn malformed_unfiled_findings_fail_implement_one_before_delivery() {
         assert_valid_output_delivers(output);
     }
 }
+
 /// Malformed claimed artifact arrays fail at `implement_one` before delivery; valid, absent and null arrays still deliver.
 fn malformed_claimed_artifacts_fail_implement_one_before_delivery() {
     for (field, artifacts, index, path) in [
@@ -1575,6 +1634,7 @@ fn malformed_claimed_artifacts_fail_implement_one_before_delivery() {
         assert_valid_output_delivers(output);
     }
 }
+
 /// Malformed `regression_from` fails at `implement_one` before delivery, naming the omit-or-`null` empty case [ORB-17993]; absent, `null`, `[]` and valid IDs still deliver.
 fn malformed_regression_from_fails_implement_one_before_delivery() {
     for regression_from in [
@@ -1635,6 +1695,7 @@ fn run_retry_step(
         .0
         .expect("the step runs to an outcome")
 }
+
 fn blocker_catalog() -> V2ActivityCatalog {
     catalog_with(&[
         ("step_recovery", "step_recovery"),
@@ -1642,6 +1703,7 @@ fn blocker_catalog() -> V2ActivityCatalog {
         ("final_look", "final_look"),
     ])
 }
+
 fn scripted_activity(action: &str) -> ActivityV2 {
     ActivityV2 {
         description: String::new(),
@@ -1654,6 +1716,7 @@ fn scripted_activity(action: &str) -> ActivityV2 {
         }),
     }
 }
+
 /// Run a job on a fresh audit writer; return its outcome and persisted events.
 fn run_job_resume(
     job: &orbit_types::workflow::JobV2,
@@ -1668,6 +1731,7 @@ fn run_job_resume(
     let events = writer.events_snapshot().expect("persisted audit events");
     (outcome, events)
 }
+
 /// A blocker output ends the bundle: one implementer dispatch, then the
 /// failure activity, with no retry, recovery, commit, or final look.
 fn run_blocker_case(case: &str, output: Value) -> (JobOutcome, Vec<V2AuditEvent>, ScriptedHost) {
@@ -1678,10 +1742,12 @@ fn run_blocker_case(case: &str, output: Value) -> (JobOutcome, Vec<V2AuditEvent>
     assert_no_retry_or_recovery(&events, case);
     (outcome, events, host)
 }
+
 fn run_blocker_job(host: &ScriptedHost, input: Value) -> (JobOutcome, Vec<V2AuditEvent>) {
     let (outcome, events) = try_run_blocker_job(host, input);
     (outcome.expect("the blocker job runs to an outcome"), events)
 }
+
 fn try_run_blocker_job(
     host: &ScriptedHost,
     input: Value,
@@ -1700,6 +1766,7 @@ fn try_run_blocker_job(
     resolve_job_catalog_refs_for_execution(&mut job, &blocker_catalog()).expect("resolve hooks");
     run_job_resume(&job, input, "blocker-run", host, None)
 }
+
 /// A malformed implementer field fails at `implement_one` before delivery;
 /// returns the failure text for field-specific wording checks. The step
 /// fails, retries and recovers like any failed step; the job ends in error
@@ -1736,6 +1803,7 @@ fn assert_malformed_field_fails(case: &str, output: Value, field: &str) -> Strin
     );
     failure
 }
+
 fn assert_valid_output_delivers(output: Value) {
     let host = ScriptedHost::new(output.clone());
     let (outcome, _) = run_blocker_job(&host, json!({ "tasks": ["one", "two"] }));
@@ -1745,6 +1813,7 @@ fn assert_valid_output_delivers(output: Value) {
     );
     assert!(host.actions().iter().any(|action| action == "commit"));
 }
+
 /// Stub worktree and admission steps followed by the shipped `review` step,
 /// whose reviewer and recovery activities resolve to scripted actions. Only
 /// the backoff sleep is shortened; attempts and recovery stay as shipped.
@@ -1807,6 +1876,7 @@ fn exhausted_review_preflight_stops_the_shipped_pipeline_before_implementation()
     let expected = ["test_worktree_setup", "test_review_gate_admit"];
     assert_eq!(*calls, expected, "exhausted: no implementer or recovery");
 }
+
 fn fan_in_retains_position_aligned_errors_through_successful_join_and_resume() {
     let mut fan = fan_out_step(3, join("any", None));
     fan["fan_in"]["errors"] = json!("worker_errors");
@@ -1827,6 +1897,7 @@ fn fan_in_retains_position_aligned_errors_through_successful_join_and_resume() {
     let no_calls = resumed.host.calls().is_empty();
     assert!(no_calls, "resume retains errors, no redispatch");
 }
+
 fn a_skipped_fan_out_does_not_overwrite_a_siblings_collection_on_resume() {
     let mut empty = fan_out_step(1, join("all", None));
     empty["id"] = json!("empty");
@@ -1858,6 +1929,7 @@ fn a_skipped_fan_out_does_not_overwrite_a_siblings_collection_on_resume() {
         }
     }
 }
+
 fn leaf_completion_records_file_and_store_waits_without_leaking_between_steps() {
     use orbit_common::fs::file_lock::{FileLockOptions, acquire_exclusive_file_lock};
     use orbit_store::Store;
@@ -1968,6 +2040,7 @@ fn leaf_completion_records_file_and_store_waits_without_leaking_between_steps() 
         }
     }
 }
+
 /// A fan-out nested under another (directly or through a parallel branch) is refused before any worker runs.
 #[test]
 fn nested_fan_out_is_rejected_before_any_worker_runs() {
@@ -1991,9 +2064,13 @@ fn nested_fan_out_is_rejected_before_any_worker_runs() {
 }
 
 runtime_contracts!(runtime_contracts_1: a_deterministic_step_binds_its_task_and_run_from_the_dispatch_not_the_tool_args, parallel_join_policy_decides_the_block_from_its_branches, fan_out_collects_outputs_in_item_order_within_the_worker_cap);
+
 runtime_contracts!(runtime_contracts_2: fan_in_join_policy_decides_the_block_from_its_workers, loop_iterates_until_break_failure_or_budget, a_loop_opting_in_fails_when_it_exhausts_its_ceiling, the_shipped_pull_drain_loop_fails_when_exhausted, items_expression_rejects_non_array_json, when_false_step_skips_log_below_warn_and_other_skips_keep_warn);
+
 runtime_contracts!(runtime_contracts_3: incomplete_conflict_diagnostics_survive_resumed_execution_and_success_checkpoint, the_shipped_review_step_retries_then_recovers_a_failing_reviewer, provider_unavailable_dispatch_errors_do_not_attempt_recovery, an_implementer_blocker_ends_implement_one_without_recovery);
+
 runtime_contracts!(runtime_contracts_4: an_upgrade_refusal_blocker_ends_the_step_as_upgrade_pending, an_upgrade_refusal_ends_any_step_but_a_task_blocker_only_the_implementers, a_malformed_blocker_is_not_a_stop_and_the_catalog_name_is, a_blocker_quoting_another_unrepairable_marker_is_not_retried, malformed_unfiled_findings_fail_implement_one_before_delivery, malformed_claimed_artifacts_fail_implement_one_before_delivery, malformed_regression_from_fails_implement_one_before_delivery);
+
 runtime_contracts!(runtime_contracts_5: exhausted_review_preflight_stops_the_shipped_pipeline_before_implementation, fan_in_retains_position_aligned_errors_through_successful_join_and_resume, a_skipped_fan_out_does_not_overwrite_a_siblings_collection_on_resume, leaf_completion_records_file_and_store_waits_without_leaking_between_steps);
 
 #[test]
