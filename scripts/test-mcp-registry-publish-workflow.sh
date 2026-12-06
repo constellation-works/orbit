@@ -743,46 +743,42 @@ assert_login_and_publish() {
   local log="$case_dir/publisher.log"
   local login_home="$case_dir/home"
   local token_file="$login_home/.config/mcp-publisher/token.json"
-  # The stub records its argv and which credential names its environment holds.
-  # Like the real publisher, login stores a registry token that publish reads.
+  mkdir -p "$case_dir/bin"
+  # The exchange stub inspects the actual child environment, argv and stdin.
+  cat >"$case_dir/bin/curl" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+for value in "$@"; do
+  if [[ "$value" == *"$MCP_TEST_SECRET"* ]]; then exit 65; fi
+done
+if [[ -n "${MCP_REGISTRY_PAT_TOKEN:-}${MCP_GITHUB_TOKEN:-}" ]]; then exit 65; fi
+[[ "$*" == *'--data-binary @-'* && "$*" == *'https://registry.modelcontextprotocol.io/v0/auth/github-at'* ]] || exit 65
+body="$(cat)"
+[[ "$body" == "{\"github_token\":\"$MCP_TEST_SECRET\"}" ]] || exit 65
+printf 'exchange\n' >>"$MCP_TEST_PUBLISHER_LOG"
+if [[ "$MCP_TEST_CASE" == login-fail ]]; then
+  printf '%s\n' "$MCP_TEST_RAW_PUBLISHER_OUTPUT"
+  exit 1
+fi
+if [[ "$MCP_TEST_CASE" == invalid-response ]]; then
+  printf '%s\n' '{"registry_token":""}'
+  exit 0
+fi
+printf '%s\n' '{"registry_token":"fixture-short-lived-registry-jwt","expires_at":123}'
+EOF
+  chmod 700 "$case_dir/bin/curl"
   cat >"$case_dir/work/mcp-publisher" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 token_file="$HOME/.config/mcp-publisher/token.json"
 printf 'args=%s pat=%s github=%s\n' "$*" \
   "${MCP_REGISTRY_PAT_TOKEN:+set}" "${MCP_GITHUB_TOKEN:+set}" >>"$MCP_TEST_PUBLISHER_LOG"
-for argument in "$@"; do
-  if [[ "$argument" == *"$MCP_TEST_SECRET"* ]]; then
-    echo "the dedicated token appeared in a publisher argument" >&2
-    exit 65
-  fi
-done
-if [[ "${1:-}" == "login" ]]; then
-  if [[ "${MCP_GITHUB_TOKEN:-}" != "$MCP_TEST_SECRET" ]]; then
-    echo "login did not receive the dedicated token privately" >&2
-    exit 65
-  fi
-  if [[ "$MCP_TEST_CASE" == "login-fail" ]]; then
-    printf '%s\n' "$MCP_TEST_RAW_PUBLISHER_OUTPUT"
-    exit 1
-  fi
-  mkdir -p "$(dirname "$token_file")"
-  printf '{"token":"fixture-short-lived-registry-jwt"}\n' >"$token_file"
-  exit 0
+[[ "$*" == 'publish server.json' && -z "${MCP_REGISTRY_PAT_TOKEN:-}${MCP_GITHUB_TOKEN:-}" ]] || exit 65
+jq -e '.token == "fixture-short-lived-registry-jwt" and .method == "github" and .registry == "https://registry.modelcontextprotocol.io"' "$token_file" >/dev/null
+if [[ "$MCP_TEST_CASE" == publish-fail ]]; then
+  printf '%s\n' "$MCP_TEST_RAW_PUBLISHER_OUTPUT"
+  exit 1
 fi
-if [[ "${1:-}" == "publish" ]]; then
-  if [[ ! -s "$token_file" ]]; then
-    echo "publish requires the stored registry token" >&2
-    exit 66
-  fi
-  if [[ "$MCP_TEST_CASE" == "publish-fail" ]]; then
-    printf '%s\n' "$MCP_TEST_RAW_PUBLISHER_OUTPUT"
-    exit 1
-  fi
-  exit 0
-fi
-echo "unexpected publisher command" >&2
-exit 64
 EOF
   chmod 700 "$case_dir/work/mcp-publisher"
 
@@ -798,14 +794,14 @@ EOF
     local status
     status="$(run_extracted "$login_step" "$case_dir/work" "$output" \
       HOME="$login_home" \
-      PATH="$system_path" \
+      PATH="$case_dir/bin:$system_path" \
       MCP_REGISTRY_PAT_TOKEN="$token" \
       MCP_TEST_SECRET="$registry_token" \
       MCP_TEST_CASE="$case_name" \
       MCP_TEST_PUBLISHER_LOG="$log" \
       MCP_TEST_RAW_PUBLISHER_OUTPUT="$raw_publisher_output")" || true
     require_status "$status" "$expected" "publisher login $case_name" "$output" || return
-    hide_secrets "$output" "$registry_token" "$raw_publisher_output" || return
+    hide_secrets "$output" "$registry_token" "$raw_publisher_output" "fixture-short-lived-registry-jwt" || return
   }
   run_publish_case() {
     local case_name="$1"
@@ -819,12 +815,12 @@ EOF
       MCP_TEST_PUBLISHER_LOG="$log" \
       MCP_TEST_RAW_PUBLISHER_OUTPUT="$raw_publisher_output")" || true
     require_status "$status" "$expected" "publisher $case_name" "$output" || return
-    hide_secrets "$output" "$registry_token" "$raw_publisher_output" || return
+    hide_secrets "$output" "$registry_token" "$raw_publisher_output" "fixture-short-lived-registry-jwt" || return
   }
 
   run_login_case success 0 || return
-  if [[ "$(cat "$log")" != "args=login github pat= github=set" ]]; then
-    echo "property failed: login must pass the token only as MCP_GITHUB_TOKEN to the one login command" >&2
+  if [[ "$(cat "$log")" != "exchange" ]]; then
+    echo "property failed: login must send the PAT only through the exchange stdin" >&2
     cat "$log" >&2
     return 1
   fi
@@ -834,6 +830,10 @@ EOF
   fi
   if [[ ! -s "$token_file" ]]; then
     echo "property failed: login did not leave the registry token for the publish step" >&2
+    return 1
+  fi
+  if [[ "$(python3 -c 'import os, sys; print(oct(os.stat(sys.argv[1]).st_mode & 0o777))' "$token_file")" != 0o600 ]]; then
+    echo "property failed: registry token file must be private" >&2
     return 1
   fi
   run_publish_case success 0 || return
@@ -856,6 +856,16 @@ EOF
     "MCP Registry authentication failed; verify the dedicated token's active constellation-works admin membership" \
     "$output"; then
     echo "property failed: publisher login failure was not replaced with the sanitized authentication message" >&2
+    return 1
+  fi
+  run_login_case invalid-response nonzero || return
+  if [[ -e "$token_file" ]]; then
+    echo "property failed: invalid exchange left a token file" >&2
+    return 1
+  fi
+  run_login_case unsafe-token nonzero 'bad"token' || return
+  if [[ -s "$log" ]]; then
+    echo "property failed: malformed token reached the exchange" >&2
     return 1
   fi
   run_login_case unset-token nonzero "" || return
@@ -1078,17 +1088,13 @@ for job in jobs.values():
             if "--token" in code or re.search(r"--header\b.*MCP_REGISTRY_PAT_TOKEN", code):
                 errors.append(
                     "credential handoff: step %r puts a credential in a process "
-                    "argument; hand it over on stdin or in a command-scoped "
+                    "argument; hand it over on stdin or in a private "
                     "environment variable" % name
                 )
                 break
-if "MCP_GITHUB_TOKEN=\"$MCP_REGISTRY_PAT_TOKEN\" ./mcp-publisher login github" not in str(
-    next((s.get("run") for s in publish.get("steps") or [] if s.get("name") == login), "")
-):
-    errors.append(
-        "credential handoff: the publisher login receives the PAT only as "
-        "MCP_GITHUB_TOKEN scoped to that command"
-    )
+login_script = str(next((s.get("run") for s in publish.get("steps") or [] if s.get("name") == login), ""))
+if "--data-binary @-" not in login_script:
+    errors.append("credential handoff: registry exchange must read the request body on stdin")
 if "--config -" not in str(
     next((s.get("run") for s in publish.get("steps") or [] if s.get("name") == preflight), "")
 ):
@@ -1192,9 +1198,14 @@ expect_guard_rejects \
   assert_checksum_rejects_substituted_archive
 
 expect_guard_rejects \
-  "passing the PAT to the publisher login as an argument" \
-  'MCP_GITHUB_TOKEN="$MCP_REGISTRY_PAT_TOKEN" ./mcp-publisher login github >' \
-  './mcp-publisher login github --token "$MCP_REGISTRY_PAT_TOKEN" >' \
+  "passing the PAT in the exchange environment" \
+  'curl --fail --silent --show-error --request POST' \
+  'MCP_GITHUB_TOKEN="$MCP_REGISTRY_PAT_TOKEN" curl --fail --silent --show-error --request POST' \
+  assert_login_and_publish
+expect_guard_rejects \
+  "passing the PAT in the exchange argument" \
+  '--data-binary @-' \
+  '--data-binary "$MCP_REGISTRY_PAT_TOKEN"' \
   assert_login_and_publish
 expect_guard_rejects \
   "putting the PAT in curl's Authorization header argument" \
@@ -1203,8 +1214,8 @@ expect_guard_rejects \
   assert_membership_preflight
 expect_guard_rejects \
   "leaving the PAT exported to the publisher login's children" \
-  $'export -n MCP_REGISTRY_PAT_TOKEN\n\n          # An empty token' \
-  $'\n          # An empty token' \
+  $'export -n MCP_REGISTRY_PAT_TOKEN\n\n          token_pattern=' \
+  $'\n          token_pattern=' \
   assert_login_and_publish
 expect_guard_rejects \
   "exposing the PAT in the publish step environment" \

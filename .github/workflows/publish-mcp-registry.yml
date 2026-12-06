@@ -139,9 +139,9 @@ jobs:
 
       # The dedicated PAT reaches only the next two steps, as an Actions step
       # environment variable. Each script takes it out of the child environment
-      # (`export -n`) and hands it over privately: curl reads the header from
-      # stdin, and the publisher reads MCP_GITHUB_TOKEN for its one login
-      # command. It never appears in a process argument.
+      # (`export -n`) and hands it over privately: curl reads from stdin for
+      # both the membership header and registry exchange body.
+      # It never appears in a child environment or process argument.
       - name: Require an active constellation-works administrator membership
         shell: bash
         env:
@@ -236,19 +236,33 @@ jobs:
           set -euo pipefail
           export -n MCP_REGISTRY_PAT_TOKEN
 
-          # An empty token would send the publisher into its interactive device
-          # flow, so refuse it here.
-          if [[ -z "${MCP_REGISTRY_PAT_TOKEN:-}" ]]; then
+          token_pattern='^[A-Za-z0-9_.=+/~-]+$'
+          if [[ ! "${MCP_REGISTRY_PAT_TOKEN:-}" =~ $token_pattern ]]; then
             echo "MCP_REGISTRY_PAT_TOKEN is required to authenticate to the MCP Registry" >&2
             exit 1
           fi
 
-          publisher_output="$(mktemp)"
-          trap 'rm -f "$publisher_output"' EXIT
-          # The publisher reads MCP_GITHUB_TOKEN for this one command only. It
-          # exchanges the PAT for a short-lived registry token that it stores in
-          # its own 0600 token file for the publish step.
-          if ! MCP_GITHUB_TOKEN="$MCP_REGISTRY_PAT_TOKEN" ./mcp-publisher login github >"$publisher_output" 2>&1; then
+          umask 077
+          token_dir="$HOME/.config/mcp-publisher"
+          registry_token_file="$token_dir/token.json"
+          mkdir -p "$token_dir"
+          rm -f "$registry_token_file"
+          response_file="$(mktemp)"
+          trap 'rm -f "$response_file"' EXIT
+          # Match the pinned publisher's GitHub exchange and token-file format.
+          # The validated PAT is JSON-safe and printf is a shell builtin.
+          if ! printf '{"github_token":"%s"}' "$MCP_REGISTRY_PAT_TOKEN" |
+            curl --fail --silent --show-error --request POST \
+              --header 'Content-Type: application/json' \
+              --header 'Accept: application/json' --data-binary @- \
+              https://registry.modelcontextprotocol.io/v0/auth/github-at >"$response_file" 2>/dev/null; then
+            echo "MCP Registry authentication failed; verify the dedicated token's active constellation-works admin membership" >&2
+            exit 1
+          fi
+          if ! jq -ce 'select(.registry_token | type == "string" and length > 0) |
+            {token: .registry_token, method: "github", registry: "https://registry.modelcontextprotocol.io"}' \
+            "$response_file" >"$registry_token_file" 2>/dev/null; then
+            rm -f "$registry_token_file"
             echo "MCP Registry authentication failed; verify the dedicated token's active constellation-works admin membership" >&2
             exit 1
           fi
