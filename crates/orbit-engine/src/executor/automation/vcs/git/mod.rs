@@ -5,6 +5,8 @@ mod status;
 mod timeout;
 
 pub use command::BaseSyncMode;
+#[cfg(test)]
+pub(crate) use command::git_run_count;
 pub(crate) use command::{
     BINARY_PATCH_DIFF_ARGS, GitBytesOutcome, GitOutcome, commit_sha, direct_remote_target,
     git_command_success, git_failure_error, git_output, git_output_bytes,

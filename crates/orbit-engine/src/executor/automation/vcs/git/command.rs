@@ -167,6 +167,22 @@ pub(crate) fn git_failure_error(
     ))
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Git children this thread has started through [`git_run`]. Per thread,
+    /// so parallel tests never see each other's runs.
+    static GIT_RUNS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Git children this thread has started through [`git_run`]. Tests take a
+/// delta around one call: the scan runs its Git child on the calling thread.
+/// Unlike a tracing-event count, this does not depend on tracing's
+/// process-wide callsite interest cache.
+#[cfg(test)]
+pub(crate) fn git_run_count() -> usize {
+    GIT_RUNS.with(std::cell::Cell::get)
+}
+
 /// Run Git under the current budget. Callers that recover from timeout must
 /// inspect [`GitOutcome::timed_out`] instead of treating it as a Git exit.
 /// That flag is the supervisor's deadline verdict, not a match against
@@ -178,6 +194,8 @@ pub(crate) fn git_run(
 ) -> Result<GitOutcome, OrbitError> {
     let timeout_ms = command_timeout(args)?;
     tracing::trace!(target: "orbit.engine.git", "run Git command");
+    #[cfg(test)]
+    GIT_RUNS.with(|runs| runs.set(runs.get() + 1));
     let result = run_process(
         process_env,
         &git_request(process_env, current_dir, args, timeout_ms),
