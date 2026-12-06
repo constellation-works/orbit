@@ -15,7 +15,7 @@ related_artifacts: [ORB-32037, ORB-32072, ORB-32073, ORB-32076]
 
 # Resident Consensus — Design
 
-This doc proposes how residents check each other: which calls are held, who releases them, and what stays the operator's. It builds on seats ([standing-residents](../standing-residents/2_design.md)) and on decision requests ([human-decision-channel](../human-decision-channel/2_design.md)). Slices 1 and 2 of §15 are built. Slice 3 has delivered the `jobs` and `config` rights; `auto_task` remains. Slice 4 has delivered blind seat views. Slices 5 and 6 add the leader lease and reader for held calls, with shadow on by default. The evidence behind hiding models, and the questions left open, are in [3_vision.md](./3_vision.md).
+This doc proposes how residents check each other: which calls are held, who releases them, and what stays the operator's. It builds on seats ([standing-residents](../standing-residents/2_design.md)) and on decision requests ([human-decision-channel](../human-decision-channel/2_design.md)). Slices 1 and 2 of §15 are built. Slice 3 has delivered the `jobs`, `config` and `auto_task` rights. The `auto_task` right covers definition add/update calls, subject to the cycle activity's tool policy; a right alone does not make a denied tool callable. Slice 4 has delivered blind seat views. Slices 5 and 6 add the leader lease and reader for held calls, with shadow on by default. The evidence behind hiding models, and the questions left open, are in [3_vision.md](./3_vision.md).
 
 ## 1. Three layers
 
@@ -243,12 +243,12 @@ Consensus adds holds. These rights add reach, and are separate slices that amend
 | Right | Operations | Starting list |
 |---|---|---|
 | `jobs` | Invoke a directly runnable catalog job with `orbit.pipeline.invoke` or cancel a run with `orbit.pipeline.cancel` in a covered workspace on the owner host | No approval, except `store_gc_pipeline` invocation needs leader approval |
-| `auto_task` | Mint or update an auto-task | Leader |
+| `auto_task` | Create or update an auto-task definition with `orbit.auto_task.add` or `orbit.auto_task.update` in a covered workspace; these calls do not mint a task | `leader_approval` |
 | `config` | Set one key, with the old value as its binding | Leader. Keys on the floor: never |
 | `drain` | Start, stop or resize a drain | `operator_only`. With the standing-drain keeper on, a resident has no need to start one |
 
-- **As built for `jobs`.** The authenticated resident broker verifies the grant and routes both operations to the covered workspace. A resident cannot invoke or cancel a resident cycle or drain job. Drain controls stay with the operator. The auto-task write tools remain on the cycle activity's disallow list unless the cycle holds the `auto_task` right.
-- **As built for `auto_task`.** The resident broker checks the grant and covered workspace for `orbit.auto_task.add` and `orbit.auto_task.update`; both ship on `leader_approval`. Other auto-task writes remain refused.
+- **As built for `jobs`.** The authenticated resident broker verifies the grant and routes both operations to the covered workspace. A resident cannot invoke or cancel a resident cycle or drain job. Drain controls stay with the operator. Auto-task definition writes are governed separately by the `auto_task` right below.
+- **As built for `auto_task`.** The right maps to `orbit.auto_task.add` and `orbit.auto_task.update` in a covered workspace, and both operations default to `leader_approval`. Add creates a definition and update changes one; neither mints a task. The cycle activity's tool policy separately determines whether either call reaches the broker, which then checks the grant and workspace before consensus can hold the write. Other auto-task writes remain refused.
 - **As built for `config`.** `orbit.config.set` takes `key` as a plain dotted string and `value` and `old_value` each as JSON text, and writes the key into the covered workspace's own `config.toml`. The cycle guard refuses a key on the floor (`consensus.*`, `resident.seats`, `resident.default_rights`, `resident.keeper.*` and credentials) as `resident_config_floor` before any list is read, so it is never held. It then refuses a call whose `old_value` is not the key's effective value as `consensus_lapsed`. The governed operation ships `leader_approval`, and an approved request lapses when the key changes, as for the dashboard's `config.set`. The broker routes the call as it routes `jobs`.
 - **Rescue and hand repair are unchanged.** The `recover` and `refresh` rights start a recovery leaf. A resident does not edit files.
 - **Deploys are out of scope.** A resident cannot reach a host, and no Orbit operation updates a binary. Until a deploy job exists, a deploy is a decision request to the operator.
