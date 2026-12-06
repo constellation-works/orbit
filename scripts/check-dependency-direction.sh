@@ -1324,7 +1324,13 @@ for path in paths:
 
         def matches(segments, at):
             def hit(candidate):
-                return any(candidate[:len(prefix)] == prefix for prefix in visible_prefixes(at))
+                # A glob `P::*` names every child of `P`, so it reaches a
+                # guarded prefix directly below `P`: `pub use crate::*;` exposes
+                # `crate::TaskCoordination` and `crate::claim` [ORB-33167].
+                glob = candidate[-1:] == ("*",)
+                return any(candidate[:len(prefix)] == prefix
+                           or (glob and prefix[:-1] == candidate[:-1])
+                           for prefix in visible_prefixes(at))
             if hit(segments):
                 return True
             here = None if module_parts is None else [*module_parts, *suffixes[at]]
