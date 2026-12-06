@@ -273,7 +273,7 @@ Drawn with the dashboard's tokens and a mock-only stylesheet
   and bar, and keep their own content layouts and breakpoints.
 - **Phone scope selects sit below iOS Safari's focus-zoom size.** At small the host and
   workspace selects are 30px tall, and their text is set below 16px (the workspace select uses
-  `--text-sm`, 12px). iOS Safari zooms the page when such a control takes focus. The shipped
+  `--text-md`, 13px). iOS Safari zooms the page when such a control takes focus. The shipped
   rule records that the operator chose the consistent compact sizing knowing it brings back
   that zoom, so the trade-off is accepted.
 
