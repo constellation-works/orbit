@@ -476,6 +476,22 @@ class RelativeImportTests(unittest.TestCase):
                     prelude + forwarder + f"#[macro_use]\nmod nested {{\n    #![cfg(all())]\n    {stringifier}}}\n"
                     + alias + call + "pub mod stored;\n", rejected=False)
 
+    def test_runtime_disabled_macro_use_forwarder_does_not_shadow_stringifier(self):
+        prelude = "pub mod base { pub mod shared { pub struct Value; } }\npub mod builder { pub struct Value; }\n"
+        stringifier = "macro_rules! emit { ($item:item) => { const _: &str = stringify!($item); }; }\n"
+        forwarder = "macro_rules! emit { ($item:item) => { $item }; }\n"
+        call = "emit!(pub use crate::builder as foundation;);\npub mod stored;\n"
+        for outer, inner in (("#[cfg(any())]", ""), ("", "#![cfg(any())]"),
+                             ("", "#![cfg_attr(all(), cfg(any()))]")):
+            with self.subTest(outer=outer, inner=inner):
+                self.check_runtime_macro_scope(
+                    prelude + stringifier + f"{outer}\n#[macro_use]\nmod dead {{ {inner}\n{forwarder}}}\n"
+                    + "pub use crate::base::shared as foundation;\n" + call, rejected=False)
+        with self.subTest(case="active forwarder"):
+            self.check_runtime_macro_scope(
+                prelude + stringifier + f"#[macro_use]\nmod live {{\n{forwarder}}}\n" + call,
+                rejected=True)
+
     def test_runtime_item_macro_composed_cfg_module_shadowing(self):
         prelude = "pub mod base { pub mod shared { pub struct Value; } }\npub mod builder { pub struct Value; }\n"
         forwarder = "macro_rules! emit { ($item:item) => { $item }; }\n"
