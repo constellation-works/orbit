@@ -2417,6 +2417,30 @@ class RelativeImportTests(unittest.TestCase):
             with self.subTest(relative=relative):
                 self.check_rows([(relative, source)], rejected=True, base=store)
 
+    def test_store_boundary_and_repository_reject_claim_root_exports(self):
+        # The claim unit sits above the boundary and the repositories. Its
+        # crate-root re-exports (`TaskCoordination`, `AdmissionCall`,
+        # `admission_refusal`) are the same edge as the `crate::claim` path.
+        store = self.root / "crates/orbit-store/src"
+        for layer in ("boundary", "repository"):
+            with self.subTest(layer=layer):
+                self.check_rows([
+                    (f"{layer}/direct.rs", "use crate::claim::TaskCoordination;\n"),
+                    (f"{layer}/root.rs", "use crate::TaskCoordination;\n"),
+                    (f"{layer}/root_group.rs", "use crate::{Other, AdmissionCall};\n"),
+                    (f"{layer}/root_inline.rs", "fn probe() { crate::admission_refusal(); }\n"),
+                    (f"{layer}/root_super.rs", "use super::super::TaskCoordination;\n"),
+                ], rejected=True, base=store)
+                self.check_rows([
+                    (f"{layer}/lower.rs", "use crate::contract::Probe;\n"),
+                    (f"{layer}/root_lower.rs", "use crate::{Store, StoreTx};\n"),
+                    (f"{layer}/comment.rs", "// use crate::TaskCoordination;\n"),
+                ], rejected=False, base=store)
+        # The claim unit itself may name its own root exports and the boundary.
+        self.check_rows([
+            ("claim/own.rs", "use crate::TaskCoordination;\nuse crate::boundary::Probe;\n"),
+        ], rejected=False, base=store)
+
     def test_retired_orbit_store_fs_path_is_rejected(self):
         retired = self.root / "crates/orbit-store/src/fs"
         retired.mkdir()
@@ -2453,16 +2477,16 @@ class RelativeImportTests(unittest.TestCase):
         ], rejected=False, base=store)
 
     def test_lower_store_layers_cannot_import_claim_rules(self):
-        # [ORB-33084] Contract, both drivers and the repositories sit below the
-        # claim rules, so a `crate::claim` import there is an upward edge, direct,
-        # grouped or through `super::`. The boundary keeps its temporary edge
-        # into claim, and claim may reach the boundary, the legal downward
-        # direction.
+        # [ORB-33084] Contract, both drivers, the boundary and the repositories sit
+        # below the claim rules, so a `crate::claim` import there is an upward edge,
+        # direct, grouped or through `super::`. Claim may reach the boundary, the
+        # legal downward direction.
         store = self.root / "crates/orbit-store/src"
         self.check_rows([
             ("contract/probe.rs", "use crate::claim::TaskCoordination;\n"),
             ("driver/file/probe.rs", "use crate::claim::TaskCoordination;\n"),
             ("driver/sqlite/probe.rs", "use crate::{Other, claim::TaskCoordination};\n"),
+            ("boundary/probe.rs", "use crate::claim::TaskCoordination;\n"),
             ("repository/probe.rs", "use crate::claim::TaskCoordination;\n"),
             ("repository/task_bundle/probe.rs", "use crate::claim::TaskCoordination;\n"),
             ("repository/tests/probe.rs", "use crate::claim::TaskCoordination;\n"),
@@ -2479,7 +2503,6 @@ class RelativeImportTests(unittest.TestCase):
             ("driver/sqlite/probe.rs", "use crate::contract::Probe;\n"),
             ("repository/probe.rs", "use crate::driver::sqlite::Probe;\n"),
             ("repository/task_bundle/probe.rs", "use crate::contract::Probe;\n"),
-            ("boundary/probe.rs", "use crate::claim::TaskCoordination;\n"),
             ("claim/probe.rs", "use crate::boundary::TaskCommitBoundary;\n"),
         ], rejected=False, base=store)
         self.check_rows([
