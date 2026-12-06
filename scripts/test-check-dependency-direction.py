@@ -703,6 +703,19 @@ class RelativeImportTests(unittest.TestCase):
                 rejected=True,
             )
 
+    def test_runtime_qualified_macro_import_uses_path_namespace(self):
+        prelude = "pub mod base { pub struct Value; }\npub mod builder { pub struct Value; }\n"
+        forwarder = "macro_rules! emit { ($item:item) => { $item }; }\n"
+        stringifier = "macro_rules! show { ($item:item) => { const _: &str = stringify!($item); }; }\n"
+        call = "self::alias!(pub use crate::builder as foundation;);\npub mod stored;\n"
+        with self.subTest(case="qualified import of stringifier"):
+            source = (prelude + forwarder + stringifier + "use show as emit;\nuse self::emit as alias;\n"
+                      + "pub use crate::base as foundation;\n" + call)
+            self.check_runtime_macro_scope(source, rejected=False)
+        with self.subTest(case="qualified import of forwarder alias"):
+            source = prelude + forwarder + "use emit as invoke;\nuse self::invoke as alias;\n" + call
+            self.check_runtime_macro_scope(source, rejected=True)
+
     def test_runtime_stringified_builder_alias_is_not_a_binding(self):
         # A `use` inside a macro invocation is documentation text, not a
         # crate-root binding, so its builder alias binds no name.
