@@ -115,7 +115,7 @@ hide_secrets() {
   local secret
   for secret in "$@"; do
     if grep -F -q -- "$secret" "$output_file"; then
-      echo "property failed: step output exposed $secret" >&2
+      echo "property failed: step output exposed a configured credential" >&2
       return 1
     fi
   done
@@ -160,7 +160,9 @@ install_release_curl() {
 set -euo pipefail
 url=""
 has_fail=false
-has_auth=false
+has_config_stdin=false
+previous=""
+expected_token="$(<"$MCP_TEST_EXPECTED_TOKEN_FILE")"
 for argument in "$@"; do
   case "$argument" in
     https://*) url="$argument" ;;
@@ -168,13 +170,27 @@ for argument in "$@"; do
   if [[ "$argument" == "--fail" ]]; then
     has_fail=true
   fi
-  if [[ "$argument" == "Authorization: Bearer $GITHUB_TOKEN" ]]; then
-    has_auth=true
+  if [[ "$previous" == "--config" && "$argument" == "-" ]]; then
+    has_config_stdin=true
   fi
+  if [[ "$argument" == *"$expected_token"* ]]; then
+    echo "the Actions token appeared in a curl argument" >&2
+    exit 65
+  fi
+  previous="$argument"
 done
+if [[ -v GITHUB_TOKEN ]]; then
+  echo "the Actions token was inherited by curl" >&2
+  exit 65
+fi
+config="$(cat)"
+if [[ "$config" != "header = \"Authorization: Bearer $expected_token\"" ]]; then
+  echo "the Actions bearer header was not provided through curl stdin" >&2
+  exit 65
+fi
 printf '%s\n' "$url" >>"$MCP_TEST_REQUEST_LOG"
-if [[ "$has_fail" != true || "$has_auth" != true || -z "$url" ]]; then
-  echo "release lookup must use curl --fail and the Actions bearer token" >&2
+if [[ "$has_fail" != true || "$has_config_stdin" != true || -z "$url" ]]; then
+  echo "release lookup must use curl --fail and stdin config" >&2
   exit 64
 fi
 case "$url" in
@@ -204,8 +220,10 @@ begin_release_case() {
   case_output="$case_dir/output"
   case_requests="$case_dir/requests"
   case_github_output="$case_dir/github-output"
+  case_expected_token="$case_dir/expected-token"
   : >"$case_requests"
   : >"$case_github_output"
+  printf '%s' "$github_token" >"$case_expected_token"
   install_release_curl
 }
 
@@ -218,8 +236,10 @@ run_release_case() {
     GITHUB_REPOSITORY="$github_repository" \
     GITHUB_TOKEN="$github_token" \
     GITHUB_OUTPUT="$case_github_output" \
+    MCP_TEST_EXPECTED_TOKEN_FILE="$case_expected_token" \
     MCP_TEST_FIXTURES="$case_dir/fixtures" \
     MCP_TEST_REQUEST_LOG="$case_requests")" || true
+  hide_secrets "$case_output" "$github_token"
 }
 
 assert_release_tag_rejects_untrusted_input() {
@@ -1050,6 +1070,35 @@ if not checkout_found:
         "structural invariant: the publish job checks out "
         "needs.verify-release.outputs.commit_sha, the commit the verify job resolved"
     )
+
+release_lookup = "Resolve the published immutable release tag"
+actions_token = "${{ github.token }}"
+release_steps = [
+    step
+    for job in jobs.values()
+    for step in job.get("steps") or []
+    if step.get("name") == release_lookup
+]
+if len(release_steps) != 1:
+    errors.append("credential inheritance: exactly one Actions token release lookup step exists")
+else:
+    step = release_steps[0]
+    script = step.get("run") or ""
+    if (step.get("env") or {}).get("GITHUB_TOKEN") != actions_token:
+        errors.append("credential inheritance: GITHUB_TOKEN is limited to the release lookup step")
+    if "export -n GITHUB_TOKEN" not in script:
+        errors.append("credential inheritance: the release lookup step must unexport GITHUB_TOKEN")
+    if "--config -" not in script:
+        errors.append("credential handoff: release lookup Authorization header must use curl stdin config")
+    if re.search(r"--header\s+['\"]Authorization: Bearer \$GITHUB_TOKEN", script):
+        errors.append("credential handoff: GITHUB_TOKEN must not appear in a curl argument")
+for job in jobs.values():
+    if actions_token in str(job.get("env") or "") or actions_token in str(job.get("outputs") or ""):
+        errors.append("credential inheritance: GITHUB_TOKEN is not a job-level value or output")
+    for step in job.get("steps") or []:
+        if actions_token in str(step.get("env") or "") and step.get("name") != release_lookup:
+            errors.append("credential inheritance: GITHUB_TOKEN is limited to the release lookup step")
+
 for job in jobs.values():
     for step in job.get("steps") or []:
         ref = (step.get("with") or {}).get("ref")
@@ -1230,8 +1279,8 @@ expect_guard_rejects \
   assert_login_and_publish
 expect_guard_rejects \
   "putting the PAT in curl's Authorization header argument" \
-  '--config - \' \
-  '--header "Authorization: Bearer $MCP_REGISTRY_PAT_TOKEN" \' \
+  $'MCP_REGISTRY_PAT_TOKEN" |\n              curl --fail --location --silent --show-error \\\n                --config - \\' \
+  $'MCP_REGISTRY_PAT_TOKEN" |\n              curl --fail --location --silent --show-error \\\n                --header "Authorization: Bearer $MCP_REGISTRY_PAT_TOKEN" \\' \
   assert_membership_preflight
 expect_guard_rejects \
   "leaving the PAT exported to the publisher login's children" \
