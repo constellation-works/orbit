@@ -316,10 +316,15 @@ def file_labels(text, path):
     previous_code = ""
     previous_code_quote = None
     previous_code_escape = False
+    continued_quote = None
     for line in text.splitlines():
         clean = []
         index = 0
-        quote = None
+        # A single- or double-quoted JavaScript string continues onto the next
+        # line when its last character is an escaping backslash, so the next
+        # line starts inside that string and a leading `//` is string content.
+        quote = continued_quote
+        continued_quote = None
         while index < len(line):
             if inside:
                 closing = line.find(comment[1], index)
@@ -334,6 +339,9 @@ def file_labels(text, path):
                 if char == "\\" and index < len(line):
                     clean.append(line[index])
                     index += 1
+                elif char == "\\":
+                    if path.endswith(".js") and quote in "\"'":
+                        continued_quote = quote
                 elif char == quote:
                     quote = None
             elif comment and line.startswith(comment[0], index):

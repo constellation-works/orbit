@@ -4680,6 +4680,22 @@ runpy.run_path(sys.argv[1], run_name='__main__')
         self.git("reset", "-q", "--hard", "HEAD")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_regex_after_clipped_continued_string_keeps_visible_label(self):
+        # A line continuation keeps the string open, so a leading `//` on the
+        # next line is string content, not a comment that drops the closing quote.
+        for continuation in ("'", '"'):
+            with self.subTest(quote=continuation):
+                source = (
+                    f"const note = {continuation}continued\\\n"
+                    f"// text{continuation};\n"
+                    "const filler = 1" + " " * 2100 + ";\n"
+                    "if (ready) /[/*]/.test(input);\n"
+                    f'node.textContent = "{self.LABEL}";\n'
+                )
+                result = self.remove_label_keeping({"js/retained.js": source})
+                self.git("reset", "-q", "--hard", "HEAD")
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_division_across_lines_before_block_comment_does_not_keep_label(self):
         for source in (
             f'const ratio = (ready\n    && pending) / 2; /* "{self.LABEL}" */\n',
