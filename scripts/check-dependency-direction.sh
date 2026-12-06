@@ -3197,8 +3197,12 @@ while index < len(tokens):
         forwarded_end = None
         index += 1
         continue
+    # An inline root module whose body opens with a gating inner cfg, such as
+    # `#![cfg(test)]` beside an always-true outer cfg, is absent from some
+    # configuration too, so it is not an always-declared root module [ORB-33172].
     if (value == "mod" and depth == 0 and index + 1 < len(tokens)
-            and not cfg_gates_module(index)):
+            and not cfg_gates_module(index)
+            and not (tokens[index + 2:index + 3] == ["{"] and inner_cfg_gates_body(index + 2))):
         root_modules.add(tokens[index + 1].removeprefix("r#"))
     if value == "use" and depth == 0:
         end = use_tree(index + 1)
