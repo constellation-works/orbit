@@ -1153,8 +1153,13 @@ and landing branch, execution summary and validation artifact references.
 `TaskHandoff` binds workspace, task, claim, execution machine/run, repository, delivery variant,
 branches and candidate/base commit/tree identities. Owner observations and required validation
 commands are trusted runtime context, never deserialized from worker input. Each validation
-reference pins the digest of an owner task artifact holding the exact identity, command, zero exit
-code and captured output; acceptance, approval and merge-intent publication each re-read it. The
+reference pins the digest of an owner task artifact holding the exact identity, command, exit
+status and captured output. A log passes with exit status 0; a nonzero log is accepted only as
+known red when it carries the leaf's known-red report for the handed-off base, and acceptance
+admits it only when the owner's own run of that command on that base fails exactly the reported
+tests (the follower's base evidence for a cross-OS admission). Acceptance, approval and
+merge-intent publication each re-read the pinned logs; the later rechecks carry no fresh owner
+observations and recheck what acceptance already judged. The
 summary-only handoff shape stays readable but refuses new writes. Handoff, `review` transition,
 claim closure, reservation release, and any grant-backed authorization and pending landing-start
 record commit together; the task's review lock keeps protecting the footprint. A lost response
