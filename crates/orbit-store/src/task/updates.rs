@@ -7,6 +7,7 @@ use orbit_types::task::{
 use super::*;
 use crate::contract::{AtomicTaskMutationOutcome, AtomicTaskMutationParams};
 use crate::driver::file::task_bundle::PendingWriteGuard;
+use crate::repository::task_bundle::history_entry_row;
 
 pub(super) use crate::repository::task_bundle::event_row;
 
@@ -64,14 +65,11 @@ impl TaskV2Store {
             let now = Utc::now();
             for entry in &fields.append_history {
                 let event = TaskEventRowV2 {
-                    decision: entry.decision.clone(),
-                    ..event_row(
-                        next_event_id(&bundle.events),
-                        entry.at,
-                        &fields.actor,
-                        entry.event.clone(),
-                        entry.note.clone(),
-                    )
+                    from_status: None,
+                    to_status: None,
+                    surface: None,
+                    caller: None,
+                    ..history_entry_row(next_event_id(&bundle.events), entry, &fields.actor)
                 };
                 record_event(&mut bundle, &mut pending_events, event);
             }
@@ -660,20 +658,7 @@ fn append_history_entries<'a>(
     pending_events: &mut Vec<TaskEventRowV2>,
 ) {
     for entry in entries {
-        let event = TaskEventRowV2 {
-            from_status: entry.from_status,
-            to_status: entry.to_status,
-            decision: entry.decision.clone(),
-            surface: entry.surface,
-            caller: entry.caller.clone(),
-            ..event_row(
-                next_event_id(&bundle.events),
-                entry.at,
-                &entry.by,
-                entry.event.clone(),
-                entry.note.clone(),
-            )
-        };
+        let event = history_entry_row(next_event_id(&bundle.events), entry, &entry.by);
         record_event(bundle, pending_events, event);
     }
 }
