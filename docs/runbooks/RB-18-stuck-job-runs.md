@@ -2622,6 +2622,11 @@ settlement starts no work, so another task's execution claim on the same files d
 not refuse it. The task's other open Orbit pull requests close as on any landing.
 `orbit task settle-merged <task-id>` names the reason a task does not settle, such
 as its own live claim or no merge into its target branch.
+When reviewer validation cannot authenticate the published head, the refusal
+names the missing evidence or the reviewed and expected published heads. Inspect
+the delivery's review and validation records before resolving the discrepancy;
+settlement never accepts a different reviewed head. Once the evidence is resolved,
+run `orbit task settle-merged <task-id>` again in the owning workspace.
 
 ### A delivered pull request whose checks passed and nobody is left to merge it
 
