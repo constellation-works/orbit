@@ -4616,6 +4616,19 @@ runpy.run_path(sys.argv[1], run_name='__main__')
         self.assertEqual(module.trailing_keyword("in", module.REGEX_KEYWORDS), "in")
         self.assertIsNone(module.trailing_keyword("controls.do", module.REGEX_KEYWORDS))
 
+    def test_id_continue_division_keeps_documented_label_through_guard(self):
+        # `in` after an ID_Continue-only code point is an identifier tail, so the
+        # `/` that follows divides and the label stays rendered.
+        for character in ("\u309b", "\u309c"):
+            with self.subTest(code_point=f"U+{ord(character):04X}"):
+                self.panel.write_text(
+                    f"const x{character}in = 4;\n"
+                    f'x{character}in / 2; node.textContent = "{self.LABEL}"; /* note */\n')
+                result = self.run_check()
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertNotIn(self.LABEL, result.stderr)
+                self.git("reset", "-q", "--hard", "HEAD")
+
     def test_regex_and_division_do_not_hide_actual_comments(self):
         for source in (
             f'const pattern = /[/*]/; /* "{self.LABEL}" */\n',
