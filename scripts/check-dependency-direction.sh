@@ -2823,7 +2823,9 @@ def cfg_gates_module(index):
     # least one configuration, such as `cfg(any())` everywhere or `cfg(test)`
     # in production. Rust then resolves the same name through an active `use`
     # alias in that configuration, so a conditional module must not hide the
-    # alias from the fixed-point builder alias resolver below.
+    # alias from the fixed-point builder alias resolver below. `cfg(all())`
+    # holds in every configuration, so its module is always declared and keeps
+    # the type namespace of a same-named value alias [ORB-33008].
     item_start = index
     if item_start and tokens[item_start - 1] == ")":
         depth = 0
@@ -2853,7 +2855,8 @@ def cfg_gates_module(index):
                     break
         if opening is None or opening == 0 or tokens[opening - 1] != "#":
             break
-        if tokens[opening + 1:opening + 3] == ["cfg", "("]:
+        attribute = tokens[opening + 1:end]
+        if attribute[:2] == ["cfg", "("] and attribute != ["cfg", "(", "all", "(", ")", ")"]:
             return True
         item_start = opening - 1
     return False

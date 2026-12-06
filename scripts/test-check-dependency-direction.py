@@ -490,6 +490,73 @@ class RelativeImportTests(unittest.TestCase):
             self.assertIn("stored/mod.rs:1:pub use crate::assembly::build;", result.stdout)
             self.assertIn("orbit-runtime stored must not name builder", result.stdout)
 
+    def assert_runtime_compiles(self, files):
+        """Check a runtime fixture compiles in production and test configurations.
+
+        The sources go to a scratch directory outside the guard's tree, so the
+        check costs no guard run.
+        """
+        scratch = SCRIPTS.parent / ".orbit/tmp"
+        scratch.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="runtime-compile-", dir=scratch) as compile_root:
+            crate = Path(compile_root)
+            for relative, source in files.items():
+                (crate / relative).parent.mkdir(parents=True, exist_ok=True)
+                (crate / relative).write_text(source)
+            for flags in ((), ("--test",)):
+                compiled = subprocess.run(
+                    ["rustc", "--edition=2024", "--crate-type=lib", "--emit=metadata",
+                     *flags, "-o", str(crate / "runtime.rmeta"), str(crate / "lib.rs")],
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(compiled.returncode, 0, compiled.stderr)
+
+    def test_runtime_always_active_module_keeps_base_path_beside_builder_alias(self):
+        # `#[cfg(all())]` declares its module in every configuration, so the
+        # module keeps the type namespace of a same-named builder function alias,
+        # and a base-owned path through it stays legal [ORB-33008]. A module
+        # whose cfg can be false still hides the alias, as the last case checks.
+        runtime = self.root / "crates/orbit-runtime/src"
+        source = (
+            "pub mod base { pub struct Binding; }\n"
+            "pub mod builder { pub fn build() {} }\n"
+            "#[cfg(all())]\npub mod assembly { pub use crate::base::Binding; }\n"
+            "pub use crate::builder::build as assembly;\n"
+            "pub mod stored;\n"
+        )
+        self.assert_runtime_compiles({
+            "lib.rs": source,
+            "stored/mod.rs": "pub use crate::assembly::Binding;\n",
+        })
+        self.check_files({
+            "lib.rs": source,
+            "stored/mod.rs": "pub use crate::assembly::Binding;\n",
+        }, rejected=False, base=runtime)
+        # The builder function keeps its value uses, and the same-named module
+        # does not carry the alias into a builder path.
+        self.check_rejected_exact_rows(runtime, [
+            (f"{layer}/value_{index}.rs", path, 1)
+            for index, (layer, path) in enumerate((
+                ("base", "fn f() { crate::assembly(); }\n"),
+                ("stored", "use crate::assembly;\n"),
+                ("host", "use super::super::assembly;\n"),
+            ))
+        ], shared={"lib.rs": source})
+        # `cfg(test)` on top of `cfg(all())` still gates the module, so the
+        # builder module alias that stands in for it in production stays rejected.
+        gated = (
+            "pub mod builder { pub fn build() {} }\n"
+            "#[cfg(test)]\n#[cfg(all())]\npub mod assembly { pub fn build() {} }\n"
+            "#[cfg(not(test))]\npub use crate::builder as assembly;\n"
+            "pub mod stored;\n"
+        )
+        self.assert_runtime_compiles({
+            "lib.rs": gated,
+            "stored/mod.rs": "pub use crate::assembly::build;\n",
+        })
+        self.check_rows([("stored/mod.rs", "pub use crate::assembly::build;\n")],
+                        rejected=True, shared={"lib.rs": gated}, base=runtime)
+
     def test_engine_context_dispatch_contract_direction(self):
         # RuntimeHost owns the contracts below dispatch, including its null
         # host and test fixtures. Shared orbit-types paths remain legal.
