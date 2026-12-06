@@ -395,9 +395,9 @@ fn workspace_remove_recovery_route_round_trips_a_name_with_whitespace_and_metach
     orbit_common::fs::io::create_private_dir_all(&home).expect("home");
     crate::git_repo::SeededRepo::new(&kept_repo).build();
     let global_root = home.join(".orbit");
-    // Whitespace, a quote, an expansion and a separator: each one splits or
-    // rewrites the printed command when it is not quoted.
-    let name = "my project's $HOME; x";
+    // Boundary and internal whitespace, a quote, an expansion and a
+    // separator each test whether recovery preserves the original argument.
+    let name = " my project's $HOME; x ";
 
     run_orbit(
         &kept_repo,
@@ -439,39 +439,11 @@ fn workspace_remove_recovery_route_round_trips_a_name_with_whitespace_and_metach
         String::from_utf8_lossy(&output.stderr)
     );
 
-    // Refuse by checkout path and by the original name: each refusal must
-    // print the name-restoring init and read its teardown back as the selector
-    // in one argument, though both hold spaces.
+    // Removal must print a name-restoring route that keeps boundary whitespace
+    // in both arguments.
     let checkout = kept_repo.canonicalize().expect("kept checkout");
     let checkout_arg = checkout.to_str().expect("utf-8 checkout");
     let expected_init = ["workspace", "init", "--name", name];
-    let mut refusal_text = String::new();
-    for selector in [checkout_arg, name] {
-        let refused = run_orbit_as_operator(
-            &kept_repo,
-            &home,
-            &["workspace", "teardown", selector, "--confirm"],
-        )
-        .failure();
-        let stderr = String::from_utf8_lossy(&refused.get_output().stderr).into_owned();
-        assert_eq!(
-            printed_orbit_args(&stderr, "workspace init"),
-            expected_init,
-            "refused teardown by {selector:?} must print the original name, not its slug: {stderr}"
-        );
-        assert_eq!(
-            printed_orbit_args(&stderr, "workspace teardown"),
-            ["workspace", "teardown", selector, "--confirm"],
-            "refused teardown must print the selector as one argument: {stderr}"
-        );
-        refusal_text = stderr;
-    }
-    assert!(
-        bundle.is_dir(),
-        "refused teardown must keep the task bundle"
-    );
-
-    // The removal prints the same route.
     assert_eq!(
         printed_orbit_args(&removal_text, "workspace init"),
         expected_init,
@@ -483,21 +455,99 @@ fn workspace_remove_recovery_route_round_trips_a_name_with_whitespace_and_metach
         "removal must print a teardown command for the name: {removal_text}"
     );
 
-    // Follow the last refusal's printed route verbatim: re-register, then
-    // teardown, the latter by the original name.
-    let init_args = printed_orbit_args(&refusal_text, "workspace init");
+    // The checkout-path selector must find the retained record and complete
+    // the printed route after re-registering the original name.
+    let path_refusal = run_orbit_as_operator(
+        &kept_repo,
+        &home,
+        &["workspace", "teardown", checkout_arg, "--confirm"],
+    )
+    .failure();
+    let path_stderr = String::from_utf8_lossy(&path_refusal.get_output().stderr).into_owned();
+    assert_eq!(
+        printed_orbit_args(&path_stderr, "workspace init"),
+        expected_init,
+        "refused teardown by checkout path must print the original name: {path_stderr}"
+    );
+    assert_eq!(
+        printed_orbit_args(&path_stderr, "workspace teardown"),
+        ["workspace", "teardown", checkout_arg, "--confirm"],
+        "refused teardown must print the checkout path as one argument: {path_stderr}"
+    );
+    assert!(
+        bundle.is_dir(),
+        "refused teardown must keep the task bundle"
+    );
+    let init_args = printed_orbit_args(&path_stderr, "workspace init");
     let init_args: Vec<&str> = init_args.iter().map(String::as_str).collect();
     run_orbit(&kept_repo, &home, &init_args).success();
-    let teardown_args = printed_orbit_args(&refusal_text, "workspace teardown");
+    let teardown_args = printed_orbit_args(&path_stderr, "workspace teardown");
     let teardown_args: Vec<&str> = teardown_args.iter().map(String::as_str).collect();
     run_orbit_as_operator(&kept_repo, &home, &teardown_args).success();
     assert!(
         !partition.exists(),
-        "teardown along the printed route must delete the retained partition"
+        "teardown by checkout path must delete the retained partition"
     );
     assert!(
         !kept_repo.join(".orbit").exists(),
-        "teardown along the printed route must delete the checkout's .orbit"
+        "teardown by checkout path must delete the checkout's .orbit"
+    );
+
+    // Retain a second workspace with the same exact name to exercise recovery
+    // when teardown is selected by that name, then follow its route verbatim.
+    run_orbit(&kept_repo, &home, &["workspace", "init", "--name", name]).success();
+    let task = run_orbit_json(
+        &kept_repo,
+        &home,
+        &[
+            "task",
+            "add",
+            "--title",
+            "kept again",
+            "--complexity",
+            "low",
+            "--json",
+        ],
+    );
+    let bundle = partition.join(task["id"].as_str().expect("created task id"));
+    assert!(bundle.is_dir(), "second fixture must hold a task bundle");
+    run_orbit_as_operator(&kept_repo, &home, &["workspace", "remove", name]).success();
+
+    let name_refusal = run_orbit_as_operator(
+        &kept_repo,
+        &home,
+        &["workspace", "teardown", name, "--confirm"],
+    )
+    .failure();
+    let name_stderr = String::from_utf8_lossy(&name_refusal.get_output().stderr).into_owned();
+    assert_eq!(
+        printed_orbit_args(&name_stderr, "workspace init"),
+        expected_init,
+        "refused teardown by the exact name must print that name: {name_stderr}"
+    );
+    assert_eq!(
+        printed_orbit_args(&name_stderr, "workspace teardown"),
+        ["workspace", "teardown", name, "--confirm"],
+        "refused teardown must print the exact name as one argument: {name_stderr}"
+    );
+    assert!(
+        bundle.is_dir(),
+        "refused teardown must keep the task bundle"
+    );
+
+    let init_args = printed_orbit_args(&name_stderr, "workspace init");
+    let init_args: Vec<&str> = init_args.iter().map(String::as_str).collect();
+    run_orbit(&kept_repo, &home, &init_args).success();
+    let teardown_args = printed_orbit_args(&name_stderr, "workspace teardown");
+    let teardown_args: Vec<&str> = teardown_args.iter().map(String::as_str).collect();
+    run_orbit_as_operator(&kept_repo, &home, &teardown_args).success();
+    assert!(
+        !partition.exists(),
+        "teardown by the exact name must delete the retained partition"
+    );
+    assert!(
+        !kept_repo.join(".orbit").exists(),
+        "teardown by the exact name must delete the checkout's .orbit"
     );
 }
 
