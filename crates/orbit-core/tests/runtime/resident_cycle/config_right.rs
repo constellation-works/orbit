@@ -7,6 +7,128 @@ use super::*;
 
 #[cfg(unix)]
 #[test]
+fn config_binding_tracks_the_target_workspace() {
+    use orbit_types::task::CONSENSUS_CALL_APPROVE;
+    use orbit_types::workflow::ConsensusCallState;
+
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::config_right::config_binding_tracks_the_target_workspace",
+    ) {
+        return;
+    }
+    let mut fx = fixture();
+    let (other_id, _other, other_root) = super::friction_update::add_host_workspace(&mut fx);
+    let other_config = other_root.path().join("other/.orbit/config.toml");
+    std::fs::write(
+        &other_config,
+        CONFIG.replace("default_crew = \"sol\"", "default_crew = \"other\""),
+    )
+    .unwrap();
+    let home_id = fx.runtime.workspace_id().unwrap();
+    let watched = fx.task("Config subject");
+    let mandate = super::friction_update::multi_workspace_mandate(
+        &fx,
+        &watched,
+        &[&home_id, &other_id],
+        &["config"],
+    );
+    let run = fx.cycle_run(&mandate, "resident-cross-config");
+    fx.begin_cycle(&run, Utc::now());
+    fx.as_brokered_cycle(&mandate, &run, || {
+        let error = fx
+            .agent_call(
+                "orbit.config.set",
+                json!({
+                    "key": "workflow.default_crew", "value": "\"new\"", "old_value": "\"other\"",
+                    "workspace": other_id, "model": "codex",
+                    "consensus": {"reason": "tune", "undo": "restore"}
+                }),
+            )
+            .unwrap_err();
+        assert!(error.contains("consensus_held"), "{error}");
+    });
+    let requests =
+        task::list_decision_requests(&fx.runtime, Some(DecisionGate::ConsensusCall), None, true)
+            .unwrap();
+    let request = &requests[0];
+    let setting = request
+        .consensus_call
+        .as_deref()
+        .unwrap()
+        .bindings
+        .setting
+        .as_ref()
+        .unwrap();
+    assert_eq!(setting.old_value, Some(json!("other")));
+    assert_eq!(setting.workspace.as_deref(), Some(other_id.as_str()));
+    let id = request.id.clone();
+
+    std::fs::write(
+        fx.repo.join(".orbit/config.toml"),
+        CONFIG.replace("default_crew = \"sol\"", "default_crew = \"other\""),
+    )
+    .unwrap();
+    let current = task::get_decision_request(&fx.runtime, &id)
+        .unwrap()
+        .unwrap();
+    assert_ne!(
+        current.consensus_call.as_deref().unwrap().state,
+        ConsensusCallState::Lapsed
+    );
+    task::answer_decision_request_as_human(
+        &fx.runtime,
+        &id,
+        CONSENSUS_CALL_APPROVE,
+        None,
+        "human:daniel".into(),
+        Some("cli".into()),
+    )
+    .unwrap();
+    fx.as_brokered_cycle(&mandate, &run, || {
+        let error = fx
+            .agent_call(
+                "orbit.config.set",
+                json!({
+                    "key": "workflow.default_crew", "value": "\"sol\"", "old_value": "\"other\"",
+                    "workspace": other_id, "model": "codex",
+                    "consensus": {"reason": "tune again", "undo": "restore"}
+                }),
+            )
+            .unwrap_err();
+        assert!(error.contains("consensus_held"), "{error}");
+    });
+    let requests =
+        task::list_decision_requests(&fx.runtime, Some(DecisionGate::ConsensusCall), None, true)
+            .unwrap();
+    let open_id = requests
+        .iter()
+        .find(|request| request.id != id)
+        .unwrap()
+        .id
+        .clone();
+    std::fs::write(&other_config, CONFIG).unwrap();
+    let current = task::get_decision_request(&fx.runtime, &id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        current.consensus_call.as_deref().unwrap().state,
+        ConsensusCallState::Lapsed
+    );
+    assert!(
+        task::answer_decision_request_as_human(
+            &fx.runtime,
+            &open_id,
+            CONSENSUS_CALL_APPROVE,
+            None,
+            "human:daniel".into(),
+            Some("cli".into()),
+        )
+        .is_err()
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn config_set_refuses_floor_keys_and_a_changed_old_value() {
     if !crate::dispatch_admission::isolated(
         "resident_cycle::config_right::config_set_refuses_floor_keys_and_a_changed_old_value",

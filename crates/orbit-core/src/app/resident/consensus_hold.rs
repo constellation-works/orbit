@@ -31,6 +31,7 @@ use super::resident_mandate_ended;
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::{TaskRecordUpdateParams, TaskRecords};
+use crate::runtime::workspace::catalog::WorkspaceScope;
 
 /// The `raised_by` mechanism recorded on a `consensus_call` decision request.
 const CONSENSUS_CALL_MECHANISM: &str = "consensus_call";
@@ -57,6 +58,7 @@ impl ConsensusHold<'_> {
         task_id: &str,
         grant: &ResidentCycleGrant,
         call: ResidentCall<'_>,
+        target: ConsensusHold<'_>,
         cross_workspace: bool,
         consensus: ResidentActionConsensus,
     ) -> Result<ResidentCallAdmission, OrbitError> {
@@ -212,7 +214,7 @@ impl ConsensusHold<'_> {
                     "mandate {task_id} authority record is unreadable: {error}"
                 ))
             })?;
-            let setting = self.capture_setting_binding(tool, input)?;
+            let setting = self.capture_setting_binding(tool, input, &target, cross_workspace)?;
             let (setting_key, setting_old_value) = match &setting {
                 Some(bound) => (
                     Some(bound.key.clone()),
@@ -437,24 +439,6 @@ impl ConsensusHold<'_> {
         &self,
         requests: &mut [DecisionRequest],
     ) -> Result<(), OrbitError> {
-        let rt = self.0;
-        let needs_config = requests.iter().any(|request| {
-            request.gate == DecisionGate::ConsensusCall
-                && request.consensus_call.as_deref().is_some_and(|call| {
-                    call.bindings.setting.is_some()
-                        && matches!(
-                            call.state,
-                            ConsensusCallState::Open
-                                | ConsensusCallState::ToOperator
-                                | ConsensusCallState::Approved
-                        )
-                })
-        });
-        if !needs_config {
-            return Ok(());
-        }
-        let roots = ConfigRoots::new(rt.global_root(), rt.shared_root());
-        let effective = load_effective_config(rt.env(), &roots)?;
         for request in requests.iter_mut() {
             if request.gate != DecisionGate::ConsensusCall {
                 continue;
@@ -473,10 +457,7 @@ impl ConsensusHold<'_> {
             ) {
                 continue;
             }
-            let current = effective
-                .value_for(&setting.key)
-                .filter(|value| !value.is_null());
-            if current != setting.old_value {
+            if self.setting_binding_changed(setting)? {
                 if request.state == DecisionRequestState::Open {
                     request.state = DecisionRequestState::Superseded;
                 }
@@ -491,8 +472,9 @@ impl ConsensusHold<'_> {
         &self,
         tool: &str,
         input: &Value,
+        target: &ConsensusHold<'_>,
+        cross_workspace: bool,
     ) -> Result<Option<ConsensusSettingBinding>, OrbitError> {
-        let rt = self.0;
         if tool != "config.set" && tool != super::RESIDENT_CONFIG_SET_TOOL {
             return Ok(None);
         }
@@ -504,12 +486,21 @@ impl ConsensusHold<'_> {
         else {
             return Ok(None);
         };
-        let roots = ConfigRoots::new(rt.global_root(), rt.shared_root());
-        let effective = load_effective_config(rt.env(), &roots)?;
+        let target = target.0;
+        let roots = ConfigRoots::new(target.global_root(), target.shared_root());
+        let effective = load_effective_config(target.env(), &roots)?;
         let old_value = effective.value_for(key).filter(|value| !value.is_null());
         Ok(Some(ConsensusSettingBinding {
             key: key.to_string(),
             old_value,
+            workspace: if cross_workspace {
+                Some(match target.workspace_runtime_binding() {
+                    Some(binding) => binding.logical_workspace_id.clone(),
+                    None => target.workspace_id()?,
+                })
+            } else {
+                None
+            },
         }))
     }
 
@@ -517,7 +508,23 @@ impl ConsensusHold<'_> {
         &self,
         setting: &ConsensusSettingBinding,
     ) -> Result<bool, OrbitError> {
-        let rt = self.0;
+        let opened;
+        let rt = if let Some(workspace) = &setting.workspace {
+            let catalog = self.0.workspace_catalog().ok_or_else(|| {
+                OrbitError::Execution("missing workspace catalog for setting binding".into())
+            })?;
+            let targets =
+                catalog.resolve_scope(&WorkspaceScope::Selectors(vec![workspace.clone()]))?;
+            let [target] = targets.as_slice() else {
+                return Err(OrbitError::Execution(format!(
+                    "setting binding workspace `{workspace}` could not be resolved uniquely"
+                )));
+            };
+            opened = OrbitRuntime::from_kernel(catalog.open(target)?);
+            &opened
+        } else {
+            self.0
+        };
         let roots = ConfigRoots::new(rt.global_root(), rt.shared_root());
         let effective = load_effective_config(rt.env(), &roots)?;
         let current = effective

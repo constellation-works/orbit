@@ -661,6 +661,7 @@ fn check_resident_cycle_grant_for(
             &task_id,
             &grant,
             call,
+            super::consensus_hold::ConsensusHold(target),
             cross_workspace,
             classified.clone(),
         );

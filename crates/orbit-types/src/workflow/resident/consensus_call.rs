@@ -128,6 +128,9 @@ pub struct ConsensusSettingBinding {
     /// Value the key held when the request was raised (`None` if unset).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub old_value: Option<Value>,
+    /// Target workspace ID; absent on bindings to the mandate workspace.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<String>,
 }
 
 /// What must still hold when an approved `consensus_call` executes.
