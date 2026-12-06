@@ -106,6 +106,7 @@ An overlay is an object with any of these fields. Unknown fields are refused.
 | `crew` | `{"pool": [{"crew": name, "weight": n}]}` | Draws the implementing crew from this weighted pool instead of the usual draw. |
 | `config` | `{"values": {key: value}, "roles": [...]}` | Sets task-local configuration values. Each key must be listed in `experiments.config_keys`. The only keys Orbit admits, `workflow.explore.max_calls_per_run` and `visual_review.reviewer`, are kept for old experiments and ignored. |
 | `memory` | `{"roles": [...], "global": bool}` | Running memory arms enable new writes and captures and gate dispatch delivery. Saved revisions and captures persist when no arm runs. |
+| `plugin_context` | `{"plugins": [namespace, ...]}` | Delivers each named plugin's admission context block to this arm's tasks. Arms of the same experiment that do not name a plugin, such as the control, omit its block. Each plugin must be enabled and declare `spec.context` when the experiment starts. |
 
 Roles are `implement`, `review` and `recovery`. `roles` defaults to
 `["implement"]`.
@@ -186,7 +187,7 @@ What ends or overrides a treatment:
   records the override on the run, and does not count it as delivered.
 
 Two experiments cannot treat the same surface (`instructions`, `skills`,
-`tools`, `crew`, `config`, `memory`) of one task. A task that a second
+`tools`, `crew`, `config`, `memory`, `plugin_context`) of one task. A task that a second
 experiment would enroll on an occupied surface is excluded from that
 experiment with a surface conflict, for good. Give overlapping treatments one
 experiment with more arms.

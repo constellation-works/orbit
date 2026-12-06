@@ -56,6 +56,7 @@ mod job_port;
 mod leaf_hydration;
 mod leaf_settlements;
 mod owner_repair;
+mod plugin_context_port;
 mod probe;
 
 mod provider_observation;
@@ -118,6 +119,7 @@ pub(crate) use leaf_settlements::{LateClaimAttribution, scorecard_claims};
 pub use leaf_settlements::{LeafRunEvidenceView, SettlementAccounting, SettlementOutcome};
 pub use leaf_settlements::{LeafSettlement, leaf_settlements};
 pub(crate) use owner_repair::{OwnerRepairDrain, owner_repair_fallback};
+pub(crate) use plugin_context_port::DistributedPluginContextPort;
 pub(crate) use probe::lookup_admission_receipt;
 #[cfg_attr(
     not(feature = "test-support"),

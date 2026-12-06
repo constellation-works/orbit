@@ -188,6 +188,16 @@ pub struct MemoryOverlay {
     pub global: bool,
 }
 
+/// Plugin context delivery: the named plugins' admission context blocks
+/// reach this arm's tasks. Another arm of the same experiment that names a
+/// plugin less (the control) omits that plugin's block; the owner skips its
+/// call at admission.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PluginContextOverlay {
+    pub plugins: Vec<String>,
+}
+
 /// What an arm changes, per surface. The control's is usually empty.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -204,6 +214,8 @@ pub struct ExperimentOverlay {
     pub config: Option<ConfigOverlay>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memory: Option<MemoryOverlay>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plugin_context: Option<PluginContextOverlay>,
 }
 
 impl ExperimentOverlay {
@@ -215,6 +227,13 @@ impl ExperimentOverlay {
         })?;
         overlay.normalize(arm)?;
         Ok(overlay)
+    }
+
+    /// The plugins whose admission context this overlay delivers.
+    pub(crate) fn context_plugins(&self) -> impl Iterator<Item = &str> {
+        self.plugin_context
+            .iter()
+            .flat_map(|context| context.plugins.iter().map(String::as_str))
     }
 
     fn normalize(&mut self, arm: &str) -> Result<(), OrbitError> {
@@ -297,6 +316,13 @@ impl ExperimentOverlay {
         if let Some(memory) = &mut self.memory {
             normalize_roles(&mut memory.roles)
                 .map_err(|detail| invalid(format!("memory.{detail}")))?;
+        }
+        if let Some(context) = &mut self.plugin_context {
+            normalize_names(&mut context.plugins)
+                .map_err(|detail| invalid(format!("plugin_context.plugins {detail}")))?;
+            if context.plugins.is_empty() {
+                return Err(invalid("plugin_context names no plugin".into()));
+            }
         }
         Ok(())
     }

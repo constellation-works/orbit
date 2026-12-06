@@ -6,9 +6,9 @@ use super::super::version::{SemverRange, Version};
 use super::{
     KNOWN_PAGE_KITS, LINK_URL_SCHEMES, MANIFEST_KIND, MANIFEST_SCHEMA_VERSION, MAX_PAGE_FILES,
     MAX_PAGE_NAME_BYTES, MAX_PANEL_REFRESH_MS, MAX_SECRET_NAME_LEN, MIN_PANEL_REFRESH_MS,
-    PAGE_SCRIPT_EXTENSIONS, PAGE_STYLE_EXTENSION, PluginExecutionKind, PluginManifest,
-    PluginManifestError, PluginOrigin, is_valid_secret_name, validate_plugin_cli_flags,
-    validate_plugin_cli_positionals,
+    PAGE_SCRIPT_EXTENSIONS, PAGE_STYLE_EXTENSION, PLUGIN_CONTEXT_CEILING_BYTES,
+    PluginExecutionKind, PluginManifest, PluginManifestError, PluginOrigin, is_valid_secret_name,
+    validate_plugin_cli_flags, validate_plugin_cli_positionals,
 };
 
 impl PluginManifest {
@@ -193,6 +193,7 @@ impl PluginManifest {
         self.validate_definition_paths()?;
         self.validate_web()?;
         self.validate_secrets()?;
+        self.validate_context()?;
         if let Some(build) = &self.spec.build {
             build.validate()?;
         }
@@ -221,6 +222,45 @@ impl PluginManifest {
                     format!("secret '{}' is declared more than once", secret.name),
                 ));
             }
+        }
+        Ok(())
+    }
+
+    /// `spec.context`: names one declared `read_only` tool, with a positive
+    /// cap no larger than Orbit's own ceiling. The owner calls it at task
+    /// admission with no operator present, so a mutating tool is refused.
+    fn validate_context(&self) -> Result<(), PluginManifestError> {
+        let Some(context) = &self.spec.context else {
+            return Ok(());
+        };
+        let tool = self
+            .spec
+            .tools
+            .iter()
+            .find(|tool| tool.name == context.tool)
+            .ok_or_else(|| {
+                PluginManifestError::new(
+                    "spec.context.tool",
+                    format!("'{}' is not one of this plugin's spec.tools", context.tool),
+                )
+            })?;
+        if tool.execution_kind != PluginExecutionKind::ReadOnly {
+            return Err(PluginManifestError::new(
+                "spec.context.tool",
+                format!(
+                    "'{}' is mutating; a context tool must be execution_kind: read_only",
+                    context.tool
+                ),
+            ));
+        }
+        if context.max_bytes == 0 || context.max_bytes > PLUGIN_CONTEXT_CEILING_BYTES {
+            return Err(PluginManifestError::new(
+                "spec.context.max_bytes",
+                format!(
+                    "must be between 1 and {PLUGIN_CONTEXT_CEILING_BYTES}, found {}",
+                    context.max_bytes
+                ),
+            ));
         }
         Ok(())
     }

@@ -54,6 +54,7 @@ pub(crate) use super::notice::TaskPort as TaskNotice;
 pub(crate) use super::notice::{
     NoticeListFilter, NoticeStatusFilter, list_notices, select_standing_notices,
 };
+pub(crate) use super::plugin::PluginContext;
 pub(crate) use super::plugin::TaskPort as TaskPluginApply;
 pub(crate) use super::resident::AutomationPort as AutomationResident;
 pub(crate) use super::resident::NoticePort as NoticeResident;
@@ -164,6 +165,20 @@ const _: () = {
     binds_job_experiment::<JobExperiment<'_>>();
     binds_tag_instruction_experiment::<TagInstructionExperiment<'_>>();
     binds_task_experiment::<TaskExperiment<'_>>();
+};
+
+const _: () = {
+    const fn binds_crew_pool_plugin_context<
+        T: crate::unit::crew_pool::CrewPoolPluginContextPort,
+    >() {
+    }
+    const fn binds_distributed_plugin_context<
+        T: crate::unit::distributed::DistributedPluginContextPort,
+    >() {
+    }
+
+    binds_crew_pool_plugin_context::<PluginContext<'_>>();
+    binds_distributed_plugin_context::<PluginContext<'_>>();
 };
 
 const _: () = {

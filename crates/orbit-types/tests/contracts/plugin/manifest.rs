@@ -67,6 +67,7 @@ fn minimal() -> PluginManifest {
             tests: vec![],
             secrets: vec![],
             build: None,
+            context: None,
         },
     }
 }

@@ -2,11 +2,19 @@ use orbit_agent::{AgentResponseStatus, ParsedStdout};
 use orbit_common::governance::authorization::governed_tool;
 use orbit_types::telemetry::InvocationTrace;
 use orbit_types::tool::{ExecutionResult, McpCapability, tool_policy_operations};
-use orbit_types::workflow::CrewMemoryBlock;
 use orbit_types::workflow::activity_job::AgentLoopSpec;
+use orbit_types::workflow::{CrewMemoryBlock, PLUGIN_CONTEXT_KEY, PluginContextBlock};
 use serde_json::Value;
 
 use super::super::dispatcher::DispatchError;
+
+/// The data blocks an envelope carries beside its instruction, each in a
+/// field of its own and never inside `instruction`.
+#[derive(Clone, Copy, Default)]
+pub(super) struct EnvelopeData<'a> {
+    pub(super) crew_memory: Option<&'a CrewMemoryBlock>,
+    pub(super) plugin_context: &'a [PluginContextBlock],
+}
 
 pub(super) fn cli_agent_envelope_json(
     spec: &AgentLoopSpec,
@@ -15,7 +23,7 @@ pub(super) fn cli_agent_envelope_json(
     task_ctx: Option<&Value>,
     requested_tools: &[String],
     visible_tools: &[&str],
-    crew_memory: Option<&CrewMemoryBlock>,
+    data: EnvelopeData<'_>,
 ) -> Result<Vec<u8>, DispatchError> {
     let mut envelope = serde_json::Map::new();
     envelope.insert("schemaVersion".to_string(), Value::from(1));
@@ -51,12 +59,27 @@ pub(super) fn cli_agent_envelope_json(
     }
     // A memory arm's notes ride as a JSON object, never inside
     // `instruction`, so a note cannot close a fence and read as instruction.
-    if let Some(block) = crew_memory {
+    if let Some(block) = data.crew_memory {
         envelope.insert(
             "crew_memory".to_string(),
             serde_json::to_value(block).map_err(|err| {
                 DispatchError::CliInvocationFailed(format!("serialize crew memory: {err}"))
             })?,
+        );
+    }
+
+    // Plugin text rides the same way: a list of `{plugin, text}` objects
+    // under its own key, which no other envelope field shares, so it can
+    // neither extend the instruction nor change the tool lists.
+    if !data.plugin_context.is_empty() {
+        envelope.insert(
+            PLUGIN_CONTEXT_KEY.to_string(),
+            Value::Array(
+                data.plugin_context
+                    .iter()
+                    .map(PluginContextBlock::envelope_value)
+                    .collect(),
+            ),
         );
     }
 

@@ -343,7 +343,11 @@ fn write_note(runtime: &OrbitRuntime, text: &str) {
     .unwrap();
 }
 
-fn bind_leaf(pair: &Pair, leaf: &str, coordinator: Arc<dyn OwnerCoordinator>) -> OrbitRuntime {
+pub(super) fn bind_leaf(
+    pair: &Pair,
+    leaf: &str,
+    coordinator: Arc<dyn OwnerCoordinator>,
+) -> OrbitRuntime {
     let admission = pair.admission(leaf);
     let receipt = admission.receipt.as_ref().unwrap();
     let claim = receipt.claim.as_ref().unwrap();
@@ -364,7 +368,7 @@ fn bind_leaf(pair: &Pair, leaf: &str, coordinator: Arc<dyn OwnerCoordinator>) ->
         .unwrap()
 }
 
-fn install_fake_codex(dir: &Path) -> (PathBuf, PathBuf) {
+pub(super) fn install_fake_codex(dir: &Path) -> (PathBuf, PathBuf) {
     let program = dir.join("codex-fake");
     let stdin_path = dir.join("stdin.txt");
     std::fs::write(
@@ -383,7 +387,7 @@ fn install_fake_codex(dir: &Path) -> (PathBuf, PathBuf) {
     (program, stdin_path)
 }
 
-fn point_codex_at(runtime: &OrbitRuntime, program: &Path) {
+pub(super) fn point_codex_at(runtime: &OrbitRuntime, program: &Path) {
     if let Some(mut def) = runtime.get_executor_def("codex").unwrap() {
         def.command = Some(program.display().to_string());
         def.sandbox = None;

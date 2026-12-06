@@ -67,6 +67,7 @@ mod owner_busy;
 mod owner_gates;
 mod partial_candidate;
 mod pilot;
+mod plugin_context_admission;
 mod post_deploy;
 mod provider_limit;
 mod rebased_landing;

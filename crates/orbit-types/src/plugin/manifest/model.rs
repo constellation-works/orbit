@@ -14,6 +14,11 @@ pub const PLUGIN_DIR_NAME: &str = ".orbit-plugin";
 pub const MANIFEST_SCHEMA_VERSION: u32 = 2;
 pub const MANIFEST_KIND: &str = "Plugin";
 
+/// Orbit's own ceiling on a plugin context block, whatever a manifest
+/// declares: a manifest cap above it is refused, and a result above the
+/// smaller of the two is dropped.
+pub const PLUGIN_CONTEXT_CEILING_BYTES: u32 = 4096;
+
 /// Longest `spec.secrets[].name` a manifest may declare.
 pub const MAX_SECRET_NAME_LEN: usize = 64;
 
@@ -105,6 +110,22 @@ pub struct PluginSpec {
     /// carry the declared outputs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub build: Option<PluginBuildSpec>,
+    /// The bounded data block the workspace owner asks this plugin for when
+    /// it admits a managed task. Only the owner calls it, through the
+    /// plugin's normal boundary; a worker never does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<PluginContextSpec>,
+}
+
+/// `spec.context`: the declared `read_only` tool the owner calls at task
+/// admission, and the largest block, in bytes, it may return.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PluginContextSpec {
+    /// The verb of one of this plugin's `spec.tools`.
+    pub tool: String,
+    /// Positive and at most [`PLUGIN_CONTEXT_CEILING_BYTES`].
+    pub max_bytes: u32,
 }
 
 /// One `spec.secrets` entry. The name is namespaced to the plugin: two

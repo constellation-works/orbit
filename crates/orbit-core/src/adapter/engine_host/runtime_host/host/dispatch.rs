@@ -139,6 +139,15 @@ impl Dispatch for EngineHost<'_> {
         agent::experiment_overlays_for_activity(self.runtime, run_id, activity_name, input, model)
     }
 
+    fn plugin_context_for_activity(
+        &self,
+        run_id: &str,
+        activity_name: &str,
+        input: &Value,
+    ) -> Vec<orbit_types::workflow::PluginContextBlock> {
+        crate::app::plugin::PluginContext(self.runtime).for_activity(run_id, activity_name, input)
+    }
+
     fn acquire_deferred_footprint(
         &self,
         run_id: &str,

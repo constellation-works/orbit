@@ -37,6 +37,16 @@ pub(crate) trait CrewPoolExperimentPort {
     fn install_job_experiment_memory(&self, input: &mut Value) -> Result<(), OrbitError>;
 }
 
+/// Plugin context capture used by crew admission.
+pub(crate) trait CrewPoolPluginContextPort {
+    /// After the crew draw, capture the enabled plugins' context blocks into
+    /// `input` for the crew it now names, as the run's experiment arms select
+    /// them. A capture already there for the task (a same-task child's copy
+    /// of its coordinator's) is kept; a claimed leaf captures nothing.
+    /// Implemented by plugin.
+    fn install_job_plugin_context(&self, input: &mut Value) -> Result<(), OrbitError>;
+}
+
 /// Drain reads used by crew selection and attribution.
 pub(crate) trait CrewPoolDrainPort {
     /// Unavailable and capacity holds still standing on this host at `now`.

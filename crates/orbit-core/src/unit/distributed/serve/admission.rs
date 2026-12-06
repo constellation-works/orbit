@@ -22,7 +22,7 @@ use crate::runtime::run_input::recorded_task_ids;
 use crate::unit::crew_pool;
 use crate::unit::distributed::{
     DistributedAdmissionPort, DistributedAutoTaskPort, DistributedExperimentPort,
-    owner_binary_version,
+    DistributedPluginContextPort, owner_binary_version,
 };
 
 /// Explicit owner maintenance used by `doctor admission-receipts --compact`.
@@ -323,9 +323,13 @@ pub(crate) fn admit_pull_request(
         },
         effective_task: Some(&|task: &Task| crew_pool::fresh_claim_crew_task(rt, task, request)),
         guidance_capture: Some(&|task: &Task| {
+            let experiments = crate::app::port::DistributedExperiment(rt)
+                .capture_pull_experiments(task, &request.ship)?;
+            let plugin_context =
+                crate::app::port::PluginContext(rt).capture_pull_plugin_context(task, &experiments);
             Ok(AdmissionTaskGuidance {
-                experiments: crate::app::port::DistributedExperiment(rt)
-                    .capture_pull_experiments(task, &request.ship)?,
+                experiments,
+                plugin_context: Some(plugin_context),
                 artifacts: Vec::new(),
             })
         }),

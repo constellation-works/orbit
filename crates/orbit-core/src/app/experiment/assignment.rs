@@ -275,6 +275,9 @@ fn experiment_surfaces(record: &ExperimentRecord) -> Result<BTreeSet<&'static st
         if overlay.memory.is_some() {
             surfaces.insert("memory");
         }
+        if overlay.plugin_context.is_some() {
+            surfaces.insert("plugin_context");
+        }
     }
     Ok(surfaces)
 }

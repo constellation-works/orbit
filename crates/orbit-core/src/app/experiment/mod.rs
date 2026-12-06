@@ -32,6 +32,8 @@ mod operation;
 
 mod overlay;
 
+mod plugin_context_arm;
+
 mod enrollment;
 
 mod promotion;
@@ -70,6 +72,7 @@ pub use lifecycle::{ExperimentActor, ExperimentChange, ExperimentDefinitionInput
 use lifecycle::{clone_experiment, delete_experiment, experiment_views};
 pub(crate) use memory_arm::running_memory_experiments;
 pub(crate) use overlay::experiment_overlays_for_activity;
+pub(crate) use plugin_context_arm::PluginContextArms;
 pub use readout::ExperimentReadout;
 pub(crate) use tag_instruction_port::TagInstructionPort;
 pub(crate) use task_port::TaskPort;

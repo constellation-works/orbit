@@ -91,6 +91,7 @@ impl PullPeer for Peer {
                     task_id: "task".into(),
                     assignments: Vec::new(),
                 }),
+                plugin_context: None,
                 affinity: None,
                 request: request.clone(),
                 machine_id: destination.execution_machine_id.clone(),

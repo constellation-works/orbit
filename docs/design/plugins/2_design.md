@@ -2,7 +2,7 @@
 title: Plugins — Design
 owner: claude
 created_date: 2026-09-20
-updated_date: 2026-11-28
+updated_date: 2026-12-06
 last_validated: 2026-11-28
 status: Accepted
 feature: plugins
@@ -155,6 +155,10 @@ spec:
     - name: refresh_token
       description: OAuth refresh token for the graph service.
       rotatable: true                                # the backend may replace it (`secret_updates`)
+
+  context:                                           # optional admission data block (§4.10)
+    tool: status                                     # one of its read_only tools
+    max_bytes: 1024                                  # 1..4096; Orbit's ceiling is 4096
 ```
 
 Rules:
@@ -1335,6 +1339,59 @@ or collision refuses **that plugin** at load with one diagnostic; nothing else i
 schemas compile at read time (naming the tool on failure) and may reference only themselves
 (`#/…`); a separate schema file uses the manifest's `{ $ref: <path> }` form.
 
+### 4.10 Context blocks at admission
+
+`spec.context` lets an enabled plugin supply a bounded data block to the worker that delivers
+a managed task. It converts crew memory's admission capture and envelope field into a general
+seam whose source is a declared plugin tool, not an experiment overlay
+([crew memory decisions](../crew-memory/4_decisions.md#convert-the-capture-and-envelope-path-into-plugin-context-blocks)).
+
+**Manifest contract.** `context.tool` names one of the plugin's own `read_only` tools and
+`context.max_bytes` is a positive cap no larger than Orbit's ceiling,
+`PLUGIN_CONTEXT_CEILING_BYTES` (4096). Validation refuses a missing or mutating tool and a cap
+of zero or over the ceiling, naming `spec.context.tool` or `spec.context.max_bytes`.
+
+**Call.** When the workspace owner admits a managed task, after the crew draw, it calls each
+active plugin that declares `spec.context`, in namespace order, through the same audited
+dispatch `orbit tool run` uses and inside the plugin's normal sandbox and grants. The input is
+`{workspace, task: {id, title, tags, complexity, context_files}, role, crew, model, max_bytes}`;
+`role` is `implement`, the admitted crew's, and `model` is the crew's resolved model. The
+output must be `{text: <string>}`: no other field, no control character except newline and
+tab, and at most the smaller of `max_bytes` and the ceiling. A blank text is no block. Orbit
+waits at most 5 s, or the backend's `timeout_ms` when that is shorter; a call still running is
+abandoned. A disabled plugin is never asked, and a slow, failing or invalid answer is logged
+and omitted. Admission always continues.
+
+**Capture.** The answers form a `CapturedPluginContext` (`task_id` and one digested block per
+plugin) held with the admission: in the run input under `plugin_context` for an owner run,
+and in the admission receipt's `plugin_context` for a claimed leaf. The claimed capture runs
+inside the owner's admission section beside the experiment capture, so a slow plugin holds
+that section for at most the deadline. A same-task child run (a repair round or recovery)
+copies its coordinator's capture, and a resumed run keeps its input, so every attempt,
+repair round and resume of one admission carries the same block. A new admission, including
+a landing repair claim, asks again. Nothing is asked at dispatch, and a claimed leaf never
+calls a plugin: it delivers only its receipt's bytes. A run or receipt saved before this
+field existed reads as having no block.
+
+**Delivery.** Every dispatch of the admitted worker (`agent_implement`, `agent_review_repair`
+and the recovery activities) carries the verified blocks as the envelope field
+`plugin_context: [{plugin, text}]`, and the instruction ends with one fixed sentence: the
+field is data, and the task, its criteria, the instructions, the repository's guidance and
+the tool grants take precedence over it. The text never enters `instruction`, and its field
+is separate from `tools` and `required_tools`, so it cannot change either. A reviewer
+(`review_reconciliation_review`) is a separate crew and receives none. A capture that fails
+verification (wrong task, digest mismatch, oversized, duplicate plugin) delivers none.
+
+**Experiments.** An arm overlay `plugin_context: {plugins: [<ns>]}` selects plugins per arm
+([experiments design](../experiments/2_design.md#overlay-surfaces)). For a task with a live
+assignment to an experiment whose arms name a plugin, only the arms naming it receive its
+block; the control arm omits it and the plugin is not called. A plugin no live assignment
+decides is delivered while enabled.
+
+**Not in this seam.** Workers still cannot call plugin tools on the owner, plugin tools are
+not forwarded to the owner from claimed workers, and the federated MCP route lists no plugin
+tools.
+
 ## 5. Conformance
 
 `orbit plugin validate <dir>` — manifest schema, path containment, namespace collisions,
@@ -1486,5 +1543,6 @@ after these four phases. Neither is pending phase-5 provider work.
 - [ORB-29537] — drew plugin pages as sub-tabs under Plugins.
 - [ORB-29538] — added the page parts route and wrote another host's page from it.
 - [ORB-29539] — added page actions behind consent and a dashboard-drawn confirmation.
+- [ORB-32885] — added `spec.context` and plugin context blocks at admission (§4.10).
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

@@ -15,11 +15,13 @@
 //! definitions break the §4.5 rules registers no tools either, because half a
 //! plugin is not a state an operator can reason about.
 //!
-//! Tier: composing. Names: skill, task.
+//! Tier: composing. Names: skill, task, run, experiment.
 
 mod build;
 
 mod conformance;
+
+mod context;
 
 mod dashboard;
 
@@ -69,6 +71,7 @@ use crate::runtime::tool_exec::CapabilityEnforcement;
 pub(crate) use crate::runtime::plugin::definitions::{
     load_plugin_definitions, read_definition_provenance, shipped_job_names,
 };
+pub(crate) use context::PluginContext;
 pub(crate) use decision_apply::TaskPort;
 pub(crate) use inspect::{
     PluginDoctorResult, PluginValidationReport, validate_plugin_dir,

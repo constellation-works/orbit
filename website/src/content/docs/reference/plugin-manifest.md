@@ -93,6 +93,7 @@ first-party source: no other source can claim the `orbit.*` namespace.
 | web | See [Dashboard panels and links](#dashboard-panels-and-links). |
 | tests | Plugin-relative globs of [conformance](#conformance-cases) files. |
 | secrets | Credential names: `name`, optional `description`, `rotatable` (default `false`). Operators set the values on the host. |
+| context | Optional admission data block: `tool`, one of the plugin's `read_only` tools, and `max_bytes`, from 1 to 4096. See [Context blocks](#context-blocks). |
 | build | Install-time build: `programs`, optional networked `fetch` argv, offline `command` argv, `outputs` mapping `from` to `to`, optional per-phase `timeout_ms`. Only declared outputs are installed. |
 
 Asset paths stay inside the plugin root. Runtime paths accept `{{workspace}}`,
@@ -326,6 +327,47 @@ orbit plugin test ./demo --update-goldens
 | `--update-goldens` | Replaces mismatched `expect.output` values with the actual output. Review the diff. |
 | `--fixture-config <file>` | Supplies fixture plugin settings, a JSON file, over the manifest defaults. Settings in the host's `[plugins.<ns>]` section are always excluded. |
 | `--grant <grants>`, `--accept-requested` | Consent for this run only, never a host grant. One is required when the manifest asks for an unconfined backend, a write root outside the run's temporary directory, `network: any` or `env_pass`. |
+
+## Context blocks
+
+A plugin can give the agent that delivers a managed task a short block of data,
+such as an index of what that model learned before. Declare the tool and a cap:
+
+```yaml
+spec:
+  tools:
+    - name: index
+      execution_kind: read_only
+      mcp_scope: none
+  context:
+    tool: index
+    max_bytes: 1024
+```
+
+When the workspace owner admits a task, it calls the tool once with:
+
+```json
+{"workspace": "ws_…", "task": {"id": "…", "title": "…", "tags": [], "complexity": "medium", "context_files": []},
+ "role": "implement", "crew": "sol", "model": "…", "max_bytes": 1024}
+```
+
+The tool answers `{"text": "…"}` and nothing else. The text must fit in
+`max_bytes` and in Orbit's own 4096-byte ceiling, with no control characters
+other than newline and tab. A blank text adds no block. Orbit waits at most
+5 seconds, or `backend.timeout_ms` if that is shorter.
+
+A disabled plugin is not called. A late, failed or invalid answer adds no block,
+and admission goes on. Orbit keeps the answer with the admission. Every attempt,
+review repair, recovery and resume of that admission gets the same block, and a
+claimed worker on another host gets it from the owner without calling the
+plugin. A new admission calls the tool again. The worker receives each block in
+the request's `plugin_context` field as `{plugin, text}`. Its instructions say the
+field is data that ranks below the task, the instructions and the tool grants.
+Reviewers do not receive it.
+
+An [experiment](/how-to/experiments/) arm with
+`"plugin_context": {"plugins": ["<namespace>"]}` gives the block only to that
+arm's tasks, and its control omits it.
 
 ## Dashboard panels and links
 

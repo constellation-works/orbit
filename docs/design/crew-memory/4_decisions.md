@@ -2,7 +2,7 @@
 title: Crew Memory — Decisions
 owner: claude
 created_date: 2026-11-08
-updated_date: 2026-11-27
+updated_date: 2026-12-06
 last_validated: 2026-11-09
 status: Accepted
 feature: crew-memory
@@ -12,7 +12,7 @@ summary: "Why crew memory is experimental until a randomised readout favours it,
 tags: [crew-memory]
 paths: ["crates/orbit-core/src/app/crew_memory/**"]
 related_features: [experiments, project-learnings, agent-scorecards]
-related_artifacts: [ORB-23105, ORB-10736, ORB-23644, ORB-26501]
+related_artifacts: [ORB-23105, ORB-10736, ORB-23644, ORB-26501, ORB-32885]
 ---
 
 # Crew Memory — Decisions
@@ -163,12 +163,64 @@ Remove everything an operator or agent sees and keep the machinery dormant:
 - **One switch.** The machinery runs only while a running `shadow` or `live` experiment has a memory arm, read from the store at each use. That was half of the old two-part gate.
 - **Run-bound tools.** The three tools sit in a toolset that no role, selection or `all` serves. Only a managed run whose dispatch stamp names a tool gets it. `orbit tool list` omits them, a grant or requirement naming one is refused unless Orbit mints the task itself, and core refuses the operator.
 
+**Superseded (2026-12-06):** the machinery is now converted and then removed rather than kept for variations; see [Convert the capture and envelope path into plugin context blocks](#convert-the-capture-and-envelope-path-into-plugin-context-blocks).
+
 ### Consequences
 
 - A variant, such as the consolidation redesign in [specs/consolidation.md](./specs/consolidation.md), can run as a new experiment without restoring plumbing. A variant that wins needs its own design change for any operator surface.
 - Stored memory and the concluded experiments' readouts are unchanged; no migration drops a table.
 - Cost: dormant code still has to compile, pass tests and follow refactors, contrary to the [ORB-10736] precedent the first decision cited.
 - Cost: while a memory experiment runs, no operator command reads, resets or reviews memory, and a dreaming run's global proposals lapse unreviewed after four weeks. Inspecting memory means reading the store or the readout.
+
+## Convert the capture and envelope path into plugin context blocks
+
+**Recorded:** 2026-12-06 · [ORB-32885] · supersedes [Keep the machinery dormant after the no-difference readout](#keep-the-machinery-dormant-after-the-no-difference-readout)
+**Code anchors:** `crates/orbit-core/src/app/plugin/context.rs::capture_plugin_context`, `crates/orbit-types/src/workflow/plugin_context.rs::CapturedPluginContext`
+
+### Context
+
+The dormant decision kept the machinery so variations of crew memory could run as new
+experiments. Daniel has since approved the boson design (constellation-works/boson PR #2 at
+669fa26, §§5, 7 and 14) through Formation req-g-11-1f5471f5768995990710e9b3c5671ca6. It
+phases crew memory out and replaces it with an index a plugin keeps on the owner host. Boson
+needs one seam from Orbit: an owner-side, bounded data block captured at admission and
+delivered in the envelope, which is crew memory's capture and delivery path with a declared
+plugin tool as its source. The cross-workspace research and the removal footprint are on the
+boson task ORB-32870.
+
+### Decision
+
+Crew memory is no longer kept for later variations; it is being converted and then removed.
+The first step is the general seam ([plugins §4.10](../plugins/2_design.md#410-context-blocks-at-admission)):
+an enabled plugin declaring `spec.context` is called by the owner at admission, its block is
+captured with the admission next to the experiment capture, and every worker envelope of that
+admission carries it in a `plugin_context` field below a fixed precedence sentence. The same
+seam is an experiment surface (`plugin_context`), so the boson index can be measured against
+a control before it is on by default.
+
+This slice changes nothing in the memory arm: its overlay field, capture, `crew_memory`
+envelope field, readout strata, tables and stored experiment records stay readable and
+working. Removing them follows in later tasks, in the order the boson design §7 lists, with
+overlay parsing kept tolerant of the concluded memory arms.
+
+**Active-arm check (2026-12-06).** The memory arm's capture and delivery are left untouched,
+so no running arm loses a dependency in this slice. This task ran as a claimed worker, whose
+replica lists no experiments (`orbit.experiment.list` returned none) and which may not read
+another workspace's records, so it could not read the owner's experiment table itself. The
+last recorded memory experiment, exp-5342a4d6, concluded on 2026-11-21 ([ORB-26494]). The
+removal tasks must repeat this check against the owner's `orbit experiment list` before they
+change the memory arm, and surface any running or paused experiment with a memory arm first.
+
+### Consequences
+
+- A plugin, not Orbit, owns what a worker is told about its model's past work, and Orbit only
+  bounds, frames and delivers it.
+- The two blocks can coexist until the removal: a memory arm still delivers `crew_memory`,
+  and a context plugin delivers `plugin_context`.
+- Cost: the claimed capture runs inside the owner's admission section, so a slow plugin holds
+  that section for up to Orbit's 5 s deadline on each claim.
+- Cost: until the removal tasks land, the dormant memory code and the new seam both have to
+  compile and pass tests.
 
 ## Task References
 
@@ -179,5 +231,6 @@ Remove everything an operator or agent sees and keep the machinery dormant:
 - [ORB-23687] — orders the recent proposal board so decided proposals stay ahead of expiries
 - [ORB-26494] — analyses the 2026-11-21 live readout
 - [ORB-26501] — removes the external surface and keeps the machinery dormant
+- [ORB-32885] — converts the capture and envelope path into plugin context blocks
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

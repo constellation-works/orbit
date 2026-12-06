@@ -1,6 +1,8 @@
 use orbit_tools::ToolContext;
 use orbit_types::workflow::activity_job::{Provider, V2AuditEventKind};
-use orbit_types::workflow::{ExperimentActivityOverlay, ExperimentOverlayRecord};
+use orbit_types::workflow::{
+    ExperimentActivityOverlay, ExperimentOverlayRecord, PluginContextBlock,
+};
 use serde_json::Value;
 use std::time::Duration;
 
@@ -56,6 +58,7 @@ pub(super) struct PreparedCliDispatch<'a> {
     pub(super) source_checkout: SourceCheckout,
     pub(super) experiment_overlays: Vec<ExperimentActivityOverlay>,
     pub(super) experiment_records: Vec<ExperimentOverlayRecord>,
+    pub(super) plugin_context: Vec<PluginContextBlock>,
 }
 
 /// The notice instructions one dispatch carries: the untrusted-data
@@ -217,6 +220,8 @@ pub(crate) fn dispatch_cli_invocation(
         claimed,
         &task_ids,
     )?;
+    // The admission's plugin context: data captured once on the owner.
+    let plugin_context = host.plugin_context_for_activity(run_id, activity_name, input);
     let ActivityToolGrant {
         tool_policy,
         tool_disallow_list,
@@ -287,6 +292,7 @@ pub(crate) fn dispatch_cli_invocation(
             source_checkout,
             experiment_overlays,
             experiment_records,
+            plugin_context,
         },
     )
 }

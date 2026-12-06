@@ -25,6 +25,7 @@ mod image_input;
 mod job;
 
 mod pilot_note;
+mod plugin_context;
 
 mod post_deploy;
 mod pr_recovery;
@@ -75,6 +76,7 @@ pub use host_evidence::*;
 pub use image_input::*;
 pub use job::*;
 pub use pilot_note::*;
+pub use plugin_context::*;
 pub use post_deploy::*;
 pub use pr_recovery::*;
 pub use reconciliation::*;

@@ -42,6 +42,9 @@ pub const ADMISSION_RECEIPT_LOOKUP_SCHEMA: u32 = 1;
 #[derive(Debug, Clone)]
 pub struct AdmissionTaskGuidance {
     pub experiments: orbit_types::workflow::CapturedExperiments,
+    /// The enabled plugins' context blocks for this admission. `None`
+    /// captures none.
+    pub plugin_context: Option<orbit_types::workflow::CapturedPluginContext>,
     /// System artifacts the owner publishes in the same commit as the
     /// claim. They ride the claim commit's evidence because an ordinary task
     /// write is refused once the claim protects the task.
@@ -673,6 +676,13 @@ pub struct AdmissionReceipt {
     /// capture: followers refuse claims without this field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub experiments: Option<orbit_types::workflow::CapturedExperiments>,
+    /// The enabled plugins' context blocks the owner captured for this
+    /// admission. Every dispatch of the claimed leaf (attempts, repair
+    /// rounds and resumes) delivers these and never asks a plugin itself.
+    /// A response field outside the request's fingerprint: a receipt from an
+    /// older owner carries none, and its leaf delivers no plugin context.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plugin_context: Option<orbit_types::workflow::CapturedPluginContext>,
     /// [ORB-17304] How the executor census the owner ordered against classes
     /// the admitted task, and the census's machine ids. Absent from an idle
     /// or repair receipt, from an order taken without a census, and from a

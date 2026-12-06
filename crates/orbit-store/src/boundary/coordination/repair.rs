@@ -103,6 +103,7 @@ impl TaskCommitBoundary {
             }
             let guidance = guidance_capture(candidate.task)?;
             receipt.experiments = Some(guidance.experiments);
+            receipt.plugin_context = guidance.plugin_context;
             if self.commit_repair_claim(
                 screen,
                 receipt_key,

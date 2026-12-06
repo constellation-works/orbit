@@ -161,6 +161,7 @@ pub fn migrate_sidecars(
             tests: Vec::new(),
             secrets: Vec::new(),
             build: None,
+            context: None,
         },
     })
 }

@@ -12,7 +12,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::super::super::super::super::dispatcher::DispatchError;
-use super::super::super::super::envelope::{agent_visible_tools, cli_agent_envelope_json};
 use super::super::super::super::launcher::{orbit_tool_env, resolve_provider_launcher};
 use super::super::super::super::plugin_broker::RunPluginBroker;
 use super::super::super::super::prompt_file::PromptFile;
@@ -25,6 +24,9 @@ use super::{environment, preparation};
 use crate::activity_job::audit_writer::V2AuditWriter;
 use crate::activity_job::cli_runner::argv::{
     codex_mcp_server_launch_args, try_audit_argv_for_dispatch,
+};
+use crate::activity_job::cli_runner::envelope::{
+    EnvelopeData, agent_visible_tools, cli_agent_envelope_json,
 };
 use crate::activity_job::cli_runner::image_input::StagedImages;
 use crate::activity_job::cli_runner::inspection::InspectionTools;
@@ -193,6 +195,7 @@ pub(in super::super) fn dispatch_prepared_provider(
         source_checkout,
         experiment_overlays,
         experiment_records,
+        plugin_context,
     } = prepared;
     let SourceCheckout {
         source_cwd,
@@ -208,6 +211,10 @@ pub(in super::super) fn dispatch_prepared_provider(
         .iter()
         .find_map(|overlay| overlay.memory.as_ref())
         .map(|delivery| &delivery.block);
+    let envelope_data = EnvelopeData {
+        crew_memory,
+        plugin_context: &plugin_context,
+    };
     let envelope_input = pinned_recovery_input
         .as_ref()
         .or(inspection_input.as_ref())
@@ -269,7 +276,7 @@ pub(in super::super) fn dispatch_prepared_provider(
         inspection_task_ctx.as_ref().or(task_ctx.as_ref()),
         &activity_tools.requested_tools,
         &visible_tools,
-        crew_memory,
+        envelope_data,
     )?;
 
     let agent_req = AgentRequest {
@@ -575,7 +582,7 @@ pub(in super::super) fn dispatch_prepared_provider(
             inspection_task_ctx.as_ref().or(task_ctx.as_ref()),
             &activity_tools.requested_tools,
             &visible_tools,
-            crew_memory,
+            envelope_data,
         )?;
         let fallback_invocation = agent
             .invoke(AgentRequest {

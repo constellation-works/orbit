@@ -5,7 +5,8 @@ use orbit_types::workflow::ExecutorSandboxKind;
 use orbit_types::workflow::activity_job::AgentLoopSpec;
 use orbit_types::workflow::{AGENT_IMPLEMENT_ACTIVITY, PR_CONFLICT_RECOVERY_ACTIVITY};
 use orbit_types::workflow::{
-    CREW_MEMORY_PRECEDENCE_SENTENCE, V2AuditEventKind, render_pilot_notes, render_tag_instructions,
+    CREW_MEMORY_PRECEDENCE_SENTENCE, PLUGIN_CONTEXT_PRECEDENCE_SENTENCE, V2AuditEventKind,
+    render_pilot_notes, render_tag_instructions,
 };
 use serde_json::Value;
 
@@ -55,6 +56,7 @@ pub(super) fn prepare_provider_envelope<'a>(
         notice_posting_instruction,
         source_checkout,
         experiment_overlays,
+        plugin_context,
         ..
     } = prepared;
     let crate::activity_job::cli_runner::orchestrator::prepare::SourceCheckout {
@@ -186,6 +188,13 @@ pub(super) fn prepare_provider_envelope<'a>(
         envelope_spec
             .instruction
             .push_str(CREW_MEMORY_PRECEDENCE_SENTENCE);
+    }
+    // So is a plugin's `plugin_context` block, captured at admission.
+    if !plugin_context.is_empty() {
+        envelope_spec.instruction.push_str("\n\n");
+        envelope_spec
+            .instruction
+            .push_str(PLUGIN_CONTEXT_PRECEDENCE_SENTENCE);
     }
     // Direct dispatches build the recovery input themselves and never pass
     // through bind_recovery_context. Stamp the same host pin onto the

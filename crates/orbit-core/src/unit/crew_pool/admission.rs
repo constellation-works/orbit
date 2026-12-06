@@ -6,9 +6,9 @@ use orbit_types::task::{
     RecordedCrewAssignment, RedrawReason, Task, TaskComment, TaskComplexity, TaskDecision,
     TaskHistoryEntry, TaskStatus,
 };
+use orbit_types::workflow::PLUGIN_CONTEXT_KEY;
 use serde_json::{Value, json};
 
-use super::CrewPoolExperimentPort;
 use super::auto_effort::{reresolve_auto_candidates, task_auto_effort_subject};
 use super::candidate::{
     auto_crew_pools_for_input, auto_task_crew_candidates, capture_auto_crew_pools,
@@ -24,6 +24,7 @@ use super::pool::{
     COMPLEXITIES, CapturedCrewPools, POLICY_PIPELINES, POOLS_KEY, PoolHost, SELECTION_KEY,
 };
 use super::write_back::{AdmittedCrewSource, PendingCrewWriteBack, write_back_admitted_task_crew};
+use super::{CrewPoolExperimentPort, CrewPoolPluginContextPort};
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::ProviderLimit;
@@ -197,6 +198,12 @@ pub(crate) fn install_auto_crew_admission(
                         .install_job_experiment_capture(input)?;
                 }
                 crate::app::port::JobExperiment(&snapshot).install_job_experiment_memory(input)?;
+                // A descendant of the same admission (a repair round or
+                // recovery) carries its coordinator's plugin context.
+                if let Some(capture) = parent.get(PLUGIN_CONTEXT_KEY) {
+                    input[PLUGIN_CONTEXT_KEY] = capture.clone();
+                }
+                crate::app::port::PluginContext(&snapshot).install_job_plugin_context(input)?;
                 return Ok(None);
             }
             crate::app::port::JobExperiment(&snapshot).install_job_experiment_capture(input)?;
@@ -492,6 +499,8 @@ pub(crate) fn capture_task_crew_selection(
     input["crew"] = json!(selected.crew.name);
     // Crew memory follows the crew just drawn [crew memory §5.2].
     crate::app::port::JobExperiment(rt).install_job_experiment_memory(input)?;
+    // So does every enabled plugin's context block.
+    crate::app::port::PluginContext(rt).install_job_plugin_context(input)?;
     #[cfg(feature = "test-support")]
     super::selection_checkpoint::notify_crew_selection_checkpoint();
     Ok(AdmissionTaskWrites {

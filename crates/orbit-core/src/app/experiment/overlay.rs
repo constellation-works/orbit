@@ -398,8 +398,10 @@ pub(super) fn capture_claimed_task_experiments(
     Ok(capture)
 }
 
-/// Refuse an experiment whose live surfaces cannot apply: an instruction
-/// file missing or inadmissible at the workspace's current base, an added
+/// Refuse an experiment whose live surfaces cannot apply: a plugin context
+/// arm naming a plugin that is not enabled with a `spec.context`, an
+/// instruction file missing or inadmissible at the workspace's current
+/// base, an added
 /// tool a task requirement could not name, or a removed tool that is
 /// unknown or that the agent activity contract requires.
 pub(crate) fn validate_experiment_overlays(
@@ -412,6 +414,17 @@ pub(crate) fn validate_experiment_overlays(
     };
     let mut revision = LazyRevision::new(|| current_base_revision(rt));
     for (arm, overlay) in arms {
+        for plugin in overlay.context_plugins() {
+            let declares = rt.plugin_load().active().any(|loaded| {
+                loaded.namespace() == plugin && loaded.manifest.spec.context.is_some()
+            });
+            if !declares {
+                return Err(refuse(format!(
+                    "arm `{arm}` delivers plugin context from `{plugin}`, which is not an \
+                     enabled plugin declaring spec.context"
+                )));
+            }
+        }
         if let Some(skills) = &overlay.skills {
             super::skill::resolve_experiment_skills(rt, skills, &mut revision)
                 .map_err(|error| refuse(format!("arm `{arm}`: {error}")))?;

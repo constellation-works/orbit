@@ -229,6 +229,21 @@ pub trait Dispatch: Send + Sync {
         model: Option<&str>,
     ) -> Result<Vec<ExperimentActivityOverlay>, DispatchError>;
 
+    /// The plugin context blocks the owner captured when it admitted the
+    /// task `input` names, for a dispatch of `activity_name` in `run_id`:
+    /// from the run's admission on the owner, from the claim receipt on a
+    /// claimed leaf. Never asks a plugin. Empty for a reviewer, an activity
+    /// no task role addresses, an admission that captured none, or a capture
+    /// that fails verification; dispatch always proceeds.
+    fn plugin_context_for_activity(
+        &self,
+        _run_id: &str,
+        _activity_name: &str,
+        _input: &Value,
+    ) -> Vec<orbit_types::workflow::PluginContextBlock> {
+        Vec::new()
+    }
+
     /// Whether `workflow.mid_run_steering.enabled` is on for this dispatch.
     /// When false (the default), an activity's `steering_instruction` is
     /// never appended, so rendered prompts stay byte-identical.

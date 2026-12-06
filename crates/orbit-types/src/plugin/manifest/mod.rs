@@ -17,11 +17,11 @@ pub use cli_flags::{
 };
 pub use model::{
     MANIFEST_FILE_NAME, MANIFEST_KIND, MANIFEST_SCHEMA_VERSION, MAX_SECRET_NAME_LEN,
-    PLUGIN_DIR_NAME, PluginBackend, PluginBackendType, PluginCliShape, PluginConfigSection,
-    PluginDefinitions, PluginExecutionKind, PluginFsPermissions, PluginManifest,
-    PluginManifestError, PluginMcpScope, PluginMetadata, PluginNetworkPermission, PluginOrigin,
-    PluginPermissions, PluginRequires, PluginSandbox, PluginSecretSpec, PluginSpec, PluginToolSpec,
-    is_valid_secret_name,
+    PLUGIN_CONTEXT_CEILING_BYTES, PLUGIN_DIR_NAME, PluginBackend, PluginBackendType,
+    PluginCliShape, PluginConfigSection, PluginContextSpec, PluginDefinitions, PluginExecutionKind,
+    PluginFsPermissions, PluginManifest, PluginManifestError, PluginMcpScope, PluginMetadata,
+    PluginNetworkPermission, PluginOrigin, PluginPermissions, PluginRequires, PluginSandbox,
+    PluginSecretSpec, PluginSpec, PluginToolSpec, is_valid_secret_name,
 };
 pub use validate::{plugin_provenance_label, validate_plugin_relative_path};
 pub use web::{

@@ -127,6 +127,7 @@ fn no_guidance(task: &Task) -> Result<AdmissionTaskGuidance, OrbitError> {
             task_id: task.id.clone(),
             assignments: Vec::new(),
         },
+        plugin_context: None,
         artifacts: Vec::new(),
     })
 }

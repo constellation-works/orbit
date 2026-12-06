@@ -2,13 +2,13 @@
 title: Experiments — Design
 owner: claude
 created_date: 2026-10-25
-updated_date: 2026-11-28
+updated_date: 2026-12-06
 last_validated: 2026-11-21
 status: Draft
 feature: experiments
 doc_role: design
 type: design
-summary: "Design: operator-defined experiments whose arms overlay instructions, skills, tools, crews, allowlisted config or crew memory on a task's runs; sticky random assignment at admission, durable SQLite records, per-arm outcome analysis with intervals, and an operator decision that files the promotion"
+summary: "Design: operator-defined experiments whose arms overlay instructions, skills, tools, crews, allowlisted config, crew memory or plugin context on a task's runs; sticky random assignment at admission, durable SQLite records, per-arm outcome analysis with intervals, and an operator decision that files the promotion"
 tags: [experiments, admission, tag-instructions, crew-pools, analytics, decisions]
 ---
 
@@ -72,6 +72,7 @@ activities themselves.
 | Tools | Add tools to, or remove optional tools from, the activity baseline | Adding reuses `admit_required_tools`; removal applies a per-run denial after `resolve_activity_tool_grant` | Tools exist and are agent-facing; a run-bound tool (`orbit.memory.*`) cannot be added ([ORB-26553]); a tool the activity contract requires cannot be removed |
 | Crew | A crew pool (members and weights) for the arm | The admission crew draw, as the run-level `<complexity>_complexity_crews` override does today; the arm's pool skips performance weighting | Crews exist and may run the task's complexity |
 | Memory | `roles` and `global`: deliver the drawn crew's model memory space (and the reviewed global memory) as data ([crew memory §5](../crew-memory/2_design.md#5-delivery-the-memory-overlay-surface)) | Resolved after the crew draw into the admission capture; a `crew_memory` envelope field plus one fixed precedence sentence | A running memory arm switches the retained machinery on; [ORB-26501] retired its external surfaces ([crew memory §1](../crew-memory/2_design.md#1-experimental-gate)) |
+| Plugin context | `plugins`: the namespaces whose admission context block this arm's tasks receive ([plugins §4.10](../plugins/2_design.md#410-context-blocks-at-admission)) | The owner's plugin context capture after the crew draw; for a plugin an experiment's arms name, only the naming arms are asked and delivered, the others omit it; a `plugin_context` envelope field plus one fixed precedence sentence | Each plugin is enabled and declares `spec.context` |
 | Config | Values for allowlisted keys only | `orbit_config::ExperimentConfigKey` admits `workflow.explore.max_calls_per_run` (integer 1–100) and `visual_review.reviewer` (boolean); both are inert and kept so historical experiments still validate | Key is on both the code list and the workspace allowlist |
 
 Each overlay entry names the roles it applies to; the default is `implement` only. Review and
@@ -430,5 +431,6 @@ fixed them at those defaults.
 - [ORB-26501] — retired crew memory's external surfaces while retaining experiment machinery.
 - [ORB-22807] — removed visual review: the `visual-review` template, the visual metrics, and the
   effect of `visual_review.reviewer`, which stays allowlisted for historical experiments
+- [ORB-32885] — added the plugin context overlay surface.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

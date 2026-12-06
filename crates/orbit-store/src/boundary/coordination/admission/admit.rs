@@ -221,6 +221,7 @@ impl TaskCommitBoundary {
             gates: ordering.gates.clone(),
             tag_instructions: ordering.tag_instructions.clone(),
             experiments: None,
+            plugin_context: None,
             affinity: None,
         };
         let key = receipt_key(&receipt.machine_id, &request.request_id)?;
@@ -306,6 +307,7 @@ impl TaskCommitBoundary {
                 .map(|offer| offer.candidate.clone());
             let guidance = guidance_capture(&task)?;
             receipt.experiments = Some(guidance.experiments);
+            receipt.plugin_context = guidance.plugin_context;
             let guidance_evidence = ClaimEvidence {
                 artifacts: guidance.artifacts,
                 ..ClaimEvidence::default()
