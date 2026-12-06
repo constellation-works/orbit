@@ -576,6 +576,41 @@ class RelativeImportTests(unittest.TestCase):
                     prelude + quoted + f"#[cfg(any())]\nmod dead {{\n    {export}    {forwarder}}}\n"
                     + f"mod live {{\n    {export}    {forwarder}}}\n" + call, rejected=True)
 
+    def test_runtime_folded_false_cfg_module_export_does_not_register_forwarder(self):
+        # A module whose cfg folds to false in every configuration (a leading
+        # inner attribute, a trailing comma, an always-applied `cfg_attr`) never
+        # exists, so its same-named exported forwarder leaves the active
+        # exported stringifier as the target of a qualified call.
+        export = "#[macro_export]\n"
+        forwarder = "macro_rules! emit { ($item:item) => { $item }; }\n"
+        stringifier = "macro_rules! emit {\n    ($item:item) => { const _: &str = stringify!($item); };\n}\n"
+        prelude = "pub mod base { pub mod shared { pub struct Value; } }\npub mod builder { pub struct Value; }\n"
+        alias = "pub use crate::base::shared as foundation;\n"
+        call = "self::emit!(pub use crate::builder as foundation;);\npub mod stored;\n"
+        active = export + stringifier + alias
+        body = f"{{\n    {export}    {forwarder}}}\n"
+        disabled = "".join(
+            f"{outer}mod dead_{number} {body}"
+            for number, outer in enumerate(("#[cfg(any(),)]\n", "#[cfg_attr(all(), cfg(any()))]\n",
+                                            "#[cfg(not(all(),))]\n", "#[cfg(all(any(), test))]\n"))
+        ) + "".join(
+            f"mod inner_{number} {{\n    {gate}\n    {export}    {forwarder}}}\n"
+            for number, gate in enumerate(("#![cfg(any())]", "#![cfg_attr(all(), cfg(any()))]",
+                                           "#![cfg(any(),)]", "#![cfg(not(all()))]"))
+        )
+        with self.subTest(case="folded false cfg modules"):
+            self.check_runtime_macro_scope(prelude + disabled + active + call, rejected=False)
+        with self.subTest(case="control: build-dependent outer cfg module"):
+            self.check_runtime_macro_scope(
+                prelude + f"#[cfg_attr(test, cfg(any()))]\nmod live {body}" + call, rejected=True)
+        with self.subTest(case="control: build-dependent inner cfg module"):
+            self.check_runtime_macro_scope(
+                prelude + f"mod live {{\n    #![cfg(not(test))]\n    {export}    {forwarder}}}\n" + call,
+                rejected=True)
+        with self.subTest(case="control: active exported forwarder beside folded false ones"):
+            self.check_runtime_macro_scope(
+                prelude + disabled + f"mod live {body}" + call, rejected=True)
+
     def test_runtime_stringified_builder_alias_is_not_a_binding(self):
         # A `use` inside a macro invocation is documentation text, not a
         # crate-root binding, so its builder alias binds no name.
