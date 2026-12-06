@@ -334,11 +334,18 @@ public, a repository maintainer may manually dispatch the
 3. Review the public readback step. It verifies the registry name, version,
    npm package, and fixed `mcp serve` package arguments after publishing.
 
-The workflow's only credential is the repository Actions secret
-`MCP_REGISTRY_PAT_TOKEN`. Keep it dedicated to this purpose: it is used only
-for the GitHub membership preflight and the Registry GitHub token exchange.
-Do not substitute a personal `gh` credential or the Homebrew TAP token, and
-never paste the PAT into workflow inputs or logs.
+The workflow uses three credentials, each for one purpose:
+
+- `MCP_REGISTRY_PAT_TOKEN` is the manually provisioned repository Actions
+  secret. Keep it dedicated to this purpose: it is used only for the GitHub
+  membership preflight and the Registry GitHub token exchange. Do not
+  substitute a personal `gh` credential or the Homebrew TAP token, and never
+  paste the PAT into workflow inputs or logs.
+- `GITHUB_TOKEN` is the read-only token Actions issues to each run. The
+  `verify-release` job uses it as the release-lookup credential, to read the
+  published GitHub Release and its tag.
+- The short-lived Registry token, issued by the exchange, is the publish
+  credential. The publish step uses it and nothing else.
 
 Only those two steps receive the PAT, as a step environment variable. Each
 script unexports it so no child inherits it. Curl reads the membership
