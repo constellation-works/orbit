@@ -4589,6 +4589,32 @@ runpy.run_path(sys.argv[1], run_name='__main__')
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.git("reset", "-q", "--hard", "HEAD")
 
+    def test_id_continue_only_code_points_do_not_end_keyword(self):
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location(
+            "dashboard_labels", SCRIPTS / "check-removed-dashboard-labels.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        id_continue_only = (
+            "\u037a",
+            "\ufc5e", "\ufc5f", "\ufc60", "\ufc61", "\ufc62", "\ufc63",
+            "\ufdfa", "\ufdfb",
+            "\ufe70", "\ufe72", "\ufe74", "\ufe76", "\ufe78", "\ufe7a",
+            "\ufe7c", "\ufe7e",
+        )
+        for character in id_continue_only:
+            with self.subTest(code_point=f"U+{ord(character):04X}"):
+                self.assertIsNone(
+                    module.trailing_keyword(character + "in", module.REGEX_KEYWORDS))
+
+        for identifier_prefix in ("α", "℘", "$", "\u200c", "\u200d", r"\u{03b1}"):
+            with self.subTest(identifier_prefix=identifier_prefix):
+                self.assertIsNone(
+                    module.trailing_keyword(identifier_prefix + "in", module.REGEX_KEYWORDS))
+        self.assertEqual(module.trailing_keyword("in", module.REGEX_KEYWORDS), "in")
+        self.assertIsNone(module.trailing_keyword("controls.do", module.REGEX_KEYWORDS))
+
     def test_regex_and_division_do_not_hide_actual_comments(self):
         for source in (
             f'const pattern = /[/*]/; /* "{self.LABEL}" */\n',
