@@ -131,18 +131,28 @@ pub(super) fn reviewed_head<'a>(
     else {
         return Ok(implementation);
     };
-    let validation = checkpoint(validate_id, "candidate_validate")?;
-    if field(validation, "phase")? != "validate"
+    let next = "after resolving the evidence, run `orbit task settle-merged <task-id>`";
+    let validation = checkpoint(validate_id, "candidate_validate").map_err(|error| {
+        refuse(format!(
+            "reviewer validation evidence for expected published head {reviewed} could not be authenticated ({error}); {next}"
+        ))
+    })?;
+    let tested = validation.get("tested_head").and_then(Value::as_str);
+    let tested_description = match tested {
+        Some(head) if observation::is_exact_sha(head) => head,
+        _ => "missing or invalid tested_head",
+    };
+    if validation.get("phase").and_then(Value::as_str) != Some("validate")
         || !matches!(
-            field(validation, "decision")?,
-            "passed" | "passed_with_known_red" | "passed_with_flaky_tests"
+            validation.get("decision").and_then(Value::as_str),
+            Some("passed" | "passed_with_known_red" | "passed_with_flaky_tests")
         )
-        || field(validation, "tested_head")? != reviewed
-        || field(validation, "branch")? != branch
+        || tested != Some(reviewed)
+        || validation.get("branch").and_then(Value::as_str) != Some(branch)
     {
-        return Err(refuse(
-            "reviewer validation does not bind the published head",
-        ));
+        return Err(refuse(format!(
+            "reviewer validation does not bind the published head: reviewed head {tested_description}, expected published head {reviewed}; {validate_id} must record a passing validation on the publication branch; {next}"
+        )));
     }
     correction_definition(job, landing)?;
     Ok(reviewed)
