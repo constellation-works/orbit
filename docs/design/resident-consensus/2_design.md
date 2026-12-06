@@ -109,7 +109,7 @@ The request is a decision request on a new gate, `consensus_call`. It carries:
 | `declined` | The reader said no, with a reason | `to_operator`, if the requester appeals |
 | `to_operator` | In the operator's queue with every verdict so far | The operator answers |
 | `executed` | The call ran once under the approval | End |
-| `lapsed` | Not used in 6 hours, the requester's shift ended, or a binding changed | The seat asks again |
+| `lapsed` | Not used in 6 hours, the requester's shift ended, a binding changed, or a binding's bound workspace can no longer be resolved or read | The seat asks again |
 | `in_doubt` | The call started and did not report | The requester reads the state and reports. No retry without a new request |
 
 - **Bound to the exact call.** The guard matches the repeated call's operation and input digest against one approved, unused request from the same mandate. Anything else is a new request.

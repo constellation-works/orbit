@@ -419,13 +419,13 @@ impl ConsensusHold<'_> {
             ));
         }
         if let Some(setting) = &call.bindings.setting
-            && self.setting_binding_changed(setting)?
+            && let Some(why) = self.setting_binding_lapse(setting)?
         {
             return Err(OrbitError::decision_refused(
                 DecisionRefusalCode::RequestSuperseded,
                 format!(
-                    "setting `{}` changed since decision request `{}` was raised; nothing was applied",
-                    setting.key, request.id
+                    "{why} since decision request `{}` was raised; nothing was applied",
+                    request.id
                 ),
             ));
         }
@@ -433,8 +433,9 @@ impl ConsensusHold<'_> {
     }
 
     /// Re-check any live configuration setting bindings on `consensus_call`
-    /// requests. A changed setting lapses an open or unused approved request,
-    /// while leaving executed or in-doubt requests intact.
+    /// requests. A changed setting, or a bound workspace that no longer
+    /// resolves, lapses an open or unused approved request, while leaving
+    /// executed or in-doubt requests intact.
     pub(super) fn refresh_setting_bindings(
         &self,
         requests: &mut [DecisionRequest],
@@ -457,12 +458,12 @@ impl ConsensusHold<'_> {
             ) {
                 continue;
             }
-            if self.setting_binding_changed(setting)? {
+            if let Some(why) = self.setting_binding_lapse(setting)? {
                 if request.state == DecisionRequestState::Open {
                     request.state = DecisionRequestState::Superseded;
                 }
                 call.state = ConsensusCallState::Lapsed;
-                call.lapse_reason = Some(format!("setting `{}` changed", setting.key));
+                call.lapse_reason = Some(why);
             }
         }
         Ok(())
@@ -504,33 +505,55 @@ impl ConsensusHold<'_> {
         }))
     }
 
-    fn setting_binding_changed(
+    /// The reason a setting binding no longer holds, or `None` while it does.
+    /// A binding on another workspace reads that workspace's live config. A
+    /// target that cannot be resolved, opened or read counts as unavailable,
+    /// so the binding lapses instead of failing the caller.
+    fn setting_binding_lapse(
         &self,
         setting: &ConsensusSettingBinding,
-    ) -> Result<bool, OrbitError> {
+    ) -> Result<Option<String>, OrbitError> {
         let opened;
-        let rt = if let Some(workspace) = &setting.workspace {
-            let catalog = self.0.workspace_catalog().ok_or_else(|| {
-                OrbitError::Execution("missing workspace catalog for setting binding".into())
-            })?;
-            let targets =
-                catalog.resolve_scope(&WorkspaceScope::Selectors(vec![workspace.clone()]))?;
-            let [target] = targets.as_slice() else {
-                return Err(OrbitError::Execution(format!(
-                    "setting binding workspace `{workspace}` could not be resolved uniquely"
-                )));
-            };
-            opened = OrbitRuntime::from_kernel(catalog.open(target)?);
-            &opened
-        } else {
-            self.0
+        let runtime = match &setting.workspace {
+            None => self.0,
+            Some(workspace) => match self.bound_workspace(workspace) {
+                Ok(runtime) => {
+                    opened = runtime;
+                    &opened
+                }
+                Err(error) => {
+                    tracing::warn!(
+                        workspace = %workspace,
+                        key = %setting.key,
+                        error = %error,
+                        "setting binding target workspace is unavailable"
+                    );
+                    return Ok(Some("setting workspace unavailable".into()));
+                }
+            },
         };
-        let roots = ConfigRoots::new(rt.global_root(), rt.shared_root());
-        let effective = load_effective_config(rt.env(), &roots)?;
+        let roots = ConfigRoots::new(runtime.global_root(), runtime.shared_root());
+        let effective = load_effective_config(runtime.env(), &roots)?;
         let current = effective
             .value_for(&setting.key)
             .filter(|value| !value.is_null());
-        Ok(current != setting.old_value)
+        Ok((current != setting.old_value).then(|| format!("setting `{}` changed", setting.key)))
+    }
+
+    /// Open the workspace that `workspace` selects, as the runtime that holds
+    /// its live configuration.
+    fn bound_workspace(&self, workspace: &str) -> Result<OrbitRuntime, OrbitError> {
+        let catalog = self.0.workspace_catalog().ok_or_else(|| {
+            OrbitError::Execution("missing workspace catalog for setting binding".into())
+        })?;
+        let targets =
+            catalog.resolve_scope(&WorkspaceScope::Selectors(vec![workspace.to_string()]))?;
+        let [target] = targets.as_slice() else {
+            return Err(OrbitError::Execution(format!(
+                "setting binding workspace `{workspace}` could not be resolved uniquely"
+            )));
+        };
+        Ok(OrbitRuntime::from_kernel(catalog.open(target)?))
     }
 }
 
