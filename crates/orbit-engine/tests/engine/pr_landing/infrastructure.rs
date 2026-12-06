@@ -1,4 +1,5 @@
 //! Missing-required prerequisite recovery through the real-Git PR executor.
+
 mod bounds;
 mod failed_workflow;
 mod provider_fields;
@@ -57,6 +58,7 @@ fn put(fx: &Fixture, name: &str, value: Value) {
     )
     .unwrap();
 }
+
 fn setup(fx: &Fixture, mode: &str) {
     let head = &fx.candidate;
     let repo =
@@ -186,6 +188,7 @@ fn setup(fx: &Fixture, mode: &str) {
     fs::write(fx.forge.join("infrastructure"), mode).unwrap();
     fx.script_checks(&["prerequisite"]);
 }
+
 fn update(fx: &Fixture, file: &str, change: impl FnOnce(&mut Value)) {
     let path = fx.forge.join(format!("infra-{file}"));
     let mut value: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();

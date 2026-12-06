@@ -14,6 +14,7 @@ use orbit_types::workflow::{
 use super::*;
 
 const TEMPLATE_PATH: &str = ".github/PULL_REQUEST_TEMPLATE.md";
+
 const TEMPLATE: &str = "## Summary\n\n{{title}} ({{task_id}})\n\n## Risk\n\n<!-- describe the risk -->\n\n## Rollback\n\n<!-- how to roll back -->\n";
 
 /// A tilde line sits inside a backtick fence. The `Rollback` heading after the
@@ -28,6 +29,7 @@ const TILDE_IN_BACKTICK_FENCE: &str =
 const FENCED_SAMPLE_HEADINGS: &str = "## Summary\n\n{{title}}\n\n````markdown\n```\n~~~\n## Risk\n<!-- sample risk -->\n```\n````\n\n## Risk\n\n<!-- describe the risk -->\n\n## Rollback\n\n<!-- how to roll back -->\n";
 
 const EVIDENCE_REF: &str = "refs/orbit/evidence/T-LANDING";
+
 const SCREENSHOTS: [&str; 3] = [
     "screenshots/a-dark-1440-before.png",
     "screenshots/a-dark-1440-after.png",

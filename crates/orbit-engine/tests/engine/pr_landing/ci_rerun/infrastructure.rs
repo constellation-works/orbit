@@ -1,8 +1,10 @@
 //! A failed job carrying a declared infrastructure signature gets the CI rerun,
 //! and a workspace that declares none keeps its repair route.
+
 use super::*;
 
 const SIGNATURE: &str = "ci-download: outcome=failed class=transient";
+
 const DOWNLOAD_504: &str = "\
 test\tTests\tcurl: (22) The requested URL returned error: 504
 test\tTests\tci-download: attempt=9 curl_exit=22 http='504' seconds=0.400

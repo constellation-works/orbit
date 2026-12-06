@@ -1,4 +1,5 @@
 //! Real Git and provider-source proof through public completion/landing actions.
+
 use orbit_engine::test_support::impl_test_host;
 use orbit_engine::{ReviewGate, RunLifecycle};
 
@@ -7,6 +8,7 @@ use super::*;
 pub(super) const NEW: &str = "name: CI\non:\n  pull_request:\n    branches: [agent-main]\npermissions: {}\njobs:\n  check:\n    name: Protected (${{ matrix.language }})\n    strategy:\n      matrix:\n        language: [rust]\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo check\n";
 
 const LIVE_PR_GATE: &str = "tests/engine/pr_landing/infrastructure/fixtures/live-pr-gate.yml";
+
 const LIVE_PR_GATE_CONTEXT: &str = "Windows cargo check (x86_64-pc-windows-msvc)";
 
 pub(super) struct AcceptedLanding {
@@ -107,6 +109,7 @@ impl_test_host! {
 pub(super) fn setup(sandbox: &Path, source: &str) -> (Fixture, DeliveryHost) {
     setup_with_context(sandbox, source, "Protected (rust)")
 }
+
 fn setup_with_context(sandbox: &Path, source: &str, context: &str) -> (Fixture, DeliveryHost) {
     let initial = Fixture::new(sandbox);
     initial.commit_on_base(".github/workflows/ci.yml", "name: CI\non: [pull_request]\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo test\n");
@@ -366,6 +369,7 @@ pub(super) fn accepted_landing(fx: &Fixture, host: DeliveryHost) -> AcceptedLand
         stop_errors: Mutex::default(),
     }
 }
+
 #[test]
 fn absent_context_refreshes_an_accepted_handoff_without_changing_acceptance() {
     isolated(

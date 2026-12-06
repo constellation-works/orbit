@@ -1,4 +1,5 @@
 //! One unreadable failed-job log must not void the readable jobs' class.
+
 use orbit_types::workflow::DeliveryRefusal;
 
 use super::*;
