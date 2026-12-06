@@ -135,8 +135,9 @@ orbit decision apply-tool revoke inventory.apply_decision
 `subject` is a stable plugin object identifier. Optionally supply `task_id` to
 attach the request to an open task; omit it to use the plugin's holder task.
 `summary` is required and may contain up to 600 characters. Supply two to four
-answers, each with a unique `id`, a one-line `label` and a one-line
-`consequence`. IDs match `[a-z][a-z0-9_]{0,31}`. `recommended` is optional;
+answers, each with a unique `id`; after trimming, each answer's `label` and
+`consequence` must be nonempty, single-line and no longer than 240 characters.
+IDs match `[a-z][a-z0-9_]{0,31}`. `recommended` is optional;
 when present it names one of those IDs. Both `subject` and `apply.revision`
 are 1–128 printable characters.
 
