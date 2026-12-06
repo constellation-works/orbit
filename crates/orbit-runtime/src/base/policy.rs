@@ -129,6 +129,7 @@ pub fn resident_workspace_write_right(tool: &str) -> Option<ResidentRight> {
         TASK_RESUME_DELIVERY_OPERATION_ID => Some(ResidentRight::Recover),
         "orbit.pipeline.invoke" | "orbit.pipeline.cancel" => Some(ResidentRight::Jobs),
         CONFIG_SET_OPERATION_ID => Some(ResidentRight::Config),
+        "orbit.auto_task.add" | "orbit.auto_task.update" => Some(ResidentRight::AutoTask),
         _ => None,
     }
 }

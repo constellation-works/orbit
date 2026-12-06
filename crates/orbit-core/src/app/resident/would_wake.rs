@@ -284,7 +284,8 @@ pub(crate) fn qualifying_attention_kinds(rights: &[ResidentRight]) -> BTreeSet<A
             | ResidentRight::PromoteHeld
             | ResidentRight::PluginUpgrade
             | ResidentRight::Jobs
-            | ResidentRight::Config => {}
+            | ResidentRight::Config
+            | ResidentRight::AutoTask => {}
         }
     }
     kinds

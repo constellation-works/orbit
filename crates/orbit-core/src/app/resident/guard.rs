@@ -392,8 +392,16 @@ pub(crate) fn admit_resident_cycle_call(
 ) -> Result<ResidentCallAdmission, OrbitError> {
     let right_gated = crate::runtime::authorization::is_resident_cycle_right_gated_operation(tool);
     // The registry's pipeline invoke gate already requires a host-authorized
-    // child admission for every non-brokered managed caller.
-    if right_gated && run_id.is_some() && !brokered_resident && tool != "orbit.pipeline.invoke" {
+    // child admission for every non-brokered managed caller. An auto-task write
+    // is held to a resident cycle's grant by `check_resident_cycle_grant` alone,
+    // so an ordinary managed run keeps the auto-task authority it had before.
+    let cycle_scoped_auto_task = matches!(tool, "orbit.auto_task.add" | "orbit.auto_task.update");
+    if right_gated
+        && run_id.is_some()
+        && !brokered_resident
+        && tool != "orbit.pipeline.invoke"
+        && !cycle_scoped_auto_task
+    {
         return Err(OrbitError::CapabilityDenied(format!(
             "a managed run may call '{tool}' only through its resident cycle's broker"
         )));
@@ -495,7 +503,9 @@ fn check_resident_cycle_grant(
     if !brokered_resident
         && matches!(
             class,
-            ResidentCallClass::Gated(ResidentRight::Jobs | ResidentRight::Config)
+            ResidentCallClass::Gated(
+                ResidentRight::Jobs | ResidentRight::Config | ResidentRight::AutoTask
+            )
         )
     {
         return Err(OrbitError::CapabilityDenied(format!(

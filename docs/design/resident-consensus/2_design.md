@@ -247,7 +247,8 @@ Consensus adds holds. These rights add reach, and are separate slices that amend
 | `config` | Set one key, with the old value as its binding | Leader. Keys on the floor: never |
 | `drain` | Start, stop or resize a drain | `operator_only`. With the standing-drain keeper on, a resident has no need to start one |
 
-- **As built for `jobs`.** The authenticated resident broker verifies the grant and routes both operations to the covered workspace. A resident cannot invoke or cancel a resident cycle or drain job. Drain controls stay with the operator. The bundled auto-task tools remain on the cycle activity's disallow list.
+- **As built for `jobs`.** The authenticated resident broker verifies the grant and routes both operations to the covered workspace. A resident cannot invoke or cancel a resident cycle or drain job. Drain controls stay with the operator. The auto-task write tools remain on the cycle activity's disallow list unless the cycle holds the `auto_task` right.
+- **As built for `auto_task`.** The resident broker checks the grant and covered workspace for `orbit.auto_task.add` and `orbit.auto_task.update`; both ship on `leader_approval`. Other auto-task writes remain refused.
 - **As built for `config`.** `orbit.config.set` takes `key` as a plain dotted string and `value` and `old_value` each as JSON text, and writes the key into the covered workspace's own `config.toml`. The cycle guard refuses a key on the floor (`consensus.*`, `resident.seats`, `resident.default_rights`, `resident.keeper.*` and credentials) as `resident_config_floor` before any list is read, so it is never held. It then refuses a call whose `old_value` is not the key's effective value as `consensus_lapsed`. The governed operation ships `leader_approval`, and an approved request lapses when the key changes, as for the dashboard's `config.set`. The broker routes the call as it routes `jobs`.
 - **Rescue and hand repair are unchanged.** The `recover` and `refresh` rights start a recovery leaf. A resident does not edit files.
 - **Deploys are out of scope.** A resident cannot reach a host, and no Orbit operation updates a binary. Until a deploy job exists, a deploy is a decision request to the operator.
@@ -285,7 +286,7 @@ The subject, the guard, the store, the wake, the queue and the log are all Orbit
 |---|---|---|
 | 1 | **Classify and log** ([ORB-32072], built). Default labels in the catalogue, `[consensus]`, `orbit consensus show` and `explain`. Every resident write is logged with its list. Nothing is held | How many calls a day each list would hold |
 | 2 | **Hold, to the operator** ([ORB-32073], built). Held calls become requests in the operator's queue. The record, bindings, run-once, `in_doubt` | The lifecycle, with the reader the operator trusts |
-| 3 | **Rights.** `jobs` ([ORB-32074], built), `auto_task` ([ORB-32075]), `config` ([ORB-32076], built) | Residents reach the delegated acts |
+| 3 | **Rights.** `jobs` ([ORB-32074], built), `auto_task` ([ORB-32075], built), `config` ([ORB-32076], built) | Residents reach the delegated acts |
 | 4 | **Blind seats** ([ORB-32077], built). Seat names on consensus surfaces, redaction by caller, the text check | No peer crew, model or provider identity appears in a resident's consensus view |
 | 5 | **Leader, in shadow** ([ORB-32078], built). The lease, terms, the addressed wake, `checked` | Agreement between leader and operator, split by `same_family` |
 | 6 | **Live** ([ORB-32078], built). `shadow = false` for the leader list | Requests that no longer reach the operator |

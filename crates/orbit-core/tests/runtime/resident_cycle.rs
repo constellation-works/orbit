@@ -242,6 +242,8 @@ pub(super) fn resident_test_broker(
             "orbit.task.recover:recover_claim",
             "orbit.decision.answer",
             "orbit.config.set",
+            "orbit.auto_task:add",
+            "orbit.auto_task:update",
         ]
         .map(String::from)
         .into(),

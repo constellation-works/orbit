@@ -584,6 +584,12 @@
         "required": false
       },
       {
+        "name": "workspace",
+        "description": "Workspace selector from orbit_workspace_list.",
+        "param_type": "string",
+        "required": false
+      },
+      {
         "name": "name",
         "description": "add: Unique name ([a-z0-9][a-z0-9_-]*); update, mint: Definition name.",
         "param_type": "string",
@@ -639,12 +645,6 @@
         "name": "expected_enabled",
         "description": "update: CAS expected `enabled` state (operator + `workspace`; no other edits).",
         "param_type": "boolean",
-        "required": false
-      },
-      {
-        "name": "workspace",
-        "description": "Workspace selector from orbit_workspace_list.",
-        "param_type": "string",
         "required": false
       },
       {
@@ -2418,7 +2418,8 @@
           "promote_held",
           "answer_triage",
           "jobs",
-          "config"
+          "config",
+          "auto_task"
         ]
       },
       {
@@ -2442,7 +2443,8 @@
           "promote_held",
           "answer_triage",
           "jobs",
-          "config"
+          "config",
+          "auto_task"
         ]
       },
       {

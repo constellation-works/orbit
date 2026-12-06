@@ -251,3 +251,74 @@ fn config_set_rechecks_binding_after_a_competing_write() {
         _ => panic!("unexpected config outcome"),
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn auto_task_writes_require_the_right_and_ship_held() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::config_right::auto_task_writes_require_the_right_and_ship_held",
+    ) {
+        return;
+    }
+    let fx = fixture();
+    let watched = fx.task("Auto-task subject");
+    let mandate = fx.mandate(&watched);
+    let call = |tool: &str| {
+        fx.agent_call(
+            tool,
+            json!({
+                "name": "resident-example",
+                "schedule": {"every_minutes": 60},
+                "template": {"title": "Recurring work"},
+                "description": "Updated by the resident",
+                "workspace": fx.runtime.workspace_id().unwrap(),
+                "consensus": {"reason": "maintain work", "undo": "restore definition"}
+            }),
+        )
+    };
+    let run = fx.cycle_run(&mandate, "auto-task-without-right");
+    fx.begin_cycle(&run, Utc::now());
+    fx.as_brokered_cycle(&mandate, &run, || {
+        for tool in ["orbit.auto_task.add", "orbit.auto_task.update"] {
+            let error = call(tool).unwrap_err();
+            assert!(error.contains("resident_right_refused"), "{tool}: {error}");
+        }
+    });
+    resident::finish_resident_cycle(&fx.runtime, &run).unwrap();
+    let mandate = fx.mandate(&watched);
+    fx.grant(&mandate, &["auto_task"]);
+    let run = fx.cycle_run(&mandate, "auto-task-with-right");
+    fx.begin_cycle(&run, Utc::now());
+    fx.as_brokered_cycle(&mandate, &run, || {
+        for tool in ["orbit.auto_task.add", "orbit.auto_task.update"] {
+            let outside = fx
+                .agent_call(
+                    tool,
+                    json!({"workspace": "outside-the-mandate", "name": "resident-example"}),
+                )
+                .unwrap_err();
+            assert!(
+                outside.contains("resident_scope_refused"),
+                "{tool}: {outside}"
+            );
+            let error = call(tool).unwrap_err();
+            assert!(error.contains("consensus_held"), "{tool}: {error}");
+            let start = error.find("dr-").unwrap();
+            let id: String = error[start..]
+                .chars()
+                .take_while(|ch| ch.is_ascii_alphanumeric() || *ch == '-')
+                .collect();
+            task::answer_decision_request_as_human(
+                &fx.runtime,
+                &id,
+                orbit_types::task::CONSENSUS_CALL_APPROVE,
+                Some("Approved".into()),
+                "human:daniel".into(),
+                Some("cli".into()),
+            )
+            .unwrap();
+            let result = call(tool);
+            assert!(result.is_ok(), "{tool}: {result:?}");
+        }
+    });
+}
