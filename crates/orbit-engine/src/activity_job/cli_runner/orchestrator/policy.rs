@@ -39,6 +39,20 @@ pub(super) struct ActivityToolGrant {
     pub(super) activity_tools: ResolvedActivityTools,
 }
 
+/// The tool policy an unclaimed dispatch of an activity enforces and the
+/// resident families it advertises, composed as dispatch composes them
+/// (without experiment arms).
+#[cfg(feature = "test-support")]
+pub struct ComposedActivityToolPolicy {
+    /// The disallow list the child and its broker enforce; `None` in
+    /// allowlist mode.
+    pub disallow_list: Option<Vec<String>>,
+    /// The concrete callable set.
+    pub effective_tools: Vec<String>,
+    /// The resident families the agent envelope lists.
+    pub advertised_resident_tools: Vec<String>,
+}
+
 /// Last pre-migration shipped program lists. An older MCP server understands
 /// only `ORBIT_PROC_ALLOWED_PROGRAMS`, so these preserve the old bound while
 /// a new orchestrator and an old server coexist. Custom deny-mode activities
@@ -201,6 +215,41 @@ pub(super) fn resolve_activity_tool_grant(
         tool_policy,
         tool_disallow_list,
         activity_tools,
+    })
+}
+
+/// Keep only the resident families the enforced disallow list leaves
+/// callable, so the agent is never advertised a family its broker refuses.
+pub(super) fn advertise_resident_tools(
+    activity_tools: &mut ResolvedActivityTools,
+    disallow_list: Option<&[String]>,
+) {
+    if let Some(disallow_list) = disallow_list {
+        activity_tools
+            .resident_tools
+            .retain(|tool| !tool_allowed(tool, disallow_list));
+    }
+}
+
+/// Compose an unclaimed `run_id` dispatch's tool policy for `spec`.
+#[cfg(feature = "test-support")]
+pub fn composed_activity_tool_policy(
+    host: &(impl Recovery + ?Sized),
+    spec: &AgentLoopSpec,
+    run_id: &str,
+    activity_name: &str,
+    task_ids: &[String],
+) -> Result<ComposedActivityToolPolicy, DispatchError> {
+    let mut grant =
+        resolve_activity_tool_grant(host, spec, run_id, activity_name, false, task_ids)?;
+    advertise_resident_tools(
+        &mut grant.activity_tools,
+        grant.tool_disallow_list.as_deref(),
+    );
+    Ok(ComposedActivityToolPolicy {
+        disallow_list: grant.tool_disallow_list,
+        effective_tools: grant.activity_tools.effective_tools,
+        advertised_resident_tools: grant.activity_tools.resident_tools,
     })
 }
 

@@ -10,6 +10,7 @@ mod answer_triage;
 
 mod assignment_lifecycle;
 mod attention_read;
+mod auto_task_right;
 mod checkpoint_history;
 mod claim_recovery;
 mod config_right;
@@ -221,45 +222,7 @@ pub(super) fn resident_test_broker(
     mandate: &str,
     run_id: &str,
 ) -> orbit_core::runtime::plugin::broker::PluginBroker {
-    use orbit_engine::PluginBrokerRun;
-    use orbit_tools::plugin::BrokeredCaller;
-    use orbit_types::policy::ResolvedFsProfile;
-    let run = PluginBrokerRun {
-        run_id: run_id.into(),
-        job_run_id: Some(run_id.into()),
-        task_id: Some(mandate.into()),
-        activity_name: "resident_cycle".into(),
-        agent_name: Some("codex".into()),
-        model_name: None,
-        workspace: Some(runtime.workspace_id().unwrap()),
-        allowed_tools: [
-            "orbit.workflow:ship",
-            "orbit.workflow:land",
-            "orbit.workflow:refresh",
-            "orbit.task.recover:repilot",
-            "orbit.task.recover:requeue",
-            "orbit.task.recover:resume_delivery",
-            "orbit.task.recover:recover_claim",
-            "orbit.decision.answer",
-            "orbit.config.set",
-            "orbit.auto_task:add",
-            "orbit.auto_task:update",
-        ]
-        .map(String::from)
-        .into(),
-        tool_deny_policy: None,
-        caller: BrokeredCaller {
-            worktree: std::env::current_dir().unwrap(),
-            fs_profile: ResolvedFsProfile {
-                name: "test".into(),
-                read: vec![],
-                modify: vec![],
-            },
-            proc_allowed_programs: vec![],
-            proc_disallowed_programs: None,
-        },
-    };
-    orbit_core::test_support::start_test_run_broker(runtime, run).unwrap()
+    resident_broker_under(runtime, mandate, run_id, None)
 }
 
 impl Fixture {
@@ -299,6 +262,57 @@ impl Fixture {
             resident_test_broker(&runtime, mandate, run_id)
         });
         self.with_cycle_environment(run_id, Some(broker.socket_path().to_str().unwrap()), body)
+    }
+
+    /// [`Self::as_brokered_cycle`] behind the broker policy a dispatch of the
+    /// shipped `resident_cycle` activity enforces for `run_id`.
+    #[cfg(unix)]
+    fn as_brokered_shipped_cycle<T>(
+        &self,
+        mandate: &str,
+        run_id: &str,
+        body: impl FnOnce() -> T,
+    ) -> T {
+        use orbit_engine::PluginBrokerHandle;
+        let disallow_list = self
+            .shipped_cycle_policy(run_id)
+            .disallow_list
+            .expect("the shipped cycle runs in deny mode");
+        let policy = orbit_types::workflow::ActivityToolDenyPolicy {
+            activity: "resident_cycle".into(),
+            disallow_list,
+        };
+        let broker = self.with_cycle_environment(run_id, None, || {
+            let runtime = orbit_core::test_support::with_runtime_env(
+                self.runtime.clone(),
+                orbit_common::Env::capture(),
+            );
+            resident_broker_under(&runtime, mandate, run_id, Some(policy))
+        });
+        self.with_cycle_environment(run_id, Some(broker.socket_path().to_str().unwrap()), body)
+    }
+
+    /// The tool policy a dispatch of the shipped `resident_cycle` activity
+    /// composes for `run_id`.
+    fn shipped_cycle_policy(
+        &self,
+        run_id: &str,
+    ) -> orbit_engine::test_support::ComposedActivityToolPolicy {
+        let activity = orbit_engine::load_activity_asset(include_str!(
+            "../../assets/activities/resident_cycle.yaml"
+        ))
+        .unwrap();
+        let orbit_types::workflow::ActivityV2Spec::AgentLoop(spec) = activity.spec.spec else {
+            panic!("the cycle is an agent loop");
+        };
+        orbit_engine::test_support::composed_activity_tool_policy(
+            &orbit_core::test_support::EngineHost::new(&self.runtime),
+            &spec,
+            run_id,
+            "resident_cycle",
+            &[],
+        )
+        .unwrap()
     }
 
     fn with_cycle_environment<T>(
@@ -791,6 +805,59 @@ print(json.dumps({{"schemaVersion": 1, "status": "success", "result": {{"outcome
             .reason
             == "would_fire"
     }
+}
+
+/// A cycle broker enforcing `deny_policy` the way a deny-mode dispatch hands
+/// it over (no allowlist), or the hand-built allowlist when `None`.
+#[cfg(unix)]
+fn resident_broker_under(
+    runtime: &OrbitRuntime,
+    mandate: &str,
+    run_id: &str,
+    deny_policy: Option<orbit_types::workflow::ActivityToolDenyPolicy>,
+) -> orbit_core::runtime::plugin::broker::PluginBroker {
+    use orbit_engine::PluginBrokerRun;
+    use orbit_tools::plugin::BrokeredCaller;
+    use orbit_types::policy::ResolvedFsProfile;
+    let hand_built: Vec<String> = [
+        "orbit.workflow:ship",
+        "orbit.workflow:land",
+        "orbit.workflow:refresh",
+        "orbit.task.recover:repilot",
+        "orbit.task.recover:requeue",
+        "orbit.task.recover:resume_delivery",
+        "orbit.task.recover:recover_claim",
+        "orbit.decision.answer",
+        "orbit.config.set",
+    ]
+    .map(String::from)
+    .into();
+    let run = PluginBrokerRun {
+        run_id: run_id.into(),
+        job_run_id: Some(run_id.into()),
+        task_id: Some(mandate.into()),
+        activity_name: "resident_cycle".into(),
+        agent_name: Some("codex".into()),
+        model_name: None,
+        workspace: Some(runtime.workspace_id().unwrap()),
+        allowed_tools: if deny_policy.is_some() {
+            Vec::new()
+        } else {
+            hand_built
+        },
+        tool_deny_policy: deny_policy,
+        caller: BrokeredCaller {
+            worktree: std::env::current_dir().unwrap(),
+            fs_profile: ResolvedFsProfile {
+                name: "test".into(),
+                read: vec![],
+                modify: vec![],
+            },
+            proc_allowed_programs: vec![],
+            proc_disallowed_programs: None,
+        },
+    };
+    orbit_core::test_support::start_test_run_broker(runtime, run).unwrap()
 }
 
 fn routine() -> RoutineDefinition {
