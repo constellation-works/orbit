@@ -40,11 +40,12 @@ orbit web serve always builds registry-backed multi-workspace state and may run 
 
 Startup:
 
-1. orbit-registry loads the registry under the resolved Orbit root: <--root>/workspaces.json when the flag is given, the machine-global ~/.orbit/workspaces.json otherwise. orbit-cmd global_root_for owns that resolution for every command, Web included.
-2. Local workspace checkouts become dashboard entries. Invalid paths remain visible as inactive entries and are not opened.
-3. With --workspace, the workspace it names becomes the registry default hint once the selector resolves: an active registered name or ws_* ID first, else a checkout path when the value is path-shaped, matched by longest lexical prefix over eligible roots. An unmatched value sets no hint and does not fall back to cwd. Without --workspace, the eligible workspace whose repo root or path override contains cwd becomes the hint when one matches. `Invalid` checkouts are never eligible, and the hint is dropped when its workspace's runtime binding fails at load. The hint is only a preference; the browser's choice is described below.
-4. Orbit Web accepts only `127.0.0.1` and `::1` binds before opening the listener, matching the IP addresses approved by the request Host gate. Other addresses in `127.0.0.0/8` are refused so the announced dashboard URL can pass that gate.
-5. The trusted-host keys `machine.web.trusted_hosts` and `machine.web.trusted_logins` are read on their own, global only. Hosts without logins refuse startup. Neither key changes the bind: a trusted name is admitted by the Host gate, never by a non-loopback listener ([§4 Security](#4-security)).
+1. `orbit-cmd global_root_for` resolves the selected global root: the top-level `--root` when given, or the machine-global `~/.orbit` otherwise.
+2. Before loading registry state, Orbit Web reads and validates the global-only `machine.web.trusted_hosts` and `machine.web.trusted_logins` policy from `<resolved-root>/config.toml`. Hosts without logins refuse startup here. Neither key changes the bind: a trusted name is admitted by the Host gate, never by a non-loopback listener ([§4 Security](#4-security)).
+3. orbit-registry loads the registry from `<resolved-root>/workspaces.json`. The server does not read the machine-global registry when `--root` selects another root.
+4. Local workspace checkouts become dashboard entries. Invalid paths remain visible as inactive entries and are not opened.
+5. With `--workspace`, the workspace it names becomes the registry default hint once the selector resolves: an active registered name or `ws_*` ID first, else a checkout path when the value is path-shaped, matched by longest lexical prefix over eligible roots. An unmatched value sets no hint and does not fall back to cwd. Without `--workspace`, the eligible workspace whose repo root or path override contains cwd becomes the hint when one matches. `Invalid` checkouts are never eligible, and the hint is dropped when its workspace's runtime binding fails at load. The hint is only a preference; the browser's choice is described below.
+6. Orbit Web accepts only `127.0.0.1` and `::1` binds before opening the listener, matching the IP addresses approved by the request Host gate. Other addresses in `127.0.0.0/8` are refused so the announced dashboard URL can pass that gate.
 
 ### Browser selection
 
