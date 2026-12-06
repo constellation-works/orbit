@@ -7,8 +7,9 @@ use orbit_common::storage::sqlite::{sqlite_error, sqlite_store_error};
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 use std::path::Path;
 
-use super::baseline::is_adoptable;
-use super::{MIGRATIONS, PRE_LEDGER_COMPATIBLE, REGISTRY_DATABASE, SUPPORTED_REGISTRY_VERSION};
+use super::ledger::{PRE_LEDGER_COMPATIBLE, REGISTRY_DATABASE, SUPPORTED_REGISTRY_VERSION};
+use super::schema::MIGRATIONS;
+use super::schema::baseline::is_adoptable;
 use crate::contract::ForwardCompatibleOpen;
 
 /// The `allocator_state.authority` row that marks an allocator seeded over

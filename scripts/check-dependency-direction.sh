@@ -2288,6 +2288,18 @@ for retired_path in \
   fi
 done
 
+# A `schema/` directory holds only schema: `mod.rs` is the ordered step list
+# and defines no function, struct or enum. The code that opens a database, runs
+# or reads its ledger or reports compatibility sits in the driver directory
+# beside `schema/`.
+for schema_mod in "$store_src"/driver/sqlite/*/schema/mod.rs; do
+  [[ -f "$schema_mod" ]] || continue
+  if grep -nE '^(pub(\([^)]*\))? )?(const )?(fn|struct|enum) ' "$schema_mod"; then
+    echo "orbit-store schema/mod.rs must define no fn, struct or enum; move it beside schema/: $schema_mod"
+    fail=1
+  fi
+done
+
 for retired_path in \
   "$repo_root/crates/orbit-core/src/command" \
   "$core_src/application/review" \
