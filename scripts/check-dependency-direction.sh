@@ -2843,9 +2843,13 @@ def cfg_gates_module(index):
     # in production. Rust then resolves the same name through an active `use`
     # alias in that configuration, so a conditional module must not hide the
     # alias from the fixed-point builder alias resolver below. `cfg(all())`
-    # holds in every configuration, so its module is always declared and keeps
+    # and `cfg(not(any()))` hold in every configuration, so the module is always
+    # declared and keeps
     # the type namespace of a same-named value alias [ORB-33008].
-    always_present = ["cfg", "(", "all", "(", ")", ")"]
+    always_present = (
+        ["cfg", "(", "all", "(", ")", ")"],
+        ["cfg", "(", "not", "(", "any", "(", ")", ")", ")"],
+    )
     item_start = index
     if item_start and tokens[item_start - 1] == ")":
         depth = 0
@@ -2876,14 +2880,14 @@ def cfg_gates_module(index):
         if opening is None or opening == 0 or tokens[opening - 1] != "#":
             break
         attribute = tokens[opening + 1:end]
-        if attribute[:2] == ["cfg", "("] and attribute != always_present:
+        if attribute[:2] == ["cfg", "("] and attribute not in always_present:
             return True
         # `cfg_attr(<predicate>, cfg(<inner>))` adds a cfg whenever the
         # predicate holds, so an item with any non-trivial inner cfg is absent
         # from some configuration, even beside a literal `cfg(all())`.
         if attribute[:2] == ["cfg_attr", "("] and any(
                 attribute[at:at + 2] == ["cfg", "("]
-                and attribute[at:at + 6] != always_present
+                and not any(attribute[at:at + len(gate)] == gate for gate in always_present)
                 for at in range(2, len(attribute))):
             return True
         item_start = opening - 1
