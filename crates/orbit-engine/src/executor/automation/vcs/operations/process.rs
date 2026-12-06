@@ -7,6 +7,7 @@ use std::time::Duration;
 /// including the first try. `pr_open` must survive a single GitHub API blip
 /// rather than abort a delivery whose branch is already pushed (F2026-09-011).
 pub(in crate::executor::automation::vcs) const GITHUB_TRANSIENT_ATTEMPTS: u32 = 3;
+
 pub(in crate::executor::automation::vcs) const GITHUB_TRANSIENT_RETRY_DELAY: Duration =
     Duration::from_millis(500);
 

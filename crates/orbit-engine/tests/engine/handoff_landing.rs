@@ -58,24 +58,33 @@ macro_rules! scenario_family {
 }
 
 const TASK_ID: &str = "T1";
+
 const RUN_ID: &str = "jrun-landing-test";
+
 const STOP: HandoffLandingStep = Stop { repairable: false };
+
 const NO_RERUN_UPDATE_OR_MERGE: &[&str] = &["ci.rerun_failed", "pr.update_branch", "pr.merge"];
+
 const NO_RERUN_OR_UPDATE: &[&str] = &["ci.rerun_failed", "pr.update_branch"];
+
 const NO_MERGE_OR_UPDATE: &[&str] = &["pr.merge", "pr.update_branch"];
 
 const CLIPPY_DEAD_CODE: &str = "Run cargo clippy --workspace -- -D warnings\n\
      error: function `stale_helper` is never used\n\
      --> crates/orbit-engine/src/lib.rs:10:4\n\
      ##[error]Process completed with exit code 101.";
+
 const CANDIDATE_ERROR: &str = "Run cargo clippy --workspace -- -D warnings\n\
      error[E0425]: cannot find value `delivered` in this scope\n\
      ##[error]Process completed with exit code 101.";
+
 const NETWORK_FLAKE: &str = "Run cargo fetch\n\
      error: failed to download from `https://index.crates.io/config.json`\n\
      curl: (28) Operation timed out after 30000 milliseconds\n\
      ##[error]Process completed with exit code 101.";
+
 const UNTOUCHED_TEST_FAILURE: &str = "error: shutdown test timed out\n --> README.md:1:1\n";
+
 const RETRY_UNREADABLE: &str =
     "workflow prerequisite evidence is unavailable (retry requires a completed failed attempt)";
 
@@ -270,9 +279,11 @@ impl OpenPullRequestHost {
     fn steps(&self) -> Vec<HandoffLandingStep> {
         self.steps.lock().unwrap().clone()
     }
+
     fn sent_ops(&self) -> Vec<String> {
         self.sent.lock().unwrap().clone()
     }
+
     fn new(merge_state: &'static str, rollup: Value) -> Self {
         let sandbox = tempdir().unwrap();
         let context = pr_context(sandbox.path());
@@ -456,12 +467,15 @@ impl FakeForge {
     fn with_state<R>(&self, f: impl FnOnce(&mut ForgeState) -> R) -> R {
         f(&mut self.state.lock().unwrap())
     }
+
     fn set_after_rerun(&self, job: FakeJob) {
         self.with_state(|s| s.after_rerun = Some(job));
     }
+
     fn set_after_update(&self, job: FakeJob) {
         self.with_state(|s| s.after_update = Some(job));
     }
+
     fn publish(&mut self, remote: &Path) {
         let (repo, origin) = (
             self.repo.to_string_lossy().into_owned(),
@@ -472,11 +486,13 @@ impl FakeForge {
         git(&self.repo, &["fetch", "-q", "origin"]);
         self.remote = Some(remote.to_path_buf());
     }
+
     fn job(&self, commit: &str, job: FakeJob) {
         self.with_state(|s| {
             s.jobs.insert(commit.to_string(), job);
         });
     }
+
     fn sent(&self, op: &str) -> Vec<Value> {
         self.ops
             .lock()
@@ -486,6 +502,7 @@ impl FakeForge {
             .map(|(_, v)| v.clone())
             .collect()
     }
+
     fn steps(&self) -> Vec<HandoffLandingStep> {
         self.updates
             .lock()
@@ -494,6 +511,7 @@ impl FakeForge {
             .map(|u| u.step.clone())
             .collect()
     }
+
     fn last_evidence(&self) -> String {
         self.updates
             .lock()
@@ -503,12 +521,14 @@ impl FakeForge {
             .evidence
             .clone()
     }
+
     fn stop_reason(&self) -> String {
         evidence_of(self)["reason"]["value"]
             .as_str()
             .unwrap()
             .to_owned()
     }
+
     fn history_count(&self, event: &str) -> usize {
         self.history
             .lock()
@@ -517,6 +537,7 @@ impl FakeForge {
             .filter(|r| r.event == event)
             .count()
     }
+
     fn history_notes(&self, event: &str) -> Vec<Value> {
         let hist = self.history.lock().unwrap();
         hist.iter()
@@ -524,18 +545,23 @@ impl FakeForge {
             .map(|r| serde_json::from_str(r.note.as_deref().unwrap()).unwrap())
             .collect()
     }
+
     fn push_history(&self, row: TaskHistoryEntry) {
         self.history.lock().unwrap().push(row);
     }
+
     fn assert_sent(&self, op: &str, expected: usize, label: &str) {
         assert_eq!(self.sent(op).len(), expected, "{label}: {op}");
     }
+
     fn assert_none(&self, ops: &[&str], label: &str) {
         assert_not_sent(self, ops, label);
     }
+
     fn assert_step(&self, step: HandoffLandingStep, label: &str) {
         assert_steps(&self.steps(), &[step], label);
     }
+
     fn assert_reason(&self, label: &str, parts: &[&str]) {
         assert_contains(&self.stop_reason(), parts, label);
     }
@@ -1317,15 +1343,19 @@ fn head_of(forge: &FakeForge) -> String {
 fn policy_commit(p: &mut Value) -> &mut Value {
     &mut p["pull_request"]["commits"]["nodes"][0]["commit"]
 }
+
 fn policy_contexts(p: &mut Value) -> &mut Value {
     &mut policy_commit(p)["statusCheckRollup"]["contexts"]
 }
+
 fn policy_nodes(p: &mut Value) -> &mut Value {
     &mut policy_contexts(p)["nodes"]
 }
+
 fn policy_first(p: &mut Value) -> &mut Value {
     &mut policy_nodes(p)[0]
 }
+
 fn rm_key(v: &mut Value, k: &str) {
     v.as_object_mut().unwrap().remove(k);
 }
@@ -3406,6 +3436,7 @@ scenario_family! {
         an_already_landed_landing_holds_when_its_evidence_went_stale,
         handoff_fake_refuses_unscoped_automation_updates,
 }
+
 scenario_family! {
     handoff_landing_contracts_2:
         landing_refusals_keep_typed_holds_and_candidate_red_stays_failed,
@@ -3418,6 +3449,7 @@ scenario_family! {
         only_a_conflicting_or_stale_base_stops_a_pull_request_for_repair,
         an_owed_hosted_check_must_pass_before_the_owner_merges,
 }
+
 scenario_family! {
     handoff_landing_contracts_3:
         owner_landing_waits_for_exact_required_checks_before_one_verified_merge,
@@ -3426,6 +3458,7 @@ scenario_family! {
         owner_landing_pending_evidence_never_extends_refusal_or_merge_authority,
         landing_poll_uses_the_completion_clock_for_elapsed_provider_time,
 }
+
 scenario_family! {
     handoff_landing_contracts_4:
         a_cached_branch_update_requires_a_fresh_landing_base,
@@ -3435,6 +3468,7 @@ scenario_family! {
         externally_merged_base_chain_lands_after_fetching_the_retained_pull_ref,
         handoff_merge_in_progress_contracts,
 }
+
 #[cfg(unix)]
 scenario_family! {
     handoff_landing_contracts_5:
@@ -3442,6 +3476,7 @@ scenario_family! {
         adopted_provider_head_accepts_authentic_legacy_success,
         adopted_provider_head_refuses_unavailable_or_unsatisfied_policy,
 }
+
 scenario_family! {
     handoff_landing_contracts_6:
         untouched_failure_reruns_once_after_fresh_base_pass,
@@ -3453,6 +3488,7 @@ scenario_family! {
         untouched_failure_on_a_moved_tip_follows_the_fresh_base_check,
         a_candidate_caused_check_failure_requeues_the_candidate,
 }
+
 scenario_family! {
     handoff_landing_contracts_7:
         a_check_failure_inherited_from_the_base_updates_the_branch_and_lands,
@@ -3461,6 +3497,7 @@ scenario_family! {
         an_inherited_failure_that_survives_the_branch_update_gets_one_repair,
         a_branch_update_is_verified_against_the_base_it_merged,
 }
+
 scenario_family! {
     handoff_landing_contracts_8:
         untouched_failure_with_a_passing_base_repairs_when_its_retry_is_unreadable,
@@ -3470,6 +3507,7 @@ scenario_family! {
         a_check_failure_whose_evidence_cannot_be_read_spends_nothing,
         a_required_aggregate_failure_is_classified_from_its_source_annotations,
 }
+
 #[cfg(unix)]
 scenario_family! {
     handoff_landing_contracts_9:
@@ -3481,10 +3519,12 @@ scenario_family! {
 fn adopted_provider_head_accepts_readable_empty_policy() {
     crate::pr_landing::adopted_policy_cases(&["empty", "no-rule"]);
 }
+
 #[cfg(unix)]
 fn adopted_provider_head_accepts_authentic_legacy_success() {
     crate::pr_landing::adopted_policy_cases(&["success"]);
 }
+
 #[cfg(unix)]
 fn adopted_provider_head_refuses_unavailable_or_unsatisfied_policy() {
     const CASES: &str = "unavailable pending failed wrong-head foreign wrong-row foreign-row foreign-host shadow-pending app-bound";

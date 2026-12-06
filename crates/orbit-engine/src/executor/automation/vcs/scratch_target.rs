@@ -38,11 +38,14 @@ use super::build_output::{host_validation_source, host_validation_target_key};
 /// never inside them, so listing the targets lists only targets.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 const LEASES_DIR: [&str; 3] = [".orbit", "state", "host-validation-leases"];
+
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 const LEASE_SCHEMA_VERSION: u32 = 1;
+
 /// Long enough to outlast GC removing a large target under the lock.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 const LEASE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(super) const LEASE_LABEL: &str = "host validation target lease";
 

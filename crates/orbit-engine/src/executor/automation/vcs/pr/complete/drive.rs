@@ -23,9 +23,13 @@ use crate::executor::automation::vcs::pr_answers::{DeliveryEvidence, DeliveryPin
 
 /// Default budget for waiting out required checks before giving up.
 const DEFAULT_MAX_WAIT_SECONDS: u64 = 3600;
+
 const DEFAULT_POLL_INTERVAL_SECONDS: u64 = 30;
+
 const MAX_WAIT_SECONDS: u64 = 6 * 60 * 60;
+
 const MIN_POLL_INTERVAL_SECONDS: u64 = 5;
+
 const MAX_POLL_INTERVAL_SECONDS: u64 = 10 * 60;
 
 /// A merge this run is authorized to complete on, with the evidence that

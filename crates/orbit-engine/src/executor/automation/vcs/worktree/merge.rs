@@ -15,6 +15,7 @@ use crate::context::{HostEnvironment, RunLifecycle, RuntimeHostProcessEnvironmen
 use crate::executor::automation::input::{canonicalize_existing_dir, input_string_field};
 
 const DEFAULT_BASE: &str = "main";
+
 const MAX_REBASE_RETRY_ATTEMPTS: usize = 2;
 
 /// Base tip before a successful fast-forward, and the commit the base is at

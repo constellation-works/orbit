@@ -18,6 +18,7 @@ use crate::executor::automation::vcs::pr_answers::DeliveryPin;
 use crate::executor::automation::vcs::pr_answers::answers::PullRequestStatus;
 
 const MAX_STALE_HEAD_REREADS: u32 = 3;
+
 const MAX_STALE_HEAD_WAIT_SECONDS: u64 = 60;
 
 pub(super) struct HeadLag {

@@ -19,6 +19,7 @@ use crate::executor::automation::input::{
 const RESUME_PREPARATION_REFRESH_MAX_ATTEMPTS: u64 = 1;
 
 const RESUME_PRESERVATION_ERROR: &str = "resume_preservation_unverified";
+
 const RESUME_REFRESH_EXHAUSTED_ERROR: &str = "resume_checkpoint_refresh_exhausted";
 
 #[derive(Debug, Clone)]

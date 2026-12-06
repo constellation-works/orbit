@@ -43,6 +43,7 @@ macro_rules! commit_contracts {
 }
 
 const TASK_ID: &str = "T1";
+
 const RUN_ID: &str = "jrun-verifier-test";
 
 /// The command F2026-11-309 captured under a diagnostic label.
