@@ -377,7 +377,6 @@ pub fn retained_checkout_for_selector(
             .map(|workspace| workspace.slug);
         let kept_name = std::fs::read_to_string(partition.join(RETAINED_NAME_FILE))
             .ok()
-            .map(|raw| raw.trim().to_string())
             .filter(|name| !name.is_empty());
         let named = partition_id == selector
             || kept_name.as_deref() == Some(selector)
