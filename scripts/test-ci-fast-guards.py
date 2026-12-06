@@ -4643,6 +4643,17 @@ runpy.run_path(sys.argv[1], run_name='__main__')
         self.git("reset", "-q", "--hard", "HEAD")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_division_after_clipped_quoted_context_keeps_visible_label(self):
+        source = (
+            "const description = '" + "a" * 2100 + ") if (';\n"
+            + r'''const ratio = ("'\"".length
+) / count; node.textContent = "Old Panel Title"; const share = total / 2;'''
+            + "\n"
+        )
+        result = self.remove_label_keeping({"js/retained.js": source})
+        self.git("reset", "-q", "--hard", "HEAD")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_division_across_lines_before_block_comment_does_not_keep_label(self):
         for source in (
             f'const ratio = (ready\n    && pending) / 2; /* "{self.LABEL}" */\n',

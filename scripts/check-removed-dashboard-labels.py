@@ -215,21 +215,23 @@ def trailing_keyword(text, keywords):
     return match.group(1)
 
 
-def _closes_control_header(before):
+def _closes_control_header(before, initial_quote=None, initial_escape=False):
     """Whether `before` (rstripped) ends with a control-header `)`."""
     if not before.endswith(")"):
         return False
     stack = []
-    quote = None
+    quote = initial_quote
+    escaped = initial_escape
     match_open = None
     cursor = 0
     while cursor < len(before):
         char = before[cursor]
         if quote is not None:
-            if char == "\\":
-                cursor += 2
-                continue
-            if char == quote:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == quote:
                 quote = None
         elif char in "\"'`":
             quote = char
@@ -247,7 +249,22 @@ def _closes_control_header(before):
     return trailing_keyword(before[:match_open], CONTROL_PAREN_KEYWORDS) is not None
 
 
-def javascript_regex_end(line, index, prefix):
+def _quote_state_after(text, quote=None, escaped=False):
+    """Return the string state after scanning `text` from the given state."""
+    for char in text:
+        if quote is not None:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == quote:
+                quote = None
+        elif char in "\"'`":
+            quote = char
+    return quote, escaped
+
+
+def javascript_regex_end(line, index, prefix, initial_quote=None, initial_escape=False):
     """Find a regex literal in an expression-start position, if complete."""
     before = prefix.rstrip()
     if before.endswith("++") or before.endswith("--"):
@@ -263,7 +280,7 @@ def javascript_regex_end(line, index, prefix):
         r"\s*(?:break|continue)(?:\s+[A-Za-z_$][\w$]*)?\s*", clause) is not None
     if (not is_asi_break and before and before[-1] not in "=(:,[!&|?{};+-*%^~<>"
             and trailing_keyword(before, REGEX_KEYWORDS) is None
-            and not _closes_control_header(before)):
+            and not _closes_control_header(before, initial_quote, initial_escape)):
         return None
     in_class = False
     cursor = index + 1
@@ -288,6 +305,8 @@ def file_labels(text, path):
     labels = set()
     inside = False
     previous_code = ""
+    previous_code_quote = None
+    previous_code_escape = False
     for line in text.splitlines():
         clean = []
         index = 0
@@ -322,7 +341,8 @@ def file_labels(text, path):
                 # opens a regex (e.g. `count` newline `/ 2;`). Only a file-leading
                 # slash starts an expression.
                 effective = previous_code + "\n" + ''.join(clean)
-                end = javascript_regex_end(line, index, effective)
+                end = javascript_regex_end(
+                    line, index, effective, previous_code_quote, previous_code_escape)
                 if end is not None:
                     # Regex content is neither a comment nor a visible label.
                     clean.append(' ')
@@ -338,7 +358,14 @@ def file_labels(text, path):
                     quote = char
         line_code = ''.join(clean)
         if line_code.strip():
-            previous_code = (previous_code + "\n" + line_code)[-2000:]
+            combined = previous_code + "\n" + line_code
+            overflow = max(0, len(combined) - 2000)
+            if overflow:
+                previous_code_quote, previous_code_escape = _quote_state_after(
+                    combined[:overflow], previous_code_quote, previous_code_escape)
+                previous_code = combined[overflow:]
+            else:
+                previous_code = combined
         labels.update(labels_in(line_code, path))
     return labels
 
