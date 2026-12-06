@@ -2488,12 +2488,6 @@ without widening production access or changing the host:
   a bundle nor install a profile. The CLI reads real host OS/kernel state;
   the namespace-denial integration fixture cannot emulate Ubuntu's uid-map
   denial and successful privileged profile installation safely.
-- `app/task/tests/flow.rs::rejection_then_reopen_preserves_dropped_event_and_historical_boundaries`
-  (criterion 1): private `compute_flow` accepts fixed timestamps and an explicit
-  `now`, proving dropped/reopened arithmetic and the intervening closed bucket
-  together. `task flow` always reads `Utc::now()` and persisted history. Retain
-  the pure fixed-clock case instead of adding database/history rewriting and
-  a wall-clock-dependent fixture just to reach the same arithmetic.
 - `command/clock/tests/tick.rs::deadline_failure_returns_nonzero_with_deferred_workspaces_in_both_views`
   (criterion 2): private `ClockTickArgs::output` accepts a constructed partial
   `SweepOutcome`, preserving both reports and the failure status together.

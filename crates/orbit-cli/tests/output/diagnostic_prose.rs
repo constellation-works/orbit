@@ -102,7 +102,6 @@ fn diagnostic_prose_wraps_on_terminals_and_preserves_pipe_and_json() {
     for args in [
         vec!["agents", "scorecard", "--role", "implementers"],
         vec!["run", "readiness"],
-        vec!["task", "flow"],
         vec!["codebase", "analytics"],
         vec!["run", "history", "--no-reconcile"],
         vec!["doctor", "admission-receipts"],

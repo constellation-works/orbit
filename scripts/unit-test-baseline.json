@@ -390,7 +390,6 @@
         "app/task/tests/baseline_hold.rs::one_unreadable_history_does_not_abort_the_baseline_hold_tick",
         "app/task/tests/batch_prepare.rs::automatic_batch_stops_hydrating_once_max_tasks_are_selected",
         "app/task/tests/finding_verification.rs::unparseable_or_unsupported_newest_verdict_revives_no_older_verdict",
-        "app/task/tests/flow.rs::rejection_then_reopen_preserves_dropped_event_and_historical_boundaries",
         "app/task/tests/human_format.rs::a_verify_sentence_does_not_satisfy_the_verify_command",
         "app/task/tests/lifecycle.rs::guarded_update_writes_every_legal_edge_and_refuses_every_other_one",
         "app/task/tests/paths.rs::a_screened_write_is_refused_when_the_grant_it_relied_on_changes",
