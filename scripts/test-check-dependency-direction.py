@@ -83,6 +83,7 @@ class RelativeImportTests(unittest.TestCase):
                 ("base", "fn f(runtime: RuntimeKernel) { runtime.stored(); }\n"),
                 ("base", "fn f(runtime: RuntimeKernel) { runtime.host_mut(); }\n"),
                 ("base", "fn f(runtime: RuntimeKernel) { runtime.run(); }\n"),
+                ("base", "fn f(runtime: RuntimeKernel) { runtime.r#run(); }\n"),
                 ("stored", "fn f(runtime: RuntimeKernel) { runtime.host(); }\n"),
                 ("stored", "fn f(runtime: RuntimeKernel) { runtime.task_pr_forge(); }\n"),
                 ("stored", "fn f(runtime: RuntimeKernel) { runtime.run_mut(); }\n"),
@@ -95,6 +96,7 @@ class RelativeImportTests(unittest.TestCase):
         ])
         self.check_files({
             "base/allowed.rs": '// runtime.stored()\nconst X: &str = "runtime.host()";\n',
+            "base/raw_binding.rs": "fn f() { let r#type = 1; let _ = r#type; }\n",
             "host/allowed.rs": "fn f(worker: Worker) { Worker::run(worker); }\n",
         }, rejected=False, base=runtime)
 

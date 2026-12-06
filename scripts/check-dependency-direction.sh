@@ -1243,8 +1243,12 @@ for path in paths:
     tokens = list(code_tokens(source))
     if sys.argv[4] == "accessors":
         for index, (name, start) in enumerate(tokens):
+            raw_identifier = (index >= 3 and tokens[index - 2][0] == "r"
+                              and tokens[index - 1][0] == "#")
+            receiver_index = index - 3 if raw_identifier else index - 1
             if (name not in upper or index < 2 or index + 2 >= len(tokens)
-                    or tokens[index - 1][0] != "." or tokens[index + 1][0] != "("
+                    or receiver_index < 0 or tokens[receiver_index][0] != "."
+                    or tokens[index + 1][0] != "("
                     or tokens[index + 2][0] != ")"):
                 continue
             number = source.count("\n", 0, start) + 1
