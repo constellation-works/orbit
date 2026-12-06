@@ -285,6 +285,7 @@ its current option instead of its longest option.
 ## Phone Scope Selects Keep Their 30px Frame
 
 **Recorded:** 2026-12-05 · [ORB-32772]
+**Code anchors:** `crates/orbit-web/assets/dashboard/css/shell.css:959,985–995` — the 760px phone-scope rule for `.phone-scope .workspace-select` and `.phone-scope .host-picker-control .host-select`.
 
 ### Context
 
