@@ -678,6 +678,31 @@ class RelativeImportTests(unittest.TestCase):
                     prelude + forwarder + stringifier + alias + "pub(crate) use emit;\n"
                     + f"self::emit!{opening}" + body, rejected=False)
 
+    def test_runtime_disabled_imported_forwarder_does_not_shadow_stringifier(self):
+        forwarder = "#[macro_export]\nmacro_rules! emit { ($item:item) => { $item }; }\n"
+        stringifier = (
+            "#[macro_export]\nmacro_rules! show {\n"
+            "    ($item:item) => { const _: &str = stringify!($item); };\n}\n"
+        )
+        prelude = (
+            "pub mod base { pub mod shared { pub struct Value; } }\n"
+            "pub mod builder { pub struct Value; }\n"
+        )
+        alias = "pub use crate::base::shared as foundation;\n"
+        call = "self::invoke!(pub use crate::builder as foundation;);\npub mod stored;\n"
+        with self.subTest(case="disabled forwarder import shares stringifier alias"):
+            self.check_runtime_macro_scope(
+                prelude + forwarder + stringifier
+                + "#[cfg(any())] use emit as invoke;\nuse show as invoke;\n"
+                + alias + call,
+                rejected=False,
+            )
+        with self.subTest(case="active forwarder import keeps alias rejected"):
+            self.check_runtime_macro_scope(
+                prelude + forwarder + "use emit as invoke;\n" + call,
+                rejected=True,
+            )
+
     def test_runtime_stringified_builder_alias_is_not_a_binding(self):
         # A `use` inside a macro invocation is documentation text, not a
         # crate-root binding, so its builder alias binds no name.
