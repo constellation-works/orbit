@@ -2862,6 +2862,20 @@ def cfg_gates_module(index):
     # and `cfg(not(any()))` hold in every configuration, so the module is always
     # declared and keeps
     # the type namespace of a same-named value alias [ORB-33008].
+    return any(cfg_attribute_gates(attribute) for attribute in item_attributes(index))
+
+
+def cfg_removes_item(index):
+    # `#[cfg(any())]` and `#[cfg(not(all()))]` are false in every
+    # configuration, so the item (and everything inside it) never exists.
+    never_present = (["cfg", "(", "any", "(", ")", ")"],
+                     ["cfg", "(", "not", "(", "all", "(", ")", ")", ")"])
+    return any(attribute in never_present for attribute in item_attributes(index))
+
+
+def item_attributes(index):
+    # Yield the token lists of the attributes directly preceding the item whose
+    # keyword is at `index`, nearest first, skipping a `pub`/`pub(...)` prefix.
     item_start = index
     if item_start and tokens[item_start - 1] == ")":
         depth = 0
@@ -2890,11 +2904,9 @@ def cfg_gates_module(index):
                     opening = cursor
                     break
         if opening is None or opening == 0 or tokens[opening - 1] != "#":
-            break
-        if cfg_attribute_gates(tokens[opening + 1:end]):
-            return True
+            return
+        yield tokens[opening + 1:end]
         item_start = opening - 1
-    return False
 
 
 def inner_cfg_gates_body(opening):
@@ -3010,9 +3022,23 @@ def is_macro_use_module(opening):
 # A `#[macro_export]` forwarder, wherever it is defined, also binds its name in
 # the crate-root path namespace, so a qualified `crate::name!` or `self::name!`
 # call resolves to it regardless of textual scope or order.
+# Only a definition the compiler sees installs that binding: tokens under
+# `stringify!` are a string, and a module (or macro) behind `#[cfg(any())]`
+# never exists, so neither registers an export.
 exported_macros = set()
+inert_scopes = []
 for position, value in enumerate(tokens):
-    if value == "macro_rules" and has_macro_export(position):
+    if value in ("{", "(", "["):
+        inert_scopes.append(
+            (position >= 2 and tokens[position - 1] == "!"
+             and tokens[position - 2] == "stringify")
+            or (value == "{" and position >= 2 and tokens[position - 2] == "mod"
+                and cfg_removes_item(position - 2)))
+    elif value in ("}", ")", "]"):
+        if inert_scopes:
+            inert_scopes.pop()
+    elif (value == "macro_rules" and not any(inert_scopes)
+            and has_macro_export(position) and not cfg_removes_item(position)):
         name = forwarder_name(position)
         if name is not None:
             exported_macros.add(name)

@@ -513,6 +513,34 @@ class RelativeImportTests(unittest.TestCase):
                     prelude + f"mod nested {{\n    {forwarder}}}\n" + export + stringifier + alias + call,
                     rejected=False)
 
+    def test_runtime_inert_macro_export_does_not_register_forwarder(self):
+        # A `#[macro_export]` forwarder quoted in `stringify!`, or declared
+        # behind an always-false cfg, defines no macro, so a qualified call
+        # still reaches the active exported stringifier.
+        export = "#[macro_export]\n"
+        forwarder = "macro_rules! emit { ($item:item) => { $item }; }\n"
+        stringifier = "macro_rules! emit {\n    ($item:item) => { const _: &str = stringify!($item); };\n}\n"
+        prelude = "pub mod base { pub mod shared { pub struct Value; } }\npub mod builder { pub struct Value; }\n"
+        alias = "pub use crate::base::shared as foundation;\n"
+        quoted = f"const _: &str = stringify!({export}{forwarder});\n"
+        for opening, closing in (("(", ")"), ("[", "]")):
+            call = f"self::emit!{opening}pub use crate::builder as foundation;{closing};\npub mod stored;\n"
+            active = export + stringifier + alias
+            with self.subTest(case="quoted exported forwarder", delimiter=opening):
+                self.check_runtime_macro_scope(prelude + quoted + active + call, rejected=False)
+            for gate in ("#[cfg(any())]", "#[cfg(not(all()))]", "#[cfg(any())]\npub"):
+                with self.subTest(case="disabled module exported forwarder", gate=gate, delimiter=opening):
+                    self.check_runtime_macro_scope(
+                        prelude + f"{gate}\nmod dead {{\n    {export}    {forwarder}}}\n" + active + call,
+                        rejected=False)
+            with self.subTest(case="disabled exported forwarder item", delimiter=opening):
+                self.check_runtime_macro_scope(
+                    prelude + f"#[cfg(any())]\n{export}{forwarder}" + active + call, rejected=False)
+            with self.subTest(case="active exported forwarder beside inert ones", delimiter=opening):
+                self.check_runtime_macro_scope(
+                    prelude + quoted + f"#[cfg(any())]\nmod dead {{\n    {export}    {forwarder}}}\n"
+                    + f"mod live {{\n    {export}    {forwarder}}}\n" + call, rejected=True)
+
     def test_runtime_stringified_builder_alias_is_not_a_binding(self):
         # A `use` inside a macro invocation is documentation text, not a
         # crate-root binding, so its builder alias binds no name.
