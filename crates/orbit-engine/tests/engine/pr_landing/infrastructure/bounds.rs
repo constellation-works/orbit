@@ -1,4 +1,5 @@
 //! Public completion regressions for rerun scope, DAG work and absolute budgets.
+
 use orbit_engine::test_support::impl_test_host;
 
 use super::*;
@@ -14,6 +15,7 @@ fn complete_infrastructure(
     input["completion"] = json!("review");
     action(host, "pr_complete", &input)
 }
+
 fn rerun_count(fx: &Fixture) -> usize {
     fs::read_to_string(fx.forge.join("calls"))
         .unwrap()

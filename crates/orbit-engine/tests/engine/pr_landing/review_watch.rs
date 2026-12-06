@@ -2,6 +2,7 @@
 //! ship, `orbit run ship`) has no handoff, so the landing never watched its
 //! pull request: a red one sat in review with nothing on the task. The
 //! review watch reads its checks and records the landing's classification.
+
 use orbit_types::workflow::handoff::{
     HistoricalLandingChecksObservation, LANDING_CHECKS_OBSERVED_EVENT,
     LandingChecksObservationState,
@@ -12,6 +13,7 @@ use super::*;
 const GRAPHQL_OUTAGE: &str = "GraphQL: Something went wrong while executing your query";
 
 const TRANSIENT_SIGNATURE: &str = "ci-download: outcome=failed class=transient";
+
 const TRANSIENT_DOWNLOAD_504: &str = "\
 test\tTests\tcurl: (22) The requested URL returned error: 504
 test\tTests\tci-download: attempt=9 curl_exit=22 http='504' seconds=0.400

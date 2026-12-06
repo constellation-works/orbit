@@ -1,4 +1,5 @@
 //! Regression for GitHub reporting an already in-flight merge (ORB-25326).
+
 use super::*;
 
 pub(super) fn merge_in_progress_completion_scenarios(sandbox: &Path) {
