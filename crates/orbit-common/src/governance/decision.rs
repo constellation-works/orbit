@@ -282,10 +282,8 @@ const ANSWER: OperationSpec<DecisionVerb> = OperationSpec {
     verb: DecisionVerb::Answer,
     cli_path: &["answer"],
     tool_name: "orbit.decision.answer",
-    tool_description: "Answer an open decision through the operator CLI or an authenticated \
-        resident cycle. A leader reader supplies term and checked. A panel voter supplies checked. \
-        A reader can add a decision tag with answer=add_tag and add_tag. The requester can appeal \
-        a held call's peer decline with answer=appeal. See the installed Orbit skill for decision requests.",
+    tool_description: "Answer as an operator or authenticated resident. \
+        See the installed Orbit skill for leader, panel, tag and appeal rules.",
     cli_about: "Answer one open decision request as the operator",
     cli_help: CliHelp::NONE,
     effect: Effect::Write,
