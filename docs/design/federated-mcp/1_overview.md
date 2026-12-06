@@ -3,7 +3,7 @@ title: Federated MCP — Overview
 owner: grok
 created_date: 2026-08-23
 updated_date: 2026-11-17
-last_validated: 2026-11-23
+last_validated: 2026-12-05
 status: Draft
 stage: shipped
 next: "—"
@@ -43,7 +43,7 @@ Full definitions live in [references/glossary.md](./references/glossary.md). The
 | Mux vs fleet registry; selector identity; list schema; fail-closed errors | [specs/federated-workspace-mcp.md](./specs/federated-workspace-mcp.md) | [ORB-11009], [ORB-11010] |
 | Shipped mux design | [2_design.md](./2_design.md) | [ORB-11011], [ORB-11012], [ORB-11013], [ORB-11016], [ORB-11017], [ORB-24377], [ORB-24631] |
 | MCP role and toolset selection | [specs/mcp-roles.md](./specs/mcp-roles.md) | [ORB-21263] |
-| Open questions (auth, expiry, freshness, cloud store) | [3_vision.md](./3_vision.md) | [ORB-11009] |
+| Open questions (selector expiry, health freshness, cloud store) | [3_vision.md](./3_vision.md) | [ORB-11009] |
 | Standing rules and rejected alternatives | [4_decisions.md](./4_decisions.md) | [ORB-11009], [ORB-11010] |
 | Standing constraint (mux is not a fleet registry) | [host-registry/3_vision.md](../host-registry/3_vision.md) (cross-link only; the five-point policy list no longer lives there) | [ORB-11008] |
 | v1 no-relay / byte-transparent current behavior | [mcp-bridge/2_design.md](../mcp-bridge/2_design.md) | — |
